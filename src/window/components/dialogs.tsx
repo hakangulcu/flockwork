@@ -1,0 +1,410 @@
+// The New chat dialog and the Existing chats dialog.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { OrchestratorBridge } from '../../main/bridge';
+import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
+import { Model, ago, effectiveRules, shortPath } from '../model';
+import { Own } from './icons';
+import { useSession } from '../state/session';
+import { idOf, openNewChat } from './newChat';
+
+type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+
+function useModal(onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    const close = () => onClose();
+    d.addEventListener('close', close);
+    return () => d.removeEventListener('close', close);
+  }, [onClose]);
+  return ref;
+}
+
+const STOP = new Set(['the', 'for', 'and', 'with', 'questions', 'about']);
+
+export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened }: {
+  model: Model;
+  projectId: Id;
+  run: Run;
+  onClose(): void;
+  onUse(chatId: Id): void;
+  onOpened(chatId: Id): void;
+}) {
+  const ref = useModal(onClose);
+  const live = model.chats.filter((c) => c.projectId === projectId && model.live(c));
+  // The fields survive a page reload; App forgets them when the dialog closes.
+  const [name, setName] = useSession('newchat:name', '');
+  const [where, setWhere] = useSession('newchat:where', '');
+  const [msg, setMsg] = useSession('newchat:msg', '');
+  const [mode, setMode] = useSession<PermissionMode>('newchat:mode', 'auto');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
+  const under = model.chat(where);
+  const rules = effectiveRules(model.app.rules, projectId, under?.taskId ?? null);
+  const accounts = model.accounts.filter(
+    (a) => (!rules.accounts || rules.accounts.includes(a.id)) && (!rules.providers || rules.providers.includes(a.provider)),
+  );
+  const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
+  const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
+  const [modelId, setModelId] = useSession('newchat:model', '');
+  const mi = acc?.models.find((m) => m.id === modelId) ?? acc?.models.find((m) => m.id === rules.model) ?? acc?.models[0];
+  const [effort, setEffort] = useSession<Effort | ''>('newchat:effort', '');
+  const eff: Effort | null =
+    mi && effort && mi.efforts.includes(effort)
+      ? effort
+      : mi?.efforts.includes(rules.effort as Effort)
+        ? rules.effort
+        : mi?.efforts.includes('high')
+          ? 'high'
+          : (mi?.efforts[mi.efforts.length - 1] ?? null);
+
+  // A chat that already knows what the new one is for.
+  const best = useMemo(() => {
+    const words = name.toLowerCase().split(/\W+/).filter((x) => x.length > 2 && !STOP.has(x));
+    if (!words.length) return null;
+    const score = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
+    const ranked = live.map((c) => ({ c, s: score(c.name + ' ' + c.card.knows) })).sort((x, y) => y.s - x.s);
+    return ranked[0] && ranked[0].s > 0 ? ranked[0].c : null;
+  }, [name, live]);
+
+  const submit = async () => {
+    if (!acc || !mi) return setError('No account is allowed here. Check the rules.');
+    setBusy(true);
+    setError('');
+    try {
+      const id = await openNewChat(
+        run,
+        {
+          projectId,
+          where: under ? under.id : where === '+' ? '+' : '',
+          underTaskId: under?.taskId ?? null,
+          name: name.trim() || 'New chat',
+          accountId: acc.id,
+          model: mi.id,
+          effort: eff,
+          permissionMode: mode,
+          firstMessage: msg.trim() || null,
+        },
+        made.current,
+      );
+      ref.current?.close();
+      if (id) onOpened(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref}>
+      <h2>New chat</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="w">
+          What is it for?
+          <input autoFocus required maxLength={40} placeholder="Payments questions" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        {best && (
+          <div className="hint">
+            <span>
+              <Own account={model.account(best.accountId)} /> <b>{best.name}</b> already knows {best.card.knows.replace(/, ([^,]*)$/, ' and $1')}.
+            </span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                ref.current?.close();
+                onUse(best.id);
+              }}
+            >
+              Use it
+            </button>
+          </div>
+        )}
+        <label>
+          Where
+          <select value={where} onChange={(e) => setWhere(e.target.value)}>
+            <option value="">Shared, on its own</option>
+            {live.map((c) => (
+              <option key={c.id} value={c.id}>
+                Under {c.name}
+                {c.taskId ? ` (${model.task(c.taskId)?.name ?? ''})` : ''}
+              </option>
+            ))}
+            <option value="+">In a new task</option>
+          </select>
+        </label>
+        <label>
+          Account
+          <select value={acc?.id ?? ''} onChange={(e) => setAccountId(e.target.value)}>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Model
+          <select value={mi?.id ?? ''} onChange={(e) => setModelId(e.target.value)}>
+            {acc?.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Effort
+          <select value={eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => setEffort(e.target.value as Effort)}>
+            {!mi?.efforts.length && <option value="">Not offered</option>}
+            {mi?.efforts.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Permissions
+          <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
+            <option value="auto">Auto</option>
+            <option value="manual">Ask first</option>
+          </select>
+        </label>
+        <label className="w">
+          First message
+          <textarea placeholder="Optional" value={msg} onChange={(e) => setMsg(e.target.value)} />
+        </label>
+        {error && <p className="err">{error}</p>}
+        <div className="end">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button className="btn main" disabled={busy}>
+            Open chat
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
+  model: Model;
+  projectId: Id | null;
+  run: Run;
+  onClose(): void;
+  onOpened(chatId: Id): void;
+}) {
+  const ref = useModal(onClose);
+  const [accountId, setAccountId] = useState<Id>(model.accounts[0]?.id ?? '');
+  const [list, setList] = useState<ExistingChat[] | null>(null);
+  const [pick, setPick] = useState('');
+  const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
+  const [task, setTask] = useState<Id>('');
+  const [error, setError] = useState('');
+  const tasks = model.tasks.filter((t) => t.projectId === proj && t.status === 'open');
+
+  useEffect(() => {
+    if (!accountId) return;
+    let live = true;
+    setList(null);
+    setPick('');
+    setError('');
+    run({ type: 'list_existing_chats', accountId }).then(
+      (data) => live && setList(Array.isArray(data) ? (data as ExistingChat[]) : []),
+      (e: unknown) => live && (setList([]), setError(e instanceof Error ? e.message : String(e))),
+    );
+    return () => {
+      live = false;
+    };
+  }, [accountId, run]);
+
+  const chosen = list?.find((x) => x.sessionId === pick);
+  const submit = async () => {
+    if (!chosen || !proj) return;
+    setError('');
+    try {
+      const chat = await run({ type: 'continue_chat', accountId, sessionId: chosen.sessionId, projectId: proj, taskId: task || null });
+      ref.current?.close();
+      const id = idOf(chat);
+      if (id) onOpened(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <dialog ref={ref}>
+      <h2>Existing chats</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="w">
+          Account
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            {model.accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="pickl" role="listbox" aria-label="Chats on this Mac">
+          {list === null && <p className="note" style={{ padding: '8px 9px' }}>Reading the chats on this Mac…</p>}
+          {list?.length === 0 && !error && <p className="note" style={{ padding: '8px 9px' }}>No chats for this account on this Mac.</p>}
+          {list?.map((x) => (
+            <button key={x.sessionId} type="button" role="option" aria-pressed={pick === x.sessionId} aria-selected={pick === x.sessionId} onClick={() => setPick(x.sessionId)}>
+              <strong>{x.title}</strong>
+              <span>
+                <code>{shortPath(x.cwd)}</code>
+                {x.model && <span>{model.account(accountId).models.find((m) => m.id === x.model)?.label ?? x.model}</span>}
+                <span>{ago(x.lastUsedAt, model.now)}</span>
+                {x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+        <label>
+          Project
+          <select
+            value={proj}
+            onChange={(e) => {
+              setProj(e.target.value);
+              setTask('');
+            }}
+          >
+            {model.projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Where
+          <select value={task} onChange={(e) => setTask(e.target.value)}>
+            <option value="">Shared, on its own</option>
+            {tasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                In {t.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {chosen?.openElsewhere && <p className="note w">It stays read only here until you close it where it is open now.</p>}
+        {error && <p className="err">{error}</p>}
+        <div className="end">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button className="btn main" disabled={!chosen || !proj}>
+            Continue here
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// A project is a repository folder the chats work in. The folder comes from the Mac's folder picker.
+export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
+  bridge?: OrchestratorBridge;
+  run: Run;
+  onClose(): void;
+  onCreated(projectId: Id): void;
+}) {
+  const ref = useModal(onClose);
+  const [name, setName] = useSession('newproject:name', '');
+  const [repoPath, setRepoPath] = useSession('newproject:repo', '');
+  const [baseBranch, setBaseBranch] = useSession('newproject:base', 'main');
+  const [note, setNote] = useSession('newproject:note', '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const pick = async () => {
+    if (!bridge) return;
+    const picked = await bridge.pickFolder();
+    if (!picked) return;
+    setRepoPath(picked.path);
+    if (!name.trim()) setName(picked.path.split('/').filter(Boolean).pop() ?? '');
+    if (picked.baseBranch) setBaseBranch(picked.baseBranch);
+    setNote(picked.isGitRepo ? '' : 'This folder is not a git repository. Chats in tasks need one for their worktrees.');
+  };
+
+  const submit = async () => {
+    if (!repoPath) return setError('Choose the repository folder.');
+    setBusy(true);
+    setError('');
+    try {
+      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() || 'main' }));
+      ref.current?.close();
+      if (id) onCreated(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref}>
+      <h2>New project</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="w">
+          Repository folder
+          <span className="pick">
+            {bridge ? (
+              <>
+                <input readOnly placeholder="No folder chosen" value={repoPath ? shortPath(repoPath) : ''} title={repoPath} onClick={() => void pick()} />
+                <button type="button" className="btn" onClick={() => void pick()}>
+                  Choose…
+                </button>
+              </>
+            ) : (
+              <input placeholder="/Users/you/code/shop" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
+            )}
+          </span>
+        </label>
+        {note && <p className="note w">{note}</p>}
+        <label>
+          Name
+          <input required maxLength={40} placeholder="Shop API" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          Base branch
+          <input required maxLength={100} value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} />
+        </label>
+        <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
+        {error && <p className="err">{error}</p>}
+        <div className="end">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button className="btn main" disabled={busy}>
+            Add project
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

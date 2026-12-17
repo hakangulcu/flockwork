@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import type { AppState, EngineEvent, Message } from '../../shared/protocol';
+import { makeDemo } from '../demo/data';
+import { MESSAGE_CAP, initialState, reduce, type ClientAction, type ClientState } from './reducer';
+
+const demo = () => makeDemo(Date.parse('2026-12-17T12:00:00Z'));
+const snapshot = () => (demo().events[0] as Extract<EngineEvent, { type: 'snapshot' }>).state;
+const start = (): ClientState => demo().events.reduce(reduce, initialState);
+const apply = (s: ClientState, ...actions: ClientAction[]) => actions.reduce(reduce, s);
+const app = (s: ClientState): AppState => s.app!;
+const msg = (id: string, at: string, x: Partial<Message> = {}): Message => ({
+  id, from: 'c-fix', to: 'c-code', kind: 'tell', text: 'Hi.', replyTo: null, status: 'delivered', reason: null, at, ...x,
+});
+
+describe('reduce', () => {
+  it('ignores events until the first snapshot', () => {
+    const s = reduce(initialState, { type: 'message', message: msg('x', '2026-12-17T12:00:00Z') });
+    expect(s.app).toBeNull();
+  });
+
+  it('replaces or adds accounts, limits, projects, tasks, chats, pairs and rules by their key', () => {
+    const s0 = start();
+    const a = app(s0);
+    const chat = { ...a.chats[0]!, state: 'stopped' as const };
+    const newChat = { ...a.chats[0]!, id: 'c-new' };
+    const s = apply(
+      s0,
+      { type: 'account', account: { ...a.accounts[0]!, signedIn: false } },
+      { type: 'limits', limits: { ...a.limits[0]!, fiveHour: { usedPct: 99, resetsAt: null } } },
+      { type: 'project', project: { ...a.projects[0]!, name: 'Renamed' } },
+      { type: 'task', task: { ...a.tasks[0]!, status: 'done' } },
+      { type: 'chat', chat },
+      { type: 'chat', chat: newChat },
+      { type: 'pair', pair: { ...a.pairs[0]!, roundTrips: 9 } },
+      { type: 'rules', rules: { ...a.rules[0]!, text: 'New text' } },
+      { type: 'rules', rules: { ...a.rules[0]!, scope: { level: 'project', projectId: 'p-shop' } } },
+    );
+    const b = app(s);
+    expect(b.accounts[0]!.signedIn).toBe(false);
+    expect(b.accounts).toHaveLength(a.accounts.length);
+    expect(b.limits[0]!.fiveHour!.usedPct).toBe(99);
+    expect(b.projects[0]!.name).toBe('Renamed');
+    expect(b.tasks[0]!.status).toBe('done');
+    expect(b.chats.find((c) => c.id === chat.id)!.state).toBe('stopped');
+    expect(b.chats).toHaveLength(a.chats.length + 1);
+    expect(b.pairs[0]!.roundTrips).toBe(9);
+    expect(b.pairs).toHaveLength(a.pairs.length);
+    expect(b.rules.find((r) => r.scope.level === 'app')!.text).toBe('New text');
+    expect(b.rules).toHaveLength(a.rules.length + 1);
+  });
+
+  it('appends new messages, updates known ones, and counts what falls off as hidden', () => {
+    const s0 = start();
+    const hidden = app(s0).messagesHidden;
+    const added = apply(s0, { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z') });
+    expect(app(added).messages.at(-1)!.id).toBe('n1');
+    expect(added.liveMessageId).toBe('n1');
+    const answered = apply(added, { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z', { status: 'answered' }) });
+    expect(app(answered).messages.filter((m) => m.id === 'n1')).toEqual([expect.objectContaining({ status: 'answered' })]);
+
+    const many = Array.from({ length: MESSAGE_CAP }, (_, i) => ({ type: 'message', message: msg(`b${i}`, '2026-12-17T13:00:00Z') }) as const);
+    const full = apply(answered, ...many);
+    expect(app(full).messages).toHaveLength(MESSAGE_CAP);
+    expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length);
+  });
+
+  it('ignores an update to a message older than the ones it keeps: not added, not live, not counted', () => {
+    const s0 = start();
+    expect(app(s0).messagesHidden).toBeGreaterThan(0);
+    const oldest = app(s0).messages[0]!;
+    const before = new Date(Date.parse(oldest.at) - 60_000).toISOString();
+    const s = apply(s0, { type: 'message', message: msg('gone-1', before, { status: 'answered' }) });
+    expect(app(s).messages).toEqual(app(s0).messages);
+    expect(app(s).messagesHidden).toBe(app(s0).messagesHidden);
+    expect(s.liveMessageId).toBe(s0.liveMessageId);
+  });
+
+  it('updates a known message in place without making it live again', () => {
+    const s0 = apply(start(), { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z') }, { type: 'message', message: msg('n2', '2026-12-17T12:02:00Z') });
+    const s = apply(s0, { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z', { status: 'answered' }) });
+    expect(app(s).messages.map((m) => m.id)).toEqual(app(s0).messages.map((m) => m.id));
+    expect(app(s).messages.find((m) => m.id === 'n1')!.status).toBe('answered');
+    expect(s.liveMessageId).toBe('n2');
+  });
+
+  it('remembers which permission requests the user answered', () => {
+    const s = apply(start(), { type: 'permission_answered', chatId: 'c-code', requestId: 'perm-1' });
+    expect(s.answered['c-code']!.map((a) => a.requestId)).toEqual(['perm-1']);
+  });
+
+  it('puts older messages in front and lowers the hidden count', () => {
+    const s0 = start();
+    const older = [msg('o2', '2026-12-17T08:02:00Z'), msg('o1', '2026-12-17T08:01:00Z')];
+    const s = apply(s0, { type: 'older_messages', messages: older });
+    expect(app(s).messages.slice(0, 2).map((m) => m.id)).toEqual(['o1', 'o2']);
+    expect(app(s).messagesHidden).toBe(app(s0).messagesHidden - 2);
+    expect(apply(s, { type: 'older_messages', messages: [] }).app!.messagesHidden).toBe(0);
+  });
+
+  it('keeps each transcript sorted by seq without duplicates', () => {
+    const at = '2026-12-17T12:00:00Z';
+    const ev = (seq: number) => ({ chatId: 'c-x', seq, at, item: { type: 'assistant_text' as const, text: String(seq) } });
+    const s = apply(
+      start(),
+      { type: 'transcript', event: ev(2) },
+      { type: 'transcript_batch', events: [ev(1), ev(2), ev(3)] },
+      { type: 'transcript', event: ev(3) },
+    );
+    expect(s.transcripts['c-x']!.map((e) => e.seq)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps transcripts of chats that survive a new snapshot and leaves state alone on notify and reply', () => {
+    const s0 = start();
+    const kept = s0.transcripts['c-fix'];
+    expect(kept?.length).toBeGreaterThan(0);
+    const again = reduce(s0, { type: 'snapshot', state: { ...snapshot(), chats: snapshot().chats.filter((c) => c.id !== 'c-code') } });
+    expect(again.transcripts['c-fix']).toBe(kept);
+    expect(again.transcripts['c-code']).toBeUndefined();
+    expect(reduce(again, { type: 'notify', chatId: 'c-fix', title: 't', body: 'b' })).toBe(again);
+    expect(reduce(again, { type: 'reply', id: 'w1', ok: true, data: null })).toBe(again);
+  });
+});

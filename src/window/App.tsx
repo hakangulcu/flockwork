@@ -1,0 +1,515 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { Id, Message, WindowCommandBody } from '../shared/protocol';
+import type { EngineState, OrchestratorBridge } from '../main/bridge';
+import { ExistingDialog, NewChatDialog, NewProjectDialog } from './components/dialogs';
+import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { SidePanel, type Panel } from './components/SidePanel';
+import { MapView } from './map/MapView';
+import { Model, needsYou } from './model';
+import type { Connection, ConnectionStatus } from './state/client';
+import { initialState, reduce } from './state/reducer';
+import { forget, useSession } from './state/session';
+import { fetchTranscript } from './state/transcript';
+
+interface Toast {
+  text: string;
+  undo?: () => void;
+}
+
+export function App({ conn, demo, bridge }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge }) {
+  const [client, dispatch] = useReducer(reduce, initialState);
+  const [status, setStatus] = useState<ConnectionStatus>('connecting');
+  // These survive a reload (the app reloads the page when the engine restarts on a new port).
+  const [view, setView] = useSession<string | null>('view', null);
+  const [sel, setSel] = useSession<string | null>('sel', null);
+  const [panel, setPanel] = useSession<Panel>('panel', '');
+  const [only, setOnly] = useState<Id | null>(null);
+  const [shut, setShut] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project'>('dialog', '');
+  const [engine, setEngine] = useState<EngineState | null>(null);
+  const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
+  const [fitKey, setFitKey] = useState(0);
+  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set());
+  const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
+  const [olderBusy, setOlderBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [width, setWidth] = useState(() => innerWidth);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const loaded = useRef(new Set<Id>());
+
+  const say = useCallback((text: string, undo?: () => void) => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, undo });
+    toastTimer.current = setTimeout(() => setToast(null), 6000);
+  }, []);
+
+  // Every command goes through here: errors show as a toast, a success text if given.
+  const run = useCallback(
+    (body: WindowCommandBody, done?: string) =>
+      conn.send(body).then(
+        (data) => {
+          if (done) say(done);
+          return data;
+        },
+        (e: unknown) => {
+          say(e instanceof Error ? e.message : String(e));
+          throw e;
+        },
+      ),
+    [conn, say],
+  );
+
+  useEffect(() => {
+    const off = conn.subscribe((e) => {
+      dispatch(e);
+      if (e.type === 'notify') bridge?.notify({ chatId: e.chatId, title: e.title, body: e.body });
+      if (e.type === 'snapshot') loaded.current.clear();
+    });
+    const offStatus = conn.onStatus(setStatus);
+    const offEngine = bridge?.onEngineState(setEngine);
+    return () => {
+      off();
+      offStatus();
+      offEngine?.();
+    };
+  }, [conn, bridge]);
+  useEffect(() => {
+    if (status === 'open') setEngine((e) => (e?.state === 'stopping' ? e : null));
+  }, [status]);
+
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    const r = () => setWidth(innerWidth);
+    addEventListener('resize', r);
+    return () => {
+      clearInterval(t);
+      removeEventListener('resize', r);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (theme) document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+  }, [theme]);
+
+  const app = client.app;
+  // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
+  const offline = demo === null && status !== 'open';
+  const model = useMemo(
+    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline) : null),
+    // tick refreshes times and warm or cold
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [app, client.transcripts, client.answered, hidden, tick, offline],
+  );
+
+  const loadTranscript = useCallback(
+    (chatId: Id) => {
+      if (loaded.current.has(chatId)) return;
+      loaded.current.add(chatId);
+      fetchTranscript((body) => conn.send(body), chatId).then(
+        (events) => dispatch({ type: 'transcript_batch', events }),
+        () => loaded.current.delete(chatId),
+      );
+    },
+    [conn],
+  );
+
+  // A chat panel restored after a reload needs its transcript.
+  useEffect(() => {
+    if (status === 'open' && panel === 'chat' && sel && app?.chats.some((c) => c.id === sel)) loadTranscript(sel);
+  }, [status, panel, sel, app, loadTranscript]);
+
+  // The cards of chats that need you show the request, so load those transcripts.
+  useEffect(() => {
+    if (status !== 'open' || !app) return;
+    for (const c of app.chats) if (needsYou(c) && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+  }, [app, status, client.transcripts, loadTranscript]);
+
+  const running = app && !offline ? runningCount(app.chats) : 0;
+  useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
+
+  // First view: the project with the most chats.
+  useEffect(() => {
+    if (!app) return;
+    if (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view))) {
+      const done = new Set(app.tasks.filter((t) => t.status === 'done').map((t) => t.id));
+      const count = (p: Id) => app.chats.filter((c) => c.projectId === p && !(c.taskId && done.has(c.taskId))).length;
+      const best = [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
+      setView(best?.id ?? 'all');
+    }
+  }, [app, view]);
+
+  const open = useCallback(
+    (id: Id) => {
+      const c = app?.chats.find((x) => x.id === id);
+      if (!c) return;
+      if (c.projectId !== view) {
+        setView(c.projectId);
+        setFitKey((k) => k + 1);
+      }
+      setSel(id);
+      setPanel('chat');
+      loadTranscript(id);
+      if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
+    },
+    [app, view, conn, loadTranscript],
+  );
+
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => bridge?.onOpenChat((id) => openRef.current(id)), [bridge]);
+  // After a dialog, the new chat arrives with the next state update: open it then.
+  const openSoon = (id: Id) => setTimeout(() => openRef.current(id), 50);
+
+  const go = (v: string) => {
+    setView(v);
+    setSel(null);
+    setPanel('');
+    setFitKey((k) => k + 1);
+  };
+  const shutAll = () => {
+    setSel(null);
+    setPanel('');
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !dialog && (sel || panel)) shutAll();
+    };
+    addEventListener('keydown', k);
+    return () => removeEventListener('keydown', k);
+  });
+
+  // "Use an open chat instead": the new chat is hidden at once and stopped when the undo time is over.
+  // Nothing is sent for the user: the master's panel opens with a drafted message they can edit and send.
+  const merge = (chatId: Id, toId: Id) => {
+    const c = model?.chat(chatId);
+    const to = model?.chat(toId);
+    const boss = model?.chat(c?.parentId);
+    if (!c || !to || !boss) return;
+    setHidden((h) => new Set([...h, chatId]));
+    setSel(toId);
+    setFitKey((k) => k + 1);
+    let undone = false;
+    const timer = setTimeout(() => {
+      if (undone) return;
+      void run({ type: 'stop_chat', chatId: c.id })
+        .then(() => {
+          setDraftFor({ chatId: boss.id, text: `Use ${to.name} for ${c.name} instead of a new chat.` });
+          openRef.current(boss.id);
+        })
+        .catch(() => {})
+        .finally(() =>
+          setHidden((h) => {
+            const n = new Set(h);
+            n.delete(chatId);
+            return n;
+          }),
+        );
+    }, 6000);
+    say(`${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`, () => {
+      undone = true;
+      clearTimeout(timer);
+      setHidden((h) => {
+        const n = new Set(h);
+        n.delete(chatId);
+        return n;
+      });
+      setSel(chatId);
+      setPanel('chat');
+    });
+  };
+
+  const answer = (chatId: Id, requestId: string, allow: boolean) =>
+    void run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
+
+  const older = () => {
+    if (!app || olderBusy) return;
+    setOlderBusy(true);
+    const first = app.messages[0];
+    conn
+      .send({ type: 'get_messages', beforeId: first?.id ?? null, limit: 50 })
+      .then(
+        (data) => dispatch({ type: 'older_messages', messages: Array.isArray(data) ? (data as Message[]) : [] }),
+        (e: unknown) => say(e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => setOlderBusy(false));
+  };
+
+  const stoppingCover = engine?.state === 'stopping' && (
+    <div className="cover" role="alertdialog" aria-label="Quitting">
+      <div>
+        <h2>
+          Stopping {engine.chats} {engine.chats === 1 ? 'chat' : 'chats'}…
+        </h2>
+        <p>The app quits once the engine has stopped them. They can be continued when you open the app again.</p>
+      </div>
+    </div>
+  );
+  const engineNote =
+    engine?.state === 'restarting'
+      ? `The engine stopped. Starting it again (attempt ${engine.attempt} of ${engine.of})…`
+      : engine?.state === 'failed'
+        ? engine.reason
+        : '';
+
+  if (!model || view === null) {
+    if (engine?.state === 'failed' && bridge) return <EngineDown reason={engine.reason} bridge={bridge} />;
+    return (
+      <>
+        <div className="bar">
+          <div className="lights" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+        </div>
+        <div className="body">
+          <p className="note" style={{ margin: 'auto' }}>
+            {engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}
+          </p>
+        </div>
+        {stoppingCover}
+      </>
+    );
+  }
+
+  const offbar = offline && (
+    <div className="offbar" role="status">
+      <i className="st offline" />
+      <span>
+        {engineNote || 'Not connected to the engine. Reconnecting…'} Chat states are not known until it is back.
+      </span>
+      {engine?.state === 'failed' && bridge && (
+        <>
+          <button className="btn" onClick={() => bridge.retryEngine()}>
+            Try again
+          </button>
+          <button className="btn" onClick={() => bridge.useDemo()}>
+            Use demo data
+          </button>
+        </>
+      )}
+    </div>
+  );
+  const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));
+  const overlay = panelOpen && width <= 1080 ? Math.min(372, width) : 0;
+  const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
+
+  return (
+    <>
+      <TopBar
+        model={model}
+        view={view}
+        onGo={go}
+        onNeeds={() => {
+          const c = model.chats.find((x) => needsYou(x) && model.live(x));
+          if (c) open(c.id);
+        }}
+        onRules={() => {
+          setPanel('rules');
+        }}
+        onSetup={() => {
+          setSel(null);
+          setPanel('setup');
+        }}
+        onExisting={() => setDialog('existing')}
+        onNewProject={() => setDialog('project')}
+        onNew={() => {
+          if (view === 'all' && projectForNew) setView(projectForNew);
+          setDialog('new');
+        }}
+      />
+      <div className="body">
+        <Tree
+          model={model}
+          view={view}
+          sel={sel}
+          only={only}
+          onOpen={open}
+          onGo={go}
+          onTask={(id) => {
+            setSel('t:' + id);
+            setPanel('task');
+          }}
+          onOnly={setOnly}
+        />
+        <div className="mid">
+          {model.projects.length === 0 ? (
+            <main className="map" aria-label="Live map">
+              {offbar}
+              <div className="empty" style={{ position: 'absolute', inset: 0 }}>
+                <h2>No projects yet</h2>
+                <p>A project is a repository folder on this Mac. Its chats and tasks work in that folder, and tasks branch off its base branch.</p>
+                <button className="btn main" onClick={() => setDialog('project')}>
+                  New project
+                </button>
+              </div>
+              {toast && (
+                <div className="toast" role="status">
+                  <span>{toast.text}</span>
+                </div>
+              )}
+            </main>
+          ) : (
+          <MapView
+            model={model}
+            view={view}
+            sel={sel}
+            only={only}
+            overlay={overlay}
+            fitKey={fitKey}
+            liveMessageId={client.liveMessageId}
+            onOpenChat={open}
+            onPickMsg={(id) => {
+              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
+              setPanel('');
+              setShut(false);
+            }}
+            onPickTask={(id) => {
+              setSel('t:' + id);
+              setPanel('task');
+            }}
+            onGo={go}
+            onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
+            onStartSuggested={(id) => void run({ type: 'start_suggested_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} started`)}
+            onAnswer={answer}
+            onBlank={() => (sel || panel) && shutAll()}
+            toast={
+              <>
+                {offbar}
+                {toast && (
+                <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
+                  <span>{toast.text}</span>
+                  {toast.undo && (
+                    <button
+                      onClick={() => {
+                        toast.undo!();
+                        setToast(null);
+                      }}
+                    >
+                      Undo
+                    </button>
+                  )}
+                </div>
+                )}
+              </>
+            }
+          />
+          )}
+          <Log
+            model={model}
+            view={view}
+            sel={sel}
+            shut={shut}
+            loadingOlder={olderBusy}
+            onPick={(id) => {
+              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
+              setPanel('');
+              setShut(false);
+            }}
+            onToggle={() => setShut((s) => !s)}
+            onOlder={older}
+          />
+        </div>
+        <SidePanel
+          model={model}
+          panel={panel}
+          sel={sel}
+          view={view}
+          run={run}
+          draft={draftFor && draftFor.chatId === sel ? draftFor.text : ''}
+          onDrafted={() => setDraftFor(null)}
+          onClose={shutAll}
+          onMerge={merge}
+          onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+        />
+      </div>
+      <StatusBar model={model} status={status} engineNote={engineNote} />
+      {demo !== null && (
+        <div className="proto">
+          <span>
+            <b>Demo data.</b> Recorded sample events, not your chats. {demo}
+          </span>
+          <div className="seg" role="group" aria-label="Theme">
+            {(['light', 'dark'] as const).map((t) => (
+              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(theme === t ? '' : t)}>
+                {t === 'light' ? 'Light' : 'Dark'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {dialog === 'new' && projectForNew && (
+        <NewChatDialog
+          model={model}
+          projectId={projectForNew}
+          run={run}
+          onClose={() => {
+            setDialog('');
+            forget('newchat:');
+          }}
+          onUse={(id) => {
+            open(id);
+            setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
+          }}
+          onOpened={openSoon}
+        />
+      )}
+      {dialog === 'project' && (
+        <NewProjectDialog
+          bridge={bridge}
+          run={run}
+          onClose={() => {
+            setDialog('');
+            forget('newproject:');
+          }}
+          onCreated={(id) => {
+            setTimeout(() => go(id), 50);
+            say('Project added');
+          }}
+        />
+      )}
+      {stoppingCover}
+      {dialog === 'existing' && (
+        <ExistingDialog
+          model={model}
+          projectId={view === 'all' ? null : view}
+          run={run}
+          onClose={() => setDialog('')}
+          onOpened={openSoon}
+        />
+      )}
+    </>
+  );
+}
+
+// The engine did not start and the app stopped trying: say so, and let the user choose what next.
+export function EngineDown({ reason, bridge }: { reason: string; bridge: OrchestratorBridge }) {
+  return (
+    <>
+      <div className="bar">
+        <div className="lights" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
+      </div>
+      <div className="body">
+        <div className="empty" role="alert">
+          <h2>The engine is not running</h2>
+          <p>{reason}</p>
+          <p>Your chats are not shown because the engine could not be reached. Demo data shows recorded sample events, not your chats.</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn main" onClick={() => bridge.retryEngine()}>
+              Try again
+            </button>
+            <button className="btn" onClick={() => bridge.useDemo()}>
+              Use demo data
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

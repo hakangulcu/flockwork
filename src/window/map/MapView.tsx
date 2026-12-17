@@ -1,0 +1,531 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Chat, Id, Message } from '../../shared/protocol';
+import { Icon, Own, accColor } from '../components/icons';
+import { Model, firstSentence, inputText, isRunning, jobsText, needsYou, shortPath, tok } from '../model';
+import { bossLines, chooseLayout, ends, fitTransform, key, pairs, round, type Area, type MapInput, type MapMsg } from './layout';
+
+type MM = MapMsg & { msg: Message };
+
+export interface MapProps {
+  model: Model;
+  view: string;
+  sel: string | null;
+  only: Id | null;
+  overlay: number; // width the side panel covers, when it floats over the map
+  fitKey: number; // changes when the map should fit itself again
+  liveMessageId: Id | null;
+  toast: React.ReactNode;
+  onOpenChat(id: Id): void;
+  onPickMsg(id: Id): void;
+  onPickTask(id: Id): void;
+  onGo(projectId: Id): void;
+  onStopTask(id: Id): void;
+  onStartSuggested(id: Id): void;
+  onAnswer(chatId: Id, requestId: string, allow: boolean): void;
+  onBlank(): void;
+}
+
+const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+export function mapInput(model: Model, view: string): MapInput {
+  const open = new Set(model.tasks.filter((t) => t.status === 'open').map((t) => t.id));
+  const live = model.chats.filter((c) => model.live(c));
+  const ids = new Set(live.map((c) => c.id));
+  return {
+    view,
+    projects: model.projects.map((p) => ({ id: p.id })),
+    tasks: model.tasks.filter((t) => t.status === 'open').map((t) => ({ id: t.id, project: t.projectId })),
+    chats: live.map((c) => {
+      const info = model.infoOf(c);
+      return {
+        id: c.id,
+        project: c.projectId,
+        task: c.taskId && open.has(c.taskId) ? c.taskId : null,
+        parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
+        tall: info.open.length > 0,
+        subs: info.subs.length + (c.isCoder ? 1 : 0),
+      };
+    }),
+    suggested: model.tasks.filter((t) => t.status === 'suggested').map((t) => ({ id: t.id, project: t.projectId })),
+  };
+}
+
+export function mapMessages(model: Model): MM[] {
+  return model.messages
+    .map((msg, order) => ({ id: msg.id, a: msg.from, b: msg.to, order, msg }))
+    .filter((m) => m.a !== 'user' && m.b !== 'user');
+}
+
+export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number }) {
+  const pct = model.ctxPct(c);
+  const heat = model.heat(c);
+  return (
+    <div className={'ctx' + (pct != null && pct > 80 ? ' full' : '')}>
+      <span>Context</span>
+      <u>
+        <i style={{ width: `${pct ?? 0}%` }} />
+      </u>
+      <span>{pct == null ? '?' : `${pct}%`}</span>
+      <span>{jobsText(jobs)}</span>
+      {heat && (
+        <span
+          className={'heat ' + heat}
+          title={heat === 'warm' ? 'Warm: the next message reuses the cache and costs less' : 'Cold: the next message reads the whole chat again'}
+        >
+          {heat}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function MapView(props: MapProps) {
+  const { model, view, sel, only, overlay } = props;
+  const mapRef = useRef<HTMLElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const flyRef = useRef<SVGGElement>(null);
+  const t = useRef({ scale: 1, tx: 0, ty: 0, manual: false, first: true });
+  const skip = useRef(false);
+  const [box, setBox] = useState<Area>({ width: 0, height: 0 });
+
+  useLayoutEffect(() => {
+    const el = mapRef.current!;
+    const ro = new ResizeObserver(() => {
+      const b = el.getBoundingClientRect();
+      setBox((o) => (o.width === b.width && o.height === b.height ? o : { width: b.width, height: b.height }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const area = useMemo<Area>(
+    () => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }),
+    [box, overlay],
+  );
+  const input = useMemo(() => mapInput(model, view), [model, view]);
+  const msgs = useMemo(() => mapMessages(model), [model]);
+  const ps = useMemo(() => pairs(input, msgs), [input, msgs]);
+  const L = useMemo(() => chooseLayout(input, ps, area), [input, ps, area]);
+  const boss = useMemo(() => bossLines(L, input), [L, input]);
+
+  const move = (ease: boolean) => {
+    const w = worldRef.current;
+    const m = mapRef.current;
+    if (!w || !m) return;
+    w.classList.toggle('ease', ease);
+    w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
+    m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
+  };
+  const fit = (ease: boolean) => {
+    if (!area.width) return;
+    Object.assign(t.current, fitTransform(L, area, sel ? L.pos[sel] : undefined));
+    move(ease);
+  };
+
+  useEffect(() => {
+    t.current.manual = false;
+  }, [props.fitKey, view]);
+
+  useLayoutEffect(() => {
+    if (t.current.manual || !area.width) return;
+    fit(!t.current.first);
+    t.current.first = false;
+  });
+
+  const zoom = (f: number, x?: number, y?: number) => {
+    const b = mapRef.current!.getBoundingClientRect();
+    x ??= b.width / 2;
+    y ??= b.height / 2;
+    const s = Math.max(0.35, Math.min(2, t.current.scale * f));
+    t.current.tx = x - ((x - t.current.tx) * s) / t.current.scale;
+    t.current.ty = y - ((y - t.current.ty) * s) / t.current.scale;
+    t.current.scale = s;
+    t.current.manual = true;
+    move(false);
+  };
+
+  // Panning: drag the background, or scroll; pinch or Cmd+scroll zooms.
+  useEffect(() => {
+    const map = mapRef.current!;
+    let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
+    const down = (e: PointerEvent) => {
+      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.pill,.port,.proj,.node,.sugg')) return;
+      drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
+    };
+    const moveP = (e: PointerEvent) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.on && Math.hypot(dx, dy) < 6) return;
+      drag.on = true;
+      map.classList.add('pan');
+      t.current.tx = drag.tx + dx;
+      t.current.ty = drag.ty + dy;
+      t.current.manual = true;
+      move(false);
+    };
+    const up = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      map.classList.remove('pan');
+      if (!d.on) return;
+      skip.current = true;
+      setTimeout(() => (skip.current = false));
+    };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const b = map.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - b.left, e.clientY - b.top);
+      else {
+        t.current.tx -= e.deltaX;
+        t.current.ty -= e.deltaY;
+        t.current.manual = true;
+        move(false);
+      }
+    };
+    map.addEventListener('pointerdown', down);
+    addEventListener('pointermove', moveP);
+    addEventListener('pointerup', up);
+    map.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      map.removeEventListener('pointerdown', down);
+      removeEventListener('pointermove', moveP);
+      removeEventListener('pointerup', up);
+      map.removeEventListener('wheel', wheel);
+    };
+  }, []);
+
+  // A dot flies along the line of a message that just arrived.
+  useEffect(() => {
+    const id = props.liveMessageId;
+    if (!id || still) return;
+    const m = msgs.find((x) => x.id === id);
+    const byId = new Map(input.chats.map((c) => [c.id, c]));
+    const e = m && ends(input, m, (x) => byId.get(x));
+    const g = flyRef.current;
+    if (!e || !g) return;
+    const p = g.ownerSVGElement?.querySelector<SVGPathElement>(`[data-p="${CSS.escape(key(e[0], e[1]))}"]`);
+    if (!p) return;
+    const len = p.getTotalLength();
+    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    c.setAttribute('r', '5');
+    c.setAttribute('fill', accColor(model.account(model.chat(m.a)?.accountId ?? '')));
+    g.append(c);
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const q = Math.max(0, Math.min(1, (now - t0) / 1300));
+      const z = q < 0.5 ? 2 * q * q : 1 - (-2 * q + 2) ** 2 / 2;
+      const pt = p.getPointAtLength(len * z);
+      c.setAttribute('cx', String(pt.x));
+      c.setAttribute('cy', String(pt.y));
+      if (q < 1) raf = requestAnimationFrame(step);
+      else c.remove();
+    };
+    raf = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(raf);
+      c.remove();
+    };
+    // only when a new message arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.liveMessageId]);
+
+  const selMsg = sel?.startsWith('m#') ? msgs.find((m) => 'm#' + m.id === sel) : undefined;
+  const byId = new Map(input.chats.map((c) => [c.id, c]));
+  const selEnds = selMsg ? ends(input, selMsg, (x) => byId.get(x)) : null;
+  const selPair = selEnds ? key(selEnds[0], selEnds[1]) : '';
+  const hot = (p: { k: string; from: string; to: string }) =>
+    !!sel && (sel.startsWith('m#') ? p.k === selPair : p.from === sel || p.to === sel);
+
+  const guard = (f: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!skip.current) f();
+  };
+
+  const els: React.ReactNode[] = [];
+  for (const r of L.regs) {
+    const task = model.task(r.t)!;
+    const cs = model.chats.filter((c) => c.taskId === r.t);
+    const running = cs.some(isRunning);
+    els.push(
+      <section
+        key={'r:' + r.t}
+        className="region"
+        style={{ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h, zIndex: 0 }}
+      >
+        <div className="rhead">
+          <button className="name" onClick={guard(() => props.onPickTask(r.t))}>
+            {task.name}
+          </button>
+          <span className="br" title={task.codeBranch ? `The code is on ${task.codeBranch}` : 'Own git worktree'}>
+            <Icon name="branch" />
+            {task.codeBranch ?? task.branch ?? 'no branch yet'}
+          </span>
+          <span className="tok" title="Tokens in context now">
+            {tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}
+          </span>
+          <button className="mini" disabled={!running} onClick={guard(() => props.onStopTask(r.t))}>
+            {running ? 'Stop' : 'Stopped'}
+          </button>
+        </div>
+      </section>,
+    );
+  }
+  for (const [k, n] of Object.entries(L.pos)) {
+    const style: React.CSSProperties = { transform: `translate(${n.x}px,${n.y}px)`, zIndex: 2 };
+    if (n.proj) {
+      const p = model.project(k.slice(5))!;
+      els.push(
+        <button key={k} className="proj" style={{ ...style, height: n.h }} onClick={guard(() => props.onGo(p.id))}>
+          <ProjCard model={model} projectId={p.id} />
+        </button>,
+      );
+    } else if (n.port) {
+      const p = model.project(k.slice(5));
+      els.push(
+        <button key={k} className="port" style={style} onClick={guard(() => props.onGo(k.slice(5)))}>
+          <span>{p?.name ?? 'Another project'}</span>
+          <small>Open project</small>
+        </button>,
+      );
+    } else if (n.suggest) {
+      const task = model.task(k.slice(4))!;
+      const by = model.chat(task.suggestedBy);
+      els.push(
+        <div key={k} className="sugg" style={{ ...style, width: n.w, height: n.h }} onClick={guard(() => props.onPickTask(task.id))}>
+          <small>Suggested task</small>
+          <strong>{task.name}</strong>
+          <p title={task.reason ?? ''}>{task.reason}</p>
+          <div className="f">
+            <span>{by ? <>from <Own account={model.account(by.accountId)} /> {by.name}</> : 'Suggested by a chat'}</span>
+            <button className="mini go" onClick={guard(() => props.onStartSuggested(task.id))}>
+              Start
+            </button>
+          </div>
+        </div>,
+      );
+    } else {
+      const c = model.chat(k)!;
+      els.push(
+        <ChatNode
+          key={k}
+          model={model}
+          c={c}
+          h={n.h}
+          style={style}
+          sel={sel === k}
+          fade={!!only && c.accountId !== only}
+          onOpen={guard(() => props.onOpenChat(k))}
+          onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
+        />,
+      );
+    }
+  }
+  for (const r of L.rs) {
+    const ca = model.chat(r.p.m.a);
+    const cb = model.chat(r.p.m.b);
+    if (!ca || !cb) continue;
+    const a = model.account(ca.accountId);
+    const b = model.account(cb.accountId);
+    const trips = model.roundTrips(ca.id, cb.id);
+    els.push(
+      <button
+        key={'p:' + r.p.k}
+        className={'pill' + (hot(r.p) ? ' hot' : '')}
+        style={{ left: r.px, top: r.py, zIndex: 3 }}
+        title={r.p.m.msg.text}
+        onClick={guard(() => props.onPickMsg(r.p.m.id))}
+      >
+        {a.id !== b.id ? (
+          <b title={`${a.name} to ${b.name}`}>
+            <i style={{ color: accColor(a), display: 'flex' }}>
+              <Icon name={a.look.icon} />
+            </i>
+            →
+            <i style={{ color: accColor(b), display: 'flex' }}>
+              <Icon name={b.look.icon} />
+            </i>
+          </b>
+        ) : (
+          r.ar
+        )}{' '}
+        <span>{firstSentence(r.p.m.msg.text)}</span>
+        {trips > 0 && (
+          <span className="rt" title={`${trips} round ${trips === 1 ? 'trip' : 'trips'} between these chats`}>
+            ×{trips}
+          </span>
+        )}
+      </button>,
+    );
+  }
+
+  return (
+    <main className="map" ref={mapRef} aria-label="Live map" onClick={() => !skip.current && props.onBlank()}>
+      <div className="world" ref={worldRef}>
+        {els}
+        <svg className="lines" style={{ zIndex: 1 }}>
+          <g>
+            {boss.map((d, i) => (
+              <path key={i} className="boss" d={d} />
+            ))}
+          </g>
+          <g>
+            {L.rs.map((r) => (
+              <path key={r.p.k} className={'msg' + (hot(r.p) ? ' hot' : '')} data-p={r.p.k} d={round(r.pts)} />
+            ))}
+          </g>
+          <g ref={flyRef} />
+        </svg>
+      </div>
+      <div className="tools" onClick={(e) => e.stopPropagation()}>
+        <div className="seg" role="group" aria-label="Zoom">
+          <button aria-label="Zoom out" onClick={() => zoom(1 / 1.2)}>
+            −
+          </button>
+          <button
+            onClick={() => {
+              t.current.manual = false;
+              fit(true);
+            }}
+          >
+            Fit
+          </button>
+          <button aria-label="Zoom in" onClick={() => zoom(1.2)}>
+            +
+          </button>
+        </div>
+        {model.app.messagesHidden > 0 && (
+          <span className="note" title="The map and the log show the newest messages only">
+            {model.app.messagesHidden} older {model.app.messagesHidden === 1 ? 'message' : 'messages'} hidden
+          </span>
+        )}
+      </div>
+      {props.toast}
+    </main>
+  );
+}
+
+function ChatNode(props: {
+  model: Model;
+  c: Chat;
+  h: number;
+  style: React.CSSProperties;
+  sel: boolean;
+  fade: boolean;
+  onOpen: (e: React.MouseEvent) => void;
+  onAnswer: (allow: boolean) => void;
+}) {
+  const { model, c } = props;
+  const a = model.account(c.accountId);
+  const info = model.infoOf(c);
+  const k = model.kids(c.id).filter((x) => model.live(x)).length;
+  const bad = c.state === 'crashed' || c.state === 'account_limit';
+  const cls = 'node' + (needsYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  return (
+    <div
+      className={cls}
+      style={{ ...props.style, height: props.h }}
+      tabIndex={0}
+      role="button"
+      aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
+      onClick={props.onOpen}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          props.onOpen(e as unknown as React.MouseEvent);
+        }
+      }}
+    >
+      <div className="acc" style={{ '--c': accColor(a) } as React.CSSProperties}>
+        <Icon name={a.look.icon} />
+        {a.name}
+        <span className="m">
+          {model.modelLabel(c).replace('Gemini 4 ', '')}
+          {c.effort ? ` · ${c.effort}` : ''}
+        </span>
+      </div>
+      <div className="nb">
+        <div className="t">
+          <i className={'st ' + model.dot(c)} title={model.label(c)} />
+          <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
+          {k > 0 && <span className="note">manages {k}</span>}
+        </div>
+        <div className="d" title={info.doing}>
+          {info.doing}
+        </div>
+        <Meter model={model} c={c} jobs={info.jobs} />
+      </div>
+      {info.open[0] && (
+        <div className="ask" onClick={(e) => e.stopPropagation()}>
+          <code title={inputText(info.open[0].input)}>
+            {info.open.length > 1 ? `1 of ${info.open.length}: ` : ''}
+            {inputText(info.open[0].input)}
+          </code>
+          <button className="mini" onClick={() => props.onAnswer(true)}>
+            Allow
+          </button>
+          <button className="mini" onClick={() => props.onAnswer(false)}>
+            Deny
+          </button>
+        </div>
+      )}
+      {(info.subs.length > 0 || c.isCoder) && (
+        <div className="subs">
+          {c.isCoder && <span className="sub" title="The one chat that answers for the code in this task">writes the code</span>}
+          {info.subs.map((s) => (
+            <span key={s.callId} className="sub">
+              <i className={'st ' + (s.on && c.state === 'working' ? 'working' : '')} />
+              {s.name}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
+  const p = model.project(projectId)!;
+  const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
+  const q = cs.filter(needsYou).length;
+  const row = (key: string, n: string, l: Chat[]) => {
+    const w = l.filter((c) => c.state === 'working').length;
+    return (
+      <li key={key}>
+        <i className={'st ' + (l.some(needsYou) ? 'waiting' : w ? 'working' : '')} />
+        <span>{n}</span>
+        <small>
+          {l.length} {l.length === 1 ? 'chat' : 'chats'}
+          {w ? `, ${w} working` : ''}
+        </small>
+      </li>
+    );
+  };
+  const lone = cs.filter((c) => !c.taskId);
+  return (
+    <>
+      <h3>
+        {p.name}
+        {q > 0 && <span className="badge">{q} needs you</span>}
+      </h3>
+      <code>{shortPath(p.repoPath)}</code>
+      <ul>
+        {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id)))}
+        {lone.length > 0 && row('lone', 'Shared chats', lone)}
+      </ul>
+      <div className="f">
+        {model.accounts.map((a) => {
+          const n = cs.filter((c) => c.accountId === a.id).length;
+          return n ? (
+            <span key={a.id}>
+              <Own account={a} /> {n}
+            </span>
+          ) : null;
+        })}
+      </div>
+    </>
+  );
+}
+

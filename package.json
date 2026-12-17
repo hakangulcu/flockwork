@@ -9,10 +9,14 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json && tsc --noEmit -p tsconfig.window.json",
     "test": "vitest run",
     "build:engine": "tsc -p tsconfig.json",
-    "engine": "npm run build:engine && node dist/engine/main.js"
+    "engine": "npm run build:engine && node dist/engine/main.js",
+    "build:window": "vite build",
+    "build": "npm run build:engine && npm run build:window",
+    "app": "npm run build && electron dist/main/main.js",
+    "dev": "npm run build:engine && node scripts/dev.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",

@@ -13,6 +13,7 @@
 // - ACP has no input during a turn: sendNow() during a turn is sent as the next prompt when the turn ends.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -227,6 +228,8 @@ class GeminiChat implements ChatProcess {
   private context: { used: number | null; size: number | null } = { used: null, size: null };
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private permissionCounter = 0;
+  // agy numbers nothing for us; ids start over in every process, so each process gets its own prefix.
+  private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
   private stopping = false;
   private exited = false;
 
@@ -443,7 +446,7 @@ class GeminiChat implements ChatProcess {
     const appTool = toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
     if (this.permissionMode === 'auto' || appTool) return choose(params.options, true);
     this.flushText();
-    const requestId = `perm-${++this.permissionCounter}`;
+    const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
     const tool = params.toolCall;
     return new Promise((resolve) => {
       this.permissions.set(requestId, { options: params.options, resolve });

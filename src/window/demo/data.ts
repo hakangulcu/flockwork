@@ -1,0 +1,437 @@
+// Recorded sample events for demo mode: a snapshot, the transcripts behind it, and live steps.
+// Every name here is made up. Times are relative to `now` so the demo always looks current.
+import {
+  PROTOCOL_VERSION,
+  type Account,
+  type AccountLimits,
+  type AppState,
+  type Chat,
+  type ChatState,
+  type Effort,
+  type EngineEvent,
+  type ExistingChat,
+  type Id,
+  type Message,
+  type MessageKind,
+  type ModelInfo,
+  type PairCount,
+  type Project,
+  type RuleSet,
+  type Task,
+  type TranscriptItem,
+} from '../../shared/protocol';
+
+const MIN = 60_000;
+const HOME = '/Users/demo';
+
+const CLAUDE_MODELS: ModelInfo[] = [
+  { id: 'opus-5.5', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 400_000 },
+  { id: 'sonnet-5.5', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 400_000 },
+  { id: 'haiku-5.5', label: 'Haiku 5.5', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
+];
+const GEMINI_MODELS: ModelInfo[] = [
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'], contextWindow: 1_000_000 },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 },
+];
+
+export interface DemoData {
+  events: EngineEvent[]; // the snapshot first, then the transcripts
+  live: EngineEvent[][]; // played one step at a time, in a loop
+  older: Message[]; // what get_messages returns: the messages the snapshot left out
+  existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
+}
+
+export function makeDemo(now = Date.now()): DemoData {
+  const ago = (min: number) => new Date(now - min * MIN).toISOString();
+  const later = (min: number) => new Date(now + min * MIN).toISOString();
+
+  const accounts: Account[] = [
+    {
+      id: 'acc-work',
+      name: 'Claude Work',
+      provider: 'claude',
+      configDir: null,
+      look: { color: 'blue', icon: 'briefcase' },
+      signedIn: true,
+      plan: 'Team plan',
+      models: CLAUDE_MODELS,
+    },
+    {
+      id: 'acc-personal',
+      name: 'Claude Personal',
+      provider: 'claude',
+      configDir: `${HOME}/.claude-personal`,
+      look: { color: 'orange', icon: 'person' },
+      signedIn: true,
+      plan: 'Max plan',
+      models: CLAUDE_MODELS,
+    },
+    {
+      id: 'acc-gemini',
+      name: 'Gemini',
+      provider: 'gemini',
+      configDir: null,
+      look: { color: 'green', icon: 'star' },
+      signedIn: true,
+      plan: 'Antigravity',
+      models: GEMINI_MODELS,
+    },
+  ];
+
+  const limits: AccountLimits[] = [
+    { accountId: 'acc-work', fiveHour: { usedPct: 42, resetsAt: later(130) }, weekly: { usedPct: 31, resetsAt: later(4 * 24 * 60) }, updatedAt: ago(1) },
+    { accountId: 'acc-personal', fiveHour: { usedPct: 67, resetsAt: later(75) }, weekly: { usedPct: 58, resetsAt: later(2 * 24 * 60) }, updatedAt: ago(1) },
+    { accountId: 'acc-gemini', fiveHour: { usedPct: 100, resetsAt: later(38) }, weekly: { usedPct: 74, resetsAt: later(5 * 24 * 60) }, updatedAt: ago(2) },
+  ];
+
+  const project = (id: Id, name: string, dir: string): Project => ({
+    id,
+    name,
+    repoPath: `${HOME}/code/${dir}`,
+    baseBranch: 'main',
+    setupCommand: null,
+    copyFiles: [],
+  });
+  const projects: Project[] = [
+    project('p-docs', 'Docs site', 'docs-site'),
+    project('p-shop', 'Shop API', 'shop-api'),
+    project('p-billing', 'Billing worker', 'billing-worker'),
+    project('p-cli', 'CLI tools', 'cli-tools'),
+  ];
+  const dirOf = (p: Id) => projects.find((x) => x.id === p)!.repoPath.split('/').pop()!;
+
+  const task = (id: Id, projectId: Id, name: string, slug: string, minAgo: number, x: Partial<Task> = {}): Task => ({
+    id,
+    projectId,
+    name,
+    status: 'open',
+    worktreePath: `${HOME}/.orchestrator/worktrees/${dirOf(projectId)}/${slug}`,
+    branch: `task/${slug}`,
+    codeBranch: null,
+    coderChatId: null,
+    suggestedBy: null,
+    reason: null,
+    createdAt: ago(minAgo),
+    ...x,
+  });
+  const tasks: Task[] = [
+    task('t-search', 'p-docs', 'Search page', 'search-page', 60, { coderChatId: 'c-ui', codeBranch: 'task/search-page-ui' }),
+    task('t-links', 'p-docs', 'Check broken links', 'broken-links', 400, { status: 'done' }),
+    task('t-totals', 'p-shop', 'Fix checkout totals', 'fix-checkout-totals', 50, { coderChatId: 'c-code' }),
+    task('t-schema', 'p-shop', 'New order schema', 'new-order-schema', 40, { coderChatId: 'c-scode' }),
+    task('t-refund', 'p-shop', 'Refund rounding', 'refund-rounding', 3, {
+      status: 'suggested',
+      worktreePath: null,
+      branch: null,
+      suggestedBy: 'c-fix',
+      reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
+    }),
+    task('t-retry', 'p-billing', 'Retry failed invoices', 'retry-failed-invoices', 30, { coderChatId: 'c-bcode' }),
+  ];
+
+  const modelOf: Record<Id, ModelInfo[]> = { 'acc-work': CLAUDE_MODELS, 'acc-personal': CLAUDE_MODELS, 'acc-gemini': GEMINI_MODELS };
+  const chat = (
+    id: Id,
+    name: string,
+    accountId: Id,
+    projectId: Id,
+    taskId: Id | null,
+    parentId: Id | null,
+    model: string,
+    effort: Effort,
+    state: ChatState,
+    ctxPct: number,
+    knows: string,
+    x: Partial<Chat> = {},
+  ): Chat => {
+    const window = modelOf[accountId]!.find((m) => m.id === model)?.contextWindow ?? null;
+    const t = tasks.find((k) => k.id === taskId);
+    const gemini = accountId === 'acc-gemini';
+    const active = state === 'working' || state === 'needs_permission' || state === 'waiting_for_chat';
+    return {
+      id,
+      name,
+      accountId,
+      projectId,
+      taskId,
+      parentId,
+      isCoder: false,
+      model,
+      effort,
+      permissionMode: 'auto',
+      cwd: t?.worktreePath ?? projects.find((p) => p.id === projectId)!.repoPath,
+      sessionId: `demo-${id}`,
+      state,
+      waitingFor: null,
+      card: { knows, sendMe: 'One clear question or job per message.', asksUserFirst: 'Pushing or deleting files.' },
+      contextTokens: window ? Math.round((window * ctxPct) / 100) : null,
+      contextWindow: window,
+      lastTurnAt: ago(active ? 1 : 25),
+      warmUntil: gemini ? null : active ? later(4) : ago(20),
+      openElsewhere: false,
+      unread: false,
+      openReason: null,
+      createdAt: ago(60),
+      ...x,
+    };
+  };
+
+  const chats: Chat[] = [
+    // Docs site
+    chat('c-lead', 'Docs lead', 'acc-personal', 'p-docs', 't-search', null, 'opus-5.5', 'high', 'working', 48, 'the whole search plan, the docs layout'),
+    chat('c-ui', 'Search UI', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'sonnet-5.5', 'high', 'working', 57, 'search components, keyboard shortcuts', {
+      isCoder: true,
+    }),
+    chat('c-index', 'Index research', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'opus-5.5', 'high', 'working', 46, 'how the index is built, deploy scripts'),
+    chat('c-skep', 'Skeptic', 'acc-gemini', 'p-docs', 't-search', 'c-lead', 'gemini-4-neon', 'xhigh', 'idle', 22, 'the first search plan'),
+    chat('c-deploy', 'Deploy notes', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'haiku-5.5', 'medium', 'crashed', 14, 'release steps', {
+      openReason: 'A different kind of work. Deploy notes share nothing with the search code.',
+    }),
+    chat('c-style', 'Style guide', 'acc-personal', 'p-docs', null, null, 'opus-5.5', 'high', 'asked_you', 61, 'every wording decision so far'),
+    chat('c-links', 'Link check', 'acc-personal', 'p-docs', 't-links', null, 'sonnet-5.5', 'medium', 'stopped', 20, 'the link checker'),
+    // Shop API
+    chat('c-fix', 'Checkout fix', 'acc-work', 'p-shop', 't-totals', null, 'opus-5.5', 'high', 'working', 41, 'checkout rules, coupon logic'),
+    chat('c-code', 'Coder', 'acc-work', 'p-shop', 't-totals', 'c-fix', 'sonnet-5.5', 'high', 'needs_permission', 44, 'checkout code, checkout tests', {
+      isCoder: true,
+      permissionMode: 'manual',
+    }),
+    chat('c-review', 'Reviewer', 'acc-gemini', 'p-shop', 't-totals', 'c-fix', 'gemini-4-neon', 'high', 'account_limit', 12, 'this diff only', {
+      openReason: 'Fresh eyes. The chat that wrote the fix should not review it.',
+    }),
+    chat('c-schema', 'Schema lead', 'acc-personal', 'p-shop', 't-schema', null, 'opus-5.5', 'high', 'working', 52, 'old schema, field plan'),
+    chat('c-research', 'Research', 'acc-gemini', 'p-shop', 't-schema', 'c-schema', 'gemini-4-neon', 'high', 'idle', 38, 'old schema'),
+    chat('c-scode', 'Coder', 'acc-personal', 'p-shop', 't-schema', 'c-schema', 'sonnet-5.5', 'high', 'idle', 9, 'schema files', { isCoder: true }),
+    chat('c-data', 'Payments data', 'acc-work', 'p-shop', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'payments tools, order fields'),
+    // Billing worker
+    chat('c-blead', 'Billing lead', 'acc-work', 'p-billing', 't-retry', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'billing rules', {
+      waitingFor: 'c-schema',
+    }),
+    chat('c-bcode', 'Coder', 'acc-personal', 'p-billing', 't-retry', 'c-blead', 'sonnet-5.5', 'high', 'working', 49, 'invoice reader', {
+      isCoder: true,
+    }),
+    chat('c-brev', 'Reviewer', 'acc-gemini', 'p-billing', 't-retry', 'c-blead', 'gemini-4-neon', 'high', 'idle', 16, 'last diff'),
+    // CLI tools
+    chat('c-cli', 'CLI chat', 'acc-personal', 'p-cli', null, null, 'sonnet-5.5', 'medium', 'finished_unread', 18, 'config loader, parser', {
+      unread: true,
+      warmUntil: later(3),
+    }),
+  ];
+
+  let mid = 0;
+  const msg = (from: Id | 'user', to: Id | 'user', kind: MessageKind, text: string, minAgo: number, x: Partial<Message> = {}): Message => ({
+    id: `m${++mid}`,
+    from,
+    to,
+    kind,
+    text,
+    replyTo: null,
+    status: kind === 'ask' ? 'answered' : 'delivered',
+    reason: null,
+    at: ago(minAgo),
+    ...x,
+  });
+
+  const older: Message[] = [
+    msg('c-fix', 'c-data', 'ask', 'Are coupon totals stored per line? I need to know before changing the rounding.', 120, {
+      reason: 'The only chat with the payments tools.',
+    }),
+    msg('c-data', 'c-fix', 'answer', 'Per line. The order total is a sum of the lines.', 116),
+    msg('c-schema', 'c-data', 'ask', 'How many orders have no currency? Only a rough count.', 100, { reason: 'It knows the order fields.' }),
+    msg('c-data', 'c-schema', 'answer', 'About one in fifty. All of them are test orders.', 97),
+    msg('c-lead', 'c-index', 'tell', 'Look at the deploy script too. The index is built there.', 90, { reason: 'It already read the build code.' }),
+    msg('c-blead', 'c-bcode', 'tell', 'Start with the retry queue. Leave the reader for later.', 80, { reason: 'It wrote the queue.' }),
+  ];
+  mid = 100;
+
+  const messages: Message[] = [
+    msg('c-lead', 'c-ui', 'open_chat', 'Build the search page. A reader should find any page in two keystrokes.', 47, { reason: 'First work on the search page.' }),
+    msg('c-lead', 'c-index', 'open_chat', 'Find out how the index is built today.', 46, { reason: 'First work on the index.' }),
+    msg('c-lead', 'c-skep', 'open_chat', 'Attack this plan. What breaks first in the search page?', 30, { reason: 'Another model sees other problems.' }),
+    msg('c-skep', 'c-lead', 'answer', 'Deleted pages can show up. The index keeps pages for an hour after they are removed.', 26),
+    msg('c-lead', 'c-deploy', 'open_chat', 'Write the deploy notes. Short enough to read before a release.', 20, {
+      reason: 'A different kind of work. Deploy notes share nothing with the search code.',
+    }),
+    msg('c-lead', 'c-index', 'tell', 'Check the page-by-page update. Use the same shape as the full build.', 12, { reason: 'It read the index code an hour ago.' }),
+    msg('c-ui', 'c-index', 'ask', 'What is in an index entry? I need the title and the path to show results.', 6, { status: 'delivered' }),
+    msg('c-fix', 'c-code', 'open_chat', 'Keep the coupon discount per line. Write a failing test first.', 38, { reason: 'First work on the checkout code.' }),
+    msg('c-fix', 'c-code', 'tell', 'Also round per line, not per order. Same place in the code.', 14, { reason: 'Same files, already read.' }),
+    msg('c-fix', 'c-review', 'open_chat', 'Review the fix. Look for totals we still get wrong.', 9, {
+      reason: 'Fresh eyes. The chat that wrote the fix should not review it.',
+    }),
+    msg('c-fix', 'user', 'new_task', 'Refund rounding. Refunds use the same per-order rounding as checkout.', 3, {
+      reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
+    }),
+    msg('c-schema', 'c-research', 'open_chat', 'Read the old schema. List every field that other services read.', 33, { reason: 'First look at the old schema.' }),
+    msg('c-research', 'c-schema', 'answer', '12 fields are read. Three of them only by the billing worker.', 21),
+    msg('c-schema', 'c-data', 'ask', 'Which fields are always filled? Check the live orders with the payments tools.', 11, {
+      reason: 'It has the payments tools and knows the order fields.',
+    }),
+    msg('c-data', 'c-schema', 'answer', 'Four fields, always set. Total, currency, customer and created time.', 8),
+    msg('c-blead', 'c-bcode', 'tell', 'Guard missing fields. Do not fail when a field is empty.', 19, { reason: 'It wrote the invoice reader.' }),
+    msg('c-bcode', 'c-brev', 'ask', 'Check my change. Only the invoice reader changed.', 7, { status: 'delivered' }),
+    msg('c-blead', 'c-schema', 'ask', 'Which fields are safe? Invoices fail on empty fields. Which ones will the new schema always fill in?', 4, {
+      status: 'delivered',
+    }),
+    msg('user', 'c-cli', 'user', 'Why does the CLI skip empty config files?', 15),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+
+  const pair = (a: Id, b: Id, roundTrips: number): PairCount => (a < b ? { a, b, roundTrips } : { a: b, b: a, roundTrips });
+  const pairs: PairCount[] = [
+    pair('c-lead', 'c-skep', 1),
+    pair('c-lead', 'c-index', 2),
+    pair('c-schema', 'c-research', 1),
+    pair('c-schema', 'c-data', 2),
+    pair('c-fix', 'c-code', 2),
+    pair('c-fix', 'c-data', 1),
+  ];
+
+  const rules: RuleSet[] = [
+    {
+      scope: { level: 'app' },
+      allowedAccounts: null,
+      allowedProviders: null,
+      defaults: { accountId: 'acc-personal', model: 'sonnet-5.5', effort: 'high' },
+      maxChatAgeMinutes: null,
+      text: 'Write in plain English. Ask before pushing to a shared branch.',
+    },
+    {
+      scope: { level: 'task', taskId: 't-retry' },
+      allowedAccounts: null,
+      allowedProviders: ['claude'],
+      defaults: { accountId: null, model: null, effort: null },
+      maxChatAgeMinutes: 240,
+      text: '',
+    },
+  ];
+
+  const state: AppState = {
+    protocolVersion: PROTOCOL_VERSION,
+    accounts,
+    limits,
+    projects,
+    tasks,
+    chats,
+    messages,
+    messagesHidden: older.length,
+    pairs,
+    rules,
+  };
+
+  // Transcripts: what each chat said and did. The cards read their current activity from these.
+  const seqs: Record<Id, number> = {};
+  const transcripts: EngineEvent[] = [];
+  const say = (chatId: Id, minAgo: number, ...items: TranscriptItem[]) => {
+    for (const item of items) {
+      seqs[chatId] = (seqs[chatId] ?? 0) + 1;
+      transcripts.push({ type: 'transcript', event: { chatId, seq: seqs[chatId]!, at: ago(minAgo), item } });
+    }
+  };
+  const you = (text: string): TranscriptItem => ({ type: 'user_text', text, from: 'user' });
+  const from = (chatId: Id, text: string): TranscriptItem => ({ type: 'user_text', text, from: chatId });
+  const me = (text: string): TranscriptItem => ({ type: 'assistant_text', text });
+  const tool = (callId: string, name: string, input: unknown, subagentOf: string | null = null): TranscriptItem => ({
+    type: 'tool_call',
+    callId,
+    name,
+    input,
+    subagentOf,
+  });
+  const done = (callId: string, text = 'ok'): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text });
+  const sub = (callId: string, status: 'started' | 'progress' | 'done', description: string): TranscriptItem => ({
+    type: 'subagent',
+    callId,
+    status,
+    description,
+  });
+  const end = (): TranscriptItem => ({ type: 'turn_end', costUsd: null, inputTokens: 12_400, outputTokens: 900 });
+
+  say('c-lead', 50, you('Build the search page: the index, the UI and the deploy notes.'));
+  say('c-lead', 10, me('Search UI and Index research are working. I keep giving each one the work it already knows.'), end());
+  say('c-lead', 1, me('Planning the next step.'));
+  say('c-ui', 47, from('c-lead', 'Build the search page. A reader should find any page in two keystrokes.'));
+  say('c-ui', 20, me('The page works. I am adding keyboard shortcuts now.'), sub('s1', 'started', 'implementer'));
+  say('c-ui', 1, tool('e1', 'Edit', { file_path: 'src/search/SearchBox.tsx' }, 's1'));
+  say('c-index', 46, from('c-lead', 'Find out how the index is built today.'), me('It is rebuilt in full on every deploy.'), end());
+  say('c-index', 12, from('c-lead', 'Check the page-by-page update. Use the same shape as the full build.'), sub('s2', 'done', 'Explore'));
+  say('c-index', 1, tool('g1', 'Grep', { pattern: 'buildIndex' }));
+  say('c-skep', 30, from('c-lead', 'Attack this plan. What breaks first in the search page?'));
+  say('c-skep', 26, me('Deleted pages can show up. The index keeps pages for an hour after they are removed.'), end());
+  say('c-deploy', 20, from('c-lead', 'Write the deploy notes. Short enough to read before a release.'));
+  say('c-deploy', 18, { type: 'error', text: 'The CLI stopped unexpectedly (exit code 1).' });
+  say('c-style', 40, you('The error pages read too harsh.'));
+  say('c-style', 5, me('Every error page now says what happened and what to do next. Which tone do you want for the 404 page: plain or playful?'), end());
+  say('c-links', 380, you('Find broken links in the docs.'), me('Finished. Four links were broken and are fixed.'), end());
+  say('c-fix', 45, you('Totals are off by a cent when a coupon is applied. Find out why and fix it.'));
+  say('c-fix', 12, me('The Coder fixed it. I gave the second bug to the same chat, because it had already read those files. The review goes to a fresh chat.'), end());
+  say('c-fix', 1, me('Reading the review.'));
+  say('c-code', 38, from('c-fix', 'Keep the coupon discount per line. Write a failing test first.'), me('Done, with a test.'), end());
+  say('c-code', 14, from('c-fix', 'Also round per line, not per order. Same place in the code.'));
+  say('c-code', 2, me('Same files, so I only changed two lines. I need your permission to run the tests.'), {
+    type: 'permission_request',
+    requestId: 'perm-1',
+    tool: 'Bash',
+    input: { command: 'npm test -- checkout' },
+  });
+  say('c-review', 9, from('c-fix', 'Review the fix. Look for totals we still get wrong.'), tool('r1', 'Read', { file_path: 'src/checkout/totals.ts' }), done('r1'));
+  say('c-review', 8, { type: 'error', text: 'The Gemini account reached its five-hour limit.' });
+  say('c-schema', 35, you('Plan the new order schema. Ask Payments data for anything that needs the payments tools.'));
+  say('c-schema', 1, me('Comparing two field layouts.'));
+  say('c-research', 33, from('c-schema', 'Read the old schema. List every field that other services read.'));
+  say('c-research', 21, me('12 fields are read. Three of them only by the billing worker.'), end());
+  say('c-scode', 30, me('Waiting for the plan.'), end());
+  say('c-data', 11, from('c-schema', 'Which fields are always filled? Check the live orders with the payments tools.'));
+  say('c-data', 8, me('Four fields, always set: total, currency, customer and created time.'), end());
+  say('c-blead', 25, you('Invoices fail when a field is missing. Ask Shop API which fields are always set.'));
+  say('c-blead', 4, me('Asked Schema lead in Shop API which fields are safe.'), tool('a1', 'mcp__orchestrator__ask', { to: 'Schema lead' }));
+  say('c-bcode', 19, from('c-blead', 'Guard missing fields. Do not fail when a field is empty.'), sub('s3', 'started', 'implementer'));
+  say('c-bcode', 1, tool('e2', 'Edit', { file_path: 'billing/invoice_reader.py' }, 's3'));
+  say('c-brev', 7, from('c-bcode', 'Check my change. Only the invoice reader changed.'), me('No open notes.'), end());
+  say('c-cli', 15, you('Why does the CLI skip empty config files?'));
+  say('c-cli', 13, me('The loader stops at the first missing key, so empty files never reach the parser.'), end());
+
+  // Live steps. Chats and messages here are rebased by the demo engine when played.
+  const base = (id: Id) => chats.find((c) => c.id === id)!;
+  const as = (id: Id, state: ChatState): EngineEvent => ({ type: 'chat', chat: { ...base(id), state, lastTurnAt: ago(0) } });
+  const m = (from: Id, to: Id, kind: MessageKind, text: string, reason: string | null = null): EngineEvent => ({
+    type: 'message',
+    message: { id: `live${++mid}`, from, to, kind, text, replyTo: null, status: kind === 'ask' ? 'delivered' : 'delivered', reason, at: ago(0) },
+  });
+  const t = (chatId: Id, item: TranscriptItem): EngineEvent => ({ type: 'transcript', event: { chatId, seq: 0, at: ago(0), item } });
+
+  const live: EngineEvent[][] = [
+    [
+      m('c-schema', 'c-data', 'ask', 'Is the currency always set? Check it with the payments tools, please.', 'It has the payments tools and knows the order fields.'),
+      as('c-data', 'working'),
+      t('c-data', tool('live-q', 'mcp__payments__query', { table: 'orders' })),
+    ],
+    [m('c-data', 'c-schema', 'answer', 'Currency can be empty. About one order in fifty has none.'), as('c-data', 'idle'), t('c-data', me('Currency can be empty in about one order in fifty.'))],
+    [m('c-lead', 'c-ui', 'tell', 'Make the results calmer. Fewer colours until something is selected.', 'It built the search UI and knows the code.'), as('c-ui', 'working')],
+    [m('c-index', 'c-ui', 'answer', 'Title, path and a short summary. All three are in every entry.')],
+    [
+      m('c-schema', 'c-scode', 'tell', 'Start with four fields. Total, currency, customer and created time.', 'It already opened the schema files.'),
+      as('c-scode', 'working'),
+      t('c-scode', me('Adding the required fields.')),
+    ],
+    [m('c-lead', 'c-skep', 'ask', 'Check the index plan. Same question as before: what breaks first?', 'It attacked the first plan and remembers it.'), as('c-skep', 'working'), t('c-skep', me('Reading the index plan.'))],
+    [m('c-skep', 'c-lead', 'answer', 'One gap. Nobody rebuilds the index when a page is renamed.'), as('c-skep', 'idle'), t('c-skep', me('One gap: nobody rebuilds the index when a page is renamed.'))],
+    [m('c-brev', 'c-bcode', 'answer', 'Looks good. One small note on an unused check.')],
+    [m('c-schema', 'c-blead', 'answer', 'Four fields are safe. Total, currency, customer and created time are always filled in.'), as('c-blead', 'working'), t('c-blead', me('Passing the safe fields to the Coder.'))],
+    [m('c-bcode', 'c-blead', 'tell', 'Invoice reader is done. It no longer fails on empty fields.'), as('c-scode', 'idle')],
+  ];
+
+  const existing: Record<Id, ExistingChat[]> = {
+    'acc-work': [
+      { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/shop-api`, title: 'Why are refunds slow on Mondays?', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false },
+      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'sonnet-5.5', lastUsedAt: ago(35), openElsewhere: true },
+    ],
+    'acc-personal': [
+      { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs-site`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false },
+      { accountId: 'acc-personal', sessionId: 'ex-4', cwd: `${HOME}/code/cli-tools`, title: 'Make the config loader accept YAML', model: 'sonnet-5.5', lastUsedAt: ago(60 * 50), openElsewhere: false },
+    ],
+    'acc-gemini': [
+      { accountId: 'acc-gemini', sessionId: 'ex-5', cwd: `${HOME}/code/docs-site`, title: 'Review the search plan', model: 'gemini-4-neon', lastUsedAt: ago(60 * 3), openElsewhere: false },
+    ],
+  };
+
+  return { events: [{ type: 'snapshot', state }, ...transcripts], live, older, existing };
+}
