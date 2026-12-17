@@ -1,0 +1,275 @@
+// A stand-in for the engine in demo mode: plays the recorded events and answers commands
+// with the effects a real engine would report, so every control in the window can be tried.
+import type { Chat, EngineEvent, Id, Message, PairCount, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Connection, ConnectionStatus } from '../state/client';
+import { initialState, reduce, type ClientState } from '../state/reducer';
+import { makeDemo, type DemoData } from './data';
+
+const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
+
+export class DemoEngine implements Connection {
+  private state: ClientState = initialState;
+  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private step = 0;
+  private loop = 0;
+  private olderGiven = false;
+  private readonly data: DemoData;
+
+  constructor(private readonly stepMs = 3600) {
+    this.data = makeDemo();
+    for (const event of this.data.events) this.state = reduce(this.state, event);
+  }
+
+  subscribe(listener: (event: EngineEvent) => void): () => void {
+    this.listeners.add(listener);
+    queueMicrotask(() => {
+      listener({ type: 'snapshot', state: this.state.app! });
+      for (const list of Object.values(this.state.transcripts)) for (const event of list) listener({ type: 'transcript', event });
+    });
+    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => this.play(), this.stepMs);
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size && this.timer) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+    };
+  }
+
+  onStatus(listener: (status: ConnectionStatus) => void): () => void {
+    listener('open');
+    return () => {};
+  }
+
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.listeners.clear();
+  }
+
+  private emit(event: EngineEvent): void {
+    this.state = reduce(this.state, event);
+    for (const listener of this.listeners) listener(event);
+  }
+
+  private get app() {
+    return this.state.app!;
+  }
+  private chat(id: Id): Chat | undefined {
+    return this.app.chats.find((c) => c.id === id);
+  }
+  private updateChat(id: Id, patch: Partial<Chat>): void {
+    const c = this.chat(id);
+    if (c) this.emit({ type: 'chat', chat: { ...c, ...patch } });
+  }
+  private addTranscript(chatId: Id, item: TranscriptItem): void {
+    const list = this.state.transcripts[chatId] ?? [];
+    const seq = (list[list.length - 1]?.seq ?? 0) + 1;
+    this.emit({ type: 'transcript', event: { chatId, seq, at: new Date().toISOString(), item } });
+  }
+
+  // One live step: messages get fresh ids and times, chats keep what the user changed.
+  private play(): void {
+    if (document.hidden) return;
+    const events = this.data.live[this.step % this.data.live.length]!;
+    if (++this.step % this.data.live.length === 0) this.loop++;
+    const now = new Date().toISOString();
+    for (const event of events) {
+      if (event.type === 'message') {
+        const m: Message = { ...event.message, id: `${event.message.id}-${this.loop}`, at: now };
+        const task = (id: Id | 'user') => (id === 'user' ? null : this.chat(id)?.taskId);
+        const stopped = [m.from, m.to].some((id) => id !== 'user' && this.chat(id)?.state === 'stopped');
+        if (stopped || [task(m.from), task(m.to)].some((t) => t && this.app.tasks.find((k) => k.id === t)?.status === 'done')) continue;
+        this.emit({ type: 'message', message: m });
+        if (m.kind === 'answer' && m.from !== 'user' && m.to !== 'user') this.countRoundTrip(m.from, m.to);
+      } else if (event.type === 'chat') {
+        const c = this.chat(event.chat.id);
+        if (!c || HOLD.includes(c.state)) continue;
+        this.updateChat(c.id, { state: event.chat.state, lastTurnAt: now, waitingFor: null });
+      } else if (event.type === 'transcript') {
+        this.addTranscript(event.event.chatId, event.event.item);
+      } else this.emit(event);
+    }
+  }
+
+  private countRoundTrip(x: Id, y: Id): void {
+    const [a, b] = x < y ? [x, y] : [y, x];
+    const old = this.app.pairs.find((p) => p.a === a && p.b === b);
+    const pair: PairCount = { a, b, roundTrips: (old?.roundTrips ?? 0) + 1 };
+    this.emit({ type: 'pair', pair });
+  }
+
+  send(body: WindowCommandBody): Promise<unknown> {
+    try {
+      return Promise.resolve(this.handle(body));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private handle(body: WindowCommandBody): unknown {
+    const now = new Date().toISOString();
+    switch (body.type) {
+      case 'hello':
+        queueMicrotask(() => this.emit({ type: 'snapshot', state: this.app }));
+        return null;
+      case 'answer_permission': {
+        this.addTranscript(body.chatId, { type: 'tool_result', callId: body.requestId, ok: body.allow, text: body.allow ? 'Allowed' : 'Denied' });
+        this.addTranscript(body.chatId, { type: 'assistant_text', text: body.allow ? 'Thanks. Running the tests now.' : 'Understood. I will look for another way.' });
+        this.updateChat(body.chatId, { state: body.allow ? 'working' : 'idle' });
+        return null;
+      }
+      case 'send': {
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        if (c.openElsewhere) throw new Error('This chat is open elsewhere and read only here.');
+        this.addTranscript(c.id, { type: 'user_text', text: body.text, from: 'user' });
+        if (!HOLD.includes(c.state) || c.state === 'asked_you') this.updateChat(c.id, { state: 'working', unread: false });
+        setTimeout(() => {
+          this.addTranscript(c.id, { type: 'assistant_text', text: 'Got it. I am changing course and will report back here.' });
+        }, 1700);
+        return null;
+      }
+      case 'stop_chat':
+        this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
+        return null;
+      case 'stop_task':
+        for (const c of this.app.chats.filter((c) => c.taskId === body.taskId)) this.updateChat(c.id, { state: 'stopped', waitingFor: null });
+        return null;
+      case 'set_model':
+        this.updateChat(body.chatId, { model: body.model });
+        return null;
+      case 'set_effort':
+        this.updateChat(body.chatId, { effort: body.effort });
+        return null;
+      case 'set_permission_mode':
+        this.updateChat(body.chatId, { permissionMode: body.mode });
+        return null;
+      case 'mark_read': {
+        const c = this.chat(body.chatId);
+        if (c?.unread) this.updateChat(c.id, { unread: false, state: c.state === 'finished_unread' ? 'idle' : c.state });
+        return null;
+      }
+      case 'hand_over_master': {
+        const from = this.chat(body.fromChatId);
+        const to = this.chat(body.toChatId);
+        if (!from || !to) throw new Error('No such chat.');
+        for (const k of this.app.chats.filter((c) => c.parentId === from.id && c.id !== to.id)) this.updateChat(k.id, { parentId: to.id });
+        this.updateChat(to.id, { parentId: from.parentId });
+        this.updateChat(from.id, { parentId: to.id });
+        return null;
+      }
+      case 'finish_task':
+      case 'start_suggested_task': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (!t) throw new Error('No such task.');
+        const slug = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const next: Task =
+          body.type === 'finish_task'
+            ? { ...t, status: 'done' }
+            : { ...t, status: 'open', branch: `task/${slug}`, worktreePath: `/Users/demo/.orchestrator/worktrees/${slug}` };
+        this.emit({ type: 'task', task: next });
+        return next;
+      }
+      case 'create_task': {
+        const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const task: Task = {
+          id: `t-${Date.now()}`,
+          projectId: body.projectId,
+          name: body.name,
+          status: 'open',
+          worktreePath: `/Users/demo/.orchestrator/worktrees/${slug}`,
+          branch: `task/${slug}`,
+          codeBranch: null,
+          coderChatId: null,
+          suggestedBy: null,
+          reason: null,
+          createdAt: now,
+        };
+        this.emit({ type: 'task', task });
+        return task;
+      }
+      case 'open_chat': {
+        const account = this.app.accounts.find((a) => a.id === body.accountId);
+        const model = account?.models.find((m) => m.id === body.model);
+        const task = this.app.tasks.find((t) => t.id === body.taskId);
+        const chat: Chat = {
+          id: `c-${Date.now()}`,
+          name: body.name,
+          accountId: body.accountId,
+          projectId: body.projectId,
+          taskId: body.taskId,
+          parentId: body.parentId,
+          isCoder: !!task && !this.app.chats.some((c) => c.taskId === task.id && c.isCoder),
+          model: body.model,
+          effort: body.effort,
+          permissionMode: body.permissionMode,
+          cwd: task?.worktreePath ?? this.app.projects.find((p) => p.id === body.projectId)?.repoPath ?? '',
+          sessionId: null,
+          state: body.firstMessage ? 'working' : 'idle',
+          waitingFor: null,
+          card: { knows: 'nothing yet', sendMe: 'One clear question or job per message.', asksUserFirst: 'Pushing, deleting files.' },
+          contextTokens: 2000,
+          contextWindow: model?.contextWindow ?? null,
+          lastTurnAt: body.firstMessage ? now : null,
+          warmUntil: null,
+          openElsewhere: false,
+          unread: false,
+          openReason: null,
+          createdAt: now,
+        };
+        this.emit({ type: 'chat', chat });
+        if (body.firstMessage) this.addTranscript(chat.id, { type: 'user_text', text: body.firstMessage, from: 'user' });
+        return chat;
+      }
+      case 'continue_chat': {
+        const ex = this.data.existing[body.accountId]?.find((e) => e.sessionId === body.sessionId);
+        if (!ex) throw new Error('That chat is no longer on this Mac.');
+        const account = this.app.accounts.find((a) => a.id === body.accountId);
+        const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
+        const chat: Chat = {
+          id: `c-${Date.now()}`,
+          name: ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title,
+          accountId: body.accountId,
+          projectId: body.projectId,
+          taskId: body.taskId,
+          parentId: null,
+          isCoder: false,
+          model: model?.id ?? '',
+          effort: model?.efforts.includes('high') ? 'high' : null,
+          permissionMode: 'auto',
+          cwd: ex.cwd,
+          sessionId: ex.sessionId,
+          state: 'idle',
+          waitingFor: null,
+          card: { knows: ex.title, sendMe: 'Questions about its earlier work.', asksUserFirst: 'Pushing, deleting files.' },
+          contextTokens: 64_000,
+          contextWindow: model?.contextWindow ?? null,
+          lastTurnAt: ex.lastUsedAt,
+          warmUntil: null,
+          openElsewhere: ex.openElsewhere,
+          unread: false,
+          openReason: null,
+          createdAt: now,
+        };
+        this.emit({ type: 'chat', chat });
+        return chat;
+      }
+      case 'set_rules':
+        this.emit({ type: 'rules', rules: body.rules });
+        return null;
+      case 'get_transcript':
+        return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
+      case 'get_messages': {
+        if (this.olderGiven) return [];
+        this.olderGiven = true;
+        return this.data.older.slice(-body.limit);
+      }
+      case 'list_existing_chats':
+        return this.data.existing[body.accountId] ?? [];
+      case 'create_project':
+        throw new Error('Projects cannot be added in demo mode.');
+    }
+  }
+}
