@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+release/
+*.log
+.DS_Store
+# private notes and plans
+.local/
+# the prototype still uses real project names; it stays out of git until its sample data is neutral
+design/

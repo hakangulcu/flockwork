@@ -1,0 +1,274 @@
+// The contract between the engine and the window.
+// Plain types and a few constants only: no imports, no logic. Both sides import this file.
+// Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
+
+export const PROTOCOL_VERSION = 1;
+
+/* ---------- basics ---------- */
+
+export type Id = string; // random and stable, made by the engine
+export type IsoTime = string; // new Date().toISOString()
+export type Provider = 'claude' | 'gemini';
+export type PermissionMode = 'auto' | 'manual';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/* ---------- accounts ---------- */
+
+export interface Account {
+  id: Id;
+  name: string; // written in words on every card, e.g. "Claude Work"
+  provider: Provider;
+  configDir: string | null; // Claude: the CLAUDE_CONFIG_DIR value; null means unset (~/.claude). Gemini: null.
+  look: { color: 'blue' | 'orange' | 'green' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'circle' };
+  signedIn: boolean | null; // null = not checked yet
+  plan: string | null; // as the CLI reports it
+  models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
+}
+
+export interface ModelInfo {
+  id: string;
+  label: string;
+  efforts: Effort[];
+  contextWindow: number | null;
+}
+
+export interface LimitWindow {
+  usedPct: number; // 0-100
+  resetsAt: IsoTime | null;
+}
+
+export interface AccountLimits {
+  accountId: Id;
+  fiveHour: LimitWindow | null;
+  weekly: LimitWindow | null;
+  updatedAt: IsoTime;
+}
+
+/* ---------- projects and tasks ---------- */
+
+export interface Project {
+  id: Id;
+  name: string;
+  repoPath: string;
+  baseBranch: string; // worktrees start from the newest origin/<baseBranch>, or the local branch if there is no remote
+  setupCommand: string | null; // run in a new worktree
+  copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
+}
+
+export type TaskStatus = 'suggested' | 'open' | 'done';
+
+export interface Task {
+  id: Id;
+  projectId: Id;
+  name: string;
+  status: TaskStatus;
+  worktreePath: string | null; // ~/.orchestrator/worktrees/<project>/<task>
+  branch: string | null; // task/<name>
+  codeBranch: string | null; // where the code really is, when a subagent made its own worktree
+  coderChatId: Id | null; // the one chat that answers for the code
+  suggestedBy: Id | null; // for status 'suggested': the chat that called new_task
+  reason: string | null; // for status 'suggested': why
+  createdAt: IsoTime;
+}
+
+/* ---------- chats ---------- */
+
+export type ChatState =
+  | 'starting'
+  | 'working'
+  | 'needs_permission'
+  | 'asked_you'
+  | 'finished_unread'
+  | 'waiting_for_chat'
+  | 'account_limit'
+  | 'crashed'
+  | 'idle'
+  | 'stopped';
+
+// What other chats read about this chat through list_chats.
+export interface ChatCard {
+  knows: string; // what it is for and what it knows
+  sendMe: string; // what a message to it should contain
+  asksUserFirst: string; // what it never does without the user, whatever another chat says
+}
+
+export interface Chat {
+  id: Id;
+  name: string;
+  accountId: Id;
+  projectId: Id;
+  taskId: Id | null; // null = a shared chat, outside any task
+  parentId: Id | null; // the master that opened it; null = top level
+  isCoder: boolean;
+  model: string;
+  effort: Effort | null;
+  permissionMode: PermissionMode;
+  cwd: string;
+  sessionId: string | null; // the CLI's own id, used to continue the chat
+  state: ChatState;
+  waitingFor: Id | null; // set while state is 'waiting_for_chat'
+  card: ChatCard;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  lastTurnAt: IsoTime | null;
+  warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
+  openElsewhere: boolean; // the same session runs outside the app right now: read only
+  unread: boolean;
+  openReason: string | null; // why its master opened a new chat instead of using an open one
+  createdAt: IsoTime;
+}
+
+/* ---------- messages between chats: the map and the Messages log ---------- */
+
+export type MessageKind = 'ask' | 'answer' | 'tell' | 'open_chat' | 'new_task' | 'user' | 'note';
+
+export interface Message {
+  id: Id;
+  from: Id | 'user';
+  to: Id | 'user';
+  kind: MessageKind;
+  text: string;
+  replyTo: Id | null; // for 'answer'
+  status: 'queued' | 'delivered' | 'answered' | 'failed';
+  reason: string | null; // open_chat and new_task: why; ask: why this chat
+  at: IsoTime;
+}
+
+export interface PairCount {
+  a: Id; // a < b
+  b: Id;
+  roundTrips: number;
+}
+
+/* ---------- transcript: side panel and full-size chat view ---------- */
+
+export type TranscriptItem =
+  | { type: 'user_text'; text: string; from: Id | 'user' }
+  | { type: 'assistant_text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
+  | { type: 'tool_result'; callId: string; ok: boolean; text: string }
+  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
+  | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }
+  | { type: 'error'; text: string };
+
+export interface TranscriptEvent {
+  chatId: Id;
+  seq: number; // per chat, starts at 1
+  at: IsoTime;
+  item: TranscriptItem;
+}
+
+/* ---------- rules for the app's chats ---------- */
+
+export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
+
+export interface RuleSet {
+  scope: RuleScope;
+  allowedAccounts: Id[] | null; // null = no restriction at this level
+  allowedProviders: Provider[] | null;
+  defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
+  maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
+  text: string; // free text added to each chat's instructions
+}
+
+/* ---------- chats that already exist on this Mac ---------- */
+
+export interface ExistingChat {
+  accountId: Id;
+  sessionId: string;
+  cwd: string;
+  title: string; // the CLI's title, else the start of the first message
+  model: string | null;
+  lastUsedAt: IsoTime;
+  openElsewhere: boolean;
+}
+
+/* ---------- engine to window: one JSON object per WebSocket message ---------- */
+
+export interface AppState {
+  protocolVersion: number;
+  accounts: Account[];
+  limits: AccountLimits[];
+  projects: Project[];
+  tasks: Task[];
+  chats: Chat[];
+  messages: Message[]; // oldest first; the newest ones only
+  messagesHidden: number; // how many older messages were left out
+  pairs: PairCount[];
+  rules: RuleSet[];
+}
+
+export type EngineEvent =
+  | { type: 'snapshot'; state: AppState } // sent first after connecting, and whenever the window asks with 'hello'
+  | { type: 'account'; account: Account }
+  | { type: 'limits'; limits: AccountLimits }
+  | { type: 'project'; project: Project }
+  | { type: 'task'; task: Task }
+  | { type: 'chat'; chat: Chat }
+  | { type: 'message'; message: Message }
+  | { type: 'pair'; pair: PairCount }
+  | { type: 'rules'; rules: RuleSet }
+  | { type: 'transcript'; event: TranscriptEvent }
+  | { type: 'notify'; chatId: Id; title: string; body: string } // the window shows a Mac notification
+  | { type: 'reply'; id: string; ok: true; data: unknown }
+  | { type: 'reply'; id: string; ok: false; error: string };
+
+/* ---------- window to engine: every command has an id and gets exactly one 'reply' ---------- */
+
+export type WindowCommandBody =
+  | { type: 'hello' } // the engine answers with a fresh 'snapshot'
+  | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
+  | { type: 'create_task'; projectId: Id; name: string }
+  | { type: 'start_suggested_task'; taskId: Id }
+  | { type: 'finish_task'; taskId: Id } // Done: never deletes uncommitted or unpushed work
+  | {
+      type: 'open_chat';
+      projectId: Id;
+      taskId: Id | null;
+      parentId: Id | null;
+      name: string;
+      accountId: Id;
+      model: string;
+      effort: Effort | null;
+      permissionMode: PermissionMode;
+      firstMessage: string | null;
+    }
+  | { type: 'send'; chatId: Id; text: string } // from the user: goes in at once, even while the chat works
+  | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
+  | { type: 'stop_chat'; chatId: Id }
+  | { type: 'stop_task'; taskId: Id }
+  | { type: 'set_model'; chatId: Id; model: string }
+  | { type: 'set_effort'; chatId: Id; effort: Effort }
+  | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
+  | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
+  | { type: 'mark_read'; chatId: Id }
+  | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
+  | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
+  | { type: 'set_rules'; rules: RuleSet }
+  | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]
+  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null };
+
+export type WindowCommand = { id: string } & WindowCommandBody;
+
+/* ---------- start-up ---------- */
+
+// When it listens, the engine prints exactly this as the first line on stdout.
+export interface EngineReady {
+  type: 'ready';
+  port: number;
+  token: string;
+  protocolVersion: number;
+}
+
+// The window connects to ws://127.0.0.1:<port>/?token=<token>.
+// The engine listens on 127.0.0.1 only, refuses a wrong or missing token,
+// and refuses any Origin header not listed in ORCHESTRATOR_ALLOWED_ORIGINS (comma separated).
+// ORCHESTRATOR_DATA_DIR sets where the engine keeps its state;
+// default ~/Library/Application Support/Orchestrator.
+
+/* ---------- the tools every chat gets from the app's MCP server ---------- */
+
+export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'open_chat', 'new_task'] as const;
+export type ChatTool = (typeof CHAT_TOOLS)[number];
