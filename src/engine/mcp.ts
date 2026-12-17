@@ -42,7 +42,7 @@ const TOOLS = {
       'open a new one for a different job or fresh eyes, and say why in reason. Set coder only for the one chat that writes the code in this task.',
     schema: z.object({
       name: z.string().min(1).describe('Short name, unique in the project'),
-      account: z.string().min(1).describe('Account name, as list_chats shows it'),
+      account: z.string().min(1).optional().describe('Account name, as list_chats shows it; the rules\' default account when left out'),
       model: z.string().optional().describe('Model id; the rules\' default when left out'),
       effort: effort.optional(),
       purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),

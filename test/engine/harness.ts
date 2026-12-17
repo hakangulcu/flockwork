@@ -30,13 +30,17 @@ export interface Turn {
   chat: string;
   prompt: string;
   result: string | null;
+  error?: string;
 }
 
-class FakeProcess implements ChatProcess {
+export class FakeProcess implements ChatProcess {
   readonly listeners = new Set<(e: ChatProcessEvent) => void>();
   readonly sentNow: string[] = [];
   private client: Client | null = null;
   private sessionSent = false;
+  // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
+  private inTurn = false;
+  stopCalls = 0;
 
   constructor(
     readonly provider: Provider,
@@ -45,7 +49,7 @@ class FakeProcess implements ChatProcess {
     private readonly fake: FakeAdapter,
   ) {}
 
-  private emit(e: ChatProcessEvent): void {
+  emit(e: ChatProcessEvent): void {
     for (const l of this.listeners) l(e);
   }
 
@@ -61,6 +65,8 @@ class FakeProcess implements ChatProcess {
   }
 
   prompt(text: string): void {
+    if (this.inTurn) throw new Error(`${this.name}: prompt() during a turn`);
+    this.inTurn = true;
     if (!this.sessionSent) {
       this.sessionSent = true;
       this.emit({ type: 'session', sessionId: this.options.resumeSessionId ?? randomUUID() });
@@ -84,6 +90,11 @@ class FakeProcess implements ChatProcess {
       .then((result) => {
         turn.result = result;
         this.emit({ type: 'turn_end', resultText: result, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+        this.inTurn = false;
+      })
+      .catch((err: unknown) => {
+        // A failed expectation or a closed engine: the turn never ends, and the test waiting on it fails.
+        turn.error = String(err);
       });
   }
 
@@ -96,6 +107,9 @@ class FakeProcess implements ChatProcess {
   async setPermissionMode(): Promise<void> {}
   async interrupt(): Promise<void> {}
   async stop(): Promise<void> {
+    this.stopCalls++;
+    if (this.fake.stopBehaviour === 'hang') return new Promise(() => {});
+    if (this.fake.stopBehaviour === 'reject') throw new Error('stop failed');
     await this.client?.close();
     this.emit({ type: 'exit', code: 0, error: null });
   }
@@ -108,6 +122,8 @@ class FakeProcess implements ChatProcess {
 export class FakeAdapter implements Adapter {
   readonly started: { name: string; options: StartOptions }[] = [];
   readonly processes: FakeProcess[] = [];
+  startGate: Promise<void> | null = null; // start() waits for it
+  stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
 
   constructor(
     readonly provider: Provider,
@@ -129,6 +145,7 @@ export class FakeAdapter implements Adapter {
   async start(options: StartOptions): Promise<ChatProcess> {
     const name = /^You are "([^"]+)"/.exec(options.instructions)?.[1] ?? '?';
     this.started.push({ name, options });
+    if (this.startGate) await this.startGate;
     const p = new FakeProcess(this.provider, name, options, this);
     this.processes.push(p);
     return p;
@@ -158,20 +175,23 @@ export interface Harness {
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
   chat(name: string): Chat;
+  proc(name: string): FakeProcess;
   // A project, plus a top-level chat per name: { name: account }.
   setup(chats: Record<string, string>, opts?: { task?: boolean }): Promise<{ projectId: string; taskId: string | null }>;
   waitFor<T>(fn: () => T | undefined | null | false, what?: string): Promise<T>;
   close(keepData?: boolean): Promise<void>;
 }
 
-export async function startHarness(opts: { dataDir?: string; askWaitMs?: number; now?: () => number; allowedOrigins?: string[] } = {}): Promise<Harness> {
+export async function startHarness(
+  opts: { dataDir?: string; askWaitMs?: number; stopTimeoutMs?: number; now?: () => number; allowedOrigins?: string[] } = {},
+): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
   const store = new Store(dataDir);
   const scripts = new Map<string, Script>();
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
   const gemini = new FakeAdapter('gemini', scripts, turns);
-  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, now: opts.now });
+  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now });
   await engine.probeAccounts();
   const token = randomUUID();
   const server = await startServer({ engine, token, allowedOrigins: opts.allowedOrigins ?? [] });
@@ -192,6 +212,7 @@ export async function startHarness(opts: { dataDir?: string; askWaitMs?: number;
     account: (name) => engine.snapshot().accounts.find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
     chat: (name) => engine.snapshot().chats.find((c) => c.name === name)!,
+    proc: (name) => [...claude.processes, ...gemini.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: dataDir, baseBranch: 'main' });
       const task = setupOpts.task ? await h.cmd<{ id: string }>({ type: 'create_task', projectId: project.id, name: 'fix-import' }) : null;

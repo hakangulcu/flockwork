@@ -1,8 +1,9 @@
+import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent } from '../../src/shared/protocol.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
-import { startHarness, type Harness } from './harness.js';
+import { gate, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -35,6 +36,34 @@ describe('the window connection', () => {
     await expect(connect(`token=${h.token}`, 'http://evil.test')).rejects.toThrow('403');
     const first = await connect(`token=${h.token}`, 'file://');
     expect(first.type).toBe('snapshot');
+  });
+});
+
+// A raw request, so odd paths reach the server as written.
+const raw = (path: string, headers: Record<string, string> = {}): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: h.server.port, path, headers });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode!);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+describe('bad requests', () => {
+  it('get a 400 and leave the engine running, on the MCP and WebSocket paths', async () => {
+    h = await startHarness();
+    const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+    expect(await raw('/mcp/%E0')).toBe(400);
+    expect(await raw('//')).toBe(400);
+    expect(await raw('//', upgrade)).toBe(400);
+    expect(await raw('/mcp/%E0', upgrade)).toBe(404);
+    expect((await connect(`token=${h.token}`)).type).toBe('snapshot');
   });
 });
 
@@ -76,6 +105,61 @@ describe('the chats MCP server', () => {
   });
 });
 
+describe('stopping chats', () => {
+  it('a chat stopped while it starts runs again on the next message, and a failing stop does not hurt the engine', async () => {
+    h = await startHarness();
+    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const starting = gate();
+    h.claude.startGate = starting.promise;
+    h.claude.stopBehaviour = 'reject';
+    const chat = await h.cmd<{ id: string }>({
+      type: 'open_chat',
+      projectId: project.id,
+      taskId: null,
+      parentId: null,
+      name: 'A',
+      accountId: h.account('Claude Work').id,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    await h.cmd({ type: 'stop_chat', chatId: chat.id });
+    await h.cmd({ type: 'send', chatId: chat.id, text: 'hello' });
+    starting.open();
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result), 'A answered');
+    expect(turn.prompt).toBe('hello');
+    expect(h.chat('A').state).toBe('finished_unread');
+    h.claude.stopBehaviour = 'ok';
+  });
+
+  it('shutdown stops chats that are still starting and does not hang on a stop', async () => {
+    h = await startHarness({ stopTimeoutMs: 50 });
+    await h.setup({ Hangs: 'Claude Work' });
+    h.claude.stopBehaviour = 'hang';
+    const starting = gate();
+    h.gemini.startGate = starting.promise;
+    const project = h.engine.snapshot().projects[0]!;
+    await h.cmd({
+      type: 'open_chat',
+      projectId: project.id,
+      taskId: null,
+      parentId: null,
+      name: 'Late',
+      accountId: h.account('Gemini').id,
+      model: 'gemini-neon',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    const done = h.engine.shutdown();
+    starting.open();
+    await done;
+    expect(h.proc('Hangs').stopCalls).toBe(1);
+    expect(h.proc('Late').stopCalls).toBe(1);
+  });
+});
+
 describe('restart', () => {
   it('lists every chat without starting a process, and continues a chat with its session on its first message', async () => {
     h = await startHarness();
@@ -97,5 +181,30 @@ describe('restart', () => {
     expect(h.claude.started[0]!.options.resumeSessionId).toBe(a.sessionId);
     expect(a.sessionId).not.toBeNull();
     expect(h.gemini.started).toHaveLength(0);
+  });
+
+  it('an ask still queued when the app closed fails, and its asker reads a note on its next turn instead of a wake', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Busy', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
+    const dataDir = h.dataDir;
+    await h.close(true);
+
+    h = await startHarness({ dataDir });
+    const state = h.engine.snapshot();
+    expect(state.messages.find((m) => m.kind === 'ask')!.status).toBe('failed');
+    expect(h.claude.started).toHaveLength(0);
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'next' });
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker'), 'Asker turn');
+    expect(turn.prompt).toContain('was lost when the app closed');
+    expect(turn.prompt).toContain('"Busy"');
   });
 });

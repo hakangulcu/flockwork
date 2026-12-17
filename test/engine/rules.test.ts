@@ -43,6 +43,42 @@ describe('rules for the app chats', () => {
     expect(h.gemini.started.map((s) => s.name)).toEqual(['Gem']);
   });
 
+  it('a lower level wins a clash, and allowed accounts hold', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Master: 'Claude Work' }, { task: true });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['gemini'] }) });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: [h.account('Claude Personal').id] }) });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'task', taskId: taskId! }, allowedProviders: ['claude'] }) });
+
+    const [personal, work] = await calls('Master', [
+      ['open_chat', { name: 'Logs', account: 'Claude Personal', purpose: 'logs', reason: 'new job' }],
+      ['open_chat', { name: 'Mcp', account: 'Claude Work', purpose: 'company MCP', reason: 'new job' }],
+    ]);
+    expect(personal!.isError).toBe(false);
+    expect(work!.text).toContain('the project rules do not allow the account "Claude Work"');
+  });
+
+  it("defaults fill a new chat's account, model and effort", async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const personal = h.account('Claude Personal').id;
+    await h.cmd({
+      type: 'set_rules',
+      rules: rules({ scope: { level: 'project', projectId }, defaults: { accountId: personal, model: 'haiku', effort: 'high' } }),
+    });
+    const [opened] = await calls('Master', [['open_chat', { name: 'Logs', purpose: 'logs', reason: 'new job' }]]);
+    expect(opened!.isError).toBe(false);
+    expect(h.chat('Logs')).toMatchObject({ accountId: personal, model: 'haiku', effort: 'high' });
+
+    // A default model the account does not list is not used, and an effort default only with a model that supports it.
+    await h.cmd({
+      type: 'set_rules',
+      rules: rules({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: 'haiku', effort: 'max' } }),
+    });
+    await calls('Master', [['open_chat', { name: 'Gem', account: 'Gemini', purpose: 'review', reason: 'fresh eyes' }]]);
+    expect(h.chat('Gem')).toMatchObject({ model: 'gemini-neon', effort: null });
+  });
+
   it('a chat idle longer than the age limit is not listed or asked', async () => {
     let now = Date.parse('2026-12-17T10:00:00Z');
     h = await startHarness({ now: () => now });

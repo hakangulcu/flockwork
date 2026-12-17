@@ -43,6 +43,7 @@ interface AskRec {
   to: Id;
   messageId: Id;
   question: boolean; // a circle question: answered by the receiver asking back, or by the end of its turn
+  silent: boolean; // carries an answer back into a circle: its result is no new answer and no round trip
   call: { resolve: (r: ToolResult) => void } | null; // the asker's live tool call; null = a ticket
   timer: NodeJS.Timeout | null;
   done: boolean;
@@ -59,6 +60,9 @@ interface Runtime {
   token: string;
   proc: ChatProcess | null;
   starting: boolean;
+  startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
+  startPromise: Promise<ChatProcess | null> | null;
+  needsPermission: boolean; // shown until the user answers, whatever the chat waits on
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnWaiters: AskRec[];
@@ -73,6 +77,7 @@ export interface EngineOptions {
   adapters: Partial<Adapters>;
   accounts: AccountEntry[];
   askWaitMs?: number;
+  stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -83,6 +88,8 @@ export class Engine {
   private readonly store: Store;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
+  private readonly stopTimeoutMs: number;
+  private closing = false;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
@@ -100,6 +107,7 @@ export class Engine {
     this.store = options.store;
     this.adapters = options.adapters;
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
 
@@ -130,9 +138,25 @@ export class Engine {
       this.store.putChat(chat);
       this.chats.set(chat.id, chat);
     }
-    // Asks and tells that were on their way when the engine stopped cannot be answered any more.
+    // Asks and tells that were on their way when the engine stopped are not delivered now: a restart spends no tokens.
+    // Each sender reads a note on its next turn instead of being woken.
     for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
-      if (m.kind === 'ask' || m.kind === 'tell') this.store.putMessage({ ...m, status: 'failed' });
+      if (m.kind !== 'ask' && m.kind !== 'tell') continue;
+      this.store.putMessage({ ...m, status: 'failed' });
+      if (m.from === 'user' || !this.chats.has(m.from)) continue;
+      const to = m.to === 'user' ? 'the user' : `"${this.chats.get(m.to)?.name ?? m.to}"`;
+      const what = m.kind === 'ask' ? `Your ask to ${to}` : `Your message to ${to}`;
+      this.store.putMessage({
+        id: randomUUID(),
+        from: m.to,
+        to: m.from,
+        kind: 'note',
+        text: `${what} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`,
+        replyTo: m.id,
+        status: 'queued',
+        reason: null,
+        at: new Date(this.now()).toISOString(),
+      });
     }
   }
 
@@ -198,21 +222,57 @@ export class Engine {
     };
   }
 
-  // Ends every chat process; the sessions can be continued after the next start.
+  // Ends every chat process, also those still starting; the sessions can be continued after the next start.
+  // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
+    this.closing = true;
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
-        for (const rec of [...r.outgoing]) this.cancelAsk(rec);
-        if (!r.proc) return;
-        r.stopping = true;
-        try {
-          await r.proc.stop();
-        } catch (err) {
-          this.log(`stopping ${id} failed: ${String(err)}`);
+        // Open asks keep their status: the next start fails them and leaves their askers a note.
+        for (const rec of r.outgoing) {
+          rec.done = true;
+          if (rec.timer) clearTimeout(rec.timer);
+          const call = rec.call;
+          rec.call = null;
+          call?.resolve({ text: 'The app is closing.', isError: true });
         }
+        r.outgoing = [];
+        r.stopping = true;
+        r.startGen++;
+        r.unsubscribe?.();
+        r.unsubscribe = null;
+        let proc = r.proc;
         r.proc = null;
+        if (!proc && r.startPromise) proc = (await this.within(r.startPromise)) ?? null;
+        r.startPromise = null;
+        r.starting = false;
+        if (!proc) return;
+        const stopped = await this.within(
+          proc.stop().then(
+            () => true,
+            (err: unknown) => {
+              this.log(`stopping ${id} failed: ${String(err)}`);
+              return true;
+            },
+          ),
+        );
+        if (stopped === undefined) this.log(`${id} did not stop within ${this.stopTimeoutMs} ms; moving on`);
       }),
     );
+  }
+
+  // The promise's value, or undefined when it takes longer than stopTimeoutMs.
+  private within<T>(promise: Promise<T>): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), this.stopTimeoutMs))),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  // Ends a process the engine no longer uses; a failing stop is logged, never thrown.
+  private stopQuietly(proc: ChatProcess, name: string): void {
+    proc.stop().catch((err: unknown) => this.log(`stopping "${name}" failed: ${String(err)}`));
   }
 
   /* ---------- records ---------- */
@@ -258,6 +318,9 @@ export class Engine {
         token: randomBytes(24).toString('hex'),
         proc: null,
         starting: false,
+        startGen: 0,
+        startPromise: null,
+        needsPermission: false,
         unsubscribe: null,
         inTurn: false,
         turnWaiters: [],
@@ -332,10 +395,11 @@ export class Engine {
     if (!adapter) throw new Error(`No ${account.provider} adapter is available, so "${chat.name}" cannot run`);
     r.starting = true;
     r.stopping = false;
+    const gen = ++r.startGen;
     chat.state = 'starting';
     this.saveChat(chat);
-    adapter
-      .start({
+    const started = Promise.resolve().then(() =>
+      adapter.start({
         account,
         cwd: chat.cwd,
         model: chat.model,
@@ -348,32 +412,48 @@ export class Engine {
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
         },
-      })
-      .then(
-        (proc) => {
-          r.starting = false;
-          if (r.stopping) {
-            void proc.stop();
-            return;
+      }),
+    );
+    r.startPromise = started.then(
+      (proc) => proc,
+      () => null,
+    );
+    started.then(
+      (proc) => {
+        if (r.startGen !== gen) {
+          // Stopped while it started. Shutdown stops it itself; otherwise it is not used.
+          if (!this.closing) this.stopQuietly(proc, chat.name);
+          return;
+        }
+        r.starting = false;
+        r.startPromise = null;
+        r.proc = proc;
+        r.unsubscribe = proc.on((event) => {
+          try {
+            this.onProcessEvent(chat.id, proc, event);
+          } catch (err) {
+            this.log(`handling a ${event.type} event of "${chat.name}" failed: ${String(err)}`);
           }
-          r.proc = proc;
-          r.unsubscribe = proc.on((event) => this.onProcessEvent(chat.id, proc, event));
-          if (chat.state === 'starting') {
-            chat.state = 'idle';
-            this.saveChat(chat);
-          }
-          this.drain(chat.id);
-        },
-        (err: unknown) => {
-          r.starting = false;
-          const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
-          this.transcript(chat.id, { type: 'error', text });
-          chat.state = 'crashed';
+        });
+        if (chat.state === 'starting') {
+          chat.state = 'idle';
           this.saveChat(chat);
-          this.notify(chat, `${chat.name} could not start`, text);
-          this.failPending(chat.id, `"${chat.name}" could not start.`);
-        },
-      );
+        }
+        this.drain(chat.id);
+      },
+      (err: unknown) => {
+        if (r.startGen !== gen) return;
+        r.starting = false;
+        r.startPromise = null;
+        const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
+        this.transcript(chat.id, { type: 'error', text });
+        chat.state = 'crashed';
+        this.saveChat(chat);
+        this.notify(chat, `${chat.name} could not start`, text);
+        this.failPending(chat.id, `"${chat.name}" could not start.`);
+      },
+    )
+      .catch((err: unknown) => this.log(`starting "${chat.name}" failed: ${String(err)}`));
   }
 
   private onProcessEvent(chatId: Id, proc: ChatProcess, event: ChatProcessEvent): void {
@@ -393,19 +473,27 @@ export class Engine {
         this.transcript(chatId, event.item);
         return;
       case 'state':
-        if (event.state === 'idle' || chat.waitingFor) return;
+        if (event.state === 'needs_permission') {
+          // Shown whatever the chat waits on, until the user answers it.
+          r.needsPermission = true;
+          chat.state = 'needs_permission';
+          this.saveChat(chat);
+          this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
+          return;
+        }
+        if (event.state === 'idle' || chat.waitingFor || r.needsPermission) return;
         chat.state = event.state;
         this.saveChat(chat);
-        if (event.state === 'needs_permission') this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
         return;
       case 'turn_end':
-        this.onTurnEnd(chat, r, event.resultText, event.usage.contextTokens, event.usage.contextWindow);
+        // The turn's end is written before anything that follows it.
         this.transcript(chatId, {
           type: 'turn_end',
           costUsd: event.usage.costUsd,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
         });
+        this.onTurnEnd(chat, r, event.resultText, event.usage.contextTokens, event.usage.contextWindow);
         return;
       case 'limits': {
         const limits: AccountLimits = { accountId: chat.accountId, fiveHour: event.fiveHour, weekly: event.weekly, updatedAt: this.iso() };
@@ -415,6 +503,7 @@ export class Engine {
       }
       case 'account_limit': {
         r.inTurn = false;
+        r.needsPermission = false;
         chat.state = 'account_limit';
         chat.waitingFor = null;
         this.saveChat(chat);
@@ -427,6 +516,7 @@ export class Engine {
         r.unsubscribe = null;
         r.proc = null;
         r.inTurn = false;
+        r.needsPermission = false;
         if (r.stopping) return;
         for (const rec of [...r.outgoing]) this.cancelAsk(rec);
         chat.state = 'crashed';
@@ -443,6 +533,7 @@ export class Engine {
 
   private onTurnEnd(chat: Chat, r: Runtime, resultText: string, contextTokens: number | null, contextWindow: number | null): void {
     r.inTurn = false;
+    r.needsPermission = false;
     const at = this.now();
     chat.lastTurnAt = new Date(at).toISOString();
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
@@ -466,8 +557,20 @@ export class Engine {
     this.drain(chat.id);
   }
 
-  // Starts the next queued delivery if the chat runs and is not in a turn.
+  // Starts the next queued delivery soon, outside the adapter's event listener: an adapter may still be
+  // finishing the event that ended the turn.
   private drain(chatId: Id): void {
+    setImmediate(() => {
+      try {
+        this.drainNow(chatId);
+      } catch (err) {
+        this.log(`starting the next turn of ${chatId} failed: ${String(err)}`);
+      }
+    });
+  }
+
+  private drainNow(chatId: Id): void {
+    if (this.closing) return;
     const r = this.runtime(chatId);
     if (!r.proc || r.inTurn || r.starting) return;
     const next = r.queue.shift();
@@ -486,22 +589,33 @@ export class Engine {
       for (const n of notes) this.saveMessage({ ...n, status: 'delivered' });
     }
     this.transcript(chat.id, { type: 'user_text', text, from: d.from });
-    if (!chat.waitingFor) chat.state = 'working';
+    if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
-    r.proc!.prompt(text);
+    try {
+      r.proc!.prompt(text);
+    } catch (err) {
+      // An adapter that refuses the prompt must not take the engine down: the turn fails instead.
+      const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
+      r.inTurn = false;
+      this.transcript(chat.id, { type: 'error', text: reason });
+      const waiters = r.turnWaiters;
+      r.turnWaiters = [];
+      for (const rec of waiters) this.failAsk(rec, reason);
+      this.setMessageStatus(d.messageId, 'failed');
+      chat.state = 'idle';
+      this.saveChat(chat);
+    }
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
   private deliver(chat: Chat, d: Delivery): 'delivered' | 'queued' {
     const r = this.runtime(chat.id);
-    if (r.proc && !r.inTurn && !r.starting) {
-      this.startTurn(chat, r, d);
-      return 'delivered';
-    }
+    const free = !!r.proc && !r.inTurn && !r.starting && r.queue.length === 0;
     r.queue.push(d);
-    this.setMessageStatus(d.messageId, 'queued');
-    if (!r.proc) this.ensureProcess(chat);
-    return 'queued';
+    if (!free) this.setMessageStatus(d.messageId, 'queued');
+    if (r.proc) this.drain(chat.id);
+    else this.ensureProcess(chat);
+    return free ? 'delivered' : 'queued';
   }
 
   /* ---------- asks ---------- */
@@ -513,7 +627,8 @@ export class Engine {
     const target = r.outgoing.filter((a) => a.call).at(-1)?.to ?? null;
     if (target === chat.waitingFor) return;
     chat.waitingFor = target;
-    if (target) chat.state = 'waiting_for_chat';
+    if (r.needsPermission) chat.state = 'needs_permission';
+    else if (target) chat.state = 'waiting_for_chat';
     else if (chat.state === 'waiting_for_chat') chat.state = r.inTurn ? 'working' : 'idle';
     this.saveChat(chat);
   }
@@ -538,16 +653,37 @@ export class Engine {
     });
   }
 
-  private openAsk(from: Chat, to: Chat, messageId: Id, question: boolean, signal: AbortSignal | undefined): { rec: AskRec; result: Promise<ToolResult> } {
+  private openAsk(
+    from: Chat,
+    to: Chat,
+    messageId: Id,
+    opts: { question?: boolean; silent?: boolean; signal: AbortSignal | undefined },
+  ): { rec: AskRec; result: Promise<ToolResult> } {
+    const rec: AskRec = {
+      id: randomUUID(),
+      from: from.id,
+      to: to.id,
+      messageId,
+      question: opts.question ?? false,
+      silent: opts.silent ?? false,
+      call: null,
+      timer: null,
+      done: false,
+    };
+    this.runtime(from.id).outgoing.push(rec);
+    return { rec, result: this.attachCall(rec, opts.signal) };
+  }
+
+  // The asker's tool call now waits on this ask; after askWaitMs it gets a ticket.
+  private attachCall(rec: AskRec, signal: AbortSignal | undefined): Promise<ToolResult> {
     let resolve!: (r: ToolResult) => void;
     const result = new Promise<ToolResult>((res) => (resolve = res));
-    const rec: AskRec = { id: randomUUID(), from: from.id, to: to.id, messageId, question, call: { resolve }, timer: null, done: false };
+    rec.call = { resolve };
     rec.timer = setTimeout(() => this.ticket(rec), this.askWaitMs);
     // A call the chat gave up on (its CLI ended the request) becomes a ticket.
     signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
-    this.runtime(from.id).outgoing.push(rec);
-    this.updateWaiting(from.id);
-    return { rec, result };
+    this.updateWaiting(rec.from);
+    return result;
   }
 
   private finishAsk(rec: AskRec): void {
@@ -561,9 +697,11 @@ export class Engine {
   private answerAsk(rec: AskRec, by: Chat, text: string, wake: boolean): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    this.setMessageStatus(rec.messageId, 'answered');
-    this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'delivered' });
-    this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+    if (!rec.silent) {
+      this.setMessageStatus(rec.messageId, 'answered');
+      this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'delivered' });
+      this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+    }
     if (rec.call) {
       this.resolveCall(rec, { text });
       return;
@@ -583,7 +721,7 @@ export class Engine {
   private failAsk(rec: AskRec, reason: string): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    this.setMessageStatus(rec.messageId, 'failed');
+    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed');
     if (rec.call) {
       this.resolveCall(rec, { text: reason, isError: true });
       return;
@@ -599,7 +737,7 @@ export class Engine {
   private cancelAsk(rec: AskRec): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    this.setMessageStatus(rec.messageId, 'failed');
+    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed');
     const call = rec.call;
     rec.call = null;
     call?.resolve({ text: 'Cancelled.', isError: true });
@@ -627,15 +765,20 @@ export class Engine {
     }
   }
 
-  // Whom `chatId` waits on, directly or through a chain, ends at `target`?
+  // Does `chatId` wait on `target`, directly or through a chain? Follows every live call of each chat:
+  // a chat can have several asks open at once (parallel tool calls, subagents).
   private waitsOn(chatId: Id, target: Id): boolean {
     const seen = new Set<Id>();
-    let cur: Id | null = chatId;
-    while (cur && !seen.has(cur)) {
+    const stack: Id[] = [chatId];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (seen.has(cur)) continue;
       seen.add(cur);
-      const next: Id | null = this.chats.get(cur)?.waitingFor ?? null;
-      if (next === target) return true;
-      cur = next;
+      for (const a of this.runtimes.get(cur)?.outgoing ?? []) {
+        if (!a.call) continue;
+        if (a.to === target) return true;
+        stack.push(a.to);
+      }
     }
     return false;
   }
@@ -748,14 +891,19 @@ export class Engine {
       this.emit({ type: 'pair', pair: this.store.addRoundTrip(caller.id, target.id) });
       const self = this.runtime(caller.id);
       self.questions = self.questions.filter((q) => q !== question);
-      const { rec, result } = this.openAsk(caller, target, answer.id, false, signal);
       if (live) {
         // The target is still in the turn that asked: its call returns the answer, and the end of that turn answers the caller.
         this.resolveCall(question, { text: args.message });
+        // The caller's own ask that this turn answers (it became a ticket when the question came) waits in this call again,
+        // so that ask gets exactly one answer.
+        const ticketed = tr.turnWaiters.find((a) => a.from === caller.id && !a.call && !a.done);
+        if (ticketed) return this.attachCall(ticketed, signal);
+        const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
         tr.turnWaiters.push(rec);
-      } else {
-        this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: answer.id });
+        return result;
       }
+      const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
+      this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: null });
       return result;
     }
 
@@ -773,7 +921,7 @@ export class Engine {
     if (this.waitsOn(target.id, caller.id)) {
       const waiting = tr.outgoing.find((a) => a.call && (a.to === caller.id || this.waitsOn(a.to, caller.id)));
       if (waiting) {
-        const { rec, result } = this.openAsk(caller, target, message.id, true, signal);
+        const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal });
         tr.questions.push(rec);
         this.setMessageStatus(message.id, 'delivered');
         const waitedOn = this.chats.get(waiting.to)?.name ?? waiting.to;
@@ -787,7 +935,7 @@ export class Engine {
       }
     }
 
-    const { rec, result } = this.openAsk(caller, target, message.id, false, signal);
+    const { rec, result } = this.openAsk(caller, target, message.id, { signal });
     this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: message.id });
     return result;
   }
@@ -806,7 +954,7 @@ export class Engine {
     chatId: Id,
     args: {
       name: string;
-      account: string;
+      account?: string;
       model?: string;
       effort?: Effort;
       purpose: string;
@@ -818,10 +966,15 @@ export class Engine {
   ): ToolResult {
     const caller = this.caller(chatId);
     const rules = this.rulesFor(caller.projectId, caller.taskId);
-    const wanted = args.account.trim().toLowerCase();
-    const account = [...this.accounts.values()].find((a) => a.id === args.account || a.name.toLowerCase() === wanted);
-    if (!account) {
-      throw new ToolError(`No account "${args.account}". Accounts: ${[...this.accounts.values()].map((a) => a.name).join(', ')}.`);
+    const names = [...this.accounts.values()].map((a) => a.name).join(', ');
+    let account: Account | undefined;
+    if (args.account) {
+      const wanted = args.account.trim().toLowerCase();
+      account = [...this.accounts.values()].find((a) => a.id === args.account || a.name.toLowerCase() === wanted);
+      if (!account) throw new ToolError(`No account "${args.account}". Accounts: ${names}.`);
+    } else {
+      account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
+      if (!account) throw new ToolError(`Name an account: the rules set no default account. Accounts: ${names}.`);
     }
     const refusal = accountRefusal(rules, account);
     if (refusal) throw new ToolError(`Refused: ${refusal}.`);
@@ -837,8 +990,21 @@ export class Engine {
     if ([...this.chats.values()].some((c) => c.projectId === caller.projectId && c.name.toLowerCase() === args.name.trim().toLowerCase())) {
       throw new ToolError(`A chat named "${args.name}" already exists in this project. Ask it, or pick another name.`);
     }
-    const known = (m: string | null): m is string => !!m && (account.models.length === 0 || account.models.some((x) => x.id === m));
-    const model = args.model ?? (known(rules.defaults.model) ? rules.defaults.model : null) ?? account.models[0]?.id ?? 'default';
+    // A rule's default model counts only when this account lists it; else the account's first model.
+    // Without a model list (the account was not probed) the default or "default" is used, and the reply says so.
+    const listed = account.models;
+    let model = args.model ?? null;
+    let modelNote = '';
+    if (!model) {
+      if (listed.length) {
+        model = listed.some((m) => m.id === rules.defaults.model) ? rules.defaults.model! : listed[0]!.id;
+      } else {
+        model = rules.defaults.model ?? 'default';
+        modelNote = ` (no model list for ${account.name} yet, so "${model}" was used)`;
+      }
+    }
+    const modelInfo = listed.find((m) => m.id === model);
+    const defaultEffort = rules.defaults.effort && modelInfo?.efforts.includes(rules.defaults.effort) ? rules.defaults.effort : null;
     const card: ChatCard = { knows: args.purpose, sendMe: args.sendMe ?? '', asksUserFirst: args.asksUserFirst ?? '' };
     const chat = this.createChat({
       name: args.name.trim(),
@@ -848,7 +1014,7 @@ export class Engine {
       parentId: caller.id,
       isCoder: !!args.coder,
       model,
-      effort: args.effort ?? rules.defaults.effort ?? null,
+      effort: args.effort ?? defaultEffort,
       permissionMode: caller.permissionMode,
       cwd: caller.cwd,
       sessionId: null,
@@ -861,7 +1027,7 @@ export class Engine {
     }
     this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, status: 'delivered' });
     this.ensureProcess(chat);
-    return { text: `Opened "${chat.name}" (id ${chat.id}) on ${account.name}, model ${model}. Give it its job with ask or tell.` };
+    return { text: `Opened "${chat.name}" (id ${chat.id}) on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
   }
 
   toolNewTask(chatId: Id, args: { name: string; reason: string }): ToolResult {
@@ -962,12 +1128,23 @@ export class Engine {
     const proc = r.proc;
     r.proc = null;
     r.inTurn = false;
+    r.needsPermission = false;
+    // A start still in flight is not used; the next message starts a fresh one.
+    r.startGen++;
+    r.starting = false;
+    r.startPromise = null;
     r.unsubscribe?.();
     r.unsubscribe = null;
     chat.state = 'stopped';
     chat.waitingFor = null;
     this.saveChat(chat);
-    if (proc) await proc.stop();
+    if (proc) {
+      try {
+        await proc.stop();
+      } catch (err) {
+        this.log(`stopping "${chat.name}" failed: ${String(err)}`);
+      }
+    }
   }
 
   private handOverMaster(from: Chat, to: Chat): void {
@@ -1081,9 +1258,10 @@ export class Engine {
         const r = this.runtime(cmd.chatId);
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
+        r.needsPermission = false;
         const chat = this.chat(cmd.chatId);
         if (chat.state === 'needs_permission') {
-          chat.state = 'working';
+          chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
           this.saveChat(chat);
         }
         return null;
@@ -1162,7 +1340,8 @@ export class Engine {
           isCoder: false,
           model: existing.model ?? account.models[0]?.id ?? 'default',
           effort: null,
-          permissionMode: 'manual',
+          // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
+          permissionMode: 'auto',
           cwd: existing.cwd,
           sessionId: existing.sessionId,
           card: { knows: '', sendMe: '', asksUserFirst: '' },

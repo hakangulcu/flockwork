@@ -43,17 +43,32 @@ async function main(): Promise<void> {
   log(`data in ${dataDir}; ${accounts.length} account(s)`);
   void engine.probeAccounts();
 
+  // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
   let closing = false;
   const close = async (): Promise<void> => {
-    if (closing) return;
+    if (closing) {
+      log('second signal: exiting now');
+      process.exit(1);
+    }
     closing = true;
-    await engine.shutdown();
-    await server.close();
-    store.close();
+    setTimeout(() => {
+      log('shutdown took too long: exiting');
+      process.exit(1);
+    }, 8_000).unref();
+    try {
+      await engine.shutdown();
+      await server.close();
+      store.close();
+    } catch (err) {
+      log(`shutdown failed: ${String(err)}`);
+    }
     process.exit(0);
   };
   process.on('SIGTERM', () => void close());
   process.on('SIGINT', () => void close());
+  // A bug must not take the chats' engine down silently.
+  process.on('uncaughtException', (err) => log(`uncaught: ${err.stack ?? err.message}`));
+  process.on('unhandledRejection', (err) => log(`unhandled rejection: ${String(err)}`));
 }
 
 main().catch((err: unknown) => {

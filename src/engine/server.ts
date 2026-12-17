@@ -48,21 +48,47 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const hostOk = (host: string | undefined): boolean => host === `127.0.0.1:${port}` || host === `localhost:${port}`;
   const originOk = (origin: string | undefined): boolean => origin === undefined || allowedOrigins.includes(origin);
 
+  // The path of a request, or null when it cannot be read (e.g. "//" or a broken %-escape).
+  const pathOf = (raw: string | undefined): string | null => {
+    try {
+      return new URL(raw ?? '/', 'http://127.0.0.1').pathname;
+    } catch {
+      return null;
+    }
+  };
+
   const httpServer = http.createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const m = /^\/mcp\/([^/]+)$/.exec(url.pathname);
-    if (!m) {
-      res.writeHead(404).end();
-      return;
-    }
-    if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) {
-      res.writeHead(403).end();
-      return;
-    }
-    handleMcpRequest(engine, decodeURIComponent(m[1]!), req, res).catch((err: unknown) => {
-      log(`MCP request failed: ${String(err)}`);
+    try {
+      const pathname = pathOf(req.url);
+      if (pathname === null) {
+        res.writeHead(400).end();
+        return;
+      }
+      const m = /^\/mcp\/([^/]+)$/.exec(pathname);
+      if (!m) {
+        res.writeHead(404).end();
+        return;
+      }
+      let chatId: string;
+      try {
+        chatId = decodeURIComponent(m[1]!);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) {
+        res.writeHead(403).end();
+        return;
+      }
+      handleMcpRequest(engine, chatId, req, res).catch((err: unknown) => {
+        log(`MCP request failed: ${String(err)}`);
+        if (!res.headersSent) res.writeHead(500).end();
+        else res.destroy();
+      });
+    } catch (err) {
+      log(`request failed: ${String(err)}`);
       if (!res.headersSent) res.writeHead(500).end();
-    });
+    }
   });
   // A tool call (an ask) may take minutes; the request itself arrives at once.
   httpServer.requestTimeout = 0;
@@ -78,20 +104,41 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   httpServer.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname !== '/') return refuse(socket, 404, 'Not Found');
-    if (!sameSecret(url.searchParams.get('token') ?? '', token)) return refuse(socket, 401, 'Unauthorized');
-    if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return refuse(socket, 403, 'Forbidden');
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      windows.add(ws);
-      // Closing a window never stops a chat.
-      ws.on('close', () => windows.delete(ws));
-      ws.on('message', (data) => void onCommand(ws, String(data)));
-      send(ws, { type: 'snapshot', state: engine.snapshot() });
-    });
+    socket.on('error', (err) => log(`window socket error: ${String(err)}`));
+    try {
+      let url: URL;
+      try {
+        url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      } catch {
+        return refuse(socket, 400, 'Bad Request');
+      }
+      if (url.pathname !== '/') return refuse(socket, 404, 'Not Found');
+      if (!sameSecret(url.searchParams.get('token') ?? '', token)) return refuse(socket, 401, 'Unauthorized');
+      if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return refuse(socket, 403, 'Forbidden');
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        windows.add(ws);
+        // Closing a window never stops a chat.
+        ws.on('close', () => windows.delete(ws));
+        ws.on('error', (err) => log(`window connection error: ${String(err)}`));
+        ws.on('message', (data) => void onCommand(ws, String(data)));
+        send(ws, { type: 'snapshot', state: engine.snapshot() });
+      });
+    } catch (err) {
+      log(`upgrade failed: ${String(err)}`);
+      if (!socket.destroyed) refuse(socket, 500, 'Internal Server Error');
+    }
   });
+  wss.on('error', (err) => log(`WebSocket server error: ${String(err)}`));
 
   const onCommand = async (ws: WebSocket, raw: string): Promise<void> => {
+    try {
+      await runCommand(ws, raw);
+    } catch (err) {
+      log(`command failed: ${String(err)}`);
+    }
+  };
+
+  const runCommand = async (ws: WebSocket, raw: string): Promise<void> => {
     let cmd: WindowCommand;
     try {
       cmd = JSON.parse(raw) as WindowCommand;
