@@ -63,6 +63,7 @@ interface Runtime {
   startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
   startPromise: Promise<ChatProcess | null> | null;
   needsPermission: boolean; // shown until the user answers, whatever the chat waits on
+  limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnWaiters: AskRec[];
@@ -131,7 +132,8 @@ export class Engine {
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
-      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
+      // A limit's reset time lives in memory only: the next turn finds out again.
+      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you', 'account_limit'].includes(chat.state)) {
         chat.state = 'idle';
       }
       chat.waitingFor = null;
@@ -301,10 +303,13 @@ export class Engine {
     return this.saveMessage({ replyTo: null, reason: null, ...m, id: randomUUID(), at: this.iso() });
   }
 
-  private setMessageStatus(id: Id | null, status: Message['status']): void {
+  // `reason` (for a failure) replaces the message's reason.
+  private setMessageStatus(id: Id | null, status: Message['status'], reason?: string): void {
     if (!id) return;
     const m = this.store.getMessage(id);
-    if (m && m.status !== status) this.saveMessage({ ...m, status });
+    if (m && (m.status !== status || (reason !== undefined && m.reason !== reason))) {
+      this.saveMessage({ ...m, status, ...(reason !== undefined ? { reason } : {}) });
+    }
   }
 
   private transcript(chatId: Id, item: TranscriptItem): void {
@@ -321,6 +326,7 @@ export class Engine {
         startGen: 0,
         startPromise: null,
         needsPermission: false,
+        limit: null,
         unsubscribe: null,
         inTurn: false,
         turnWaiters: [],
@@ -486,6 +492,11 @@ export class Engine {
         this.saveChat(chat);
         return;
       case 'turn_end':
+        // One turn_end per prompt(): a stray one must never answer a waiting ask.
+        if (!r.inTurn) {
+          this.log(`"${chat.name}" sent a turn_end outside a turn; dropped`);
+          return;
+        }
         // The turn's end is written before anything that follows it.
         this.transcript(chatId, {
           type: 'turn_end',
@@ -502,13 +513,9 @@ export class Engine {
         return;
       }
       case 'account_limit': {
-        r.inTurn = false;
-        r.needsPermission = false;
-        chat.state = 'account_limit';
-        chat.waitingFor = null;
-        this.saveChat(chat);
-        const when = event.resetsAt ? ` It resets at ${event.resetsAt}.` : '';
-        this.failPending(chatId, `"${chat.name}" cannot answer: its account ${this.accountOf(chat).name} hit its limit.${when}`);
+        // Comes before the turn's turn_end. Everything waiting on this chat is answered now, not when the limit resets.
+        this.setLimit(chat, r, event.resetsAt);
+        this.failPending(chatId, this.limitText(chat)!);
         return;
       }
       case 'exit': {
@@ -539,7 +546,8 @@ export class Engine {
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
     if (contextTokens != null) chat.contextTokens = contextTokens;
     if (contextWindow != null) chat.contextWindow = contextWindow;
-    chat.state = 'finished_unread';
+    const limited = this.limitText(chat) !== null;
+    chat.state = limited ? 'account_limit' : 'finished_unread';
     chat.waitingFor = null;
     chat.unread = true;
     this.saveChat(chat);
@@ -553,8 +561,50 @@ export class Engine {
     const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
     for (const rec of answered) this.answerAsk(rec, chat, resultText, !(rec.call === null && live.has(rec.from)));
 
+    if (limited) return; // nothing new starts on it until the limit clears
     if (!chat.parentId) this.notify(chat, `${chat.name} finished`, resultText.slice(0, 200));
     this.drain(chat.id);
+  }
+
+  /* ---------- account limits ---------- */
+
+  private setLimit(chat: Chat, r: Runtime, resetsAt: string | null): void {
+    if (r.limit?.timer) clearTimeout(r.limit.timer);
+    r.limit = { resetsAt, timer: null };
+    const wait = resetsAt ? Date.parse(resetsAt) - this.now() : NaN;
+    if (Number.isFinite(wait) && wait > 0) {
+      // Clears the state on the map when the reset time passes; limitText() also checks it on use.
+      r.limit.timer = setTimeout(() => this.limitText(chat), Math.min(wait + 1_000, 2 ** 31 - 1));
+      r.limit.timer.unref();
+    }
+    r.needsPermission = false;
+    chat.state = 'account_limit';
+    chat.waitingFor = null;
+    this.saveChat(chat);
+  }
+
+  private clearLimit(chat: Chat, r: Runtime): void {
+    if (!r.limit) return;
+    if (r.limit.timer) clearTimeout(r.limit.timer);
+    r.limit = null;
+    if (chat.state === 'account_limit') {
+      chat.state = r.inTurn ? 'working' : 'idle';
+      this.saveChat(chat);
+    }
+  }
+
+  // Why nothing can be delivered to this chat now, or null. Clears a limit whose reset time has passed.
+  private limitText(chat: Chat): string | null {
+    const r = this.runtimes.get(chat.id);
+    if (!r?.limit) return null;
+    const { resetsAt } = r.limit;
+    if (resetsAt && Date.parse(resetsAt) <= this.now()) {
+      this.clearLimit(chat, r);
+      if (!r.inTurn) this.drain(chat.id);
+      return null;
+    }
+    const account = this.accounts.get(chat.accountId)?.name ?? 'unknown';
+    return `${chat.name}'s account (${account}) is at its limit until ${resetsAt ?? 'unknown'}. Ask another chat.`;
   }
 
   // Starts the next queued delivery soon, outside the adapter's event listener: an adapter may still be
@@ -571,6 +621,8 @@ export class Engine {
 
   private drainNow(chatId: Id): void {
     if (this.closing) return;
+    const chat = this.chats.get(chatId);
+    if (chat && this.limitText(chat)) return;
     const r = this.runtime(chatId);
     if (!r.proc || r.inTurn || r.starting) return;
     const next = r.queue.shift();
@@ -608,8 +660,16 @@ export class Engine {
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
-  private deliver(chat: Chat, d: Delivery): 'delivered' | 'queued' {
+  private deliver(chat: Chat, d: Delivery): 'delivered' | 'queued' | 'refused' {
     const r = this.runtime(chat.id);
+    const limit = this.limitText(chat);
+    if (limit) {
+      if (d.waiter) this.failAsk(d.waiter, limit);
+      else if (d.messageId) this.setMessageStatus(d.messageId, 'failed', limit);
+      // An answer to one of its own tickets is kept for its next turn, without a wake.
+      else this.newMessage({ from: d.from, to: chat.id, kind: 'note', text: d.text, status: 'queued' });
+      return 'refused';
+    }
     const free = !!r.proc && !r.inTurn && !r.starting && r.queue.length === 0;
     r.queue.push(d);
     if (!free) this.setMessageStatus(d.messageId, 'queued');
@@ -721,7 +781,7 @@ export class Engine {
   private failAsk(rec: AskRec, reason: string): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed');
+    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
     if (rec.call) {
       this.resolveCall(rec, { text: reason, isError: true });
       return;
@@ -761,8 +821,16 @@ export class Engine {
     for (const rec of recs) this.failAsk(rec, reason);
     for (const d of queued) {
       if (d.waiter) this.failAsk(d.waiter, reason);
-      else this.setMessageStatus(d.messageId, 'failed');
+      else this.setMessageStatus(d.messageId, 'failed', reason);
     }
+  }
+
+  // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
+  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', text: string): ToolResult | null {
+    const limit = this.limitText(target);
+    if (!limit) return null;
+    this.newMessage({ from: caller.id, to: target.id, kind, text, status: 'failed', reason: limit });
+    return { text: limit, isError: true };
   }
 
   // Does `chatId` wait on `target`, directly or through a chain? Follows every live call of each chat:
@@ -871,6 +939,8 @@ export class Engine {
   async toolAsk(chatId: Id, args: { chat: string; message: string; reason?: string }, signal?: AbortSignal): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
+    const refused = this.refuseIfLimited(caller, target, 'ask', args.message);
+    if (refused) return refused;
     const tr = this.runtime(target.id);
 
     // The target asked the caller a circle question: this ask is the answer to it.
@@ -943,6 +1013,8 @@ export class Engine {
   async toolTell(chatId: Id, args: { chat: string; message: string }): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
+    const refused = this.refuseIfLimited(caller, target, 'tell', args.message);
+    if (refused) return refused;
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued' });
     const how = this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: null, messageId: message.id });
     return {
@@ -1103,6 +1175,8 @@ export class Engine {
     }
     const r = this.runtime(chat.id);
     if (!r.proc) this.assertRunnable(this.accountOf(chat));
+    // The user writing to a chat at its limit means: try again.
+    this.clearLimit(chat, r);
     const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'delivered' });
     if (chat.parentId && this.chats.has(chat.parentId)) {
       // Its master reads this on its next turn, without being woken.

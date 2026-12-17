@@ -190,3 +190,69 @@ describe('asks between chats', () => {
     expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
   });
 });
+
+describe('account limits', () => {
+  const limitText = (resetsAt: string) => `Limited's account (Claude Personal) is at its limit until ${resetsAt}. Ask another chat.`;
+
+  it('a chat at its limit stays limited after its turn, answers queued and new asks at once, and clears when the user writes', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Late: 'Gemini', Limited: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Limited', async (p) => {
+      if (p === 'work') await hold.promise;
+      return `did ${p}`;
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Limited', message: 'q1' })).text);
+    h.scripts.set('Late', async (_p, ctx) => (await ctx.call('ask', { chat: 'Limited', message: 'q2' })).text);
+
+    await h.cmd({ type: 'send', chatId: h.chat('Limited').id, text: 'work' });
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
+
+    // The adapter reports the limit before the turn's end.
+    h.proc('Limited').emit({ type: 'account_limit', resetsAt: '2026-12-18T15:00:00Z' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker answered')).toBe(limitText('2026-12-18T15:00:00Z'));
+    hold.open();
+    await h.waitFor(resultOf('Limited'), 'Limited turn end');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.chat('Limited').state).toBe('account_limit');
+
+    await h.cmd({ type: 'send', chatId: h.chat('Late').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Late'), 'Late answered')).toBe(limitText('2026-12-18T15:00:00Z'));
+    expect(h.engine.snapshot().messages.filter((m) => m.kind === 'ask').map((m) => m.status)).toEqual(['failed', 'failed']);
+    expect(h.turns.filter((t) => t.chat === 'Limited')).toHaveLength(1);
+
+    await h.cmd({ type: 'send', chatId: h.chat('Limited').id, text: 'try again' });
+    expect(await h.waitFor(resultOf('Limited', 1), 'Limited second turn')).toBe('did try again');
+    expect(h.chat('Limited').state).toBe('finished_unread');
+  });
+
+  it('the limit clears once its reset time has passed', async () => {
+    let now = Date.parse('2026-12-17T10:00:00Z');
+    h = await startHarness({ now: () => now });
+    await h.setup({ Asker: 'Claude Work', Limited: 'Claude Personal' });
+    h.scripts.set('Limited', () => 'fresh answer');
+    h.scripts.set('Asker', async (p, ctx) => (await ctx.call('ask', { chat: 'Limited', message: p })).text);
+    h.proc('Limited').emit({ type: 'account_limit', resetsAt: '2026-12-17T11:00:00.000Z' });
+    expect(h.chat('Limited').state).toBe('account_limit');
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'before' });
+    expect(await h.waitFor(resultOf('Asker'), 'refused')).toBe(limitText('2026-12-17T11:00:00.000Z'));
+    now += 61 * 60_000;
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'after' });
+    expect(await h.waitFor(resultOf('Asker', 1), 'answered')).toBe('fresh answer');
+  });
+
+  it('a turn_end the core did not ask for is dropped', async () => {
+    h = await startHarness();
+    await h.setup({ Quiet: 'Claude Work' });
+    h.proc('Quiet').emit({
+      type: 'turn_end',
+      resultText: 'stray',
+      usage: { inputTokens: null, outputTokens: null, cacheReadTokens: null, costUsd: null, contextTokens: null, contextWindow: null },
+    });
+    expect(h.chat('Quiet')).toMatchObject({ state: 'idle', unread: false, lastTurnAt: null });
+    const items = await h.cmd<unknown[]>({ type: 'get_transcript', chatId: h.chat('Quiet').id, afterSeq: 0 });
+    expect(items).toEqual([]);
+  });
+});
