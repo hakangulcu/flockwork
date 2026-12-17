@@ -80,7 +80,7 @@ describe('EngineClient', () => {
     expect(seen).toEqual(['notify']);
   });
 
-  it('fails waiting commands when the connection drops, then reconnects', async () => {
+  it('fails waiting commands when the connection drops, then reconnects and asks for a fresh snapshot', async () => {
     vi.useFakeTimers();
     const { client, socket } = connect();
     const statuses: string[] = [];
@@ -94,6 +94,8 @@ describe('EngineClient', () => {
     expect(FakeSocket.all).toHaveLength(2);
     FakeSocket.all[1]!.open();
     expect(statuses).toEqual(['open', 'connecting', 'open']);
+    expect(FakeSocket.all[1]!.sent.map((c) => c.type)).toEqual(['hello']); // re-sync after a reconnect
+    expect(socket.sent.map((c) => c.type)).toEqual(['hello']); // the first connect gets its snapshot unasked
     client.close();
   });
 });

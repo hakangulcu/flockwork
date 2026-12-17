@@ -1,11 +1,12 @@
-// The Electron main process: starts the engine, opens the window, keeps both alive while the window
-// is closed, and stops the engine gently on Cmd+Q.
+// The Electron main process: starts the engine, opens the window, restarts the engine if it dies,
+// keeps both alive while the window is closed, and stops the engine (and waits for it) on quit.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol, type IpcMainEvent } from 'electron';
-import { CHANNELS, type ConnectionInfo } from './bridge.js';
-import { startEngine, type EngineHandle } from './engine.js';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol } from 'electron';
+import { CHANNELS, type ConnectionInfo, type EngineState } from './bridge.js';
+import { launchEngine, type EngineProcess } from './engine.js';
+import { readRepo } from './git.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -15,17 +16,23 @@ const devUrl = process.env.ORCHESTRATOR_DEV_URL || null;
 const forceDemo = process.argv.includes('--demo');
 const APP_ORIGIN = 'app://orchestrator';
 const pageOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
+const RESTARTS = 4; // attempts before the window says the engine failed
+const BACKOFF_MS = [1000, 2000, 4000, 8000];
+const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
+const log = (line: string) => console.log(`[app] ${line}`);
 
-const CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  'connect-src ws://127.0.0.1:*',
-  "object-src 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-].join('; ');
+// The page may only connect to the engine it was loaded for; a restarted engine reloads the page.
+const csp = (connection: ConnectionInfo) =>
+  [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `connect-src ${connection.mode === 'engine' ? `ws://127.0.0.1:${connection.port}` : "'none'"}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.setName('Orchestrator');
@@ -38,44 +45,127 @@ if (!app.requestSingleInstanceLock()) {
 
 function main() {
   let win: BrowserWindow | null = null;
-  let engine: EngineHandle | null = null;
+  let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
+  let connection: ConnectionInfo | null = null;
+  let firstConnection!: () => void;
+  const connected = new Promise<void>((resolve) => (firstConnection = resolve));
+  let attempts = 0;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
   let running = 0; // chats that would stop on quit, reported by the window
-  let quitting = false;
+  let quitting = false; // no restarts from here on
   let asking = false;
+  let stopping = false;
+  let exitNow = false;
+  const notes = new Set<Notification>(); // a notification nobody references can lose its click
 
-  const connection: Promise<ConnectionInfo> = (async () => {
-    await app.whenReady();
-    if (forceDemo) return { mode: 'demo', reason: 'Started with --demo.' };
-    if (!existsSync(enginePath)) return { mode: 'demo', reason: 'The engine is not built yet.' };
+  const tell = (state: EngineState) => win?.webContents.send(CHANNELS.engineState, state);
+  const setConnection = (next: ConnectionInfo) => {
+    const reload = connection !== null;
+    connection = next;
+    firstConnection();
+    if (reload && win) win.webContents.reload(); // new port: new CSP, new connection
+  };
+
+  async function start() {
+    if (quitting) return;
+    if (forceDemo) return setConnection({ mode: 'demo', reason: 'Started with --demo.' });
+    if (!existsSync(enginePath)) return setConnection({ mode: 'demo', reason: 'The engine is not built yet.' });
+    let lastLine = '';
+    const proc = launchEngine({
+      enginePath,
+      allowedOrigins: [pageOrigin],
+      log: (line) => {
+        lastLine = line.replace(/^\[engine\] /, '');
+        console.log(`[engine] ${lastLine}`);
+      },
+    });
+    engine = proc;
+    const startedAt = Date.now();
+    void proc.exited.then(({ code, signal }) => {
+      log(`engine exited (${signal ?? `code ${code}`})`);
+      if (engine === proc) engine = null;
+      if (quitting) return;
+      if (Date.now() - startedAt > STABLE_MS) attempts = 0;
+      restart(`The engine stopped (${signal ?? `code ${code}`})${lastLine ? `: ${lastLine}` : ''}.`);
+    });
     try {
-      engine = await startEngine({ enginePath, allowedOrigins: [pageOrigin] });
-      engine.onExit((code, signal) => {
-        console.log(`[engine] exited (${signal ?? `code ${code}`})`);
-        engine = null;
-      });
-      return { mode: 'engine', port: engine.ready.port, token: engine.ready.token };
+      const ready = await proc.ready;
+      if (quitting) return;
+      log(`engine ready on port ${ready.port}`);
+      setConnection({ mode: 'engine', port: ready.port, token: ready.token });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      console.error(`[engine] ${why}`);
-      return { mode: 'demo', reason: `The engine did not start: ${why}` };
+      log(`engine did not start: ${why}`);
+      // The window opens now and says so; the exit handler above schedules the next attempt.
+      if (connection === null) {
+        connection = { mode: 'failed', reason: why, retrying: true };
+        firstConnection();
+      }
     }
-  })();
+  }
 
-  const fromWindow = (e: IpcMainEvent | Electron.IpcMainInvokeEvent) => !!win && e.sender === win.webContents;
+  function restart(reason: string) {
+    if (quitting || restartTimer) return;
+    if (attempts >= RESTARTS) {
+      log(`giving up after ${attempts} attempts`);
+      const why = `${reason} It did not start again after ${attempts} attempts.`;
+      connection = { mode: 'failed', reason: why, retrying: false };
+      firstConnection();
+      tell({ state: 'failed', reason: why });
+      return;
+    }
+    const wait = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length - 1)]!;
+    attempts++;
+    log(`restarting the engine in ${wait} ms (attempt ${attempts} of ${RESTARTS})`);
+    tell({ state: 'restarting', attempt: attempts, of: RESTARTS, reason });
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      void start();
+    }, wait);
+  }
 
-  ipcMain.handle(CHANNELS.connection, (e) => (fromWindow(e) ? connection : Promise.reject(new Error('Unknown sender'))));
+  const fromWindow = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => !!win && e.sender === win.webContents;
+
+  ipcMain.handle(CHANNELS.connection, async (e) => {
+    if (!fromWindow(e)) throw new Error('Unknown sender');
+    await connected;
+    return connection;
+  });
   ipcMain.on(CHANNELS.running, (e, n: unknown) => {
     if (fromWindow(e) && typeof n === 'number' && Number.isFinite(n)) running = Math.max(0, Math.floor(n));
+  });
+  ipcMain.on(CHANNELS.retryEngine, (e) => {
+    if (!fromWindow(e) || engine || restartTimer) return;
+    attempts = 0;
+    restart('Trying again.');
+  });
+  ipcMain.on(CHANNELS.useDemo, (e) => {
+    if (!fromWindow(e) || connection?.mode !== 'failed') return;
+    setConnection({ mode: 'demo', reason: 'You chose demo data because the engine did not start.' });
+  });
+  ipcMain.handle(CHANNELS.pickFolder, async (e) => {
+    if (!fromWindow(e) || !win) return null;
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose the repository folder',
+      buttonLabel: 'Choose',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    const dir = r.canceled ? undefined : r.filePaths[0];
+    if (!dir) return null;
+    return { path: dir, ...(await readRepo(dir)) };
   });
   ipcMain.on(CHANNELS.notify, (e, n: unknown) => {
     if (!fromWindow(e) || !Notification.isSupported()) return;
     const { chatId, title, body } = (n ?? {}) as Record<string, unknown>;
     if (typeof chatId !== 'string' || typeof title !== 'string' || typeof body !== 'string') return;
     const note = new Notification({ title, body });
+    notes.add(note);
     note.on('click', () => {
+      notes.delete(note);
       show();
       win?.webContents.send(CHANNELS.openChat, chatId);
     });
+    note.on('close', () => notes.delete(note));
     note.show();
   });
 
@@ -111,52 +201,65 @@ function main() {
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     // Closing the window only hides it: the engine and its chats keep running, the Dock icon reopens it.
     win.on('close', (e) => {
-      if (quitting) return;
+      if (exitNow) return;
       e.preventDefault();
       win?.hide();
     });
     win.on('closed', () => (win = null));
-    void win.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`);
+    // The page's CSP names the engine's port, so it loads once the engine is ready (or has failed).
+    void connected.then(() => win?.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`));
   }
 
   async function stopAndQuit() {
-    if (asking) return;
-    asking = true;
-    try {
-      if (engine && running > 0) {
+    quitting = true; // no restart from here on
+    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer = null;
+    const proc = engine;
+    if (proc?.running) {
+      const n = connection?.mode === 'engine' ? running : 0;
+      if (n > 0) {
+        asking = true;
         const { response } = await dialog.showMessageBox({
           type: 'question',
           buttons: ['Stop and quit', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
-          message: `Stop ${running} working ${running === 1 ? 'chat' : 'chats'} and quit?`,
+          message: `Stop ${n} working ${n === 1 ? 'chat' : 'chats'} and quit?`,
           detail: 'They can be continued when you open the app again.',
         });
-        if (response === 1) return;
+        asking = false;
+        if (response === 1) {
+          quitting = false;
+          if (!engine) restart('The engine stopped.');
+          return;
+        }
       }
-      quitting = true;
-      const e = engine;
-      engine = null;
-      await e?.stop();
-      setImmediate(() => app.quit()); // a quit asked for inside a cancelled one can be dropped
-    } finally {
-      asking = false;
+      stopping = true;
+      log(`stopping the engine${n ? ` and ${n} working ${n === 1 ? 'chat' : 'chats'}` : ''}`);
+      if (n > 0) {
+        win?.show();
+        tell({ state: 'stopping', chats: n });
+      }
+      await proc.stop(10_000); // SIGTERM, then SIGKILL: no engine outlives the app
+      log('engine stopped');
     }
+    exitNow = true;
+    app.exit(0);
   }
 
   app.on('second-instance', show);
   app.on('activate', show);
   app.on('before-quit', (e) => {
-    if (!engine) {
-      quitting = true; // nothing to stop: quit now
-      return;
-    }
+    if (exitNow) return;
     e.preventDefault();
+    if (asking || stopping) return; // a second Cmd+Q waits for the first
     void stopAndQuit();
   });
   app.on('window-all-closed', () => {
     // stay in the Dock; the engine keeps working
   });
+  // A SIGTERM reaches us as a quit too (Chromium handles it and calls app.quit); a second one kills the app,
+  // and the engine then follows because its stdin closes.
 
   void app.whenReady().then(() => {
     protocol.handle('app', async (req) => {
@@ -165,9 +268,10 @@ function main() {
       if (url.host !== 'orchestrator' || !file.startsWith(windowDir + path.sep)) return new Response('Not found', { status: 404 });
       const res = await net.fetch(pathToFileURL(file).toString());
       const headers = new Headers(res.headers);
-      headers.set('Content-Security-Policy', CSP);
+      headers.set('Content-Security-Policy', csp(connection ?? { mode: 'demo', reason: '' }));
       return new Response(res.body, { status: res.status, headers });
     });
     createWindow();
+    void start();
   });
 }

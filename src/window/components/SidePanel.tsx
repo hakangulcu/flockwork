@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, Id, PermissionMode, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
 import { Meter } from '../map/MapView';
-import { Model, STATE_LABEL, describeTool, inputText, shortPath, tok } from '../model';
+import { Model, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
 import { Icon, Own, accColor } from './icons';
 
@@ -15,8 +15,10 @@ export interface PanelProps {
   sel: string | null;
   view: string;
   run: Run;
+  draft: string; // text to put in the chat's input when its panel opens
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
+  onAnswered(chatId: Id, requestId: string): void;
 }
 
 export function SidePanel(props: PanelProps) {
@@ -50,14 +52,17 @@ export function mergeTarget(model: Model, c: Chat): Chat | undefined {
   return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
 }
 
-function ChatPanel({ model, run, onClose, onMerge, c }: PanelProps & { c: Chat }) {
+function ChatPanel({ model, run, onClose, onMerge, onAnswered, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(drafted);
+  useEffect(() => {
+    if (drafted) setDraft(drafted);
+  }, [drafted]);
   const [heir, setHeir] = useState('');
   const models = a.models.some((m) => m.id === c.model) ? a.models : [{ id: c.model, label: c.model, efforts: [], contextWindow: null }, ...a.models];
   const efforts = model.modelInfo(c)?.efforts ?? [];
@@ -70,6 +75,8 @@ function ChatPanel({ model, run, onClose, onMerge, c }: PanelProps & { c: Chat }
     if (b) b.scrollTop = b.scrollHeight;
   }, [items.length]);
 
+  const answer = (requestId: string, allow: boolean) =>
+    void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
   const send = () => {
     const text = draft.trim();
     if (!text || c.openElsewhere) return;
@@ -99,7 +106,7 @@ function ChatPanel({ model, run, onClose, onMerge, c }: PanelProps & { c: Chat }
         <div>
           <h2>{c.name}</h2>
           <p>
-            {STATE_LABEL[c.state]}
+            {model.label(c)}
             {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
           </p>
         </div>
@@ -256,15 +263,15 @@ function ChatPanel({ model, run, onClose, onMerge, c }: PanelProps & { c: Chat }
               );
             }
             case 'permission_request':
-              return info.pending?.requestId === item.requestId ? (
+              return info.open.some((o) => o.requestId === item.requestId) ? (
                 <div key={seq} className="permit">
                   <p>Wants to {item.tool === 'Bash' ? 'run a command' : `use ${item.tool}`}</p>
                   <code>{inputText(item.input)}</code>
                   <div>
-                    <button className="btn main" onClick={() => void run({ type: 'answer_permission', chatId: c.id, requestId: item.requestId, allow: true })}>
+                    <button className="btn main" onClick={() => answer(item.requestId, true)}>
                       Allow
                     </button>
-                    <button className="btn" onClick={() => void run({ type: 'answer_permission', chatId: c.id, requestId: item.requestId, allow: false })}>
+                    <button className="btn" onClick={() => answer(item.requestId, false)}>
                       Deny
                     </button>
                   </div>
@@ -431,10 +438,10 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
           </div>
         ))}
         <p className="note" style={{ margin: '10px 0' }}>
-          Change or delete anything in your setup and this list follows. Your projects, chats and messages stay.
+          The engine reads your setup when it starts. Your projects, chats and messages stay.
         </p>
-        <button className="btn" onClick={() => void run({ type: 'hello' }, 'Setup is up to date')}>
-          Read again
+        <button className="btn" onClick={() => void run({ type: 'hello' }, 'Shown as the engine has it now')}>
+          Refresh this view
         </button>
       </div>
     </>

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
-import { Model, STATE_DOT, STATE_LABEL, firstSentence, inputText, isRunning, jobsText, needsYou, shortPath, tok } from '../model';
+import { Model, firstSentence, inputText, isRunning, jobsText, needsYou, shortPath, tok } from '../model';
 import { bossLines, chooseLayout, ends, fitTransform, key, pairs, round, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -42,7 +42,7 @@ export function mapInput(model: Model, view: string): MapInput {
         project: c.projectId,
         task: c.taskId && open.has(c.taskId) ? c.taskId : null,
         parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
-        tall: !!info.pending,
+        tall: info.open.length > 0,
         subs: info.subs.length + (c.isCoder ? 1 : 0),
       };
     }),
@@ -318,7 +318,7 @@ export function MapView(props: MapProps) {
           sel={sel === k}
           fade={!!only && c.accountId !== only}
           onOpen={guard(() => props.onOpenChat(k))}
-          onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).pending!.requestId, allow)}
+          onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
         />,
       );
     }
@@ -429,7 +429,7 @@ function ChatNode(props: {
       style={{ ...props.style, height: props.h }}
       tabIndex={0}
       role="button"
-      aria-label={`${c.name}, ${a.name}, ${STATE_LABEL[c.state]}`}
+      aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
       onClick={props.onOpen}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -448,7 +448,7 @@ function ChatNode(props: {
       </div>
       <div className="nb">
         <div className="t">
-          <i className={'st ' + STATE_DOT[c.state]} title={STATE_LABEL[c.state]} />
+          <i className={'st ' + model.dot(c)} title={model.label(c)} />
           <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
           {k > 0 && <span className="note">manages {k}</span>}
         </div>
@@ -457,9 +457,12 @@ function ChatNode(props: {
         </div>
         <Meter model={model} c={c} jobs={info.jobs} />
       </div>
-      {info.pending && (
+      {info.open[0] && (
         <div className="ask" onClick={(e) => e.stopPropagation()}>
-          <code title={inputText(info.pending.input)}>{inputText(info.pending.input)}</code>
+          <code title={inputText(info.open[0].input)}>
+            {info.open.length > 1 ? `1 of ${info.open.length}: ` : ''}
+            {inputText(info.open[0].input)}
+          </code>
           <button className="mini" onClick={() => props.onAnswer(true)}>
             Allow
           </button>

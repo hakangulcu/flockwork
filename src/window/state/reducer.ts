@@ -1,21 +1,23 @@
 // Applies engine events to the window's copy of the engine state. Pure: no I/O, no time.
 import type { AppState, EngineEvent, Id, Message, RuleScope, TranscriptEvent } from '../../shared/protocol';
 
-// The window keeps at most this many messages; older ones count as hidden.
-export const MESSAGE_CAP = 300;
+// The window keeps at most this many messages (the engine's snapshot size); older ones count as hidden.
+export const MESSAGE_CAP = 500;
 
 export interface ClientState {
   app: AppState | null; // null until the first snapshot
   transcripts: Record<Id, TranscriptEvent[]>; // per chat, sorted by seq, no duplicates
   liveMessageId: Id | null; // the newest message that arrived after the snapshot
+  answered: Record<Id, string[]>; // permission requests the user answered, per chat
 }
 
 export type ClientAction =
   | EngineEvent
   | { type: 'older_messages'; messages: Message[] } // reply to get_messages
-  | { type: 'transcript_batch'; events: TranscriptEvent[] }; // reply to get_transcript
+  | { type: 'transcript_batch'; events: TranscriptEvent[] } // reply to get_transcript
+  | { type: 'permission_answered'; chatId: Id; requestId: string }; // the engine took the answer
 
-export const initialState: ClientState = { app: null, transcripts: {}, liveMessageId: null };
+export const initialState: ClientState = { app: null, transcripts: {}, liveMessageId: null, answered: {} };
 
 function upsert<T>(list: T[], item: T, same: (a: T, b: T) => boolean): T[] {
   const i = list.findIndex((x) => same(x, item));
@@ -48,7 +50,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     const ids = new Set(action.state.chats.map((c) => c.id));
     const transcripts: Record<Id, TranscriptEvent[]> = {};
     for (const [id, list] of Object.entries(state.transcripts)) if (ids.has(id)) transcripts[id] = list;
-    return { app: action.state, transcripts, liveMessageId: null };
+    return { app: action.state, transcripts, liveMessageId: null, answered: state.answered };
   }
   const app = state.app;
   if (!app) return state; // nothing to apply to before the first snapshot
@@ -73,6 +75,9 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       if (app.messages.some((x) => x.id === m.id)) {
         return { ...state, app: { ...app, messages: app.messages.map((x) => (x.id === m.id ? m : x)) } };
       }
+      // An update to a message older than the ones kept: it is already counted as hidden.
+      const oldest = app.messages[0];
+      if (app.messagesHidden > 0 && oldest && m.at < oldest.at) return state;
       let messages = [...app.messages, m];
       let messagesHidden = app.messagesHidden;
       if (messages.length > MESSAGE_CAP) {
@@ -95,6 +100,11 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, transcripts: addTranscript(state.transcripts, [action.event]) };
     case 'transcript_batch':
       return { ...state, transcripts: addTranscript(state.transcripts, action.events) };
+    case 'permission_answered': {
+      const list = state.answered[action.chatId] ?? [];
+      if (list.includes(action.requestId)) return state;
+      return { ...state, answered: { ...state.answered, [action.chatId]: [...list, action.requestId] } };
+    }
     case 'notify':
     case 'reply':
       return state; // side effects only: handled by the connection and the window

@@ -115,7 +115,16 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .row.tool{font:11.5px var(--mono);color:var(--soft);margin-bottom:6px}.row.err{color:var(--bad)}.row.think{color:var(--soft);font-style:italic}
 .ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
 .status .lim{display:flex;gap:6px;align-items:center}.status .low{color:var(--need)}.status .out{color:var(--bad)}
-.status .conn{color:var(--need)}
+.status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
+.st.offline{border-style:dashed;border-color:var(--gray)}
+.tab.add{font-size:16px;padding:0 12px;border-right:0}
+.empty{margin:auto;justify-content:center;max-width:380px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;padding:24px}
+.empty h2{font-size:15px;font-weight:600}.empty p{color:var(--soft);line-height:1.5}
+.offbar{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:6;background:var(--card);border:1px solid var(--need);color:var(--ink);border-radius:8px;padding:7px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.08);max-width:90%}
+.cover{position:fixed;inset:0;z-index:50;background:color-mix(in srgb,var(--bg) 82%,transparent);display:flex;align-items:center;justify-content:center}
+.cover>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 22px;max-width:420px;display:flex;flex-direction:column;gap:10px}
+.cover h2{font-size:15px;font-weight:600}.cover p{color:var(--soft);line-height:1.5}.cover .end{display:flex;gap:8px;justify-content:flex-end}
+.pick{display:flex;gap:8px}.pick input{flex:1;cursor:pointer}
 .form{display:grid;grid-template-columns:1fr 1fr;gap:10px}.form .w{grid-column:1/-1}.form .end{display:flex;justify-content:flex-end;gap:6px;grid-column:1/-1}
 .checks{display:flex;gap:4px 12px;flex-wrap:wrap;margin-top:4px}.checks label{display:flex;gap:5px;align-items:center;color:var(--ink);font-size:13px}.checks input{width:auto;height:auto;margin:0;display:inline}
 fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:12px;color:var(--soft);padding:0}

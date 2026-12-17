@@ -1,7 +1,7 @@
 // Runs in the sandboxed window before the page. Gives the page a small, fixed API and nothing else.
 // CommonJS on purpose: sandboxed preload scripts cannot be ES modules.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ConnectionInfo, OrchestratorBridge } from './bridge.js';
+import type { ConnectionInfo, EngineState, OrchestratorBridge, PickedFolder } from './bridge.js';
 
 // Kept in step with CHANNELS in bridge.ts (a sandboxed preload cannot import other files).
 const CH = {
@@ -9,17 +9,29 @@ const CH = {
   running: 'orchestrator:running',
   notify: 'orchestrator:notify',
   openChat: 'orchestrator:open-chat',
+  engineState: 'orchestrator:engine-state',
+  retryEngine: 'orchestrator:retry-engine',
+  useDemo: 'orchestrator:use-demo',
+  pickFolder: 'orchestrator:pick-folder',
+};
+
+const listen = <T,>(channel: string, listener: (value: T) => void) => {
+  const handler = (_: unknown, value: T) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
 };
 
 const bridge: OrchestratorBridge = {
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
   setRunningCount: (n) => ipcRenderer.send(CH.running, n),
   notify: (n) => ipcRenderer.send(CH.notify, { chatId: String(n.chatId), title: String(n.title), body: String(n.body) }),
-  onOpenChat: (listener) => {
-    const handler = (_: unknown, chatId: unknown) => typeof chatId === 'string' && listener(chatId);
-    ipcRenderer.on(CH.openChat, handler);
-    return () => ipcRenderer.removeListener(CH.openChat, handler);
-  },
+  onOpenChat: (listener) => listen<unknown>(CH.openChat, (id) => typeof id === 'string' && listener(id)),
+  onEngineState: (listener) => listen<EngineState>(CH.engineState, listener),
+  retryEngine: () => ipcRenderer.send(CH.retryEngine),
+  useDemo: () => ipcRenderer.send(CH.useDemo),
+  pickFolder: () => ipcRenderer.invoke(CH.pickFolder) as Promise<PickedFolder | null>,
 };
 
 contextBridge.exposeInMainWorld('orchestrator', bridge);

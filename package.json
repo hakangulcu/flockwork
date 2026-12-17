@@ -9,7 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.window.json",
+    "typecheck": "tsc -p tsconfig.test.json && tsc --noEmit -p tsconfig.window.json",
     "test": "vitest run",
     "build:engine": "tsc -p tsconfig.json",
     "engine": "npm run build:engine && node dist/engine/main.js",

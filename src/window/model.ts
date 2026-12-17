@@ -132,7 +132,7 @@ export interface Pending {
 export interface ChatInfo {
   doing: string; // the card's activity line
   subs: Sub[];
-  pending: Pending | null; // the permission request waiting for an answer
+  open: Pending[]; // permission requests waiting for an answer, oldest first
   jobs: number;
 }
 
@@ -178,8 +178,11 @@ export class Model {
     readonly transcripts: Record<Id, TranscriptEvent[]>,
     hidden: ReadonlySet<Id> = new Set(),
     readonly now = Date.now(),
+    private readonly answered: Record<Id, string[]> = {},
+    readonly offline = false, // not connected: nothing is shown as working or waiting
   ) {
-    this.chats = app.chats.filter((c) => !hidden.has(c.id));
+    const shown = app.chats.filter((c) => !hidden.has(c.id));
+    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null })) : shown;
     for (const a of app.accounts) this.accountById.set(a.id, a);
     for (const c of this.chats) this.chatById.set(c.id, c);
     for (const c of this.chats) {
@@ -230,6 +233,13 @@ export class Model {
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);
   }
+  // The dot and the words for a chat's state; while disconnected the state is not known.
+  dot(c: Chat): string {
+    return this.offline ? 'offline' : STATE_DOT[c.state];
+  }
+  label(c: Chat): string {
+    return this.offline ? 'State not known while disconnected' : STATE_LABEL[c.state];
+  }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];
   }
@@ -269,34 +279,31 @@ export class Model {
     if (hit) return hit;
     const items = (this.transcripts[c.id] ?? []).map((e) => e.item);
     const subsMap = new Map<string, Sub>();
-    let pending: Pending | null = null;
-    const answered = new Set<string>();
+    // Permission requests of the current turn, by id, minus the ones answered.
+    const answered = new Set(this.answered[c.id] ?? []);
+    let open: Pending[] = [];
     for (const it of items) {
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
-      if (it.type === 'tool_result') answered.add(it.callId);
+      else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      else if (it.type === 'tool_result') open = open.filter((p) => p.requestId !== it.callId);
+      else if (it.type === 'turn_end') open = [];
     }
-    if (c.state === 'needs_permission') {
-      for (let i = items.length - 1; i >= 0; i--) {
-        const it = items[i]!;
-        if (it.type === 'permission_request' && !answered.has(it.requestId)) {
-          pending = { requestId: it.requestId, tool: it.tool, input: it.input };
-          break;
-        }
-      }
-    }
+    open = this.offline || c.state === 'stopped' || c.state === 'crashed' ? [] : open.filter((p) => !answered.has(p.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
-    const info: ChatInfo = { doing: this.doing(c, items, pending), subs: [...subsMap.values()], pending, jobs };
+    const info: ChatInfo = { doing: this.doing(c, items, open[0] ?? null), subs: [...subsMap.values()], open, jobs };
     this.info.set(c.id, info);
     return info;
   }
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null): string {
+    if (this.offline) return 'Not known: not connected to the engine';
+    if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
     const lastSaid = [...items].reverse().find((i) => i.type === 'assistant_text');
     switch (c.state) {
       case 'needs_permission':
-        return pending ? `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}` : 'Needs your permission';
+        return 'Needs your permission';
       case 'asked_you': {
         const text = lastSaid?.type === 'assistant_text' ? lastSaid.text : '';
         const q = text.split(/(?<=[.?!])\s+/).reverse().find((s) => s.endsWith('?'));

@@ -1,7 +1,7 @@
 // The parts around the map: project tabs, the chat tree, the Messages log and the status bar.
 import type { Chat, Id, Message } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
-import { Model, STATE_DOT, ago, firstSentence, isRunning, needsYou, restAfterFirst, until } from '../model';
+import { Model, ago, firstSentence, isRunning, needsYou, restAfterFirst, until } from '../model';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -13,6 +13,7 @@ export function TopBar(props: {
   onSetup(): void;
   onExisting(): void;
   onNew(): void;
+  onNewProject(): void;
 }) {
   const { model, view } = props;
   const live = model.chats.filter((c) => model.live(c));
@@ -40,6 +41,9 @@ export function TopBar(props: {
             </button>
           );
         })}
+        <button className="tab add" title="New project" aria-label="New project" onClick={props.onNewProject}>
+          +
+        </button>
       </div>
       <div className="acts">
         {n > 0 && (
@@ -57,7 +61,7 @@ export function TopBar(props: {
         <button className="btn" onClick={props.onExisting}>
           Existing chats
         </button>
-        <button className="btn main" onClick={props.onNew}>
+        <button className="btn main" disabled={!model.projects.length} title={model.projects.length ? undefined : 'Add a project first'} onClick={props.onNew}>
           New chat
         </button>
       </div>
@@ -81,7 +85,7 @@ export function Tree(props: {
   const leaf = (c: Chat, d: number): React.ReactNode => (
     <div key={c.id} style={{ display: 'contents' }}>
       <button className={'tr' + (sel === c.id ? ' on' : '')} style={{ '--d': d } as React.CSSProperties} onClick={() => props.onOpen(c.id)}>
-        <i className={'st ' + STATE_DOT[c.state]} />
+        <i className={'st ' + model.dot(c)} />
         <span className={'n' + (c.unread ? ' unread' : '')}>{c.name}</span>
         <Own account={model.account(c.accountId)} />
       </button>
@@ -297,17 +301,23 @@ export function Log(props: {
   );
 }
 
-export function StatusBar({ model, status, demo }: { model: Model; status: ConnectionStatus; demo: boolean }) {
+export function StatusBar({ model, status, engineNote }: { model: Model; status: ConnectionStatus; engineNote: string }) {
   const live = model.chats.filter((c) => model.live(c));
   const how = model.messages.map(Model.how).filter((h) => h);
   const same = how.filter((h) => h!.k === 'same').length;
   return (
     <div className="status">
-      <span>
-        <i className="st working" />
-        {live.filter((c) => c.state === 'working').length} working
-      </span>
-      {!demo && status !== 'open' && <span className="conn">Connecting to the engine…</span>}
+      {model.offline ? (
+        <span className="conn">
+          <i className="st offline" />
+          {engineNote || (status === 'connecting' ? 'Not connected to the engine. Reconnecting…' : 'Not connected to the engine.')}
+        </span>
+      ) : (
+        <span>
+          <i className="st working" />
+          {live.filter((c) => c.state === 'working').length} working
+        </span>
+      )}
       <span className="opt">
         Work handed out: {same} to a chat that knew it, {how.length - same} to a new chat
       </span>

@@ -38,6 +38,7 @@ export class EngineClient implements Connection {
   private readonly listeners = new Set<(event: EngineEvent) => void>();
   private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
   private retries = 0;
+  private opened = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private readonly createSocket: (url: string) => SocketLike;
@@ -99,7 +100,11 @@ export class EngineClient implements Connection {
     this.socket = socket;
     socket.onopen = () => {
       this.retries = 0;
-      this.setStatus('open'); // the engine sends a snapshot first, no need to ask
+      this.setStatus('open');
+      // The engine sends a snapshot to every new connection; after a reconnect ask again anyway,
+      // so nothing that happened while the link was down is missed.
+      if (this.opened) this.send({ type: 'hello' }).catch(() => {});
+      this.opened = true;
     };
     socket.onmessage = (ev) => this.receive(ev.data);
     socket.onerror = () => {}; // onclose follows and handles it

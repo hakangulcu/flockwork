@@ -64,6 +64,30 @@ describe('reduce', () => {
     expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length);
   });
 
+  it('ignores an update to a message older than the ones it keeps: not added, not live, not counted', () => {
+    const s0 = start();
+    expect(app(s0).messagesHidden).toBeGreaterThan(0);
+    const oldest = app(s0).messages[0]!;
+    const before = new Date(Date.parse(oldest.at) - 60_000).toISOString();
+    const s = apply(s0, { type: 'message', message: msg('gone-1', before, { status: 'answered' }) });
+    expect(app(s).messages).toEqual(app(s0).messages);
+    expect(app(s).messagesHidden).toBe(app(s0).messagesHidden);
+    expect(s.liveMessageId).toBe(s0.liveMessageId);
+  });
+
+  it('updates a known message in place without making it live again', () => {
+    const s0 = apply(start(), { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z') }, { type: 'message', message: msg('n2', '2026-12-17T12:02:00Z') });
+    const s = apply(s0, { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z', { status: 'answered' }) });
+    expect(app(s).messages.map((m) => m.id)).toEqual(app(s0).messages.map((m) => m.id));
+    expect(app(s).messages.find((m) => m.id === 'n1')!.status).toBe('answered');
+    expect(s.liveMessageId).toBe('n2');
+  });
+
+  it('remembers which permission requests the user answered', () => {
+    const s = apply(start(), { type: 'permission_answered', chatId: 'c-code', requestId: 'perm-1' });
+    expect(s.answered['c-code']).toEqual(['perm-1']);
+  });
+
   it('puts older messages in front and lowers the hidden count', () => {
     const s0 = start();
     const older = [msg('o2', '2026-12-17T08:02:00Z'), msg('o1', '2026-12-17T08:01:00Z')];

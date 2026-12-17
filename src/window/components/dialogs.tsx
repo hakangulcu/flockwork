@@ -1,12 +1,12 @@
 // The New chat dialog and the Existing chats dialog.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
 import { Model, ago, effectiveRules, shortPath } from '../model';
 import { Own } from './icons';
+import { idOf, openNewChat } from './newChat';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
-const idOf = (data: unknown): Id | null =>
-  data && typeof data === 'object' && typeof (data as { id?: unknown }).id === 'string' ? (data as { id: string }).id : null;
 
 function useModal(onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -38,6 +38,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   const [mode, setMode] = useState<PermissionMode>('auto');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
   const under = model.chat(where);
   const rules = effectiveRules(model.app.rules, projectId, under?.taskId ?? null);
   const accounts = model.accounts.filter(
@@ -71,26 +72,22 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
     setBusy(true);
     setError('');
     try {
-      const title = name.trim() || 'New chat';
-      let taskId: Id | null = under?.taskId ?? null;
-      if (where === '+') {
-        taskId = idOf(await run({ type: 'create_task', projectId, name: title }));
-        if (!taskId) throw new Error('The engine did not return the new task.');
-      }
-      const chat = await run({
-        type: 'open_chat',
-        projectId,
-        taskId,
-        parentId: under?.id ?? null,
-        name: title,
-        accountId: acc.id,
-        model: mi.id,
-        effort: eff,
-        permissionMode: mode,
-        firstMessage: msg.trim() || null,
-      });
+      const id = await openNewChat(
+        run,
+        {
+          projectId,
+          where: under ? under.id : where === '+' ? '+' : '',
+          underTaskId: under?.taskId ?? null,
+          name: name.trim() || 'New chat',
+          accountId: acc.id,
+          model: mi.id,
+          effort: eff,
+          permissionMode: mode,
+          firstMessage: msg.trim() || null,
+        },
+        made.current,
+      );
       ref.current?.close();
-      const id = idOf(chat);
       if (id) onOpened(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -314,6 +311,95 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           </button>
           <button className="btn main" disabled={!chosen || !proj}>
             Continue here
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// A project is a repository folder the chats work in. The folder comes from the Mac's folder picker.
+export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
+  bridge?: OrchestratorBridge;
+  run: Run;
+  onClose(): void;
+  onCreated(projectId: Id): void;
+}) {
+  const ref = useModal(onClose);
+  const [name, setName] = useState('');
+  const [repoPath, setRepoPath] = useState('');
+  const [baseBranch, setBaseBranch] = useState('main');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const pick = async () => {
+    if (!bridge) return;
+    const picked = await bridge.pickFolder();
+    if (!picked) return;
+    setRepoPath(picked.path);
+    if (!name.trim()) setName(picked.path.split('/').filter(Boolean).pop() ?? '');
+    if (picked.baseBranch) setBaseBranch(picked.baseBranch);
+    setNote(picked.isGitRepo ? '' : 'This folder is not a git repository. Chats in tasks need one for their worktrees.');
+  };
+
+  const submit = async () => {
+    if (!repoPath) return setError('Choose the repository folder.');
+    setBusy(true);
+    setError('');
+    try {
+      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() || 'main' }));
+      ref.current?.close();
+      if (id) onCreated(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref}>
+      <h2>New project</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="w">
+          Repository folder
+          <span className="pick">
+            {bridge ? (
+              <>
+                <input readOnly placeholder="No folder chosen" value={repoPath ? shortPath(repoPath) : ''} title={repoPath} onClick={() => void pick()} />
+                <button type="button" className="btn" onClick={() => void pick()}>
+                  Choose…
+                </button>
+              </>
+            ) : (
+              <input placeholder="/Users/you/code/shop" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
+            )}
+          </span>
+        </label>
+        {note && <p className="note w">{note}</p>}
+        <label>
+          Name
+          <input required maxLength={40} placeholder="Shop API" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          Base branch
+          <input required maxLength={100} value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} />
+        </label>
+        <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
+        {error && <p className="err">{error}</p>}
+        <div className="end">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button className="btn main" disabled={busy}>
+            Add project
           </button>
         </div>
       </form>

@@ -11,5 +11,11 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: `${root}dist/window`, emptyOutDir: true, target: 'chrome140' },
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
-  test: { dir: root, include: ['src/**/*.test.ts'], environment: 'node' },
+  // Sources only: never the compiled copies in dist/ or other worktrees under .claude/.
+  test: {
+    dir: root,
+    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+    exclude: ['**/node_modules/**', 'dist/**', '.claude/**'],
+    environment: 'node',
+  },
 });

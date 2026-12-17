@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Chat, EngineEvent, Id, Message, PairCount, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, EngineEvent, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { makeDemo, type DemoData } from './data';
@@ -16,9 +16,17 @@ export class DemoEngine implements Connection {
   private olderGiven = false;
   private readonly data: DemoData;
 
-  constructor(private readonly stepMs = 3600) {
+  // `empty`: start with the accounts only, as on a first run, to try adding a project.
+  constructor(
+    private readonly stepMs = 3600,
+    private readonly empty = false,
+  ) {
     this.data = makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
+    if (empty) {
+      const app = this.state.app!;
+      this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], messages: [], messagesHidden: 0, pairs: [] } };
+    }
   }
 
   subscribe(listener: (event: EngineEvent) => void): () => void {
@@ -71,7 +79,7 @@ export class DemoEngine implements Connection {
 
   // One live step: messages get fresh ids and times, chats keep what the user changed.
   private play(): void {
-    if (document.hidden) return;
+    if (document.hidden || this.empty) return;
     const events = this.data.live[this.step % this.data.live.length]!;
     if (++this.step % this.data.live.length === 0) this.loop++;
     const now = new Date().toISOString();
@@ -268,8 +276,18 @@ export class DemoEngine implements Connection {
       }
       case 'list_existing_chats':
         return this.data.existing[body.accountId] ?? [];
-      case 'create_project':
-        throw new Error('Projects cannot be added in demo mode.');
+      case 'create_project': {
+        const project: Project = {
+          id: `p-${Date.now()}`,
+          name: body.name.trim(),
+          repoPath: body.repoPath,
+          baseBranch: body.baseBranch,
+          setupCommand: null,
+          copyFiles: [],
+        };
+        this.emit({ type: 'project', project });
+        return project;
+      }
     }
   }
 }
