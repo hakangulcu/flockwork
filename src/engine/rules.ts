@@ -1,0 +1,70 @@
+// Rules for the app's chats merge app < project < task: a lower level adds to a higher one and wins a clash.
+
+import type { Effort, Id, Provider, RuleScope, RuleSet } from '../shared/protocol.js';
+
+export type RuleLevel = RuleScope['level'];
+
+export interface Ruled<T> {
+  value: T;
+  level: RuleLevel; // which level set it, for error messages
+}
+
+export interface MergedRules {
+  allowedAccounts: Ruled<Id[]> | null;
+  allowedProviders: Ruled<Provider[]> | null;
+  defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
+  maxChatAgeMinutes: Ruled<number> | null;
+  text: string;
+}
+
+export function emptyRuleSet(scope: RuleScope): RuleSet {
+  return {
+    scope,
+    allowedAccounts: null,
+    allowedProviders: null,
+    defaults: { accountId: null, model: null, effort: null },
+    maxChatAgeMinutes: null,
+    text: '',
+  };
+}
+
+// `chain` is ordered from the highest level (app) to the lowest (task); missing levels are skipped.
+export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
+  const merged: MergedRules = {
+    allowedAccounts: null,
+    allowedProviders: null,
+    defaults: { accountId: null, model: null, effort: null },
+    maxChatAgeMinutes: null,
+    text: '',
+  };
+  const texts: string[] = [];
+  for (const rules of chain) {
+    if (!rules) continue;
+    const level = rules.scope.level;
+    if (rules.allowedAccounts) merged.allowedAccounts = { value: rules.allowedAccounts, level };
+    if (rules.allowedProviders) merged.allowedProviders = { value: rules.allowedProviders, level };
+    if (rules.defaults.accountId) merged.defaults.accountId = rules.defaults.accountId;
+    if (rules.defaults.model) merged.defaults.model = rules.defaults.model;
+    if (rules.defaults.effort) merged.defaults.effort = rules.defaults.effort;
+    if (rules.maxChatAgeMinutes != null) merged.maxChatAgeMinutes = { value: rules.maxChatAgeMinutes, level };
+    if (rules.text.trim()) texts.push(rules.text.trim());
+  }
+  merged.text = texts.join('\n');
+  return merged;
+}
+
+const LEVEL_NAME: Record<RuleLevel, string> = { app: 'app', project: 'project', task: 'task' };
+
+// Why a chat on this account and provider may not be used, or null when it may.
+export function accountRefusal(
+  rules: MergedRules,
+  account: { id: Id; name: string; provider: Provider },
+): string | null {
+  if (rules.allowedProviders && !rules.allowedProviders.value.includes(account.provider)) {
+    return `the ${LEVEL_NAME[rules.allowedProviders.level]} rules allow only ${rules.allowedProviders.value.join(', ') || 'no'} providers, not ${account.provider}`;
+  }
+  if (rules.allowedAccounts && !rules.allowedAccounts.value.includes(account.id)) {
+    return `the ${LEVEL_NAME[rules.allowedAccounts.level]} rules do not allow the account "${account.name}"`;
+  }
+  return null;
+}

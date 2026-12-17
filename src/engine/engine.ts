@@ -1,0 +1,1428 @@
+// The engine core: keeps all state, runs the chats through the adapters, carries messages between chats
+// and enforces the app's rules. The window talks to it through handleCommand(); the chats through the tool* methods.
+
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  PROTOCOL_VERSION,
+  type Account,
+  type AccountLimits,
+  type AppState,
+  type Chat,
+  type ChatCard,
+  type EngineEvent,
+  type Id,
+  type Message,
+  type Project,
+  type RuleSet,
+  type Task,
+  type TranscriptItem,
+  type WindowCommand,
+  type Effort,
+} from '../shared/protocol.js';
+import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent } from './adapters/types.js';
+import { accountKey, type AccountEntry } from './accounts.js';
+import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
+import { scopeKey, type Store } from './store.js';
+import { buildInstructions } from './instructions.js';
+
+export const MCP_SERVER_NAME = 'orchestrator';
+const SNAPSHOT_MESSAGES = 500;
+const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
+
+export interface ToolResult {
+  text: string;
+  isError?: boolean;
+}
+
+export class ToolError extends Error {}
+
+// One ask between two chats. Its id is also the ticket id.
+interface AskRec {
+  id: string;
+  from: Id;
+  to: Id;
+  messageId: Id;
+  question: boolean; // a circle question: answered by the receiver asking back, or by the end of its turn
+  silent: boolean; // carries an answer back into a circle: its result is no new answer and no round trip
+  call: { resolve: (r: ToolResult) => void } | null; // the asker's live tool call; null = a ticket
+  timer: NodeJS.Timeout | null;
+  done: boolean;
+}
+
+interface Delivery {
+  text: string;
+  from: Id | 'user';
+  waiter: AskRec | null; // answered by the turn this delivery starts
+  messageId: Id | null;
+}
+
+interface Runtime {
+  token: string;
+  proc: ChatProcess | null;
+  starting: boolean;
+  startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
+  startPromise: Promise<ChatProcess | null> | null;
+  needsPermission: boolean; // shown until the user answers, whatever the chat waits on
+  limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
+  unsubscribe: (() => void) | null;
+  inTurn: boolean;
+  turnWaiters: AskRec[];
+  queue: Delivery[];
+  outgoing: AskRec[]; // this chat's asks that are not answered yet
+  questions: AskRec[]; // circle questions to this chat that are not answered yet
+  stopping: boolean;
+}
+
+export interface EngineOptions {
+  store: Store;
+  adapters: Partial<Adapters>;
+  accounts: AccountEntry[];
+  askWaitMs?: number;
+  stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+const short = (id: string): string => id.slice(0, 8);
+
+export class Engine {
+  private readonly store: Store;
+  private readonly adapters: Partial<Adapters>;
+  private readonly askWaitMs: number;
+  private readonly stopTimeoutMs: number;
+  private closing = false;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+  private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private mcpBase = '';
+
+  private readonly accounts = new Map<Id, Account>();
+  private readonly limits = new Map<Id, AccountLimits>();
+  private readonly projects = new Map<Id, Project>();
+  private readonly tasks = new Map<Id, Task>();
+  private readonly chats = new Map<Id, Chat>();
+  private readonly rules = new Map<string, RuleSet>();
+  private readonly runtimes = new Map<Id, Runtime>();
+
+  constructor(options: EngineOptions) {
+    this.store = options.store;
+    this.adapters = options.adapters;
+    this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
+    this.now = options.now ?? Date.now;
+    this.log = options.log ?? (() => {});
+
+    for (const entry of options.accounts) {
+      const key = accountKey(entry);
+      const account: Account = {
+        id: this.store.accountIdForKey(key) ?? randomUUID(),
+        name: entry.name,
+        provider: entry.provider,
+        configDir: entry.configDir,
+        look: entry.look,
+        signedIn: null,
+        plan: null,
+        models: [],
+      };
+      this.store.putAccount(key, account);
+      this.accounts.set(account.id, account);
+    }
+    for (const p of this.store.listProjects()) this.projects.set(p.id, p);
+    for (const t of this.store.listTasks()) this.tasks.set(t.id, t);
+    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
+    // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
+    for (const chat of this.store.listChats()) {
+      // A limit's reset time lives in memory only: the next turn finds out again.
+      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you', 'account_limit'].includes(chat.state)) {
+        chat.state = 'idle';
+      }
+      chat.waitingFor = null;
+      this.store.putChat(chat);
+      this.chats.set(chat.id, chat);
+    }
+    // Asks and tells that were on their way when the engine stopped are not delivered now: a restart spends no tokens.
+    // Each sender reads a note on its next turn instead of being woken.
+    for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
+      if (m.kind !== 'ask' && m.kind !== 'tell') continue;
+      this.store.putMessage({ ...m, status: 'failed' });
+      if (m.from === 'user' || !this.chats.has(m.from)) continue;
+      const to = m.to === 'user' ? 'the user' : `"${this.chats.get(m.to)?.name ?? m.to}"`;
+      const what = m.kind === 'ask' ? `Your ask to ${to}` : `Your message to ${to}`;
+      this.store.putMessage({
+        id: randomUUID(),
+        from: m.to,
+        to: m.from,
+        kind: 'note',
+        text: `${what} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`,
+        replyTo: m.id,
+        status: 'queued',
+        reason: null,
+        at: new Date(this.now()).toISOString(),
+      });
+    }
+  }
+
+  /* ---------- wiring ---------- */
+
+  setMcpBase(base: string): void {
+    this.mcpBase = base.replace(/\/$/, '');
+  }
+
+  onEvent(listener: (event: EngineEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(event: EngineEvent): void {
+    for (const l of this.listeners) {
+      try {
+        l(event);
+      } catch (err) {
+        this.log(`event listener failed: ${String(err)}`);
+      }
+    }
+  }
+
+  checkChatToken(chatId: string, token: string): boolean {
+    const r = this.runtimes.get(chatId);
+    if (!r || !this.chats.has(chatId)) return false;
+    const a = Buffer.from(r.token);
+    const b = Buffer.from(token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  async probeAccounts(): Promise<void> {
+    await Promise.all(
+      [...this.accounts.values()].map(async (account) => {
+        const adapter = this.adapters[account.provider];
+        if (!adapter) return;
+        try {
+          const probe = await adapter.probe(account);
+          Object.assign(account, { signedIn: probe.signedIn, plan: probe.plan, models: probe.models });
+          if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion ?? 'unknown'} is untested`);
+        } catch (err) {
+          this.log(`${account.name}: probe failed: ${String(err)}`);
+          account.signedIn = false;
+        }
+        this.emit({ type: 'account', account });
+      }),
+    );
+  }
+
+  snapshot(): AppState {
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      accounts: [...this.accounts.values()],
+      limits: [...this.limits.values()],
+      projects: [...this.projects.values()],
+      tasks: [...this.tasks.values()],
+      chats: [...this.chats.values()],
+      messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
+      messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
+      pairs: this.store.listPairs(),
+      rules: [...this.rules.values()],
+    };
+  }
+
+  // Ends every chat process, also those still starting; the sessions can be continued after the next start.
+  // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
+  async shutdown(): Promise<void> {
+    this.closing = true;
+    await Promise.all(
+      [...this.runtimes.entries()].map(async ([id, r]) => {
+        // Open asks keep their status: the next start fails them and leaves their askers a note.
+        for (const rec of r.outgoing) {
+          rec.done = true;
+          if (rec.timer) clearTimeout(rec.timer);
+          const call = rec.call;
+          rec.call = null;
+          call?.resolve({ text: 'The app is closing.', isError: true });
+        }
+        r.outgoing = [];
+        r.stopping = true;
+        r.startGen++;
+        r.unsubscribe?.();
+        r.unsubscribe = null;
+        let proc = r.proc;
+        r.proc = null;
+        if (!proc && r.startPromise) proc = (await this.within(r.startPromise)) ?? null;
+        r.startPromise = null;
+        r.starting = false;
+        if (!proc) return;
+        const stopped = await this.within(
+          proc.stop().then(
+            () => true,
+            (err: unknown) => {
+              this.log(`stopping ${id} failed: ${String(err)}`);
+              return true;
+            },
+          ),
+        );
+        if (stopped === undefined) this.log(`${id} did not stop within ${this.stopTimeoutMs} ms; moving on`);
+      }),
+    );
+  }
+
+  // The promise's value, or undefined when it takes longer than stopTimeoutMs.
+  private within<T>(promise: Promise<T>): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), this.stopTimeoutMs))),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  // Ends a process the engine no longer uses; a failing stop is logged, never thrown.
+  private stopQuietly(proc: ChatProcess, name: string): void {
+    proc.stop().catch((err: unknown) => this.log(`stopping "${name}" failed: ${String(err)}`));
+  }
+
+  /* ---------- records ---------- */
+
+  private iso(): string {
+    return new Date(this.now()).toISOString();
+  }
+
+  private saveChat(chat: Chat): void {
+    this.store.putChat(chat);
+    this.emit({ type: 'chat', chat: { ...chat } });
+  }
+
+  private saveTask(task: Task): void {
+    this.store.putTask(task);
+    this.emit({ type: 'task', task: { ...task } });
+  }
+
+  private saveMessage(message: Message): Message {
+    this.store.putMessage(message);
+    this.emit({ type: 'message', message: { ...message } });
+    return message;
+  }
+
+  private newMessage(m: Omit<Message, 'id' | 'at' | 'replyTo' | 'reason'> & Partial<Pick<Message, 'replyTo' | 'reason'>>): Message {
+    return this.saveMessage({ replyTo: null, reason: null, ...m, id: randomUUID(), at: this.iso() });
+  }
+
+  // `reason` (for a failure) replaces the message's reason.
+  private setMessageStatus(id: Id | null, status: Message['status'], reason?: string): void {
+    if (!id) return;
+    const m = this.store.getMessage(id);
+    if (m && (m.status !== status || (reason !== undefined && m.reason !== reason))) {
+      this.saveMessage({ ...m, status, ...(reason !== undefined ? { reason } : {}) });
+    }
+  }
+
+  private transcript(chatId: Id, item: TranscriptItem): void {
+    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, this.iso(), item) });
+  }
+
+  private runtime(chatId: Id): Runtime {
+    let r = this.runtimes.get(chatId);
+    if (!r) {
+      r = {
+        token: randomBytes(24).toString('hex'),
+        proc: null,
+        starting: false,
+        startGen: 0,
+        startPromise: null,
+        needsPermission: false,
+        limit: null,
+        unsubscribe: null,
+        inTurn: false,
+        turnWaiters: [],
+        queue: [],
+        outgoing: [],
+        questions: [],
+        stopping: false,
+      };
+      this.runtimes.set(chatId, r);
+    }
+    return r;
+  }
+
+  private chat(id: Id): Chat {
+    const c = this.chats.get(id);
+    if (!c) throw new Error(`No chat ${id}`);
+    return c;
+  }
+
+  private accountOf(chat: Chat): Account {
+    const a = this.accounts.get(chat.accountId);
+    if (!a) throw new Error(`The account of chat "${chat.name}" is not in accounts.json any more`);
+    return a;
+  }
+
+  private header(from: Chat): string {
+    const project = this.projects.get(from.projectId)?.name ?? 'unknown';
+    const account = this.accounts.get(from.accountId)?.name ?? 'unknown';
+    return `[From chat "${from.name}", project ${project}, account ${account}]`;
+  }
+
+  rulesFor(projectId: Id, taskId: Id | null): MergedRules {
+    return mergeRules([
+      this.rules.get('app'),
+      this.rules.get(`project:${projectId}`),
+      taskId ? this.rules.get(`task:${taskId}`) : undefined,
+    ]);
+  }
+
+  // Throws when no adapter can run chats of this account's provider.
+  private assertRunnable(account: Account, error: (m: string) => Error = (m) => new Error(m)): void {
+    if (!this.adapters[account.provider]) throw error(`No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`);
+  }
+
+  private notify(chat: Chat, title: string, body: string): void {
+    this.emit({ type: 'notify', chatId: chat.id, title, body });
+  }
+
+  /* ---------- chat processes ---------- */
+
+  private instructionsFor(chat: Chat): string {
+    const account = this.accountOf(chat);
+    const task = chat.taskId ? this.tasks.get(chat.taskId) : undefined;
+    const coder = task?.coderChatId ? this.chats.get(task.coderChatId) : undefined;
+    return buildInstructions({
+      chat,
+      account,
+      project: this.projects.get(chat.projectId),
+      task,
+      parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
+      coder,
+      rulesText: this.rulesFor(chat.projectId, chat.taskId).text,
+    });
+  }
+
+  // Starts the chat's process if it has none. Queued deliveries go in once it runs.
+  private ensureProcess(chat: Chat): void {
+    const r = this.runtime(chat.id);
+    if (r.proc || r.starting) return;
+    const account = this.accountOf(chat);
+    const adapter = this.adapters[account.provider];
+    if (!adapter) throw new Error(`No ${account.provider} adapter is available, so "${chat.name}" cannot run`);
+    r.starting = true;
+    r.stopping = false;
+    const gen = ++r.startGen;
+    chat.state = 'starting';
+    this.saveChat(chat);
+    const started = Promise.resolve().then(() =>
+      adapter.start({
+        account,
+        cwd: chat.cwd,
+        model: chat.model,
+        effort: chat.effort,
+        permissionMode: chat.permissionMode,
+        resumeSessionId: chat.sessionId,
+        instructions: this.instructionsFor(chat),
+        mcp: {
+          name: MCP_SERVER_NAME,
+          url: `${this.mcpBase}/mcp/${chat.id}`,
+          headers: { Authorization: `Bearer ${r.token}` },
+        },
+      }),
+    );
+    r.startPromise = started.then(
+      (proc) => proc,
+      () => null,
+    );
+    started.then(
+      (proc) => {
+        if (r.startGen !== gen) {
+          // Stopped while it started. Shutdown stops it itself; otherwise it is not used.
+          if (!this.closing) this.stopQuietly(proc, chat.name);
+          return;
+        }
+        r.starting = false;
+        r.startPromise = null;
+        r.proc = proc;
+        r.unsubscribe = proc.on((event) => {
+          try {
+            this.onProcessEvent(chat.id, proc, event);
+          } catch (err) {
+            this.log(`handling a ${event.type} event of "${chat.name}" failed: ${String(err)}`);
+          }
+        });
+        if (chat.state === 'starting') {
+          chat.state = 'idle';
+          this.saveChat(chat);
+        }
+        this.drain(chat.id);
+      },
+      (err: unknown) => {
+        if (r.startGen !== gen) return;
+        r.starting = false;
+        r.startPromise = null;
+        const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
+        this.transcript(chat.id, { type: 'error', text });
+        chat.state = 'crashed';
+        this.saveChat(chat);
+        this.notify(chat, `${chat.name} could not start`, text);
+        this.failPending(chat.id, `"${chat.name}" could not start.`);
+      },
+    )
+      .catch((err: unknown) => this.log(`starting "${chat.name}" failed: ${String(err)}`));
+  }
+
+  private onProcessEvent(chatId: Id, proc: ChatProcess, event: ChatProcessEvent): void {
+    const chat = this.chats.get(chatId);
+    const r = this.runtimes.get(chatId);
+    if (!chat || !r || r.proc !== proc) return;
+    switch (event.type) {
+      case 'session':
+        if (chat.sessionId !== event.sessionId) {
+          chat.sessionId = event.sessionId;
+          this.saveChat(chat);
+        }
+        return;
+      case 'item':
+        // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
+        if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
+        this.transcript(chatId, event.item);
+        return;
+      case 'state':
+        if (event.state === 'needs_permission') {
+          // Shown whatever the chat waits on, until the user answers it.
+          r.needsPermission = true;
+          chat.state = 'needs_permission';
+          this.saveChat(chat);
+          this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
+          return;
+        }
+        if (event.state === 'idle' || chat.waitingFor || r.needsPermission) return;
+        chat.state = event.state;
+        this.saveChat(chat);
+        return;
+      case 'turn_end':
+        // One turn_end per prompt(): a stray one must never answer a waiting ask.
+        if (!r.inTurn) {
+          this.log(`"${chat.name}" sent a turn_end outside a turn; dropped`);
+          return;
+        }
+        // The turn's end is written before anything that follows it.
+        this.transcript(chatId, {
+          type: 'turn_end',
+          costUsd: event.usage.costUsd,
+          inputTokens: event.usage.inputTokens,
+          outputTokens: event.usage.outputTokens,
+        });
+        this.onTurnEnd(chat, r, event.resultText, event.usage.contextTokens, event.usage.contextWindow);
+        return;
+      case 'limits': {
+        const limits: AccountLimits = { accountId: chat.accountId, fiveHour: event.fiveHour, weekly: event.weekly, updatedAt: this.iso() };
+        this.limits.set(chat.accountId, limits);
+        this.emit({ type: 'limits', limits });
+        return;
+      }
+      case 'account_limit': {
+        // Comes before the turn's turn_end. Everything waiting on this chat is answered now, not when the limit resets.
+        this.setLimit(chat, r, event.resetsAt);
+        this.failPending(chatId, this.limitText(chat)!);
+        return;
+      }
+      case 'exit': {
+        r.unsubscribe?.();
+        r.unsubscribe = null;
+        r.proc = null;
+        r.inTurn = false;
+        r.needsPermission = false;
+        if (r.stopping) return;
+        for (const rec of [...r.outgoing]) this.cancelAsk(rec);
+        chat.state = 'crashed';
+        chat.waitingFor = null;
+        this.saveChat(chat);
+        const text = event.error ?? `The process ended with code ${event.code ?? 'unknown'}.`;
+        this.transcript(chatId, { type: 'error', text });
+        this.notify(chat, `${chat.name} crashed`, text);
+        this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
+        return;
+      }
+    }
+  }
+
+  private onTurnEnd(chat: Chat, r: Runtime, resultText: string, contextTokens: number | null, contextWindow: number | null): void {
+    r.inTurn = false;
+    r.needsPermission = false;
+    const at = this.now();
+    chat.lastTurnAt = new Date(at).toISOString();
+    chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
+    if (contextTokens != null) chat.contextTokens = contextTokens;
+    if (contextWindow != null) chat.contextWindow = contextWindow;
+    const limited = this.limitText(chat) !== null;
+    chat.state = limited ? 'account_limit' : 'finished_unread';
+    chat.waitingFor = null;
+    chat.unread = true;
+    this.saveChat(chat);
+
+    // The turn's result answers every ask it was started for, and any circle question
+    // the chat ended its turn without asking back.
+    const answered = [...r.turnWaiters, ...r.questions.filter((q) => !q.done)];
+    r.turnWaiters = [];
+    r.questions = [];
+    // An asker that gets this result in a live call needs no ticket wake with the same text.
+    const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
+    for (const rec of answered) this.answerAsk(rec, chat, resultText, !(rec.call === null && live.has(rec.from)));
+
+    if (limited) return; // nothing new starts on it until the limit clears
+    if (!chat.parentId) this.notify(chat, `${chat.name} finished`, resultText.slice(0, 200));
+    this.drain(chat.id);
+  }
+
+  /* ---------- account limits ---------- */
+
+  private setLimit(chat: Chat, r: Runtime, resetsAt: string | null): void {
+    if (r.limit?.timer) clearTimeout(r.limit.timer);
+    r.limit = { resetsAt, timer: null };
+    const wait = resetsAt ? Date.parse(resetsAt) - this.now() : NaN;
+    if (Number.isFinite(wait) && wait > 0) {
+      // Clears the state on the map when the reset time passes; limitText() also checks it on use.
+      r.limit.timer = setTimeout(() => this.limitText(chat), Math.min(wait + 1_000, 2 ** 31 - 1));
+      r.limit.timer.unref();
+    }
+    r.needsPermission = false;
+    chat.state = 'account_limit';
+    chat.waitingFor = null;
+    this.saveChat(chat);
+  }
+
+  private clearLimit(chat: Chat, r: Runtime): void {
+    if (!r.limit) return;
+    if (r.limit.timer) clearTimeout(r.limit.timer);
+    r.limit = null;
+    if (chat.state === 'account_limit') {
+      chat.state = r.inTurn ? 'working' : 'idle';
+      this.saveChat(chat);
+    }
+  }
+
+  // Why nothing can be delivered to this chat now, or null. Clears a limit whose reset time has passed.
+  private limitText(chat: Chat): string | null {
+    const r = this.runtimes.get(chat.id);
+    if (!r?.limit) return null;
+    const { resetsAt } = r.limit;
+    if (resetsAt && Date.parse(resetsAt) <= this.now()) {
+      this.clearLimit(chat, r);
+      if (!r.inTurn) this.drain(chat.id);
+      return null;
+    }
+    const account = this.accounts.get(chat.accountId)?.name ?? 'unknown';
+    return `${chat.name}'s account (${account}) is at its limit until ${resetsAt ?? 'unknown'}. Ask another chat.`;
+  }
+
+  // Starts the next queued delivery soon, outside the adapter's event listener: an adapter may still be
+  // finishing the event that ended the turn.
+  private drain(chatId: Id): void {
+    setImmediate(() => {
+      try {
+        this.drainNow(chatId);
+      } catch (err) {
+        this.log(`starting the next turn of ${chatId} failed: ${String(err)}`);
+      }
+    });
+  }
+
+  private drainNow(chatId: Id): void {
+    if (this.closing) return;
+    const chat = this.chats.get(chatId);
+    if (chat && this.limitText(chat)) return;
+    const r = this.runtime(chatId);
+    if (!r.proc || r.inTurn || r.starting) return;
+    const next = r.queue.shift();
+    if (next) this.startTurn(this.chat(chatId), r, next);
+  }
+
+  private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
+    r.inTurn = true;
+    r.turnWaiters = d.waiter ? [d.waiter] : [];
+    this.setMessageStatus(d.messageId, 'delivered');
+    let text = d.text;
+    // Notes about the user's messages to this chat's managed chats are read on its next turn.
+    const notes = this.store.messagesTo(chat.id, 'note', 'queued');
+    if (notes.length) {
+      text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
+      for (const n of notes) this.saveMessage({ ...n, status: 'delivered' });
+    }
+    this.transcript(chat.id, { type: 'user_text', text, from: d.from });
+    if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
+    this.saveChat(chat);
+    try {
+      r.proc!.prompt(text);
+    } catch (err) {
+      // An adapter that refuses the prompt must not take the engine down: the turn fails instead.
+      const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
+      r.inTurn = false;
+      this.transcript(chat.id, { type: 'error', text: reason });
+      const waiters = r.turnWaiters;
+      r.turnWaiters = [];
+      for (const rec of waiters) this.failAsk(rec, reason);
+      this.setMessageStatus(d.messageId, 'failed');
+      chat.state = 'idle';
+      this.saveChat(chat);
+    }
+  }
+
+  // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
+  private deliver(chat: Chat, d: Delivery): 'delivered' | 'queued' | 'refused' {
+    const r = this.runtime(chat.id);
+    const limit = this.limitText(chat);
+    if (limit) {
+      if (d.waiter) this.failAsk(d.waiter, limit);
+      else if (d.messageId) this.setMessageStatus(d.messageId, 'failed', limit);
+      // An answer to one of its own tickets is kept for its next turn, without a wake.
+      else this.newMessage({ from: d.from, to: chat.id, kind: 'note', text: d.text, status: 'queued' });
+      return 'refused';
+    }
+    const free = !!r.proc && !r.inTurn && !r.starting && r.queue.length === 0;
+    r.queue.push(d);
+    if (!free) this.setMessageStatus(d.messageId, 'queued');
+    if (r.proc) this.drain(chat.id);
+    else this.ensureProcess(chat);
+    return free ? 'delivered' : 'queued';
+  }
+
+  /* ---------- asks ---------- */
+
+  private updateWaiting(chatId: Id): void {
+    const chat = this.chats.get(chatId);
+    const r = this.runtimes.get(chatId);
+    if (!chat || !r) return;
+    const target = r.outgoing.filter((a) => a.call).at(-1)?.to ?? null;
+    if (target === chat.waitingFor) return;
+    chat.waitingFor = target;
+    if (r.needsPermission) chat.state = 'needs_permission';
+    else if (target) chat.state = 'waiting_for_chat';
+    else if (chat.state === 'waiting_for_chat') chat.state = r.inTurn ? 'working' : 'idle';
+    this.saveChat(chat);
+  }
+
+  private resolveCall(rec: AskRec, result: ToolResult): void {
+    if (rec.timer) clearTimeout(rec.timer);
+    rec.timer = null;
+    const call = rec.call;
+    rec.call = null;
+    call?.resolve(result);
+    this.updateWaiting(rec.from);
+  }
+
+  // The asker's call returns a ticket; the answer wakes it later.
+  private ticket(rec: AskRec): void {
+    if (!rec.call || rec.done) return;
+    const to = this.chats.get(rec.to);
+    this.resolveCall(rec, {
+      text:
+        `"${to?.name ?? rec.to}" has not answered yet. Ticket ${short(rec.id)}: the answer comes to you later as a new message. ` +
+        'Go on with other work or end your turn.',
+    });
+  }
+
+  private openAsk(
+    from: Chat,
+    to: Chat,
+    messageId: Id,
+    opts: { question?: boolean; silent?: boolean; signal: AbortSignal | undefined },
+  ): { rec: AskRec; result: Promise<ToolResult> } {
+    const rec: AskRec = {
+      id: randomUUID(),
+      from: from.id,
+      to: to.id,
+      messageId,
+      question: opts.question ?? false,
+      silent: opts.silent ?? false,
+      call: null,
+      timer: null,
+      done: false,
+    };
+    this.runtime(from.id).outgoing.push(rec);
+    return { rec, result: this.attachCall(rec, opts.signal) };
+  }
+
+  // The asker's tool call now waits on this ask; after askWaitMs it gets a ticket.
+  private attachCall(rec: AskRec, signal: AbortSignal | undefined): Promise<ToolResult> {
+    let resolve!: (r: ToolResult) => void;
+    const result = new Promise<ToolResult>((res) => (resolve = res));
+    rec.call = { resolve };
+    rec.timer = setTimeout(() => this.ticket(rec), this.askWaitMs);
+    // A call the chat gave up on (its CLI ended the request) becomes a ticket.
+    signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
+    this.updateWaiting(rec.from);
+    return result;
+  }
+
+  private finishAsk(rec: AskRec): void {
+    rec.done = true;
+    if (rec.timer) clearTimeout(rec.timer);
+    rec.timer = null;
+    const r = this.runtimes.get(rec.from);
+    if (r) r.outgoing = r.outgoing.filter((a) => a !== rec);
+  }
+
+  private answerAsk(rec: AskRec, by: Chat, text: string, wake: boolean): void {
+    if (rec.done) return;
+    this.finishAsk(rec);
+    if (!rec.silent) {
+      this.setMessageStatus(rec.messageId, 'answered');
+      this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'delivered' });
+      this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+    }
+    if (rec.call) {
+      this.resolveCall(rec, { text });
+      return;
+    }
+    this.updateWaiting(rec.from);
+    const asker = this.chats.get(rec.from);
+    if (wake && asker && asker.state !== 'stopped') {
+      this.deliver(asker, {
+        text: `[Answer to your ask, ticket ${short(rec.id)}] ${this.header(by).slice(1, -1)}\n${text}`,
+        from: by.id,
+        waiter: null,
+        messageId: null,
+      });
+    }
+  }
+
+  private failAsk(rec: AskRec, reason: string): void {
+    if (rec.done) return;
+    this.finishAsk(rec);
+    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
+    if (rec.call) {
+      this.resolveCall(rec, { text: reason, isError: true });
+      return;
+    }
+    this.updateWaiting(rec.from);
+    const asker = this.chats.get(rec.from);
+    if (asker && asker.state !== 'stopped') {
+      this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${reason}`, from: rec.to, waiter: null, messageId: null });
+    }
+  }
+
+  // The asker went away (stopped or crashed): drop its ask everywhere without an answer.
+  private cancelAsk(rec: AskRec): void {
+    if (rec.done) return;
+    this.finishAsk(rec);
+    if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed');
+    const call = rec.call;
+    rec.call = null;
+    call?.resolve({ text: 'Cancelled.', isError: true });
+    const t = this.runtimes.get(rec.to);
+    if (t) {
+      t.turnWaiters = t.turnWaiters.filter((a) => a !== rec);
+      t.questions = t.questions.filter((a) => a !== rec);
+      t.queue = t.queue.map((d) => (d.waiter === rec ? { ...d, waiter: null } : d));
+    }
+    this.updateWaiting(rec.from);
+  }
+
+  // Everything waiting on this chat fails: its current turn, its queue and the questions to it.
+  private failPending(chatId: Id, reason: string): void {
+    const r = this.runtime(chatId);
+    const recs = [...r.turnWaiters, ...r.questions];
+    const queued = r.queue;
+    r.turnWaiters = [];
+    r.questions = [];
+    r.queue = [];
+    for (const rec of recs) this.failAsk(rec, reason);
+    for (const d of queued) {
+      if (d.waiter) this.failAsk(d.waiter, reason);
+      else this.setMessageStatus(d.messageId, 'failed', reason);
+    }
+  }
+
+  // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
+  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', text: string): ToolResult | null {
+    const limit = this.limitText(target);
+    if (!limit) return null;
+    this.newMessage({ from: caller.id, to: target.id, kind, text, status: 'failed', reason: limit });
+    return { text: limit, isError: true };
+  }
+
+  // Does `chatId` wait on `target`, directly or through a chain? Follows every live call of each chat:
+  // a chat can have several asks open at once (parallel tool calls, subagents).
+  private waitsOn(chatId: Id, target: Id): boolean {
+    const seen = new Set<Id>();
+    const stack: Id[] = [chatId];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const a of this.runtimes.get(cur)?.outgoing ?? []) {
+        if (!a.call) continue;
+        if (a.to === target) return true;
+        stack.push(a.to);
+      }
+    }
+    return false;
+  }
+
+  /* ---------- the chats' tools ---------- */
+
+  private hiddenReason(rules: MergedRules, chat: Chat): string | null {
+    const account = this.accounts.get(chat.accountId);
+    if (!account) return 'its account is not in accounts.json';
+    const refusal = accountRefusal(rules, account);
+    if (refusal) return refusal;
+    if (rules.maxChatAgeMinutes && !this.runtimes.get(chat.id)?.inTurn) {
+      const since = Date.parse(chat.lastTurnAt ?? chat.createdAt);
+      const idleMinutes = (this.now() - since) / 60_000;
+      if (idleMinutes > rules.maxChatAgeMinutes.value) {
+        return `it has been idle ${Math.floor(idleMinutes)} minutes and the ${rules.maxChatAgeMinutes.level} rules hide chats idle longer than ${rules.maxChatAgeMinutes.value} minutes`;
+      }
+    }
+    return null;
+  }
+
+  private caller(chatId: Id): Chat {
+    const c = this.chats.get(chatId);
+    if (!c) throw new ToolError('Unknown chat.');
+    return c;
+  }
+
+  // A chat is named by id or by name; a name is looked up in the caller's project first.
+  private findChat(caller: Chat, ref: string): Chat {
+    const byId = this.chats.get(ref);
+    if (byId) return byId;
+    const named = [...this.chats.values()].filter((c) => c.name.toLowerCase() === ref.trim().toLowerCase());
+    const local = named.filter((c) => c.projectId === caller.projectId);
+    const pick = local.length ? local : named;
+    if (pick.length === 1) return pick[0]!;
+    if (pick.length > 1) throw new ToolError(`More than one chat is named "${ref}": use its id (${pick.map((c) => c.id).join(', ')}).`);
+    throw new ToolError(`No chat named "${ref}". Use list_chats.`);
+  }
+
+  // The checks every ask and tell pass: the target is visible to the caller, can be written to and is not the caller.
+  private async reachable(caller: Chat, ref: string): Promise<Chat> {
+    const target = this.findChat(caller, ref);
+    if (target.id === caller.id) throw new ToolError('That is you.');
+    const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
+    if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
+    if (await this.stillOpenElsewhere(target)) {
+      throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
+    }
+    if (target.state === 'stopped') throw new ToolError(`Refused: the user stopped "${target.name}".`);
+    this.assertRunnable(this.accountOf(target), (m) => new ToolError(m));
+    return target;
+  }
+
+  toolListChats(chatId: Id): ToolResult {
+    const caller = this.caller(chatId);
+    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const now = this.now();
+    const chats = [...this.chats.values()]
+      .filter((c) => c.id === caller.id || !this.hiddenReason(rules, c))
+      .map((c) => {
+        const account = this.accounts.get(c.accountId);
+        const master = c.parentId ? this.chats.get(c.parentId) : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          ...(c.id === caller.id ? { you: true } : {}),
+          account: account?.name ?? 'unknown',
+          provider: account?.provider ?? 'unknown',
+          model: c.model,
+          effort: c.effort,
+          state: c.state,
+          project: this.projects.get(c.projectId)?.name ?? 'unknown',
+          task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
+          master: master?.name ?? null,
+          coder: c.isCoder,
+          cache: account?.provider === 'gemini' ? 'unknown' : c.warmUntil && Date.parse(c.warmUntil) > now ? 'warm' : 'cold',
+          lastTurnAt: c.lastTurnAt,
+          readOnly: c.openElsewhere,
+          card: c.card,
+        };
+      });
+    const limitsLeft = [...this.accounts.values()].map((a) => {
+      const l = this.limits.get(a.id);
+      const left = (w: AccountLimits['fiveHour'] | undefined) => (w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : null);
+      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly) };
+    });
+    return { text: JSON.stringify({ chats, limitsLeft }, null, 1) };
+  }
+
+  async toolAsk(chatId: Id, args: { chat: string; message: string; reason?: string }, signal?: AbortSignal): Promise<ToolResult> {
+    const caller = this.caller(chatId);
+    const target = await this.reachable(caller, args.chat);
+    const refused = this.refuseIfLimited(caller, target, 'ask', args.message);
+    if (refused) return refused;
+    const tr = this.runtime(target.id);
+
+    // The target asked the caller a circle question: this ask is the answer to it.
+    const question = tr.outgoing.find((a) => a.question && a.to === caller.id && !a.done);
+    if (question) {
+      const live = question.call !== null && tr.inTurn;
+      const answer = this.newMessage({
+        from: caller.id,
+        to: target.id,
+        kind: 'answer',
+        text: args.message,
+        replyTo: question.messageId,
+        status: 'delivered',
+        reason: args.reason ?? null,
+      });
+      this.finishAsk(question);
+      this.setMessageStatus(question.messageId, 'answered');
+      this.emit({ type: 'pair', pair: this.store.addRoundTrip(caller.id, target.id) });
+      const self = this.runtime(caller.id);
+      self.questions = self.questions.filter((q) => q !== question);
+      if (live) {
+        // The target is still in the turn that asked: its call returns the answer, and the end of that turn answers the caller.
+        this.resolveCall(question, { text: args.message });
+        // The caller's own ask that this turn answers (it became a ticket when the question came) waits in this call again,
+        // so that ask gets exactly one answer.
+        const ticketed = tr.turnWaiters.find((a) => a.from === caller.id && !a.call && !a.done);
+        if (ticketed) return this.attachCall(ticketed, signal);
+        const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
+        tr.turnWaiters.push(rec);
+        return result;
+      }
+      const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
+      this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: null });
+      return result;
+    }
+
+    const message = this.newMessage({
+      from: caller.id,
+      to: target.id,
+      kind: 'ask',
+      text: args.message,
+      status: 'queued',
+      reason: args.reason ?? null,
+    });
+
+    // The target waits, directly or through a chain, on the caller: queueing would lock both.
+    // End the target's waiting call now with the question; its own ask becomes a ticket.
+    if (this.waitsOn(target.id, caller.id)) {
+      const waiting = tr.outgoing.find((a) => a.call && (a.to === caller.id || this.waitsOn(a.to, caller.id)));
+      if (waiting) {
+        const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal });
+        tr.questions.push(rec);
+        this.setMessageStatus(message.id, 'delivered');
+        const waitedOn = this.chats.get(waiting.to)?.name ?? waiting.to;
+        this.resolveCall(waiting, {
+          text:
+            `"${caller.name}" has not finished. It needs this from you first:\n${args.message}\n\n` +
+            `Answer with ask(chat: "${caller.name}", message: ...); that call returns its result.\n` +
+            `(Your ask to "${waitedOn}" became ticket ${short(waiting.id)}: its answer comes to you later as a new message.)`,
+        });
+        return result;
+      }
+    }
+
+    const { rec, result } = this.openAsk(caller, target, message.id, { signal });
+    this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: message.id });
+    return result;
+  }
+
+  async toolTell(chatId: Id, args: { chat: string; message: string }): Promise<ToolResult> {
+    const caller = this.caller(chatId);
+    const target = await this.reachable(caller, args.chat);
+    const refused = this.refuseIfLimited(caller, target, 'tell', args.message);
+    if (refused) return refused;
+    const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued' });
+    const how = this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: null, messageId: message.id });
+    return {
+      text: how === 'delivered' ? `Delivered to "${target.name}".` : `"${target.name}" is busy: it gets your message when its turn ends.`,
+    };
+  }
+
+  toolOpenChat(
+    chatId: Id,
+    args: {
+      name: string;
+      account?: string;
+      model?: string;
+      effort?: Effort;
+      purpose: string;
+      sendMe?: string;
+      asksUserFirst?: string;
+      reason: string;
+      coder?: boolean;
+    },
+  ): ToolResult {
+    const caller = this.caller(chatId);
+    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const names = [...this.accounts.values()].map((a) => a.name).join(', ');
+    let account: Account | undefined;
+    if (args.account) {
+      const wanted = args.account.trim().toLowerCase();
+      account = [...this.accounts.values()].find((a) => a.id === args.account || a.name.toLowerCase() === wanted);
+      if (!account) throw new ToolError(`No account "${args.account}". Accounts: ${names}.`);
+    } else {
+      account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
+      if (!account) throw new ToolError(`Name an account: the rules set no default account. Accounts: ${names}.`);
+    }
+    const refusal = accountRefusal(rules, account);
+    if (refusal) throw new ToolError(`Refused: ${refusal}.`);
+    this.assertRunnable(account, (m) => new ToolError(m));
+    const task = caller.taskId ? this.tasks.get(caller.taskId) : undefined;
+    if (args.coder) {
+      if (!task) throw new ToolError('Refused: only a chat in a task can be its coder, and you are not in a task.');
+      const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
+      if (coder) {
+        throw new ToolError(`Refused: "${coder.name}" already answers for the code in task "${task.name}". One chat answers for the code in a task; ask it, or suggest a new task.`);
+      }
+    }
+    if ([...this.chats.values()].some((c) => c.projectId === caller.projectId && c.name.toLowerCase() === args.name.trim().toLowerCase())) {
+      throw new ToolError(`A chat named "${args.name}" already exists in this project. Ask it, or pick another name.`);
+    }
+    // A rule's default model counts only when this account lists it; else the account's first model.
+    // Without a model list (the account was not probed) the default or "default" is used, and the reply says so.
+    const listed = account.models;
+    let model = args.model ?? null;
+    let modelNote = '';
+    if (!model) {
+      if (listed.length) {
+        model = listed.some((m) => m.id === rules.defaults.model) ? rules.defaults.model! : listed[0]!.id;
+      } else {
+        model = rules.defaults.model ?? 'default';
+        modelNote = ` (no model list for ${account.name} yet, so "${model}" was used)`;
+      }
+    }
+    const modelInfo = listed.find((m) => m.id === model);
+    const defaultEffort = rules.defaults.effort && modelInfo?.efforts.includes(rules.defaults.effort) ? rules.defaults.effort : null;
+    const card: ChatCard = { knows: args.purpose, sendMe: args.sendMe ?? '', asksUserFirst: args.asksUserFirst ?? '' };
+    const chat = this.createChat({
+      name: args.name.trim(),
+      accountId: account.id,
+      projectId: caller.projectId,
+      taskId: caller.taskId,
+      parentId: caller.id,
+      isCoder: !!args.coder,
+      model,
+      effort: args.effort ?? defaultEffort,
+      permissionMode: caller.permissionMode,
+      cwd: caller.cwd,
+      sessionId: null,
+      card,
+      openReason: args.reason,
+    });
+    if (args.coder && task) {
+      task.coderChatId = chat.id;
+      this.saveTask(task);
+    }
+    this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, status: 'delivered' });
+    this.ensureProcess(chat);
+    return { text: `Opened "${chat.name}" (id ${chat.id}) on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
+  }
+
+  toolNewTask(chatId: Id, args: { name: string; reason: string }): ToolResult {
+    const caller = this.caller(chatId);
+    const task = this.createTask(caller.projectId, args.name, 'suggested', caller.id, args.reason);
+    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: args.reason, status: 'delivered' });
+    return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.` };
+  }
+
+  /* ---------- records the window and the tools create ---------- */
+
+  private createTask(projectId: Id, name: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
+    if (!this.projects.has(projectId)) throw new Error(`No project ${projectId}`);
+    const task: Task = {
+      id: randomUUID(),
+      projectId,
+      name: name.trim(),
+      status,
+      worktreePath: null,
+      branch: null,
+      codeBranch: null,
+      coderChatId: null,
+      suggestedBy,
+      reason,
+      createdAt: this.iso(),
+    };
+    this.tasks.set(task.id, task);
+    this.saveTask(task);
+    return task;
+  }
+
+  private createChat(c: Omit<Chat, 'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt'> & { openElsewhere?: boolean }): Chat {
+    const chat: Chat = {
+      ...c,
+      id: randomUUID(),
+      state: 'idle',
+      waitingFor: null,
+      contextTokens: null,
+      contextWindow: null,
+      lastTurnAt: null,
+      warmUntil: null,
+      openElsewhere: c.openElsewhere ?? false,
+      unread: false,
+      createdAt: this.iso(),
+    };
+    this.chats.set(chat.id, chat);
+    this.runtime(chat.id);
+    this.saveChat(chat);
+    return chat;
+  }
+
+  // A chat continued from outside the app stays read only while it is open there. Checked again before writing to it.
+  private async stillOpenElsewhere(chat: Chat): Promise<boolean> {
+    if (!chat.openElsewhere) return false;
+    const account = this.accounts.get(chat.accountId);
+    const adapter = account ? this.adapters[account.provider] : undefined;
+    if (!account || !adapter || !chat.sessionId) return true;
+    try {
+      const existing = await adapter.listExisting(account);
+      const found = existing.find((e) => e.sessionId === chat.sessionId);
+      if (found?.openElsewhere) return true;
+    } catch {
+      return true;
+    }
+    chat.openElsewhere = false;
+    this.saveChat(chat);
+    return false;
+  }
+
+  private async userSend(chat: Chat, text: string): Promise<void> {
+    if (await this.stillOpenElsewhere(chat)) {
+      throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    }
+    const r = this.runtime(chat.id);
+    if (!r.proc) this.assertRunnable(this.accountOf(chat));
+    // The user writing to a chat at its limit means: try again.
+    this.clearLimit(chat, r);
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'delivered' });
+    if (chat.parentId && this.chats.has(chat.parentId)) {
+      // Its master reads this on its next turn, without being woken.
+      this.newMessage({ from: 'user', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
+    }
+    const d: Delivery = { text, from: 'user', waiter: null, messageId: message.id };
+    if (!r.proc) {
+      r.queue.unshift(d); // the user's message goes first, once the process runs
+      this.ensureProcess(chat);
+    } else if (r.inTurn) {
+      this.transcript(chat.id, { type: 'user_text', text, from: 'user' });
+      r.proc.sendNow(text);
+    } else {
+      this.startTurn(chat, r, d);
+    }
+  }
+
+  private async stopChat(chat: Chat): Promise<void> {
+    const r = this.runtime(chat.id);
+    r.stopping = true;
+    for (const rec of [...r.outgoing]) this.cancelAsk(rec);
+    this.failPending(chat.id, `The user stopped "${chat.name}".`);
+    const proc = r.proc;
+    r.proc = null;
+    r.inTurn = false;
+    r.needsPermission = false;
+    // A start still in flight is not used; the next message starts a fresh one.
+    r.startGen++;
+    r.starting = false;
+    r.startPromise = null;
+    r.unsubscribe?.();
+    r.unsubscribe = null;
+    chat.state = 'stopped';
+    chat.waitingFor = null;
+    this.saveChat(chat);
+    if (proc) {
+      try {
+        await proc.stop();
+      } catch (err) {
+        this.log(`stopping "${chat.name}" failed: ${String(err)}`);
+      }
+    }
+  }
+
+  private handOverMaster(from: Chat, to: Chat): void {
+    if (from.id === to.id) throw new Error('A chat cannot hand over to itself.');
+    if (to.parentId === from.id) {
+      to.parentId = from.parentId;
+      this.saveChat(to);
+    }
+    for (const child of this.chats.values()) {
+      if (child.parentId === from.id && child.id !== to.id) {
+        child.parentId = to.id;
+        this.saveChat(child);
+      }
+    }
+    // Open questions move too: messages from other chats still waiting in the old master's queue,
+    // circle questions it has not answered, and the notes it has not read.
+    const fr = this.runtime(from.id);
+    const moving = fr.queue.filter((d) => d.from !== 'user');
+    fr.queue = fr.queue.filter((d) => d.from === 'user');
+    const questions = fr.questions.filter((q) => !q.done);
+    fr.questions = [];
+    for (const d of moving) {
+      if (d.waiter) {
+        d.waiter.to = to.id;
+        this.updateWaiting(d.waiter.from);
+      }
+      if (d.messageId) {
+        const m = this.store.getMessage(d.messageId);
+        if (m) this.saveMessage({ ...m, to: to.id });
+      }
+      this.deliver(to, d);
+    }
+    for (const q of questions) {
+      const m = this.store.getMessage(q.messageId);
+      const asker = this.chats.get(q.from);
+      if (!m || !asker) continue;
+      q.to = to.id;
+      q.question = false;
+      this.updateWaiting(q.from);
+      this.saveMessage({ ...m, to: to.id });
+      this.deliver(to, { text: `${this.header(asker)}\n${m.text}`, from: asker.id, waiter: q, messageId: m.id });
+    }
+    for (const n of this.store.messagesTo(from.id, 'note', 'queued')) this.saveMessage({ ...n, to: to.id });
+  }
+
+  /* ---------- window commands ---------- */
+
+  async handleCommand(cmd: WindowCommand): Promise<unknown> {
+    switch (cmd.type) {
+      case 'hello':
+        return null;
+      case 'create_project': {
+        const project: Project = {
+          id: randomUUID(),
+          name: cmd.name.trim(),
+          repoPath: cmd.repoPath,
+          baseBranch: cmd.baseBranch,
+          setupCommand: null,
+          copyFiles: [],
+        };
+        this.projects.set(project.id, project);
+        this.store.putProject(project);
+        this.emit({ type: 'project', project });
+        return project;
+      }
+      case 'create_task':
+        return this.createTask(cmd.projectId, cmd.name, 'open', null, null);
+      case 'start_suggested_task':
+      case 'finish_task': {
+        // Records only: creating and removing worktrees comes with the tasks work.
+        const task = this.tasks.get(cmd.taskId);
+        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        task.status = cmd.type === 'finish_task' ? 'done' : 'open';
+        this.saveTask(task);
+        return task;
+      }
+      case 'open_chat': {
+        const project = this.projects.get(cmd.projectId);
+        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const account = this.accounts.get(cmd.accountId);
+        if (!account) throw new Error(`No account ${cmd.accountId}`);
+        this.assertRunnable(account);
+        const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
+        if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
+        if (cmd.parentId && !this.chats.has(cmd.parentId)) throw new Error(`No chat ${cmd.parentId}`);
+        const chat = this.createChat({
+          name: cmd.name.trim(),
+          accountId: cmd.accountId,
+          projectId: project.id,
+          taskId: cmd.taskId,
+          parentId: cmd.parentId,
+          isCoder: false,
+          model: cmd.model,
+          effort: cmd.effort,
+          permissionMode: cmd.permissionMode,
+          cwd: task?.worktreePath ?? project.repoPath,
+          sessionId: null,
+          card: { knows: '', sendMe: '', asksUserFirst: '' },
+          openReason: null,
+        });
+        this.ensureProcess(chat);
+        if (cmd.firstMessage) await this.userSend(chat, cmd.firstMessage);
+        return chat;
+      }
+      case 'send': {
+        const chat = this.chat(cmd.chatId);
+        await this.userSend(chat, cmd.text);
+        return null;
+      }
+      case 'answer_permission': {
+        const r = this.runtime(cmd.chatId);
+        if (!r.proc) throw new Error('That chat is not running.');
+        r.proc.answerPermission(cmd.requestId, cmd.allow);
+        r.needsPermission = false;
+        const chat = this.chat(cmd.chatId);
+        if (chat.state === 'needs_permission') {
+          chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
+          this.saveChat(chat);
+        }
+        return null;
+      }
+      case 'stop_chat':
+        await this.stopChat(this.chat(cmd.chatId));
+        return null;
+      case 'stop_task': {
+        if (!this.tasks.has(cmd.taskId)) throw new Error(`No task ${cmd.taskId}`);
+        await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId).map((c) => this.stopChat(c)));
+        return null;
+      }
+      case 'set_model':
+      case 'set_effort':
+      case 'set_permission_mode': {
+        const chat = this.chat(cmd.chatId);
+        const proc = this.runtimes.get(chat.id)?.proc;
+        if (cmd.type === 'set_model') {
+          await proc?.setModel(cmd.model);
+          chat.model = cmd.model;
+        } else if (cmd.type === 'set_effort') {
+          await proc?.setEffort(cmd.effort);
+          chat.effort = cmd.effort;
+        } else {
+          await proc?.setPermissionMode(cmd.mode);
+          chat.permissionMode = cmd.mode;
+        }
+        this.saveChat(chat);
+        return chat;
+      }
+      case 'hand_over_master':
+        this.handOverMaster(this.chat(cmd.fromChatId), this.chat(cmd.toChatId));
+        return null;
+      case 'mark_read': {
+        const chat = this.chat(cmd.chatId);
+        chat.unread = false;
+        if (chat.state === 'finished_unread') chat.state = 'idle';
+        this.saveChat(chat);
+        return null;
+      }
+      case 'get_transcript':
+        this.chat(cmd.chatId);
+        return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+      case 'get_messages':
+        return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
+      case 'set_rules': {
+        const rules = cmd.rules;
+        this.rules.set(scopeKey(rules.scope), rules);
+        this.store.putRules(rules);
+        this.emit({ type: 'rules', rules });
+        return rules;
+      }
+      case 'list_existing_chats': {
+        const account = this.accounts.get(cmd.accountId);
+        if (!account) throw new Error(`No account ${cmd.accountId}`);
+        const adapter = this.adapters[account.provider];
+        if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+        return adapter.listExisting(account);
+      }
+      case 'continue_chat': {
+        const account = this.accounts.get(cmd.accountId);
+        if (!account) throw new Error(`No account ${cmd.accountId}`);
+        const project = this.projects.get(cmd.projectId);
+        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const adapter = this.adapters[account.provider];
+        if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+        const existing = (await adapter.listExisting(account)).find((e) => e.sessionId === cmd.sessionId);
+        if (!existing) throw new Error(`No chat ${cmd.sessionId} on ${account.name}`);
+        // No process yet: it starts with the session on its first message.
+        return this.createChat({
+          name: existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`,
+          accountId: account.id,
+          projectId: project.id,
+          taskId: cmd.taskId,
+          parentId: null,
+          isCoder: false,
+          model: existing.model ?? account.models[0]?.id ?? 'default',
+          effort: null,
+          // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
+          permissionMode: 'auto',
+          cwd: existing.cwd,
+          sessionId: existing.sessionId,
+          card: { knows: '', sendMe: '', asksUserFirst: '' },
+          openReason: null,
+          openElsewhere: existing.openElsewhere,
+        });
+      }
+    }
+  }
+}

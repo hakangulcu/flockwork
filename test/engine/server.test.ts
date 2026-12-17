@@ -1,0 +1,210 @@
+import http from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import type { EngineEvent } from '../../src/shared/protocol.js';
+import { CHAT_TOOLS } from '../../src/shared/protocol.js';
+import { gate, startHarness, type Harness } from './harness.js';
+
+let h: Harness;
+afterEach(async () => {
+  await h?.close();
+});
+
+function connect(query: string, origin?: string): Promise<EngineEvent> {
+  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?${query}`, origin ? { origin } : {});
+  return new Promise((resolve, reject) => {
+    ws.once('message', (data) => {
+      resolve(JSON.parse(String(data)) as EngineEvent);
+      ws.close();
+    });
+    ws.once('error', reject);
+  });
+}
+
+const rpc = (url: string, headers: Record<string, string>, body: unknown) =>
+  fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+    body: JSON.stringify(body),
+  });
+
+describe('the window connection', () => {
+  it('refuses a wrong token and an unlisted Origin, and sends a snapshot otherwise', async () => {
+    h = await startHarness({ allowedOrigins: ['file://'] });
+    await expect(connect('token=wrong')).rejects.toThrow('401');
+    await expect(connect('')).rejects.toThrow('401');
+    await expect(connect(`token=${h.token}`, 'http://evil.test')).rejects.toThrow('403');
+    const first = await connect(`token=${h.token}`, 'file://');
+    expect(first.type).toBe('snapshot');
+  });
+});
+
+// A raw request, so odd paths reach the server as written.
+const raw = (path: string, headers: Record<string, string> = {}): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: h.server.port, path, headers });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode!);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+describe('bad requests', () => {
+  it('get a 400 and leave the engine running, on the MCP and WebSocket paths', async () => {
+    h = await startHarness();
+    const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+    expect(await raw('/mcp/%E0')).toBe(400);
+    expect(await raw('//')).toBe(400);
+    expect(await raw('//', upgrade)).toBe(400);
+    expect(await raw('/mcp/%E0', upgrade)).toBe(404);
+    expect((await connect(`token=${h.token}`)).type).toBe('snapshot');
+  });
+});
+
+describe('the chats MCP server', () => {
+  it('answers server/discover with a JSON-RPC error, so a client falls back to initialize and gets the tools', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini' });
+    const { url, headers } = h.gemini.started[0]!.options.mcp;
+    const mcpHeaders = { ...headers, 'mcp-protocol-version': '2026-07-28' };
+
+    const discover = await rpc(url, mcpHeaders, { jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} });
+    expect(discover.status).toBe(200);
+    expect(await discover.json()).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32601 } });
+
+    const init = await rpc(url, headers, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'raw', version: '0' } },
+    });
+    expect(init.status).toBe(200);
+    expect(await init.json()).toMatchObject({ id: 2, result: { serverInfo: { name: 'orchestrator' } } });
+
+    const list = await rpc(url, headers, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
+    const tools = ((await list.json()) as { result: { tools: { name: string; _meta: Record<string, unknown> }[] } }).result.tools;
+    expect(tools.map((t) => t.name)).toEqual([...CHAT_TOOLS]);
+    expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
+  });
+
+  it("a chat's token cannot act as another chat", async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', B: 'Claude Personal' });
+    const a = h.claude.started.find((s) => s.name === 'A')!.options.mcp;
+    const b = h.claude.started.find((s) => s.name === 'B')!.options.mcp;
+    const list = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+    expect((await rpc(b.url, a.headers, list)).status).toBe(401);
+    expect((await rpc(b.url, {}, list)).status).toBe(401);
+    expect((await rpc(b.url, b.headers, list)).status).toBe(200);
+  });
+});
+
+describe('stopping chats', () => {
+  it('a chat stopped while it starts runs again on the next message, and a failing stop does not hurt the engine', async () => {
+    h = await startHarness();
+    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const starting = gate();
+    h.claude.startGate = starting.promise;
+    h.claude.stopBehaviour = 'reject';
+    const chat = await h.cmd<{ id: string }>({
+      type: 'open_chat',
+      projectId: project.id,
+      taskId: null,
+      parentId: null,
+      name: 'A',
+      accountId: h.account('Claude Work').id,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    await h.cmd({ type: 'stop_chat', chatId: chat.id });
+    await h.cmd({ type: 'send', chatId: chat.id, text: 'hello' });
+    starting.open();
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result), 'A answered');
+    expect(turn.prompt).toBe('hello');
+    expect(h.chat('A').state).toBe('finished_unread');
+    h.claude.stopBehaviour = 'ok';
+  });
+
+  it('shutdown stops chats that are still starting and does not hang on a stop', async () => {
+    h = await startHarness({ stopTimeoutMs: 50 });
+    await h.setup({ Hangs: 'Claude Work' });
+    h.claude.stopBehaviour = 'hang';
+    const starting = gate();
+    h.gemini.startGate = starting.promise;
+    const project = h.engine.snapshot().projects[0]!;
+    await h.cmd({
+      type: 'open_chat',
+      projectId: project.id,
+      taskId: null,
+      parentId: null,
+      name: 'Late',
+      accountId: h.account('Gemini').id,
+      model: 'gemini-neon',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    const done = h.engine.shutdown();
+    starting.open();
+    await done;
+    expect(h.proc('Hangs').stopCalls).toBe(1);
+    expect(h.proc('Late').stopCalls).toBe(1);
+  });
+});
+
+describe('restart', () => {
+  it('lists every chat without starting a process, and continues a chat with its session on its first message', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', B: 'Gemini' });
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'remember 7' });
+    await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+    const before = h.engine.snapshot().chats;
+    const dataDir = h.dataDir;
+    await h.close(true);
+
+    h = await startHarness({ dataDir });
+    const after = h.engine.snapshot().chats;
+    expect(after.map((c) => c.id).sort()).toEqual(before.map((c) => c.id).sort());
+    expect(h.claude.started.length + h.gemini.started.length).toBe(0);
+
+    const a = after.find((c) => c.name === 'A')!;
+    await h.cmd({ type: 'send', chatId: a.id, text: 'what was it?' });
+    await h.waitFor(() => h.claude.started[0], 'A started');
+    expect(h.claude.started[0]!.options.resumeSessionId).toBe(a.sessionId);
+    expect(a.sessionId).not.toBeNull();
+    expect(h.gemini.started).toHaveLength(0);
+  });
+
+  it('an ask still queued when the app closed fails, and its asker reads a note on its next turn instead of a wake', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Busy', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
+    const dataDir = h.dataDir;
+    await h.close(true);
+
+    h = await startHarness({ dataDir });
+    const state = h.engine.snapshot();
+    expect(state.messages.find((m) => m.kind === 'ask')!.status).toBe('failed');
+    expect(h.claude.started).toHaveLength(0);
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'next' });
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker'), 'Asker turn');
+    expect(turn.prompt).toContain('was lost when the app closed');
+    expect(turn.prompt).toContain('"Busy"');
+  });
+});

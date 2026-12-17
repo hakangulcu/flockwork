@@ -1,0 +1,77 @@
+// The engine process. The window starts it and reads the first stdout line: EngineReady JSON.
+// Everything else it says goes to stderr.
+
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
+import { createAdapters } from './adapters/index.js';
+import type { Adapters } from './adapters/types.js';
+import { loadAccountEntries } from './accounts.js';
+import { Engine } from './engine.js';
+import { parseOrigins, startServer } from './server.js';
+import { Store } from './store.js';
+
+const log = (line: string): void => {
+  process.stderr.write(`[engine] ${line}\n`);
+};
+
+async function main(): Promise<void> {
+  const dataDir = process.env.ORCHESTRATOR_DATA_DIR ?? path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator');
+  const store = new Store(dataDir);
+  const accounts = loadAccountEntries(dataDir, os.homedir(), process.env.PATH ?? '');
+
+  let adapters: Partial<Adapters> = {};
+  try {
+    adapters = createAdapters();
+  } catch (err) {
+    log(`no providers: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const engine = new Engine({ store, adapters, accounts, log });
+  const token = randomBytes(32).toString('hex');
+  const server = await startServer({
+    engine,
+    token,
+    allowedOrigins: parseOrigins(process.env.ORCHESTRATOR_ALLOWED_ORIGINS),
+    log,
+  });
+  engine.setMcpBase(`http://127.0.0.1:${server.port}`);
+
+  const ready: EngineReady = { type: 'ready', port: server.port, token, protocolVersion: PROTOCOL_VERSION };
+  process.stdout.write(JSON.stringify(ready) + '\n');
+  log(`data in ${dataDir}; ${accounts.length} account(s)`);
+  void engine.probeAccounts();
+
+  // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
+  let closing = false;
+  const close = async (): Promise<void> => {
+    if (closing) {
+      log('second signal: exiting now');
+      process.exit(1);
+    }
+    closing = true;
+    setTimeout(() => {
+      log('shutdown took too long: exiting');
+      process.exit(1);
+    }, 8_000).unref();
+    try {
+      await engine.shutdown();
+      await server.close();
+      store.close();
+    } catch (err) {
+      log(`shutdown failed: ${String(err)}`);
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void close());
+  process.on('SIGINT', () => void close());
+  // A bug must not take the chats' engine down silently.
+  process.on('uncaughtException', (err) => log(`uncaught: ${err.stack ?? err.message}`));
+  process.on('unhandledRejection', (err) => log(`unhandled rejection: ${String(err)}`));
+}
+
+main().catch((err: unknown) => {
+  log(`failed to start: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  process.exit(1);
+});
