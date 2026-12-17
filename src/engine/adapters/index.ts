@@ -1,6 +1,13 @@
-// Replaced by the adapters work: returns the real Claude and Gemini adapters.
+// The real provider adapters. Each drives the CLI the user already has installed and signed in.
+import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
+import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import type { Adapters } from './types.js';
 
-export function createAdapters(): Adapters {
-  throw new Error('The Claude and Gemini adapters are not built yet.');
+export function createAdapters(options: { claude?: ClaudeAdapterOptions; gemini?: GeminiAdapterOptions } = {}): Adapters {
+  return {
+    claude: createClaudeAdapter(options.claude),
+    gemini: createGeminiAdapter(options.gemini),
+  };
 }
+
+export { createClaudeAdapter, createGeminiAdapter };

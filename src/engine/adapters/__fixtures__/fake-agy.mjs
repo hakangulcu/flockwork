@@ -1,0 +1,66 @@
+// A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
+// `--version` print fixed text. Every request it gets is recorded.
+// Usage: node fake-agy.mjs <scenario.json> <agy args...>
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, turns: [[step, ...], ...] }
+// A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
+// and records it), or { respond: <prompt response> } (ends the turn; default end_turn).
+import fs from 'node:fs';
+import { Readable, Writable } from 'node:stream';
+import * as acp from '@agentclientprotocol/sdk';
+
+const [scenarioPath, ...args] = process.argv.slice(2);
+const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
+record({ kind: 'start', args, cwd: process.cwd() });
+
+if (args[0] === '--version') {
+  process.stdout.write('1.6.0\n');
+  process.exit(0);
+}
+if (args[0] === 'models') {
+  process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n');
+  process.exit(0);
+}
+
+let turn = 0;
+let configOptions = scenario.configOptions;
+const app = acp
+  .agent()
+  .onRequest('initialize', () => ({ protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } }))
+  .onRequest('session/new', ({ params }) => {
+    record({ kind: 'request', method: 'session/new', params });
+    return { sessionId: scenario.sessionId, configOptions };
+  })
+  .onRequest('session/load', async ({ params, client }) => {
+    record({ kind: 'request', method: 'session/load', params });
+    for (const update of scenario.replay ?? []) await client.notify('session/update', { sessionId: params.sessionId, update });
+    return { configOptions };
+  })
+  .onRequest('session/list', () => ({ sessions: scenario.sessions ?? [] }))
+  .onRequest('session/set_config_option', ({ params }) => {
+    record({ kind: 'request', method: 'session/set_config_option', params });
+    configOptions = configOptions.map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
+    return { configOptions };
+  })
+  .onRequest('session/prompt', async ({ params, client }) => {
+    record({ kind: 'request', method: 'session/prompt', params });
+    let response = { stopReason: 'end_turn' };
+    for (const step of scenario.turns?.[turn++] ?? []) {
+      if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
+      if (step.permission) {
+        const answer = await client.request('session/request_permission', {
+          sessionId: params.sessionId,
+          toolCall: step.permission,
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+        });
+        record({ kind: 'answer', answer });
+      }
+      if (step.respond) response = step.respond;
+    }
+    return response;
+  })
+  .onNotification('session/cancel', () => record({ kind: 'cancel' }));
+app.connect(acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

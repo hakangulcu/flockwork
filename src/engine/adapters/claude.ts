@@ -1,0 +1,485 @@
+// The Claude adapter: drives the installed `claude` CLI in stream-json mode, one process per chat.
+//
+// How the CLI behaves (claude 2.1.352, checked live):
+// - `--permission-prompt-tool stdio` makes every permission question arrive as a `can_use_tool`
+//   control request on stdout; without it the CLI refuses whatever would ask.
+// - Mid-turn user messages are taken into the running turn at the next tool boundary;
+//   a message that arrives after the last model call starts a new turn right after this one.
+// - set_model, apply_flag_settings {effortLevel} and set_permission_mode are live control requests;
+//   there is no set_effort request.
+// - A print-mode process registers itself in <config>/sessions/<pid>.json like a terminal chat does.
+
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import readline from 'node:readline';
+import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem } from '../../shared/protocol.js';
+import { listClaudeChats } from './claude-history.js';
+import { EventHub, StderrTail, expandHome, parseVersion, runCommand, withEmptyDir } from './common.js';
+import {
+  TOOL_TIMEOUT_MS,
+  type AccountProbe,
+  type Adapter,
+  type ChatProcess,
+  type ChatProcessEvent,
+  type StartOptions,
+  type TurnUsage,
+} from './types.js';
+
+export const TESTED_CLAUDE_VERSIONS = ['2.1.352'];
+
+const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+const CONTROL_TIMEOUT_MS = 30_000;
+
+export interface ClaudeAdapterOptions {
+  command?: string; // default: `claude` on PATH
+  commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
+  home?: string; // default: the user's home folder
+}
+
+// Process ids of every `claude` this app started: they are not "open elsewhere".
+const ownPids = new Set<number>();
+
+type Json = Record<string, any>;
+
+export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter {
+  const command = options.command ?? 'claude';
+  const commandArgs = options.commandArgs ?? [];
+  const home = options.home ?? os.homedir();
+
+  return {
+    provider: 'claude',
+
+    async probe(account) {
+      const env = claudeEnv(account, home);
+      const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env })
+        .then(parseVersion)
+        .catch(() => null);
+      const init = await withEmptyDir((dir) => initializeOnly(command, commandArgs, env, dir)).catch(() => null);
+      const info = (init?.account ?? null) as Json | null;
+      const signedIn = !!info && info.tokenSource !== 'none' && !!(info.email || info.subscriptionType || info.organization || info.tokenSource);
+      return {
+        signedIn,
+        plan: signedIn ? (info?.subscriptionType ?? null) : null,
+        models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
+        cliVersion,
+        testedVersion: cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion),
+      } satisfies AccountProbe;
+    },
+
+    async start(startOptions) {
+      const sessionId = startOptions.resumeSessionId ?? randomUUID();
+      const args = [...commandArgs, ...claudeArgs(startOptions, sessionId)];
+      const child = spawn(command, args, {
+        cwd: startOptions.cwd,
+        env: claudeEnv(startOptions.account, home),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', reject);
+      });
+      return new ClaudeChat(child, sessionId);
+    },
+
+    listExisting(account) {
+      return listClaudeChats(account, home, ownPids);
+    },
+  };
+}
+
+export function claudeArgs(options: StartOptions, sessionId: string): string[] {
+  const mcpConfig = {
+    mcpServers: {
+      [options.mcp.name]: { type: 'http', url: options.mcp.url, headers: options.mcp.headers },
+    },
+  };
+  const args = [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--permission-prompt-tool', 'stdio',
+    '--model', options.model,
+    '--permission-mode', cliPermissionMode(options.permissionMode),
+    // Never --strict-mcp-config: the chat's own MCP servers stay loaded next to the app's.
+    '--mcp-config', JSON.stringify(mcpConfig),
+    '--allowedTools', `mcp__${options.mcp.name}__*`,
+  ];
+  if (options.effort) args.push('--effort', options.effort);
+  if (options.instructions) args.push('--append-system-prompt', options.instructions);
+  if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
+  else args.push('--session-id', sessionId);
+  return args;
+}
+
+function cliPermissionMode(mode: PermissionMode): string {
+  return mode === 'auto' ? 'auto' : 'manual';
+}
+
+export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Markers of a parent Claude Code session (when the engine itself runs inside one).
+  delete env.CLAUDECODE;
+  delete env.CLAUDE_CODE_ENTRYPOINT;
+  if (account.configDir) env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
+  else delete env.CLAUDE_CONFIG_DIR; // the account that runs on ~/.claude
+  if (!(Number(env.MCP_TOOL_TIMEOUT) >= TOOL_TIMEOUT_MS)) env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
+  return env;
+}
+
+// Asks a short-lived CLI for its `initialize` answer: account, plan and models. No model call;
+// --no-session-persistence keeps it out of the chat list.
+function initializeOnly(command: string, commandArgs: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Json> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      command,
+      [...commandArgs, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+      { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    const stderr = new StderrTail();
+    child.stderr.on('data', (d) => stderr.push(d));
+    const done = (error: Error | null, value?: Json) => {
+      clearTimeout(timer);
+      child.stdin.end();
+      child.kill();
+      if (error) reject(error);
+      else resolve(value ?? {});
+    };
+    const timer = setTimeout(() => done(new Error('claude did not answer initialize in time')), CONTROL_TIMEOUT_MS);
+    child.once('error', (e) => done(e));
+    child.once('exit', (code) => done(new Error(`claude exited (${code}) before answering initialize: ${stderr.value}`)));
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      const m = parseLine(line);
+      if (m?.type === 'control_response' && m.response?.request_id === 'probe') {
+        if (m.response.subtype === 'success') done(null, m.response.response);
+        else done(new Error(String(m.response.error ?? 'initialize failed')));
+      }
+    });
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'probe', request: { subtype: 'initialize' } }) + '\n');
+  });
+}
+
+function toModelInfo(m: Json): ModelInfo {
+  const levels: unknown[] = m.supportsEffort === false ? [] : (m.supportedEffortLevels ?? []);
+  return {
+    id: String(m.value),
+    label: String(m.displayName ?? m.value),
+    efforts: levels.filter((e): e is Effort => EFFORTS.includes(e as Effort)),
+    contextWindow: null, // the CLI reports it per turn (modelUsage), not in the model list
+  };
+}
+
+function parseLine(line: string): Json | null {
+  try {
+    const value = JSON.parse(line);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function epochToIso(value: unknown): string | null {
+  return typeof value === 'number' && value > 0 ? new Date(value * 1000).toISOString() : null;
+}
+
+function toWindow(w: Json | undefined): LimitWindow | null {
+  if (!w || typeof w.utilization !== 'number') return null;
+  return { usedPct: Math.round(w.utilization * 1000) / 10, resetsAt: epochToIso(w.resetsAt ?? w.resets_at) };
+}
+
+function blockText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => (b && typeof b === 'object' && typeof b.text === 'string' ? b.text : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+interface PendingControl {
+  resolve: (value: Json) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+class ClaudeChat implements ChatProcess {
+  readonly provider = 'claude' as const;
+  private readonly hub = new EventHub();
+  private readonly stderr = new StderrTail();
+  private readonly controls = new Map<string, PendingControl>();
+  private readonly permissions = new Map<string, unknown>(); // request id -> tool input
+  private readonly subagentTasks = new Set<string>();
+  private reportedSessionId: string | null = null;
+  private state: 'working' | 'needs_permission' | 'idle' = 'idle';
+  private lastModel: string | null = null;
+  private lastContextTokens: number | null = null;
+  private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
+  private stopping = false;
+  private exited = false;
+  private controlCounter = 0;
+
+  constructor(
+    private readonly child: ChildProcessWithoutNullStreams,
+    sessionId: string,
+  ) {
+    if (child.pid) ownPids.add(child.pid);
+    this.reportSession(sessionId);
+    child.stderr.on('data', (d) => this.stderr.push(d));
+    child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      const m = parseLine(line);
+      if (m) this.handle(m);
+    });
+    child.once('exit', (code, signal) => this.onExit(code, signal));
+  }
+
+  on(listener: (event: ChatProcessEvent) => void): () => void {
+    return this.hub.on(listener);
+  }
+
+  prompt(text: string): void {
+    this.writeUser(text);
+    this.setState('working');
+  }
+
+  sendNow(text: string): void {
+    // The CLI reads it at once: inside the running turn at the next tool boundary, or as the next turn.
+    this.writeUser(text);
+    if (this.state === 'idle') this.setState('working');
+  }
+
+  answerPermission(requestId: string, allow: boolean): void {
+    if (!this.permissions.has(requestId)) return;
+    const input = this.permissions.get(requestId);
+    this.permissions.delete(requestId);
+    const response = allow
+      ? { behavior: 'allow', updatedInput: input ?? {} }
+      : { behavior: 'deny', message: 'The user refused this in Orchestrator.' };
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+    if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
+  }
+
+  async setModel(model: string): Promise<void> {
+    await this.control({ subtype: 'set_model', model });
+  }
+
+  async setEffort(effort: Effort): Promise<void> {
+    await this.control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } });
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
+  }
+
+  async interrupt(): Promise<void> {
+    await this.control({ subtype: 'interrupt' });
+  }
+
+  async stop(): Promise<void> {
+    if (this.exited) return;
+    this.stopping = true;
+    const exited = new Promise<void>((resolve) => this.child.once('exit', () => resolve()));
+    this.child.stdin.end();
+    const term = setTimeout(() => this.child.kill('SIGTERM'), 5_000);
+    const kill = setTimeout(() => this.child.kill('SIGKILL'), 8_000);
+    await exited;
+    clearTimeout(term);
+    clearTimeout(kill);
+  }
+
+  private write(message: Json): void {
+    if (this.exited || !this.child.stdin.writable) return;
+    this.child.stdin.write(JSON.stringify(message) + '\n');
+  }
+
+  private writeUser(text: string): void {
+    this.write({ type: 'user', message: { role: 'user', content: text } });
+  }
+
+  private control(request: Json): Promise<Json> {
+    if (this.exited) return Promise.reject(new Error('The chat process has exited.'));
+    const requestId = `orch-${++this.controlCounter}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.controls.delete(requestId);
+        reject(new Error(`claude did not answer ${request.subtype} in time`));
+      }, CONTROL_TIMEOUT_MS);
+      this.controls.set(requestId, { resolve, reject, timer });
+      this.write({ type: 'control_request', request_id: requestId, request });
+    });
+  }
+
+  private emit(event: ChatProcessEvent): void {
+    this.hub.emit(event);
+  }
+
+  private item(item: TranscriptItem): void {
+    this.emit({ type: 'item', item });
+  }
+
+  private setState(state: 'working' | 'needs_permission' | 'idle'): void {
+    if (this.state === state) return;
+    this.state = state;
+    this.emit({ type: 'state', state });
+  }
+
+  private reportSession(sessionId: string): void {
+    if (sessionId === this.reportedSessionId) return;
+    this.reportedSessionId = sessionId;
+    this.emit({ type: 'session', sessionId });
+  }
+
+  private handle(m: Json): void {
+    if (typeof m.session_id === 'string') this.reportSession(m.session_id);
+    switch (m.type) {
+      case 'control_response':
+        return this.onControlResponse(m.response ?? {});
+      case 'control_request':
+        return this.onControlRequest(m);
+      case 'assistant':
+        return this.onAssistant(m);
+      case 'user':
+        return this.onUser(m);
+      case 'system':
+        return this.onSystem(m);
+      case 'rate_limit_event':
+        return this.onRateLimit(m.rate_limit_info ?? {});
+      case 'result':
+        return this.onResult(m);
+    }
+  }
+
+  private onControlResponse(response: Json): void {
+    const pending = this.controls.get(response.request_id);
+    if (!pending) return;
+    this.controls.delete(response.request_id);
+    clearTimeout(pending.timer);
+    if (response.subtype === 'success') pending.resolve(response.response ?? {});
+    else pending.reject(new Error(String(response.error ?? 'control request failed')));
+  }
+
+  private onControlRequest(m: Json): void {
+    const request = m.request ?? {};
+    if (request.subtype === 'can_use_tool') {
+      this.permissions.set(m.request_id, request.input);
+      // State first: a listener that answers at once must find the chat waiting.
+      this.setState('needs_permission');
+      this.item({ type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input });
+      return;
+    }
+    // Nothing else is registered by this host (no hooks, no SDK MCP servers): say so instead of hanging.
+    this.write({
+      type: 'control_response',
+      response: { subtype: 'error', request_id: m.request_id, error: `Orchestrator does not handle ${request.subtype}` },
+    });
+  }
+
+  private onAssistant(m: Json): void {
+    if (this.state === 'idle') this.setState('working'); // a queued message started a new turn
+    const message = m.message ?? {};
+    const parent: string | null = m.parent_tool_use_id ?? null;
+    if (!parent) {
+      if (typeof message.model === 'string' && message.model !== '<synthetic>') this.lastModel = message.model;
+      const u = message.usage;
+      if (u) {
+        this.lastContextTokens =
+          (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+      }
+    }
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block.type === 'tool_use') {
+        this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
+      } else if (parent) {
+        continue; // a subagent's own words stay inside the subagent; its tool calls are shown
+      } else if (block.type === 'text' && block.text) {
+        this.item({ type: 'assistant_text', text: block.text });
+      } else if (block.type === 'thinking' && block.thinking) {
+        this.item({ type: 'thinking', text: block.thinking });
+      }
+    }
+  }
+
+  private onUser(m: Json): void {
+    const content = m.message?.content;
+    if (!Array.isArray(content)) return;
+    for (const block of content) {
+      if (block?.type !== 'tool_result') continue;
+      this.item({ type: 'tool_result', callId: String(block.tool_use_id), ok: !block.is_error, text: blockText(block.content) });
+    }
+  }
+
+  private onSystem(m: Json): void {
+    const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
+    const callId = String(m.tool_use_id ?? m.task_id);
+    if (m.subtype === 'task_started' && isSubagent) {
+      this.subagentTasks.add(m.task_id);
+      this.item({ type: 'subagent', callId, status: 'started', description: String(m.description ?? '') });
+    } else if (m.subtype === 'task_progress' && this.subagentTasks.has(m.task_id)) {
+      this.item({ type: 'subagent', callId, status: 'progress', description: String(m.description ?? '') });
+    } else if (m.subtype === 'task_notification' && this.subagentTasks.has(m.task_id)) {
+      this.subagentTasks.delete(m.task_id);
+      this.item({ type: 'subagent', callId, status: 'done', description: String(m.description ?? m.summary ?? '') });
+    }
+  }
+
+  private onRateLimit(info: Json): void {
+    const windows = info.unifiedWindows ?? {};
+    let fiveHour = toWindow(windows.five_hour);
+    let weekly = toWindow(windows.seven_day);
+    if (!windows.five_hour && !windows.seven_day && typeof info.utilization === 'number') {
+      const single = toWindow(info);
+      if (info.rateLimitType === 'five_hour') fiveHour = single;
+      if (info.rateLimitType === 'seven_day') weekly = single;
+    }
+    if (fiveHour || weekly) this.emit({ type: 'limits', fiveHour, weekly });
+    if (info.status === 'rejected') this.limitResetsAt = epochToIso(info.resetsAt);
+  }
+
+  private onResult(m: Json): void {
+    const u = m.usage ?? {};
+    const models: Json = m.modelUsage ?? {};
+    const mainModel = (this.lastModel && models[this.lastModel]) || Object.values(models)[0];
+    const usage: TurnUsage = {
+      inputTokens: num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+      outputTokens: num(u.output_tokens),
+      cacheReadTokens: num(u.cache_read_input_tokens),
+      costUsd: num(m.total_cost_usd),
+      contextTokens: this.lastContextTokens,
+      contextWindow: num(mainModel?.contextWindow),
+    };
+    const resultText = typeof m.result === 'string' ? m.result : '';
+    if (m.is_error) {
+      const errors = Array.isArray(m.errors) ? m.errors.join('\n') : '';
+      this.item({ type: 'error', text: resultText || errors || `The turn ended with ${m.subtype ?? 'an error'}.` });
+    }
+    this.emit({ type: 'turn_end', resultText, usage });
+    this.setState('idle');
+    // After turn_end, so a core that sets the chat's state per event ends on account_limit.
+    if (this.limitResetsAt !== undefined || (m.is_error && m.api_error_status === 429)) {
+      this.emit({ type: 'account_limit', resetsAt: this.limitResetsAt ?? null });
+    }
+    this.limitResetsAt = undefined;
+  }
+
+  private onExit(code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.exited) return;
+    this.exited = true;
+    if (this.child.pid) ownPids.delete(this.child.pid);
+    for (const pending of this.controls.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('The chat process has exited.'));
+    }
+    this.controls.clear();
+    const error = this.stopping
+      ? null
+      : this.stderr.value || `claude exited unexpectedly (${signal ?? `code ${code}`})`;
+    this.emit({ type: 'exit', code, error });
+  }
+}
