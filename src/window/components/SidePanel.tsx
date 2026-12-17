@@ -4,6 +4,7 @@ import type { Chat, Effort, Id, PermissionMode, Provider, RuleScope, RuleSet, Ta
 import { Meter } from '../map/MapView';
 import { Model, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
+import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules';
@@ -16,6 +17,7 @@ export interface PanelProps {
   view: string;
   run: Run;
   draft: string; // text to put in the chat's input when its panel opens
+  onDrafted(): void; // the draft is in the input: do not put it there again
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
@@ -52,17 +54,19 @@ export function mergeTarget(model: Model, c: Chat): Chat | undefined {
   return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
 }
 
-function ChatPanel({ model, run, onClose, onMerge, onAnswered, draft: drafted, c }: PanelProps & { c: Chat }) {
+function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const [draft, setDraft] = useState(drafted);
+  const [draft, setDraft] = useSession(`composer:${c.id}`, '');
   useEffect(() => {
-    if (drafted) setDraft(drafted);
-  }, [drafted]);
+    if (!drafted) return;
+    setDraft(drafted);
+    onDrafted();
+  }, [drafted, onDrafted, setDraft]);
   const [heir, setHeir] = useState('');
   const models = a.models.some((m) => m.id === c.model) ? a.models : [{ id: c.model, label: c.model, efforts: [], contextWindow: null }, ...a.models];
   const efforts = model.modelInfo(c)?.efforts ?? [];

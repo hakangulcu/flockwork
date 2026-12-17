@@ -85,7 +85,7 @@ describe('reduce', () => {
 
   it('remembers which permission requests the user answered', () => {
     const s = apply(start(), { type: 'permission_answered', chatId: 'c-code', requestId: 'perm-1' });
-    expect(s.answered['c-code']).toEqual(['perm-1']);
+    expect(s.answered['c-code']!.map((a) => a.requestId)).toEqual(['perm-1']);
   });
 
   it('puts older messages in front and lowers the hidden count', () => {

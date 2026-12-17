@@ -4,6 +4,7 @@ import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
 import { Model, ago, effectiveRules, shortPath } from '../model';
 import { Own } from './icons';
+import { useSession } from '../state/session';
 import { idOf, openNewChat } from './newChat';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -32,10 +33,11 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
 }) {
   const ref = useModal(onClose);
   const live = model.chats.filter((c) => c.projectId === projectId && model.live(c));
-  const [name, setName] = useState('');
-  const [where, setWhere] = useState('');
-  const [msg, setMsg] = useState('');
-  const [mode, setMode] = useState<PermissionMode>('auto');
+  // The fields survive a page reload; App forgets them when the dialog closes.
+  const [name, setName] = useSession('newchat:name', '');
+  const [where, setWhere] = useSession('newchat:where', '');
+  const [msg, setMsg] = useSession('newchat:msg', '');
+  const [mode, setMode] = useSession<PermissionMode>('newchat:mode', 'auto');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
@@ -44,11 +46,11 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   const accounts = model.accounts.filter(
     (a) => (!rules.accounts || rules.accounts.includes(a.id)) && (!rules.providers || rules.providers.includes(a.provider)),
   );
-  const [accountId, setAccountId] = useState<Id>('');
+  const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
-  const [modelId, setModelId] = useState('');
+  const [modelId, setModelId] = useSession('newchat:model', '');
   const mi = acc?.models.find((m) => m.id === modelId) ?? acc?.models.find((m) => m.id === rules.model) ?? acc?.models[0];
-  const [effort, setEffort] = useState<Effort | ''>('');
+  const [effort, setEffort] = useSession<Effort | ''>('newchat:effort', '');
   const eff: Effort | null =
     mi && effort && mi.efforts.includes(effort)
       ? effort
@@ -326,10 +328,10 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
   onCreated(projectId: Id): void;
 }) {
   const ref = useModal(onClose);
-  const [name, setName] = useState('');
-  const [repoPath, setRepoPath] = useState('');
-  const [baseBranch, setBaseBranch] = useState('main');
-  const [note, setNote] = useState('');
+  const [name, setName] = useSession('newproject:name', '');
+  const [repoPath, setRepoPath] = useSession('newproject:repo', '');
+  const [baseBranch, setBaseBranch] = useSession('newproject:base', 'main');
+  const [note, setNote] = useSession('newproject:note', '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 

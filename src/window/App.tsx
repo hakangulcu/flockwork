@@ -8,6 +8,7 @@ import { MapView } from './map/MapView';
 import { Model, needsYou } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
+import { forget, useSession } from './state/session';
 import { fetchTranscript } from './state/transcript';
 
 interface Toast {
@@ -18,14 +19,14 @@ interface Toast {
 export function App({ conn, demo, bridge }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge }) {
   const [client, dispatch] = useReducer(reduce, initialState);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
-  // The view survives a reload (the app reloads the page when the engine restarts on a new port).
-  const [view, setView] = useState<string | null>(() => sessionStorage.getItem('view'));
-  const [sel, setSel] = useState<string | null>(null);
-  const [panel, setPanel] = useState<Panel>('');
+  // These survive a reload (the app reloads the page when the engine restarts on a new port).
+  const [view, setView] = useSession<string | null>('view', null);
+  const [sel, setSel] = useSession<string | null>('sel', null);
+  const [panel, setPanel] = useSession<Panel>('panel', '');
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [dialog, setDialog] = useState<'' | 'new' | 'existing' | 'project'>('');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project'>('dialog', '');
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -76,9 +77,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     if (status === 'open') setEngine((e) => (e?.state === 'stopping' ? e : null));
   }, [status]);
-  useEffect(() => {
-    if (view) sessionStorage.setItem('view', view);
-  }, [view]);
 
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 30_000);
@@ -116,6 +114,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     },
     [conn],
   );
+
+  // A chat panel restored after a reload needs its transcript.
+  useEffect(() => {
+    if (status === 'open' && panel === 'chat' && sel && app?.chats.some((c) => c.id === sel)) loadTranscript(sel);
+  }, [status, panel, sel, app, loadTranscript]);
 
   // The cards of chats that need you show the request, so load those transcripts.
   useEffect(() => {
@@ -416,6 +419,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           view={view}
           run={run}
           draft={draftFor && draftFor.chatId === sel ? draftFor.text : ''}
+          onDrafted={() => setDraftFor(null)}
           onClose={shutAll}
           onMerge={merge}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
@@ -441,7 +445,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           model={model}
           projectId={projectForNew}
           run={run}
-          onClose={() => setDialog('')}
+          onClose={() => {
+            setDialog('');
+            forget('newchat:');
+          }}
           onUse={(id) => {
             open(id);
             setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
@@ -453,7 +460,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         <NewProjectDialog
           bridge={bridge}
           run={run}
-          onClose={() => setDialog('')}
+          onClose={() => {
+            setDialog('');
+            forget('newproject:');
+          }}
           onCreated={(id) => {
             setTimeout(() => go(id), 50);
             say('Project added');

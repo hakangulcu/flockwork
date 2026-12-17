@@ -178,7 +178,7 @@ export class Model {
     readonly transcripts: Record<Id, TranscriptEvent[]>,
     hidden: ReadonlySet<Id> = new Set(),
     readonly now = Date.now(),
-    private readonly answered: Record<Id, string[]> = {},
+    private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
   ) {
     const shown = app.chats.filter((c) => !hidden.has(c.id));
@@ -277,18 +277,25 @@ export class Model {
   infoOf(c: Chat): ChatInfo {
     const hit = this.info.get(c.id);
     if (hit) return hit;
-    const items = (this.transcripts[c.id] ?? []).map((e) => e.item);
+    const events = this.transcripts[c.id] ?? [];
+    const items = events.map((e) => e.item);
     const subsMap = new Map<string, Sub>();
-    // Permission requests of the current turn, by id, minus the ones answered.
-    const answered = new Set(this.answered[c.id] ?? []);
+    // Permission requests of the current turn minus the ones answered in it. Only a chat in
+    // needs_permission has any: the engine keeps that state until the last one is answered,
+    // and a chat that went idle without a turn_end (an engine restart) has none left.
     let open: Pending[] = [];
-    for (const it of items) {
+    let turnFrom = 0; // seq of the last turn boundary
+    for (const e of events) {
+      const it = e.item;
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
       else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
-      else if (it.type === 'tool_result') open = open.filter((p) => p.requestId !== it.callId);
-      else if (it.type === 'turn_end') open = [];
+      else if (it.type === 'turn_end' || it.type === 'user_text') {
+        open = [];
+        turnFrom = e.seq;
+      }
     }
-    open = this.offline || c.state === 'stopped' || c.state === 'crashed' ? [] : open.filter((p) => !answered.has(p.requestId));
+    const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
+    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);

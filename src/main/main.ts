@@ -20,6 +20,13 @@ const RESTARTS = 4; // attempts before the window says the engine failed
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
 const log = (line: string) => console.log(`[app] ${line}`);
+const STARTING_PAGE =
+  'data:text/html;charset=utf-8,' +
+  encodeURIComponent(
+    '<!doctype html><meta name="color-scheme" content="light dark"><title>Orchestrator</title>' +
+      '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:13px -apple-system,system-ui,sans-serif;color:GrayText;-webkit-app-region:drag">' +
+      'Starting the engine…</body>',
+  );
 
 // The page may only connect to the engine it was loaded for; a restarted engine reloads the page.
 const csp = (connection: ConnectionInfo) =>
@@ -207,6 +214,8 @@ function main() {
     });
     win.on('closed', () => (win = null));
     // The page's CSP names the engine's port, so it loads once the engine is ready (or has failed).
+    // Until then a static page says what is happening, so the window shows at once.
+    if (connection === null) void win.loadURL(STARTING_PAGE);
     void connected.then(() => win?.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`));
   }
 

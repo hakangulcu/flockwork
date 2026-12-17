@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { FAKE_AGY, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
-import type { ChatProcess, StartOptions } from './types.js';
+import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
 const select = (id: string, currentValue: string, values: string[]) => ({
@@ -48,6 +48,14 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
   return { adapter, start, records: sc.records, requests, dir };
 }
 
+// The id of the latest permission request a chat reported.
+const askedId = (events: ChatProcessEvent[]): string => {
+  const asked = events.filter((e) => e.type === 'item' && e.item.type === 'permission_request').at(-1);
+  if (asked?.type !== 'item' || asked.item.type !== 'permission_request') throw new Error('no permission request');
+  return asked.item.requestId;
+};
+let firstProcessId = '';
+
 describe('gemini adapter', () => {
   it('opens a new session with the app MCP server and maps a turn; manual mode asks for all but the app tools', async () => {
     const { start, requests, records } = setup({
@@ -90,7 +98,9 @@ describe('gemini adapter', () => {
 
     chat.prompt('List the chats');
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
-    chat.answerPermission('perm-1', false);
+    const requestId = askedId(events);
+    firstProcessId = requestId;
+    chat.answerPermission(requestId, false);
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
 
     expect(requests('session/prompt')[0].prompt[0].text).toBe('You are a chat in Orchestrator.\n\n---\n\nList the chats');
@@ -107,7 +117,7 @@ describe('gemini adapter', () => {
       { type: 'item', item: { type: 'tool_result', callId: 'c1', ok: true, text: 'Alpha, Beta' } },
       { type: 'item', item: { type: 'tool_call', callId: 'c2', name: 'run_command', input: { CommandLine: 'ls' }, subagentOf: null } },
       { type: 'state', state: 'needs_permission' },
-      { type: 'item', item: { type: 'permission_request', requestId: 'perm-1', tool: 'run_command', input: { CommandLine: 'ls' } } },
+      { type: 'item', item: { type: 'permission_request', requestId, tool: 'run_command', input: { CommandLine: 'ls' } } },
       { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'tool_result', callId: 'c2', ok: false, text: 'refused' } },
       { type: 'item', item: { type: 'assistant_text', text: 'Done' } },
@@ -160,7 +170,9 @@ describe('gemini adapter', () => {
     chat.prompt('First');
     await waitFor((e) => e.type === 'state' && e.state === 'needs_permission');
     chat.sendNow('Second');
-    chat.answerPermission('perm-1', false);
+    // Ids differ between processes: the window must not take a new process's request for one already answered.
+    expect(askedId(events)).not.toBe(firstProcessId);
+    chat.answerPermission(askedId(events), false);
     await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
     await waitFor((e) => e.type === 'state' && e.state === 'idle' && events.filter((x) => x.type === 'turn_end').length === 2);
 

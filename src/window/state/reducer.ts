@@ -8,7 +8,9 @@ export interface ClientState {
   app: AppState | null; // null until the first snapshot
   transcripts: Record<Id, TranscriptEvent[]>; // per chat, sorted by seq, no duplicates
   liveMessageId: Id | null; // the newest message that arrived after the snapshot
-  answered: Record<Id, string[]>; // permission requests the user answered, per chat
+  // Permission requests the user answered, per chat, with the chat's last transcript seq at that moment:
+  // an answer counts only in the turn it was given (a new process may reuse the id).
+  answered: Record<Id, { requestId: string; seq: number }[]>;
 }
 
 export type ClientAction =
@@ -102,8 +104,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, transcripts: addTranscript(state.transcripts, action.events) };
     case 'permission_answered': {
       const list = state.answered[action.chatId] ?? [];
-      if (list.includes(action.requestId)) return state;
-      return { ...state, answered: { ...state.answered, [action.chatId]: [...list, action.requestId] } };
+      const seq = state.transcripts[action.chatId]?.at(-1)?.seq ?? 0;
+      return { ...state, answered: { ...state.answered, [action.chatId]: [...list, { requestId: action.requestId, seq }] } };
     }
     case 'notify':
     case 'reply':
