@@ -1,8 +1,15 @@
 // A fake `claude` for tests: speaks stream-json from a scenario file and records what it was given.
 // Usage: node fake-claude.mjs <scenario.json> <claude args...>
-// Scenario: { record, version?, init?, turns: [[step, ...], ...] }
-// A step is { out: <line> }, { ask: { request_id, request } } (waits for the host's control_response
-// and records it), or { exit: <code> }.
+// Scenario: { record, version?, init?, stubborn?, turns: [[step, ...], ...] }
+// turns[i] runs when the i-th user message arrives, after turns[i-1] has finished (as the CLI reads
+// queued messages one after another). A step is:
+//   { out: <line> }            print a stream-json line        { raw: <text> }  print a raw line
+//   { echo: true }             replay this user message (--replay-user-messages)
+//   { waitUsers: n }           wait until n user messages have arrived
+//   { ask: { request_id, request } }  a control request; waits for the answer and records it
+//   { exit: <code> }
+// stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded).
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -19,13 +26,25 @@ if (args.includes('--version')) {
   process.stdout.write(`${scenario.version ?? '2.1.352'} (Claude Code)\n`);
   process.exit(0);
 }
+if (scenario.stubborn) {
+  process.on('SIGTERM', () => record({ kind: 'sigterm' }));
+  const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+  record({ kind: 'grandchild', pid: child.pid });
+}
 
 const out = (line) => process.stdout.write(JSON.stringify(line) + '\n');
 const waiting = new Map();
-let turn = 0;
+const users = [];
+let userWaiters = [];
+let chain = Promise.resolve();
 
-async function run(step) {
+async function run(step, message) {
   if (step.out) out(step.out);
+  if (step.raw) process.stdout.write(step.raw + '\n');
+  if (step.echo) out({ ...message, isReplay: true });
+  if (step.waitUsers) {
+    while (users.length < step.waitUsers) await new Promise((resolve) => userWaiters.push(resolve));
+  }
   if (step.ask) {
     const answer = new Promise((resolve) => waiting.set(step.ask.request_id, resolve));
     out({ type: 'control_request', ...step.ask });
@@ -34,15 +53,26 @@ async function run(step) {
   if (step.exit !== undefined) process.exit(step.exit);
 }
 
-readline.createInterface({ input: process.stdin }).on('line', async (line) => {
-  const m = JSON.parse(line);
-  record({ kind: 'stdin', message: m });
-  if (m.type === 'control_request') {
-    const response = m.request.subtype === 'initialize' ? (scenario.init ?? {}) : {};
-    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
-  } else if (m.type === 'control_response') {
-    waiting.get(m.response.request_id)?.(m.response.response);
-  } else if (m.type === 'user') {
-    for (const step of scenario.turns?.[turn++] ?? []) await run(step);
-  }
-}).on('close', () => process.exit(0));
+readline
+  .createInterface({ input: process.stdin })
+  .on('line', (line) => {
+    const m = JSON.parse(line);
+    record({ kind: 'stdin', message: m });
+    if (m.type === 'control_request') {
+      const response = m.request.subtype === 'initialize' ? (scenario.init ?? {}) : {};
+      out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
+    } else if (m.type === 'control_response') {
+      waiting.get(m.response.request_id)?.(m.response.response);
+    } else if (m.type === 'user') {
+      const index = users.push(m) - 1;
+      const wake = userWaiters;
+      userWaiters = [];
+      for (const resolve of wake) resolve();
+      chain = chain.then(async () => {
+        for (const step of scenario.turns?.[index] ?? []) await run(step, m);
+      });
+    }
+  })
+  .on('close', () => {
+    if (!scenario.stubborn) process.exit(0);
+  });

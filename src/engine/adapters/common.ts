@@ -1,6 +1,6 @@
 // Small helpers shared by the Claude and Gemini adapters.
 
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,4 +96,40 @@ export function isPidAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+// Sends a signal to the CLI and everything it started (it runs as its own process group).
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+// Ends a CLI started with `detached: true`: close stdin and wait, then SIGTERM to the group after
+// graceMs, SIGKILL after twice that. Once the CLI is gone, SIGKILL whatever it left in its group.
+export async function stopProcessGroup(child: ChildProcess, graceMs: number): Promise<void> {
+  const running = child.exitCode === null && child.signalCode === null;
+  const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
+  child.stdin?.end();
+  const term = setTimeout(() => signalGroup(child, 'SIGTERM'), graceMs);
+  const kill = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs * 2);
+  await exited;
+  clearTimeout(term);
+  clearTimeout(kill);
+  signalGroup(child, 'SIGKILL');
+}
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

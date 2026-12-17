@@ -1,9 +1,10 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, turns: [[step, ...], ...] }
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, turns: [[step, ...], ...] }
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
-// and records it), or { respond: <prompt response> } (ends the turn; default end_turn).
+// and records it), { fail: <message> } (the prompt fails), or { respond: <prompt response> }.
+// crash: print this to stderr and exit at once. Two prompts open at the same time are recorded.
 import fs from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
@@ -21,8 +22,13 @@ if (args[0] === 'models') {
   process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n');
   process.exit(0);
 }
+if (scenario.crash) {
+  process.stderr.write(scenario.crash + '\n');
+  process.exit(1);
+}
 
 let turn = 0;
+let openPrompts = 0;
 let configOptions = scenario.configOptions;
 const app = acp
   .agent()
@@ -44,23 +50,29 @@ const app = acp
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     record({ kind: 'request', method: 'session/prompt', params });
-    let response = { stopReason: 'end_turn' };
-    for (const step of scenario.turns?.[turn++] ?? []) {
-      if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
-      if (step.permission) {
-        const answer = await client.request('session/request_permission', {
-          sessionId: params.sessionId,
-          toolCall: step.permission,
-          options: [
-            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
-            { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
-          ],
-        });
-        record({ kind: 'answer', answer });
+    if (++openPrompts > 1) record({ kind: 'overlap' });
+    try {
+      let response = { stopReason: 'end_turn' };
+      for (const step of scenario.turns?.[turn++] ?? []) {
+        if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
+        if (step.permission) {
+          const answer = await client.request('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: step.permission,
+            options: [
+              { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+            ],
+          });
+          record({ kind: 'answer', answer });
+        }
+        if (step.fail) throw new acp.RequestError(-32603, step.fail);
+        if (step.respond) response = step.respond;
       }
-      if (step.respond) response = step.respond;
+      return response;
+    } finally {
+      openPrompts--;
     }
-    return response;
   })
   .onNotification('session/cancel', () => record({ kind: 'cancel' }));
 app.connect(acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

@@ -4,7 +4,9 @@
 // - `--permission-prompt-tool stdio` makes every permission question arrive as a `can_use_tool`
 //   control request on stdout; without it the CLI refuses whatever would ask.
 // - Mid-turn user messages are taken into the running turn at the next tool boundary;
-//   a message that arrives after the last model call starts a new turn right after this one.
+//   a message that arrives after the last model call starts a new CLI turn with its own result.
+//   --replay-user-messages echoes each message (with our uuid) when the CLI takes it, so the adapter
+//   holds turn_end until every message written during the turn was taken: one turn_end per prompt().
 // - set_model, apply_flag_settings {effortLevel} and set_permission_mode are live control requests;
 //   there is no set_effort request.
 // - A print-mode process registers itself in <config>/sessions/<pid>.json like a terminal chat does.
@@ -15,7 +17,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, expandHome, parseVersion, runCommand, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, expandHome, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
 import {
   TOOL_TIMEOUT_MS,
   type AccountProbe,
@@ -35,6 +37,7 @@ export interface ClaudeAdapterOptions {
   command?: string; // default: `claude` on PATH
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
+  stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 5 s)
 }
 
 // Process ids of every `claude` this app started: they are not "open elsewhere".
@@ -74,12 +77,13 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         cwd: startOptions.cwd,
         env: claudeEnv(startOptions.account, home),
         stdio: ['pipe', 'pipe', 'pipe'],
+        detached: true, // its own process group, so stop() also ends what the CLI started
       });
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      return new ClaudeChat(child, sessionId);
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000);
     },
 
     listExisting(account) {
@@ -99,6 +103,7 @@ export function claudeArgs(options: StartOptions, sessionId: string): string[] {
     '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
+    '--replay-user-messages',
     '--permission-prompt-tool', 'stdio',
     '--model', options.model,
     '--permission-mode', cliPermissionMode(options.permissionMode),
@@ -221,6 +226,11 @@ class ClaudeChat implements ChatProcess {
   private lastModel: string | null = null;
   private lastContextTokens: number | null = null;
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
+  private turnOpen = false; // between prompt() and its one turn_end
+  private interrupted = false;
+  private readonly untaken = new Set<string>(); // uuids of user messages the CLI has not echoed yet
+  private promptUuid = '';
+  private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
   private stopping = false;
   private exited = false;
   private controlCounter = 0;
@@ -228,14 +238,20 @@ class ClaudeChat implements ChatProcess {
   constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     sessionId: string,
+    private readonly stopGraceMs: number,
   ) {
     if (child.pid) ownPids.add(child.pid);
     this.reportSession(sessionId);
     child.stderr.on('data', (d) => this.stderr.push(d));
+    child.on('error', (e) => this.stderr.push(`\n${e.message}`));
     child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
-      const m = parseLine(line);
-      if (m) this.handle(m);
+      try {
+        const m = parseLine(line);
+        if (m) this.handle(m);
+      } catch {
+        // A line this adapter does not understand must never reach the engine as an exception.
+      }
     });
     child.once('exit', (code, signal) => this.onExit(code, signal));
   }
@@ -245,14 +261,18 @@ class ClaudeChat implements ChatProcess {
   }
 
   prompt(text: string): void {
-    this.writeUser(text);
+    this.turnOpen = true;
+    this.interrupted = false;
+    this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
+    this.limitResetsAt = undefined;
+    this.promptUuid = this.writeUser(text);
     this.setState('working');
   }
 
   sendNow(text: string): void {
-    // The CLI reads it at once: inside the running turn at the next tool boundary, or as the next turn.
+    if (!this.turnOpen) return this.prompt(text);
+    // Part of the running turn: the CLI takes it at the next tool boundary, or runs it right after.
     this.writeUser(text);
-    if (this.state === 'idle') this.setState('working');
   }
 
   answerPermission(requestId: string, allow: boolean): void {
@@ -279,19 +299,14 @@ class ClaudeChat implements ChatProcess {
   }
 
   async interrupt(): Promise<void> {
+    this.interrupted = true; // the next result ends the turn, whatever the CLI does with queued messages
     await this.control({ subtype: 'interrupt' });
   }
 
   async stop(): Promise<void> {
     if (this.exited) return;
     this.stopping = true;
-    const exited = new Promise<void>((resolve) => this.child.once('exit', () => resolve()));
-    this.child.stdin.end();
-    const term = setTimeout(() => this.child.kill('SIGTERM'), 5_000);
-    const kill = setTimeout(() => this.child.kill('SIGKILL'), 8_000);
-    await exited;
-    clearTimeout(term);
-    clearTimeout(kill);
+    await stopProcessGroup(this.child, this.stopGraceMs);
   }
 
   private write(message: Json): void {
@@ -299,8 +314,11 @@ class ClaudeChat implements ChatProcess {
     this.child.stdin.write(JSON.stringify(message) + '\n');
   }
 
-  private writeUser(text: string): void {
-    this.write({ type: 'user', message: { role: 'user', content: text } });
+  private writeUser(text: string): string {
+    const uuid = randomUUID();
+    this.untaken.add(uuid);
+    this.write({ type: 'user', uuid, message: { role: 'user', content: text } });
+    return uuid;
   }
 
   private control(request: Json): Promise<Json> {
@@ -394,6 +412,7 @@ class ClaudeChat implements ChatProcess {
       }
     }
     for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (!block || typeof block !== 'object') continue;
       if (block.type === 'tool_use') {
         this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
       } else if (parent) {
@@ -407,6 +426,10 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onUser(m: Json): void {
+    if (m.isReplay) {
+      this.untaken.delete(m.uuid); // the CLI has taken this message
+      return;
+    }
     const content = m.message?.content;
     if (!Array.isArray(content)) return;
     for (const block of content) {
@@ -444,28 +467,45 @@ class ClaudeChat implements ChatProcess {
 
   private onResult(m: Json): void {
     const u = m.usage ?? {};
-    const models: Json = m.modelUsage ?? {};
-    const mainModel = (this.lastModel && models[this.lastModel]) || Object.values(models)[0];
-    const usage: TurnUsage = {
-      inputTokens: num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
-      outputTokens: num(u.output_tokens),
-      cacheReadTokens: num(u.cache_read_input_tokens),
-      costUsd: num(m.total_cost_usd),
-      contextTokens: this.lastContextTokens,
-      contextWindow: num(mainModel?.contextWindow),
-    };
+    const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
+    this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
+    this.turn.output = add(this.turn.output, u.output_tokens);
+    this.turn.cacheRead = add(this.turn.cacheRead, u.cache_read_input_tokens);
+    this.turn.cost = add(this.turn.cost, m.total_cost_usd);
+    if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const resultText = typeof m.result === 'string' ? m.result : '';
     if (m.is_error) {
       const errors = Array.isArray(m.errors) ? m.errors.join('\n') : '';
       this.item({ type: 'error', text: resultText || errors || `The turn ended with ${m.subtype ?? 'an error'}.` });
     }
-    this.emit({ type: 'turn_end', resultText, usage });
-    this.setState('idle');
-    // After turn_end, so a core that sets the chat's state per event ends on account_limit.
-    if (this.limitResetsAt !== undefined || (m.is_error && m.api_error_status === 429)) {
+    // A message written during this turn that the CLI has not taken yet runs as another CLI turn:
+    // it belongs to this prompt, so its result ends it.
+    // If even the prompt itself was never echoed, this CLI does not replay messages: do not wait.
+    const replays = !this.untaken.has(this.promptUuid);
+    if (this.untaken.size > 0 && replays && !this.interrupted) return;
+    this.untaken.clear();
+    if (!this.turnOpen) {
+      this.setState('idle'); // work nobody prompted for (a message the CLI ran after an interrupt)
+      return;
+    }
+    const models: Json = m.modelUsage ?? {};
+    const mainModel = (this.lastModel && models[this.lastModel]) || Object.values(models)[0];
+    const usage: TurnUsage = {
+      inputTokens: this.turn.input,
+      outputTokens: this.turn.output,
+      cacheReadTokens: this.turn.cacheRead,
+      costUsd: this.turn.cost,
+      contextTokens: this.lastContextTokens,
+      contextWindow: num(mainModel?.contextWindow),
+    };
+    this.turnOpen = false;
+    // Before turn_end, so the core knows the chat is at its limit when the turn ends.
+    if (this.limitResetsAt !== undefined || this.turn.rejected429) {
       this.emit({ type: 'account_limit', resetsAt: this.limitResetsAt ?? null });
     }
     this.limitResetsAt = undefined;
+    this.emit({ type: 'turn_end', resultText, usage });
+    if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
   }
 
   private onExit(code: number | null, signal: NodeJS.Signals | null): void {

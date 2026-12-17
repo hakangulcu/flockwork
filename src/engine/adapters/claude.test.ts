@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createClaudeAdapter } from './claude.js';
+import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
+import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
 
@@ -13,9 +15,9 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map((c) => c.stop()));
 });
 
-function setup(body: Record<string, unknown>, home = tempDir()) {
+function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeAdapterOptions = {}) {
   const sc = scenario(home, body);
-  const adapter = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE_CLAUDE, sc.file], home });
+  const adapter = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE_CLAUDE, sc.file], home, ...options });
   const start = async (options: Partial<StartOptions> = {}) => {
     const chat = await adapter.start({
       account: account('claude'),
@@ -139,7 +141,9 @@ describe('claude adapter', () => {
       await start({ resumeSessionId: SID, account: account('claude', null), permissionMode: 'auto' });
       await waitFor(() => records().filter((r) => r.kind === 'start').length === 2);
 
-      const [first, second] = records().filter((r) => r.kind === 'start');
+      const starts = records().filter((r) => r.kind === 'start');
+      const first = starts.find((r) => r.args.includes('--session-id'));
+      const second = starts.find((r) => r.args.includes('--resume'));
       const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
       expect(flag(first.args, '--session-id')).toBe((session as { sessionId: string }).sessionId);
@@ -205,9 +209,60 @@ describe('claude adapter', () => {
     const chat = await start();
     const { events, waitFor } = recorder(chat);
     chat.prompt('Hi');
-    await waitFor((e) => e.type === 'account_limit');
-    expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'turn_end', 'state', 'account_limit']);
-    expect(events.at(-1)).toEqual({ type: 'account_limit', resetsAt: new Date(1797555000_000).toISOString() });
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    // Before turn_end, so the core knows the chat is at its limit when the turn ends.
+    expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
+    expect(events.at(-3)).toEqual({ type: 'account_limit', resetsAt: new Date(1797555000_000).toISOString() });
+  });
+
+  it('ends a prompt with one turn_end, also when a message sent during it makes the CLI run another turn', async () => {
+    const usage = { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 };
+    const { start } = setup({
+      turns: [
+        // The CLI takes the second message only after this turn's last model call: it runs a turn of its own.
+        [{ echo: true }, assistant([{ type: 'text', text: 'one' }]), { waitUsers: 2 }, result({ result: 'one', usage, total_cost_usd: 0.5 })],
+        [{ echo: true }, assistant([{ type: 'text', text: 'two' }]), result({ result: 'two', usage, total_cost_usd: 0.25 })],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('First');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'assistant_text');
+    chat.sendNow('Second');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    await new Promise((r) => setTimeout(r, 100));
+
+    const ends = events.filter((e) => e.type === 'turn_end');
+    expect(ends).toEqual([
+      {
+        type: 'turn_end',
+        resultText: 'two',
+        usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
+      },
+    ]);
+    expect(events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state)).toEqual(['working', 'idle']);
+  });
+
+  it('keeps going after a malformed line from the CLI', async () => {
+    const { start } = setup({
+      turns: [[{ raw: '{"type":"assistant","message":{"content":[null]}}' }, { raw: 'not json' }, result()]],
+    });
+    const chat = await start();
+    const { waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ resultText: 'Hello' });
+  });
+
+  it('stop() ends the CLI and its children, also when the CLI ignores SIGTERM', async () => {
+    const { start, records } = setup({ stubborn: true }, tempDir(), { stopGraceMs: 200 });
+    const chat = await start();
+    const { waitFor } = recorder(chat);
+    await waitFor(() => records().some((r) => r.kind === 'grandchild'));
+    const grandchild: number = records().find((r) => r.kind === 'grandchild').pid;
+    await chat.stop();
+    for (let i = 0; i < 50 && isPidAlive(grandchild); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(isPidAlive(grandchild)).toBe(false);
+    expect(await waitFor((e) => e.type === 'exit')).toMatchObject({ error: null });
   });
 
   it('changes model, effort and permission mode with live control requests', async () => {
@@ -291,7 +346,17 @@ describe('claude adapter', () => {
     const own = await start();
     await recorder(own).waitFor(() => records().some((r) => r.kind === 'start'));
     const ownPid = records().find((r) => r.kind === 'start').pid;
-    fs.writeFileSync(path.join(sessions, '1.json'), JSON.stringify({ pid: process.pid, sessionId: 'named' }));
+    const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } })
+      .toString()
+      .trim();
+    fs.writeFileSync(path.join(sessions, '1.json'), JSON.stringify({ pid: process.pid, procStart, sessionId: 'named' }));
+    // A live pid that a later process got: the start time does not match.
+    write(projects, 'reused', [user('reused pid chat')]);
+    fs.writeFileSync(path.join(sessions, '4.json'), JSON.stringify({ pid: process.pid, procStart: 'Mon Jan  1 00:00:00 2024', sessionId: 'reused' }));
+    // Headless runs of other tools in temp folders are left out; the same kind of run in a project stays.
+    const headless = (cwd: string) => ({ type: 'user', cwd, entrypoint: 'sdk-cli', message: { role: 'user', content: 'scripted run' } });
+    write(projects, 'tmp-run', [headless('/private/var/folders/ab/T/run-1')]);
+    write(projects, 'repo-run', [headless('/work/repo')]);
     fs.writeFileSync(path.join(sessions, '2.json'), JSON.stringify({ pid: 2 ** 22 + 12345, sessionId: 'untitled' }));
     fs.writeFileSync(path.join(sessions, '3.json'), JSON.stringify({ pid: ownPid, sessionId: 'big' }));
     // Another account's folder is not mixed in.
@@ -302,7 +367,8 @@ describe('claude adapter', () => {
     const adapter = createClaudeAdapter({ home });
     const chats = await adapter.listExisting(account('claude'));
     const byId = Object.fromEntries(chats.map((c) => [c.sessionId, c]));
-    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'untitled']);
+    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'untitled']);
+    expect(byId.reused!.openElsewhere).toBe(false);
     expect(byId.named).toMatchObject({ accountId: 'claude-account', cwd: '/tmp/a', title: 'My title', model: 'claude-sonnet-5-5', openElsewhere: true });
     expect(byId.untitled!.title).toBe(long.slice(0, 79) + '…');
     expect(byId.untitled).toMatchObject({ model: 'claude-haiku-5-5', openElsewhere: false });

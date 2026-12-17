@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createGeminiAdapter } from './gemini.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { FAKE_AGY, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import type { ChatProcess, StartOptions } from './types.js';
 
@@ -23,10 +25,10 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map((c) => c.stop()));
 });
 
-function setup(body: Record<string, unknown>) {
+function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}) {
   const dir = tempDir();
   const sc = scenario(dir, { sessionId: 'gem-1', configOptions: CONFIG, ...body });
-  const adapter = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE_AGY, sc.file] });
+  const adapter = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE_AGY, sc.file], ...options });
   const start = async (options: Partial<StartOptions> = {}) => {
     const chat = await adapter.start({
       account: account('gemini'),
@@ -47,7 +49,7 @@ function setup(body: Record<string, unknown>) {
 }
 
 describe('gemini adapter', () => {
-  it('opens a new session with the app MCP server and maps a turn, asking the user in manual mode', async () => {
+  it('opens a new session with the app MCP server and maps a turn; manual mode asks for all but the app tools', async () => {
     const { start, requests, records } = setup({
       turns: [
         [
@@ -65,6 +67,9 @@ describe('gemini adapter', () => {
               content: [{ type: 'content', content: { type: 'text', text: 'Alpha, Beta' } }],
             },
           },
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'c2', name: 'run_command', title: 'Run ls', status: 'pending', rawInput: { CommandLine: 'ls' } } },
+          { permission: { toolCallId: 'c2', title: 'Run ls', name: 'run_command', rawInput: { CommandLine: 'ls' } } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'failed', rawOutput: 'refused' } },
           { update: { sessionUpdate: 'usage_update', used: 500, size: 1000 } },
           { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm2', content: { type: 'text', text: 'Done' } } },
           { respond: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 3, cachedReadTokens: 7 } } },
@@ -85,21 +90,26 @@ describe('gemini adapter', () => {
 
     chat.prompt('List the chats');
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
-    chat.answerPermission('perm-1', true);
+    chat.answerPermission('perm-1', false);
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
 
     expect(requests('session/prompt')[0].prompt[0].text).toBe('You are a chat in Orchestrator.\n\n---\n\nList the chats');
-    expect(records().filter((r) => r.kind === 'answer')).toEqual([{ kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }]);
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([
+      { kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } },
+      { kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'deny' } } },
+    ]);
     expect(events).toEqual([
       { type: 'session', sessionId: 'gem-1' },
       { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'thinking', text: 'Thinking' } },
       { type: 'item', item: { type: 'assistant_text', text: 'Hello' } },
       { type: 'item', item: { type: 'tool_call', callId: 'c1', name: 'mcp__orch__list_chats', input: MCP_CALL, subagentOf: null } },
-      { type: 'state', state: 'needs_permission' },
-      { type: 'item', item: { type: 'permission_request', requestId: 'perm-1', tool: 'mcp__orch__list_chats', input: MCP_CALL } },
-      { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'tool_result', callId: 'c1', ok: true, text: 'Alpha, Beta' } },
+      { type: 'item', item: { type: 'tool_call', callId: 'c2', name: 'run_command', input: { CommandLine: 'ls' }, subagentOf: null } },
+      { type: 'state', state: 'needs_permission' },
+      { type: 'item', item: { type: 'permission_request', requestId: 'perm-1', tool: 'run_command', input: { CommandLine: 'ls' } } },
+      { type: 'state', state: 'working' },
+      { type: 'item', item: { type: 'tool_result', callId: 'c2', ok: false, text: 'refused' } },
       { type: 'item', item: { type: 'assistant_text', text: 'Done' } },
       {
         type: 'turn_end',
@@ -129,19 +139,70 @@ describe('gemini adapter', () => {
     expect(events[0]).toEqual({ type: 'session', sessionId: 'gem-old' });
   });
 
-  it('sends a message written during a turn as the next prompt', async () => {
-    const { start, requests } = setup({
-      turns: [[{ permission: { toolCallId: 'c3', title: 'Run', name: 'run_command', rawInput: {} } }], []],
+  it('ends a prompt with one turn_end that covers a message sent during it, one prompt open at a time', async () => {
+    const { start, requests, records } = setup({
+      turns: [
+        [{ permission: { toolCallId: 'c3', title: 'Run', name: 'run_command', rawInput: {} } }],
+        [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'both done' } } }],
+        [],
+      ],
     });
     const chat = await start({ instructions: '' });
     const { events, waitFor } = recorder(chat);
+    // A listener that starts the next prompt from inside turn_end must not overlap a running one.
+    let again = true;
+    chat.on((e) => {
+      if (e.type === 'turn_end' && again) {
+        again = false;
+        chat.prompt('Third');
+      }
+    });
     chat.prompt('First');
     await waitFor((e) => e.type === 'state' && e.state === 'needs_permission');
     chat.sendNow('Second');
-    expect(requests('session/prompt')).toHaveLength(1);
     chat.answerPermission('perm-1', false);
     await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
-    expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['First', 'Second']);
+    await waitFor((e) => e.type === 'state' && e.state === 'idle' && events.filter((x) => x.type === 'turn_end').length === 2);
+
+    expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['First', 'Second', 'Third']);
+    expect(records().some((r) => r.kind === 'overlap')).toBe(false);
+    const ends = events.filter((e) => e.type === 'turn_end');
+    expect(ends[0]).toMatchObject({ resultText: 'both done' });
+    const states = events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state);
+    expect(states.slice(0, 4)).toEqual(['working', 'needs_permission', 'working', 'idle']);
+  });
+
+  it('reports an account limit before the turn ends', async () => {
+    const { start } = setup({ turns: [[{ fail: 'Resource exhausted: quota for Gemini models reached' }]] });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
+  });
+
+  it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {
+    const missing = createGeminiAdapter({ command: '/nonexistent/agy' });
+    expect(await missing.probe(account('gemini'))).toMatchObject({ signedIn: false, models: [], cliVersion: null });
+    expect(await missing.listExisting(account('gemini'))).toEqual([]);
+    const dir = tempDir();
+    await expect(
+      missing.start({ account: account('gemini'), cwd: dir, model: 'm', effort: null, permissionMode: 'auto', resumeSessionId: null, instructions: '', mcp: MCP }),
+    ).rejects.toThrow(/not installed|ENOENT/);
+
+    // Found neither on PATH nor in ~/.local/bin.
+    const before = { PATH: process.env.PATH, HOME: process.env.HOME };
+    process.env.PATH = dir;
+    process.env.HOME = dir;
+    try {
+      expect(await createGeminiAdapter().listExisting(account('gemini'))).toEqual([]);
+    } finally {
+      process.env.PATH = before.PATH;
+      process.env.HOME = before.HOME;
+    }
+
+    const { start } = setup({ crash: 'agy: not signed in' });
+    await expect(start()).rejects.toThrow(/agy: not signed in/);
   });
 
   it('probes and lists without creating a session, in an empty folder', async () => {
