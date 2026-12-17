@@ -168,35 +168,66 @@ export class DemoEngine implements Connection {
         this.updateChat(from.id, { parentId: to.id });
         return null;
       }
-      case 'finish_task':
+      case 'finish_task': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (!t) throw new Error('No such task.');
+        for (const c of this.app.chats.filter((c) => c.taskId === t.id)) this.updateChat(c.id, { state: 'stopped', waitingFor: null });
+        const text = `Kept the worktree at ${t.worktreePath}: ${t.codeBranch ?? t.branch} is not pushed to origin or merged into origin/${t.baseBranch}. Nothing was deleted.`;
+        const next: Task = { ...t, status: 'done', log: [...t.log, { at: now, level: 'warning', text }] };
+        this.emit({ type: 'task', task: next });
+        return { task: next, removed: false, text };
+      }
       case 'start_suggested_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t) throw new Error('No such task.');
         const slug = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-        const next: Task =
-          body.type === 'finish_task'
-            ? { ...t, status: 'done' }
-            : { ...t, status: 'open', branch: `task/${slug}`, worktreePath: `/Users/demo/.orchestrator/worktrees/${slug}` };
+        const where = `/Users/demo/.orchestrator/worktrees/${slug}`;
+        const next: Task = { ...t, status: 'open', branch: `task/${slug}`, codeBranch: `task/${slug}`, worktreePath: where, codeWorktreePath: where };
+        this.emit({ type: 'task', task: next });
+        return next;
+      }
+      case 'dismiss_task': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (!t) throw new Error('No such task.');
+        const next: Task = { ...t, status: 'dismissed' };
         this.emit({ type: 'task', task: next });
         return next;
       }
       case 'create_task': {
         const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const project = this.app.projects.find((p) => p.id === body.projectId);
+        const base = body.baseBranch ?? project?.baseBranch ?? 'main';
+        const where = `/Users/demo/.orchestrator/worktrees/${slug}`;
         const task: Task = {
           id: `t-${Date.now()}`,
           projectId: body.projectId,
           name: body.name,
           status: 'open',
-          worktreePath: `/Users/demo/.orchestrator/worktrees/${slug}`,
+          baseBranch: base,
+          worktreePath: where,
           branch: `task/${slug}`,
-          codeBranch: null,
+          codeBranch: `task/${slug}`,
+          codeWorktreePath: where,
           coderChatId: null,
           suggestedBy: null,
           reason: null,
+          log: [{ at: now, level: 'info', text: `Fetched origin; started from origin/${base}.` }],
           createdAt: now,
         };
         this.emit({ type: 'task', task });
         return task;
+      }
+      case 'update_project': {
+        const p = this.app.projects.find((x) => x.id === body.projectId);
+        if (!p) throw new Error('No such project.');
+        const project: Project = { ...p, baseBranch: body.baseBranch, setupCommand: body.setupCommand, copyFiles: body.copyFiles };
+        this.emit({ type: 'project', project });
+        return project;
+      }
+      case 'answer_question': {
+        this.addTranscript(body.chatId, { type: 'assistant_text', text: 'Thanks, going on with that.' });
+        this.updateChat(body.chatId, { state: 'working' });
+        return null;
       }
       case 'open_chat': {
         const account = this.app.accounts.find((a) => a.id === body.accountId);
@@ -209,7 +240,7 @@ export class DemoEngine implements Connection {
           projectId: body.projectId,
           taskId: body.taskId,
           parentId: body.parentId,
-          isCoder: !!task && !this.app.chats.some((c) => c.taskId === task.id && c.isCoder),
+          isCoder: !!body.coder,
           model: body.model,
           effort: body.effort,
           permissionMode: body.permissionMode,
@@ -223,11 +254,13 @@ export class DemoEngine implements Connection {
           lastTurnAt: body.firstMessage ? now : null,
           warmUntil: null,
           openElsewhere: false,
+          limitResetsAt: null,
           unread: false,
           openReason: null,
           createdAt: now,
         };
         this.emit({ type: 'chat', chat });
+        if (body.coder && task) this.emit({ type: 'task', task: { ...task, coderChatId: chat.id } });
         if (body.firstMessage) this.addTranscript(chat.id, { type: 'user_text', text: body.firstMessage, from: 'user' });
         return chat;
       }
@@ -257,6 +290,7 @@ export class DemoEngine implements Connection {
           lastTurnAt: ex.lastUsedAt,
           warmUntil: null,
           openElsewhere: ex.openElsewhere,
+          limitResetsAt: null,
           unread: false,
           openReason: null,
           createdAt: now,

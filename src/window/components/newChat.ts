@@ -3,7 +3,7 @@ import type { Effort, Id, PermissionMode, WindowCommandBody } from '../../shared
 
 export interface NewChatForm {
   projectId: Id;
-  where: string; // '' shared, '+' in a new task, or the id of the chat it goes under
+  where: string; // '' shared, '+' in a new task, 't:<task id>' on its own in that task, or the id of the chat it goes under
   underTaskId: Id | null; // the task of that chat
   name: string;
   accountId: Id;
@@ -11,6 +11,15 @@ export interface NewChatForm {
   effort: Effort | null;
   permissionMode: PermissionMode;
   firstMessage: string | null;
+  coder: boolean; // answers for the code in its task
+}
+
+// The task a chat placed at `where` belongs to: null for shared, '+' for a new one.
+export function taskOfPlace(where: string, underTaskId: Id | null): Id | '+' | null {
+  if (where === '+') return '+';
+  if (where === '') return null;
+  if (where.startsWith('t:')) return where.slice(2);
+  return underTaskId;
 }
 
 export const idOf = (data: unknown): Id | null =>
@@ -19,8 +28,9 @@ export const idOf = (data: unknown): Id | null =>
 // Opens the chat and returns its id. `memo` lives as long as the dialog: a task made by a try
 // that failed later is used again by the next try instead of making another one.
 export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: { taskId: Id | null }): Promise<Id | null> {
-  let taskId: Id | null = form.where === '+' || form.where === '' ? null : form.underTaskId;
-  if (form.where === '+') {
+  const place = taskOfPlace(form.where, form.underTaskId);
+  let taskId: Id | null = place === '+' ? null : place;
+  if (place === '+') {
     memo.taskId ??= idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name }));
     if (!memo.taskId) throw new Error('The engine did not return the new task.');
     taskId = memo.taskId;
@@ -29,13 +39,14 @@ export async function openNewChat(run: (body: WindowCommandBody) => Promise<unkn
     type: 'open_chat',
     projectId: form.projectId,
     taskId,
-    parentId: form.where !== '' && form.where !== '+' ? form.where : null,
+    parentId: form.where !== '' && form.where !== '+' && !form.where.startsWith('t:') ? form.where : null,
     name: form.name,
     accountId: form.accountId,
     model: form.model,
     effort: form.effort,
     permissionMode: form.permissionMode,
     firstMessage: form.firstMessage,
+    ...(form.coder && taskId ? { coder: true } : {}),
   });
   return idOf(chat);
 }

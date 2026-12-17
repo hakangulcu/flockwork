@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
-import { ExistingDialog, NewChatDialog, NewProjectDialog } from './components/dialogs';
+import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog } from './components/dialogs';
 import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
@@ -26,7 +26,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project'>('dialog', '');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task'>('dialog', '');
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -37,6 +37,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [width, setWidth] = useState(() => innerWidth);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const loaded = useRef(new Set<Id>());
+  // The chat open in the panel now: its notifications are not shown while the window has focus.
+  const openChatRef = useRef<Id | null>(null);
+  openChatRef.current = panel === 'chat' ? sel : null;
 
   const say = useCallback((text: string, undo?: () => void) => {
     clearTimeout(toastTimer.current);
@@ -63,7 +66,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     const off = conn.subscribe((e) => {
       dispatch(e);
-      if (e.type === 'notify') bridge?.notify({ chatId: e.chatId, title: e.title, body: e.body });
+      if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
+        bridge?.notify({ chatId: e.chatId, title: e.title, body: e.body });
+      }
       if (e.type === 'snapshot') loaded.current.clear();
     });
     const offStatus = conn.onStatus(setStatus);
@@ -315,6 +320,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         }}
         onExisting={() => setDialog('existing')}
         onNewProject={() => setDialog('project')}
+        onNewTask={() => {
+          if (view === 'all' && projectForNew) setView(projectForNew);
+          setDialog('task');
+        }}
+        onProject={() => {
+          setSel(null);
+          setPanel('project');
+        }}
         onNew={() => {
           if (view === 'all' && projectForNew) setView(projectForNew);
           setDialog('new');
@@ -372,7 +385,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             }}
             onGo={go}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
-            onStartSuggested={(id) => void run({ type: 'start_suggested_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} started`)}
+            onStartSuggested={(id) =>
+              void run({ type: 'start_suggested_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} started`).then(() => {
+                setSel('t:' + id);
+                setPanel('task');
+              })
+            }
+            onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
@@ -423,6 +442,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onClose={shutAll}
           onMerge={merge}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+          onNewChatIn={(taskId) => {
+            forget('newchat:');
+            sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
+            setDialog('new');
+          }}
         />
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} />
@@ -454,6 +478,23 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
           }}
           onOpened={openSoon}
+        />
+      )}
+      {dialog === 'task' && projectForNew && (
+        <NewTaskDialog
+          model={model}
+          projectId={projectForNew}
+          run={run}
+          onClose={() => {
+            setDialog('');
+            forget('newtask:');
+          }}
+          onCreated={(id) =>
+            setTimeout(() => {
+              setSel('t:' + id);
+              setPanel('task');
+            }, 50)
+          }
         />
       )}
       {dialog === 'project' && (

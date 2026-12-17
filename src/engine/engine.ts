@@ -2,6 +2,7 @@
 // and enforces the app's rules. The window talks to it through handleCommand(); the chats through the tool* methods.
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import {
   PROTOCOL_VERSION,
   type Account,
@@ -10,11 +11,13 @@ import {
   type Chat,
   type ChatCard,
   type EngineEvent,
+  type FinishResult,
   type Id,
   type Message,
   type Project,
   type RuleSet,
   type Task,
+  type TaskLogEntry,
   type TranscriptItem,
   type WindowCommand,
   type Effort,
@@ -24,6 +27,7 @@ import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
+import { copyIntoWorktree, findCode, finishWorktree, makeWorktree, real, runSetup, worktreesRoot } from './worktrees.js';
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const SNAPSHOT_MESSAGES = 500;
@@ -64,6 +68,8 @@ interface Runtime {
   startPromise: Promise<ChatProcess | null> | null;
   needsPermission: boolean; // shown until the user answers, whatever the chat waits on
   permissionRequests: Set<string>; // open requests; the chat needs permission until the last is answered
+  userQuestions: Set<string>; // questions to the user (AskUserQuestion) not answered yet: the chat asked you
+  edited: string[]; // files its edit tools touched since its last turn_end: where the task's code is
   limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
   unsubscribe: (() => void) | null;
   inTurn: boolean;
@@ -82,7 +88,11 @@ export interface EngineOptions {
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
+  worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
 }
+
+// Tools that change files: a path in their input says where a chat works on the code.
+const EDIT_TOOL = /^(Edit|Write|MultiEdit|NotebookEdit)$|edit|write|replace|create_file|patch/i;
 
 const short = (id: string): string => id.slice(0, 8);
 
@@ -104,6 +114,11 @@ export class Engine {
   private readonly chats = new Map<Id, Chat>();
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
+  private readonly worktreesDir: string;
+  private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
+  private readonly setups = new Map<Id, Promise<void>>(); // a task's setup command: its chats start after it
+  private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
+  private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -112,6 +127,7 @@ export class Engine {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
+    this.worktreesDir = options.worktreesDir ?? worktreesRoot();
 
     for (const entry of options.accounts) {
       const key = accountKey(entry);
@@ -129,7 +145,11 @@ export class Engine {
       this.accounts.set(account.id, account);
     }
     for (const p of this.store.listProjects()) this.projects.set(p.id, p);
-    for (const t of this.store.listTasks()) this.tasks.set(t.id, t);
+    for (const t of this.store.listTasks()) {
+      // Tasks stored before worktrees existed lack these fields.
+      const project = this.projects.get(t.projectId);
+      this.tasks.set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
+    }
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
@@ -138,6 +158,7 @@ export class Engine {
         chat.state = 'idle';
       }
       chat.waitingFor = null;
+      chat.limitResetsAt = null;
       this.store.putChat(chat);
       this.chats.set(chat.id, chat);
     }
@@ -328,6 +349,8 @@ export class Engine {
         startPromise: null,
         needsPermission: false,
         permissionRequests: new Set(),
+        userQuestions: new Set(),
+        edited: [],
         limit: null,
         unsubscribe: null,
         inTurn: false,
@@ -406,13 +429,16 @@ export class Engine {
     const gen = ++r.startGen;
     chat.state = 'starting';
     this.saveChat(chat);
-    const started = Promise.resolve().then(() =>
+    // A chat in a task whose setup command still runs starts when it is done.
+    const setup = (chat.taskId && this.setups.get(chat.taskId)) || Promise.resolve();
+    const started = setup.then(() =>
       adapter.start({
         account,
         cwd: chat.cwd,
         model: chat.model,
         effort: chat.effort,
         permissionMode: chat.permissionMode,
+        readOnly: !chat.isCoder,
         resumeSessionId: chat.sessionId,
         instructions: this.instructionsFor(chat),
         mcp: {
@@ -482,6 +508,18 @@ export class Engine {
         if (event.item.type === 'permission_request') {
           r.permissionRequests.add(event.item.requestId);
           this.showPermission(chat, r);
+        } else if (event.item.type === 'question') {
+          r.userQuestions.add(event.item.requestId);
+          chat.state = 'asked_you';
+          this.saveChat(chat);
+          const first = event.item.questions[0]?.question ?? 'It waits for your answer.';
+          this.notify(chat, `${chat.name} asked you`, first);
+        } else if (event.item.type === 'tool_call' && chat.taskId && EDIT_TOOL.test(event.item.name)) {
+          const input = (event.item.input ?? {}) as Record<string, unknown>;
+          const file = [input.file_path, input.notebook_path, input.filePath, input.path, input.TargetFile, input.AbsolutePath].find(
+            (x): x is string => typeof x === 'string' && x.length > 0,
+          );
+          if (file) r.edited.push(file);
         }
         return;
       case 'state':
@@ -489,7 +527,7 @@ export class Engine {
           if (!r.needsPermission) this.showPermission(chat, r);
           return;
         }
-        if (event.state === 'idle' || chat.waitingFor || r.needsPermission) return;
+        if (event.state === 'idle' || chat.waitingFor || r.needsPermission || r.userQuestions.size) return;
         chat.state = event.state;
         this.saveChat(chat);
         return;
@@ -507,6 +545,11 @@ export class Engine {
           outputTokens: event.usage.outputTokens,
         });
         this.onTurnEnd(chat, r, event.resultText, event.usage.contextTokens, event.usage.contextWindow);
+        if (chat.taskId) {
+          const edited = r.edited;
+          r.edited = [];
+          void this.checkCode(chat.taskId, edited);
+        }
         return;
       case 'limits': {
         const limits: AccountLimits = { accountId: chat.accountId, fiveHour: event.fiveHour, weekly: event.weekly, updatedAt: this.iso() };
@@ -581,6 +624,17 @@ export class Engine {
   private clearPermissions(r: Runtime): void {
     r.needsPermission = false;
     r.permissionRequests.clear();
+    r.userQuestions.clear();
+  }
+
+  // After an answer: back to what the chat does when nothing waits for the user any more.
+  private afterAnswer(chat: Chat, r: Runtime): void {
+    if (r.permissionRequests.size > 0 || r.userQuestions.size > 0) return;
+    r.needsPermission = false;
+    if (chat.state === 'needs_permission' || chat.state === 'asked_you') {
+      chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
+      this.saveChat(chat);
+    }
   }
 
   /* ---------- account limits ---------- */
@@ -597,13 +651,18 @@ export class Engine {
     this.clearPermissions(r);
     chat.state = 'account_limit';
     chat.waitingFor = null;
+    chat.limitResetsAt = resetsAt;
     this.saveChat(chat);
+    const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
+    const when = resetsAt ? new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+    this.notify(chat, `${chat.name} hit the account limit`, `${account} is at its limit${when ? ` until ${when}` : ''}.`);
   }
 
   private clearLimit(chat: Chat, r: Runtime): void {
     if (!r.limit) return;
     if (r.limit.timer) clearTimeout(r.limit.timer);
     r.limit = null;
+    chat.limitResetsAt = null;
     if (chat.state === 'account_limit') {
       chat.state = r.inTurn ? 'working' : 'idle';
       this.saveChat(chat);
@@ -1071,9 +1130,10 @@ export class Engine {
     const task = caller.taskId ? this.tasks.get(caller.taskId) : undefined;
     if (args.coder) {
       if (!task) throw new ToolError('Refused: only a chat in a task can be its coder, and you are not in a task.');
-      const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
-      if (coder) {
-        throw new ToolError(`Refused: "${coder.name}" already answers for the code in task "${task.name}". One chat answers for the code in a task; ask it, or suggest a new task.`);
+      try {
+        this.assertCanCode(task);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err));
       }
     }
     if ([...this.chats.values()].some((c) => c.projectId === caller.projectId && c.name.toLowerCase() === args.name.trim().toLowerCase())) {
@@ -1105,7 +1165,8 @@ export class Engine {
       model,
       effort: args.effort ?? defaultEffort,
       permissionMode: caller.permissionMode,
-      cwd: caller.cwd,
+      // Chats in a task work in its worktree: the coder writes there, the others read it.
+      cwd: task?.worktreePath ?? caller.cwd,
       sessionId: null,
       card,
       openReason: args.reason,
@@ -1121,34 +1182,158 @@ export class Engine {
 
   toolNewTask(chatId: Id, args: { name: string; reason: string }): ToolResult {
     const caller = this.caller(chatId);
-    const task = this.createTask(caller.projectId, args.name, 'suggested', caller.id, args.reason);
+    const project = this.projects.get(caller.projectId);
+    if (!project) throw new ToolError('Your project is gone.');
+    const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
+    this.tasks.set(task.id, task);
+    this.saveTask(task);
     this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: args.reason, status: 'delivered' });
+    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.` };
+  }
+
+  /* ---------- tasks and their worktrees ---------- */
+
+  private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('A task needs a name.');
+    return {
+      id: randomUUID(),
+      projectId: project.id,
+      name: trimmed,
+      status,
+      baseBranch: baseBranch.trim() || project.baseBranch,
+      worktreePath: null,
+      branch: null,
+      codeBranch: null,
+      codeWorktreePath: null,
+      coderChatId: null,
+      suggestedBy,
+      reason,
+      log: [],
+      createdAt: this.iso(),
+    };
+  }
+
+  private taskLog(task: Task, level: TaskLogEntry['level'], text: string): void {
+    task.log = [...task.log, { at: this.iso(), level, text }].slice(-200);
+  }
+
+  // Throws the reason a new coder cannot join this task, if there is one.
+  private assertCanCode(task: Task): void {
+    const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
+    if (coder) {
+      throw new Error(`Refused: "${coder.name}" already answers for the code in task "${task.name}". One chat answers for the code in a task; ask it, or suggest a new task.`);
+    }
+    if (task.status !== 'open' || !task.worktreePath) throw new Error(`Refused: task "${task.name}" has no worktree to write code in${task.status === 'done' ? ' (it is done)' : ''}.`);
+  }
+
+  // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
+  private startTask(task: Task): Promise<Task> {
+    const run = this.worktreeQueue.then(async () => {
+      const project = this.projects.get(task.projectId);
+      if (!project) throw new Error(`No project ${task.projectId}`);
+      const made = await makeWorktree({
+        repoPath: project.repoPath,
+        projectName: project.name,
+        taskName: task.name,
+        baseBranch: task.baseBranch,
+        root: this.worktreesDir,
+      });
+      task.status = 'open';
+      task.worktreePath = made.path;
+      task.branch = made.branch;
+      task.codeBranch = made.branch;
+      task.codeWorktreePath = real(made.path);
+      this.knownNested.set(task.id, []);
+      for (const n of made.notes) this.taskLog(task, n.level, n.text);
+      this.taskLog(task, 'info', `Made ${made.branch} from ${made.startPoint} in ${made.path}.`);
+      for (const n of copyIntoWorktree(project.repoPath, made.path, project.copyFiles)) this.taskLog(task, n.level, n.text);
+      this.tasks.set(task.id, task);
+      this.saveTask(task);
+      if (project.setupCommand?.trim()) this.startSetup(task, project.setupCommand.trim(), made.path);
+      return task;
+    });
+    this.worktreeQueue = run.catch(() => {});
+    return run;
+  }
+
+  private startSetup(task: Task, command: string, cwd: string): void {
+    this.taskLog(task, 'info', `Running the setup command "${command}"…`);
+    this.saveTask(task);
+    const done = runSetup(command, cwd).then(
+      (r) => {
+        this.taskLog(task, r.ok ? 'info' : 'warning', r.text);
+        this.saveTask(task);
+      },
+      (err: unknown) => this.log(`setup of "${task.name}" failed: ${String(err)}`),
+    );
+    this.setups.set(task.id, done);
+    void done.finally(() => this.setups.delete(task.id));
+  }
+
+  // Where the task's code really is, after a turn of one of its chats. One check at a time per task.
+  private checkCode(taskId: Id, edited: string[]): Promise<void> {
+    const prev = this.codeChecks.get(taskId) ?? Promise.resolve();
+    const next = prev
+      .then(async () => {
+        const task = this.tasks.get(taskId);
+        const project = task ? this.projects.get(task.projectId) : undefined;
+        if (!task || !project || task.status !== 'open' || !task.worktreePath) return;
+        const found = await findCode(project.repoPath, task.worktreePath, edited, task.codeWorktreePath, this.knownNested.get(taskId) ?? null);
+        if (!found) return;
+        this.knownNested.set(taskId, found.nested);
+        if (found.branch === task.codeBranch && found.path === task.codeWorktreePath) return;
+        task.codeBranch = found.branch;
+        task.codeWorktreePath = found.path;
+        this.taskLog(task, 'info', `The code is on ${found.branch} (${found.path}).`);
+        this.saveTask(task);
+      })
+      .catch((err: unknown) => this.log(`checking the code branch of ${taskId} failed: ${String(err)}`));
+    this.codeChecks.set(taskId, next);
+    void next.finally(() => {
+      if (this.codeChecks.get(taskId) === next) this.codeChecks.delete(taskId);
+    });
+    return next;
+  }
+
+  // Stops the task's chats, then removes its worktree only when nothing in it can be lost; marks it done either way.
+  private async finishTask(task: Task): Promise<FinishResult> {
+    if (task.status !== 'open') throw new Error(task.status === 'suggested' ? 'Start or dismiss a suggested task; there is nothing to finish.' : `Task "${task.name}" is already done.`);
+    await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && c.state !== 'stopped').map((c) => this.stopChat(c)));
+    await this.codeChecks.get(task.id);
+    await this.setups.get(task.id);
+    const project = this.projects.get(task.projectId);
+    let removed = false;
+    let text = 'The task had no worktree.';
+    if (project && task.worktreePath) {
+      const out = await finishWorktree({
+        repoPath: project.repoPath,
+        worktreePath: task.worktreePath,
+        baseBranch: task.baseBranch,
+        codeWorktreePath: task.codeWorktreePath,
+      });
+      removed = out.removed;
+      text = out.text;
+      for (const w of out.warnings) this.taskLog(task, 'warning', w);
+      if (removed) {
+        task.worktreePath = null;
+        task.codeWorktreePath = null;
+      }
+    }
+    task.status = 'done';
+    this.taskLog(task, removed ? 'info' : 'warning', text);
+    this.saveTask(task);
+    return { task: { ...task }, removed, text };
   }
 
   /* ---------- records the window and the tools create ---------- */
 
-  private createTask(projectId: Id, name: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
-    if (!this.projects.has(projectId)) throw new Error(`No project ${projectId}`);
-    const task: Task = {
-      id: randomUUID(),
-      projectId,
-      name: name.trim(),
-      status,
-      worktreePath: null,
-      branch: null,
-      codeBranch: null,
-      coderChatId: null,
-      suggestedBy,
-      reason,
-      createdAt: this.iso(),
-    };
-    this.tasks.set(task.id, task);
-    this.saveTask(task);
-    return task;
-  }
-
-  private createChat(c: Omit<Chat, 'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt'> & { openElsewhere?: boolean }): Chat {
+  private createChat(
+    c: Omit<Chat, 'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'limitResetsAt'> & {
+      openElsewhere?: boolean;
+    },
+  ): Chat {
     const chat: Chat = {
       ...c,
       id: randomUUID(),
@@ -1159,6 +1344,7 @@ export class Engine {
       lastTurnAt: null,
       warmUntil: null,
       openElsewhere: c.openElsewhere ?? false,
+      limitResetsAt: null,
       unread: false,
       createdAt: this.iso(),
     };
@@ -1191,6 +1377,9 @@ export class Engine {
       throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
     }
     const r = this.runtime(chat.id);
+    if (!r.proc && !existsSync(chat.cwd)) {
+      throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
+    }
     if (!r.proc) this.assertRunnable(this.accountOf(chat));
     // The user writing to a chat at its limit means: try again.
     this.clearLimit(chat, r);
@@ -1301,16 +1490,46 @@ export class Engine {
         this.emit({ type: 'project', project });
         return project;
       }
-      case 'create_task':
-        return this.createTask(cmd.projectId, cmd.name, 'open', null, null);
-      case 'start_suggested_task':
-      case 'finish_task': {
-        // Records only: creating and removing worktrees comes with the tasks work.
+      case 'update_project': {
+        const project = this.projects.get(cmd.projectId);
+        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        if (!cmd.baseBranch.trim()) throw new Error('A project needs a base branch.');
+        project.baseBranch = cmd.baseBranch.trim();
+        project.setupCommand = cmd.setupCommand?.trim() || null;
+        project.copyFiles = cmd.copyFiles.map((f) => f.trim()).filter(Boolean);
+        this.store.putProject(project);
+        this.emit({ type: 'project', project: { ...project } });
+        return project;
+      }
+      case 'create_task': {
+        const project = this.projects.get(cmd.projectId);
+        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        return { ...(await this.startTask(this.taskRecord(project, cmd.name, cmd.baseBranch ?? project.baseBranch, 'open', null, null))) };
+      }
+      case 'start_suggested_task': {
         const task = this.tasks.get(cmd.taskId);
         if (!task) throw new Error(`No task ${cmd.taskId}`);
-        task.status = cmd.type === 'finish_task' ? 'done' : 'open';
+        if (task.status !== 'suggested') throw new Error(`Task "${task.name}" is not a suggestion waiting to start.`);
+        // A failure leaves it suggested, with nothing made.
+        return { ...(await this.startTask({ ...task, log: [...task.log] })) };
+      }
+      case 'dismiss_task': {
+        const task = this.tasks.get(cmd.taskId);
+        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        if (task.status !== 'suggested') throw new Error(`Only a suggested task can be dismissed; "${task.name}" is ${task.status}.`);
+        task.status = 'dismissed';
+        this.taskLog(task, 'info', 'Dismissed by the user.');
         this.saveTask(task);
-        return task;
+        if (task.suggestedBy && this.chats.has(task.suggestedBy)) {
+          // The chat that suggested it reads this on its next turn, without being woken.
+          this.newMessage({ from: 'user', to: task.suggestedBy, kind: 'note', text: `The user dismissed the task you suggested, "${task.name}".`, status: 'queued' });
+        }
+        return { ...task };
+      }
+      case 'finish_task': {
+        const task = this.tasks.get(cmd.taskId);
+        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        return this.finishTask(task);
       }
       case 'open_chat': {
         const project = this.projects.get(cmd.projectId);
@@ -1320,14 +1539,19 @@ export class Engine {
         this.assertRunnable(account);
         const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
         if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
+        if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
         if (cmd.parentId && !this.chats.has(cmd.parentId)) throw new Error(`No chat ${cmd.parentId}`);
+        if (cmd.coder) {
+          if (!task) throw new Error('Only a chat in a task can answer for the code.');
+          this.assertCanCode(task);
+        }
         const chat = this.createChat({
           name: cmd.name.trim(),
           accountId: cmd.accountId,
           projectId: project.id,
           taskId: cmd.taskId,
           parentId: cmd.parentId,
-          isCoder: false,
+          isCoder: !!cmd.coder,
           model: cmd.model,
           effort: cmd.effort,
           permissionMode: cmd.permissionMode,
@@ -1336,6 +1560,10 @@ export class Engine {
           card: { knows: '', sendMe: '', asksUserFirst: '' },
           openReason: null,
         });
+        if (cmd.coder && task) {
+          task.coderChatId = chat.id;
+          this.saveTask(task);
+        }
         // The chat exists from here on: a failing first message goes to its transcript, and the reply still
         // carries the chat, so a retry does not create a second one.
         try {
@@ -1357,13 +1585,16 @@ export class Engine {
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
         r.permissionRequests.delete(cmd.requestId);
-        if (r.permissionRequests.size > 0) return null; // another request still waits for the user
-        this.clearPermissions(r);
-        const chat = this.chat(cmd.chatId);
-        if (chat.state === 'needs_permission') {
-          chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
-          this.saveChat(chat);
-        }
+        this.afterAnswer(this.chat(cmd.chatId), r); // another request may still wait for the user
+        return null;
+      }
+      case 'answer_question': {
+        const r = this.runtime(cmd.chatId);
+        if (!r.proc) throw new Error('That chat is not running.');
+        if (!r.userQuestions.has(cmd.requestId)) throw new Error('That question is not open any more.');
+        r.proc.answerQuestion(cmd.requestId, cmd.answers);
+        r.userQuestions.delete(cmd.requestId);
+        this.afterAnswer(this.chat(cmd.chatId), r);
         return null;
       }
       case 'stop_chat':

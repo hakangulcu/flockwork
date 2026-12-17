@@ -138,3 +138,16 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:12px;color:var
 @media (max-width:1080px){.side{position:absolute;right:0;top:0;bottom:0;z-index:8;width:min(372px,100%);box-shadow:-6px 0 18px rgb(0 0 0/.2)}}
 @media (max-width:860px){.status .wk{display:none}.tree,.lights{display:none}.status .opt{display:none}html.electron .lights{display:flex}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* tasks: facts, Finish, the task log, questions for the user */
+.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-bottom:12px;font-size:12.5px}.facts dt{color:var(--soft)}.facts dd{font:12px var(--mono);overflow-wrap:anywhere}.facts dd small{display:block;color:var(--soft);font-size:11px}
+.result{border:1px solid var(--line2);border-left:3px solid var(--ok,var(--accent));border-radius:6px;padding:8px 10px;margin:4px 0 8px}.result.kept{border-left-color:var(--need)}.result b{font-weight:600}.result p{font-size:12.5px;margin-top:3px;overflow-wrap:anywhere}
+.confirm{margin-top:16px;padding:8px 10px;border:1px solid var(--line2);border-radius:6px}.confirm p{font-size:12.5px;margin-bottom:8px}
+.sub-h{font-size:12px;font-weight:600;color:var(--soft);margin:18px 0 6px}
+.tlog{list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12px}.tlog li{display:grid;grid-template-columns:58px 1fr;gap:6px}.tlog time{white-space:nowrap}.tlog time{color:var(--soft);font-variant-numeric:tabular-nums}.tlog span{white-space:pre-wrap;overflow-wrap:anywhere}.tlog li.warning span{color:var(--need)}
+.permit.ask .q{display:block;margin-bottom:8px}.permit.ask p{color:var(--ink)}.permit.ask .opts{display:flex;flex-direction:column;gap:4px}
+.opt{text-align:left;border:1px solid var(--line2);border-radius:4px;padding:4px 8px;background:var(--bg);color:var(--ink)}.opt[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.opt small{display:block;color:var(--soft);font-size:11.5px}
+.sugg .f .mini.no{color:var(--soft)}
+.rhead .br .code{margin-left:6px;padding:0 5px;border-radius:3px;background:var(--needbg);color:var(--need)}
+.form .check,dialog .check{display:flex;gap:8px;align-items:flex-start;color:var(--ink)}.check input{width:auto;height:auto;margin:3px 0 0}.check small{display:block;color:var(--soft);font-size:12px;margin-top:2px}
+.note code{font:11.5px var(--mono)}

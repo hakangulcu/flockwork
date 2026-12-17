@@ -12,6 +12,7 @@ const form: NewChatForm = {
   effort: 'high',
   permissionMode: 'auto',
   firstMessage: null,
+  coder: true,
 };
 
 describe('openNewChat', () => {
@@ -33,6 +34,17 @@ describe('openNewChat', () => {
     expect(await openNewChat(run, form, memo)).toBe('c1');
     expect(sent.filter((b) => b.type === 'create_task')).toHaveLength(1);
     const opens = sent.filter((b) => b.type === 'open_chat');
-    expect(opens.map((b) => (b.type === 'open_chat' ? b.taskId : null))).toEqual(['t1', 't1']);
+    expect(opens.map((b) => (b.type === 'open_chat' ? [b.taskId, b.coder] : null))).toEqual([['t1', true], ['t1', true]]);
+  });
+
+  it('opens a chat on its own in an existing task, as its coder only when asked', async () => {
+    const sent: WindowCommandBody[] = [];
+    const run = async (body: WindowCommandBody) => (sent.push(body), { id: 'c1' });
+    await openNewChat(run, { ...form, where: 't:t9', coder: false }, { taskId: null });
+    await openNewChat(run, { ...form, where: '', coder: true }, { taskId: null });
+    expect(sent.map((b) => (b.type === 'open_chat' ? [b.taskId, b.parentId, b.coder ?? false] : b.type))).toEqual([
+      ['t9', null, false],
+      [null, null, false],
+    ]);
   });
 });

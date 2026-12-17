@@ -1,13 +1,13 @@
 // The right panel: one chat, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, Id, PermissionMode, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, PermissionMode, Project, Provider, RuleScope, RuleSet, Task, UserQuestion, WindowCommandBody } from '../../shared/protocol';
 import { Meter } from '../map/MapView';
-import { Model, describeTool, inputText, shortPath, tok } from '../model';
+import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
 import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
 
-export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules';
+export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 export interface PanelProps {
@@ -21,6 +21,7 @@ export interface PanelProps {
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
+  onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
 }
 
 export function SidePanel(props: PanelProps) {
@@ -31,6 +32,7 @@ export function SidePanel(props: PanelProps) {
     body = <TaskPanel {...props} t={model.task(sel.slice(2))!} />;
   else if (panel === 'setup') body = <SetupPanel {...props} />;
   else if (panel === 'rules') body = <RulesPanel {...props} />;
+  else if (panel === 'project' && model.project(props.view)) body = <ProjectPanel key={props.view} {...props} p={model.project(props.view)!} />;
   return (
     <aside className="side" aria-label="Details" hidden={!body}>
       {body}
@@ -81,6 +83,8 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
 
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
+  const answerQuestion = (requestId: string, answers: Record<string, string>) =>
+    void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
   const send = () => {
     const text = draft.trim();
     if (!text || c.openElsewhere) return;
@@ -112,6 +116,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
           <p>
             {model.label(c)}
             {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
+            {c.isCoder ? ', answers for the code' : ', reads only'}
           </p>
         </div>
         {stoppable && (
@@ -285,6 +290,14 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
                   Asked to {item.tool === 'Bash' ? 'run' : 'use'} {inputText(item.input)}
                 </div>
               );
+            case 'question':
+              return info.asks.some((q) => q.requestId === item.requestId) ? (
+                <QuestionCard key={seq} questions={item.questions} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
+              ) : (
+                <div key={seq} className="row tool">
+                  Asked you: {item.questions.map((q) => q.question).join(' ')}
+                </div>
+              );
             case 'error':
               return (
                 <div key={seq} className="row err">
@@ -329,11 +342,68 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
   );
 }
 
-function TaskPanel({ model, run, onClose, t }: PanelProps & { t: Task }) {
+// A question the chat asked the user: pick an option (or several), or write an own answer.
+function QuestionCard({ questions, onAnswer }: { questions: UserQuestion[]; onAnswer(answers: Record<string, string>): void }) {
+  const [picked, setPicked] = useState<Record<number, string[]>>({});
+  const [own, setOwn] = useState<Record<number, string>>({});
+  const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
+  const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
+  const pick = (i: number, q: UserQuestion, label: string) =>
+    setPicked((p) => {
+      const now = p[i] ?? [];
+      const next = q.multiSelect ? (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]) : [label];
+      return { ...p, [i]: next };
+    });
+  return (
+    <div className="permit ask" role="group" aria-label="Question for you">
+      {questions.map((q, i) => (
+        <div key={i} className="q">
+          <p>
+            {q.header ? `${q.header}: ` : ''}
+            {q.question}
+          </p>
+          <div className="opts">
+            {q.options.map((o) => (
+              <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
+                {o.label}
+                {o.description && <small>{o.description}</small>}
+              </button>
+            ))}
+            <input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+          </div>
+        </div>
+      ))}
+      <div>
+        <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+          Answer
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TaskPanel({ model, run, onClose, onNewChatIn, t }: PanelProps & { t: Task }) {
   const cs = model.chats.filter((c) => c.taskId === t.id).sort((a, b) => (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
   const mx = cs[0]?.contextTokens || 1;
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
   const by = model.chat(t.suggestedBy);
+  const coder = model.chat(t.coderChatId);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // The last entry of a done task is what Finish did with its worktree.
+  const finished = t.status === 'done' ? t.log.at(-1) : undefined;
+  // The code is in another worktree than the task's own (paths compared without macOS's /private prefix).
+  const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
+  const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
+  const finish = () => {
+    setBusy(true);
+    run({ type: 'finish_task', taskId: t.id })
+      .then((r) => {
+        if ((r as FinishResult | null)?.task) setAsking(false);
+      })
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
   return (
     <>
       <header>
@@ -342,15 +412,17 @@ function TaskPanel({ model, run, onClose, t }: PanelProps & { t: Task }) {
           <p>
             {t.status === 'suggested'
               ? 'Suggested task, not started'
-              : t.branch
-                ? `${t.branch}, its own copy of the code`
-                : 'Its own copy of the code'}
+              : t.status === 'dismissed'
+                ? 'Dismissed suggestion'
+                : t.status === 'done'
+                  ? `Done${t.branch ? `, ${t.branch}` : ''}`
+                  : `${t.branch ?? 'No branch'}, its own copy of the code from ${t.baseBranch}`}
           </p>
         </div>
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
-        {t.status === 'suggested' ? (
+        {t.status === 'suggested' || t.status === 'dismissed' ? (
           <>
             <p style={{ marginBottom: 12 }}>
               {by ? (
@@ -360,23 +432,44 @@ function TaskPanel({ model, run, onClose, t }: PanelProps & { t: Task }) {
               ) : null}
               {t.reason}
             </p>
-            <button className="btn main" onClick={() => void run({ type: 'start_suggested_task', taskId: t.id }, `${t.name} started`)}>
-              Start
-            </button>
+            {t.status === 'suggested' && (
+              <>
+                <p className="note" style={{ marginBottom: 12 }}>
+                  Start makes its worktree: a branch task/… from the newest origin/{t.baseBranch}.
+                </p>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="btn main" onClick={() => void run({ type: 'start_suggested_task', taskId: t.id }, `${t.name} started`)}>
+                    Start
+                  </button>
+                  <button className="btn" onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+                    Dismiss
+                  </button>
+                </div>
+              </>
+            )}
           </>
         ) : (
           <>
-            {t.codeBranch && t.codeBranch !== t.branch && (
-              <p className="note" style={{ marginBottom: 8 }}>
-                The code is on {t.codeBranch}, in a subagent's own worktree.
-              </p>
+            <dl className="facts">
+              <dt>Branch</dt>
+              <dd>{t.branch ?? 'none'}</dd>
+              <dt>Code is on</dt>
+              <dd>
+                {t.codeBranch ?? t.branch ?? 'not known'}
+                {elsewhere && t.codeWorktreePath ? <small>{shortPath(t.codeWorktreePath)}</small> : null}
+              </dd>
+              <dt>Worktree</dt>
+              <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
+              <dt>Coder</dt>
+              <dd>{coder ? coder.name : 'nobody yet'}</dd>
+            </dl>
+            {finished && (
+              <div className={'result' + (t.worktreePath ? ' kept' : '')} role="status">
+                <b>{t.worktreePath ? 'Worktree kept' : 'Worktree removed'}</b>
+                <p>{finished.text}</p>
+              </div>
             )}
-            {t.worktreePath && (
-              <p className="note" style={{ marginBottom: 12 }}>
-                {shortPath(t.worktreePath)}
-              </p>
-            )}
-            <p style={{ marginBottom: 12 }}>
+            <p style={{ margin: '12px 0' }}>
               <b>{tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}</b> tokens in context now
             </p>
             {cs.map((c) => (
@@ -392,23 +485,98 @@ function TaskPanel({ model, run, onClose, t }: PanelProps & { t: Task }) {
                 <u style={{ width: `${((c.contextTokens ?? 0) / mx) * 100}%` }} />
               </div>
             ))}
-            {t.status === 'open' ? (
-              <div style={{ display: 'flex', gap: 6, marginTop: 16 }}>
-                <button className="btn" disabled={!running} onClick={() => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`)}>
-                  Stop everyone
-                </button>
-                <button className="btn main" onClick={() => void run({ type: 'finish_task', taskId: t.id }, `${t.name} moved to Done`)}>
-                  Mark as done
-                </button>
-              </div>
-            ) : (
-              <p className="note" style={{ marginTop: 16 }}>
-                Done. Work that is not committed or pushed is never deleted.
-              </p>
+            {t.status === 'open' &&
+              (asking ? (
+                <div className="confirm">
+                  <p>Finish stops the chats of this task. Its worktree is removed only when nothing in it is uncommitted and its branches are pushed or merged. Branches are never deleted.</p>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn main" disabled={busy} onClick={finish}>
+                      {busy ? 'Finishing…' : 'Finish task'}
+                    </button>
+                    <button className="btn" disabled={busy} onClick={() => setAsking(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: 6, marginTop: 16, flexWrap: 'wrap' }}>
+                  <button className="btn" onClick={() => onNewChatIn(t.id)}>
+                    New chat here
+                  </button>
+                  <button className="btn" disabled={!running} onClick={() => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`)}>
+                    Stop everyone
+                  </button>
+                  <button className="btn main" onClick={() => setAsking(true)}>
+                    Finish task
+                  </button>
+                </div>
+              ))}
+            {t.log.length > 0 && (
+              <>
+                <h3 className="sub-h">Task log</h3>
+                <ul className="tlog">
+                  {t.log.slice(-12).map((l, i) => (
+                    <li key={i} className={l.level}>
+                      <time>{clock(l.at)}</time>
+                      <span>{l.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </>
         )}
       </div>
+    </>
+  );
+}
+
+// A project's settings for new tasks: the base branch, a setup command and files to copy into each new worktree.
+function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
+  const [base, setBase] = useState(p.baseBranch);
+  const [setup, setSetup] = useState(p.setupCommand ?? '');
+  const [files, setFiles] = useState(p.copyFiles.join('\n'));
+  const changed = base.trim() !== p.baseBranch || (setup.trim() || null) !== p.setupCommand || files.split('\n').map((f) => f.trim()).filter(Boolean).join('\n') !== p.copyFiles.join('\n');
+  return (
+    <>
+      <header>
+        <div>
+          <h2>{p.name}</h2>
+          <p>{shortPath(p.repoPath)}</p>
+        </div>
+        <Close onClose={onClose} />
+      </header>
+      <form
+        className="scroll form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(
+            { type: 'update_project', projectId: p.id, baseBranch: base.trim(), setupCommand: setup.trim() || null, copyFiles: files.split('\n').map((f) => f.trim()).filter(Boolean) },
+            'Project settings saved',
+          );
+        }}
+      >
+        <label className="w">
+          Base branch
+          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
+        </label>
+        <p className="note w">New tasks branch off the newest origin/{base.trim() || 'base'}; the New task dialog can pick another.</p>
+        <label className="w">
+          Setup command
+          <input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
+        </label>
+        <p className="note w">Runs in each new worktree with your login shell. Its output goes to the task log; the task's chats start after it.</p>
+        <label className="w">
+          Files to copy
+          <textarea rows={3} placeholder={'None, one path per line, e.g.\n.env'} value={files} onChange={(e) => setFiles(e.target.value)} />
+        </label>
+        <p className="note w">Paths inside the repository, copied into each new worktree. Useful for files git ignores.</p>
+        <div className="end">
+          <button className="btn main" disabled={!changed || !base.trim()}>
+            Save
+          </button>
+        </div>
+      </form>
     </>
   );
 }

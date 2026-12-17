@@ -15,6 +15,7 @@ import type {
   Task,
   TranscriptEvent,
   TranscriptItem,
+  UserQuestion,
 } from '../shared/protocol';
 
 const MIN = 60_000;
@@ -129,10 +130,16 @@ export interface Pending {
   input: unknown;
 }
 
+export interface OpenQuestion {
+  requestId: string;
+  questions: UserQuestion[];
+}
+
 export interface ChatInfo {
   doing: string; // the card's activity line
   subs: Sub[];
   open: Pending[]; // permission requests waiting for an answer, oldest first
+  asks: OpenQuestion[]; // questions to the user waiting for an answer, oldest first
   jobs: number;
 }
 
@@ -269,6 +276,7 @@ export class Model {
     return Date.parse(c.warmUntil) > this.now ? 'warm' : 'cold';
   }
   limitReset(c: Chat): string | null {
+    if (c.limitResetsAt) return c.limitResetsAt;
     const l = this.limits(c.accountId);
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);
     return full[0]?.resetsAt ?? null;
@@ -284,29 +292,34 @@ export class Model {
     // needs_permission has any: the engine keeps that state until the last one is answered,
     // and a chat that went idle without a turn_end (an engine restart) has none left.
     let open: Pending[] = [];
+    let asks: OpenQuestion[] = [];
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
       else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions });
       else if (it.type === 'turn_end' || it.type === 'user_text') {
         open = [];
+        asks = [];
         turnFrom = e.seq;
       }
     }
     const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
     open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId));
+    asks = this.offline || c.state !== 'asked_you' ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
-    const info: ChatInfo = { doing: this.doing(c, items, open[0] ?? null), subs: [...subsMap.values()], open, jobs };
+    const info: ChatInfo = { doing: this.doing(c, items, open[0] ?? null, asks[0] ?? null), subs: [...subsMap.values()], open, asks, jobs };
     this.info.set(c.id, info);
     return info;
   }
 
-  private doing(c: Chat, items: TranscriptItem[], pending: Pending | null): string {
+  private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
     if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
+    if (ask?.questions[0]) return `Asked you: ${ask.questions[0].question}`;
     const lastSaid = [...items].reverse().find((i) => i.type === 'assistant_text');
     switch (c.state) {
       case 'needs_permission':

@@ -11,6 +11,11 @@
 // - session/load replays the old conversation as session/update notifications before it answers;
 //   those are dropped, the core keeps its own transcript.
 // - ACP has no input during a turn: sendNow() during a turn is sent as the next prompt when the turn ends.
+// - Reading chats (readOnly): ACP cannot take tools away from agy, so the session runs in agy's "default" mode,
+//   where agy asks before it changes files, and the adapter refuses every permission request whose tool kind
+//   edits, deletes or moves files; the rest is allowed in auto mode as usual. Checked with the fake agent only:
+//   whether agy 1.6.0 asks for every edit in "default" mode is not confirmed.
+// - ACP has no questions to the user: Gemini chats never reach 'asked_you'.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -288,7 +293,12 @@ class GeminiChat implements ChatProcess {
 
     await this.setOption('model', this.options.model);
     if (this.options.effort) await this.setOption('thought_level', this.thoughtLevel(this.options.effort));
-    await this.setOption('mode', agyMode(this.permissionMode));
+    await this.setOption('mode', this.agyMode());
+  }
+
+  // A reading chat stays in "default" mode whatever its permission mode: there agy asks before it edits.
+  private agyMode(): string {
+    return this.options.readOnly ? 'default' : agyMode(this.permissionMode);
   }
 
   on(listener: (event: ChatProcessEvent) => void): () => void {
@@ -322,6 +332,10 @@ class GeminiChat implements ChatProcess {
     this.prompt(text);
   }
 
+  answerQuestion(): void {
+    // ACP has no questions to the user.
+  }
+
   answerPermission(requestId: string, allow: boolean): void {
     const pending = this.permissions.get(requestId);
     if (!pending) return;
@@ -340,7 +354,7 @@ class GeminiChat implements ChatProcess {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.permissionMode = mode;
-    await this.setOption('mode', agyMode(mode));
+    await this.setOption('mode', this.agyMode());
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
     }
@@ -444,6 +458,10 @@ class GeminiChat implements ChatProcess {
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
     const appTool = toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
+    if (this.options.readOnly && !appTool && EDIT_KINDS.has(String(params.toolCall.kind))) {
+      this.item({ type: 'error', text: `Refused ${toolName(params.toolCall)}: this chat reads only; the task's coder changes the code.` });
+      return choose(params.options, false);
+    }
     if (this.permissionMode === 'auto' || appTool) return choose(params.options, true);
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
@@ -529,6 +547,8 @@ class GeminiChat implements ChatProcess {
     this.hub.emit({ type: 'exit', code, error });
   }
 }
+
+const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
 
 function agyMode(mode: PermissionMode): string {
   return mode === 'auto' ? 'auto' : 'default';

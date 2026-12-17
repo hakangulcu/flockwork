@@ -55,20 +55,37 @@ export interface Project {
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
 }
 
-export type TaskStatus = 'suggested' | 'open' | 'done';
+export type TaskStatus = 'suggested' | 'open' | 'done' | 'dismissed';
+
+// What happened to a task's worktree: fetch, setup command, code branch changes, finishing.
+export interface TaskLogEntry {
+  at: IsoTime;
+  level: 'info' | 'warning';
+  text: string;
+}
 
 export interface Task {
   id: Id;
   projectId: Id;
   name: string;
   status: TaskStatus;
-  worktreePath: string | null; // ~/.orchestrator/worktrees/<project>/<task>
+  baseBranch: string; // the branch its worktree started from (the project's base when it was made)
+  worktreePath: string | null; // ~/.orchestrator/worktrees/<project>/<task>; null before it starts and after Finish removed it
   branch: string | null; // task/<name>
-  codeBranch: string | null; // where the code really is, when a subagent made its own worktree
+  codeBranch: string | null; // the branch the code is really on: the task worktree's, or another worktree's the coder works in
+  codeWorktreePath: string | null; // the worktree codeBranch is checked out in
   coderChatId: Id | null; // the one chat that answers for the code
   suggestedBy: Id | null; // for status 'suggested': the chat that called new_task
   reason: string | null; // for status 'suggested': why
+  log: TaskLogEntry[]; // oldest first
   createdAt: IsoTime;
+}
+
+// The reply to finish_task.
+export interface FinishResult {
+  task: Task;
+  removed: boolean; // the worktree was removed; branches always stay
+  text: string; // what was removed or kept, and why
 }
 
 /* ---------- chats ---------- */
@@ -113,6 +130,7 @@ export interface Chat {
   lastTurnAt: IsoTime | null;
   warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
   openElsewhere: boolean; // the same session runs outside the app right now: read only
+  limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account's limit resets, if known
   unread: boolean;
   openReason: string | null; // why its master opened a new chat instead of using an open one
   createdAt: IsoTime;
@@ -150,8 +168,16 @@ export type TranscriptItem =
   | { type: 'tool_result'; callId: string; ok: boolean; text: string }
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  | { type: 'question'; requestId: string; questions: UserQuestion[] } // the chat asked the user (Claude: AskUserQuestion)
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }
   | { type: 'error'; text: string };
+
+export interface UserQuestion {
+  question: string;
+  header: string; // a short label
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+}
 
 export interface TranscriptEvent {
   chatId: Id;
@@ -220,9 +246,12 @@ export type EngineEvent =
 export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
-  | { type: 'create_task'; projectId: Id; name: string }
-  | { type: 'start_suggested_task'; taskId: Id }
-  | { type: 'finish_task'; taskId: Id } // Done: never deletes uncommitted or unpushed work
+  | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
+  // Makes the task's worktree; the base branch defaults to the project's. Reply data: Task.
+  | { type: 'create_task'; projectId: Id; name: string; baseBranch?: string }
+  | { type: 'start_suggested_task'; taskId: Id } // makes its worktree, as create_task does
+  | { type: 'dismiss_task'; taskId: Id } // a suggested task the user does not want
+  | { type: 'finish_task'; taskId: Id } // stops its chats; reply data: FinishResult. Never deletes uncommitted or unpushed work
   | {
       type: 'open_chat';
       projectId: Id;
@@ -234,9 +263,12 @@ export type WindowCommandBody =
       effort: Effort | null;
       permissionMode: PermissionMode;
       firstMessage: string | null;
+      coder?: boolean; // answers for the code in its task; refused when the task has a coder
     }
   | { type: 'send'; chatId: Id; text: string } // from the user: goes in at once, even while the chat works
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
+  // answers: question text -> the chosen label(s), comma separated, or the user's own words
+  | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> }
   | { type: 'stop_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
   | { type: 'set_model'; chatId: Id; model: string }

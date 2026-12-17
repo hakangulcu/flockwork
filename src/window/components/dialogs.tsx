@@ -5,7 +5,7 @@ import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from
 import { Model, ago, effectiveRules, shortPath } from '../model';
 import { Own } from './icons';
 import { useSession } from '../state/session';
-import { idOf, openNewChat } from './newChat';
+import { idOf, openNewChat, taskOfPlace } from './newChat';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
@@ -38,11 +38,17 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   const [where, setWhere] = useSession('newchat:where', '');
   const [msg, setMsg] = useSession('newchat:msg', '');
   const [mode, setMode] = useSession<PermissionMode>('newchat:mode', 'auto');
+  const [coder, setCoder] = useSession('newchat:coder', false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
   const under = model.chat(where);
-  const rules = effectiveRules(model.app.rules, projectId, under?.taskId ?? null);
+  const openTasks = model.openTasks(projectId);
+  const place = taskOfPlace(where, under?.taskId ?? null);
+  const placeTask = place && place !== '+' ? model.task(place) : undefined;
+  // "Answers for the code" is offered only where a task has no coder yet.
+  const canCode = place === '+' || (!!placeTask && !placeTask.coderChatId);
+  const rules = effectiveRules(model.app.rules, projectId, placeTask?.id ?? null);
   const accounts = model.accounts.filter(
     (a) => (!rules.accounts || rules.accounts.includes(a.id)) && (!rules.providers || rules.providers.includes(a.provider)),
   );
@@ -78,8 +84,9 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
         run,
         {
           projectId,
-          where: under ? under.id : where === '+' ? '+' : '',
+          where: under ? under.id : where === '+' || where.startsWith('t:') ? where : '',
           underTaskId: under?.taskId ?? null,
+          coder: canCode && coder,
           name: name.trim() || 'New chat',
           accountId: acc.id,
           model: mi.id,
@@ -133,6 +140,11 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
           Where
           <select value={where} onChange={(e) => setWhere(e.target.value)}>
             <option value="">Shared, on its own</option>
+            {openTasks.map((t) => (
+              <option key={t.id} value={'t:' + t.id}>
+                In {t.name}, on its own
+              </option>
+            ))}
             {live.map((c) => (
               <option key={c.id} value={c.id}>
                 Under {c.name}
@@ -180,6 +192,15 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
             <option value="manual">Ask first</option>
           </select>
         </label>
+        {canCode && (
+          <label className="check w">
+            <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
+            <span>
+              Answers for the code
+              <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
+            </span>
+          </label>
+        )}
         <label className="w">
           First message
           <textarea placeholder="Optional" value={msg} onChange={(e) => setMsg(e.target.value)} />
@@ -313,6 +334,73 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           </button>
           <button className="btn main" disabled={!chosen || !proj}>
             Continue here
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// A task is one coding job with its own worktree: a branch task/<name> from the newest origin/<base>.
+export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
+  model: Model;
+  projectId: Id;
+  run: Run;
+  onClose(): void;
+  onCreated(taskId: Id): void;
+}) {
+  const ref = useModal(onClose);
+  const project = model.project(projectId);
+  const [name, setName] = useSession('newtask:name', '');
+  const [base, setBase] = useSession('newtask:base', project?.baseBranch ?? 'main');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'name';
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() || project?.baseBranch }));
+      ref.current?.close();
+      if (id) onCreated(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref} aria-label="New task">
+      <h2>New task{project ? ` in ${project.name}` : ''}</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="w">
+          What is the job?
+          <input autoFocus required maxLength={60} placeholder="Fix the checkout totals" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="w">
+          Base branch
+          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
+        </label>
+        <p className="note w">
+          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base.trim() || 'base'} in its own worktree
+          {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
+          {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
+        </p>
+        {error && <p className="err">{error}</p>}
+        <div className="end">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button className="btn main" disabled={busy}>
+            {busy ? 'Making the worktree…' : 'Create task'}
           </button>
         </div>
       </form>

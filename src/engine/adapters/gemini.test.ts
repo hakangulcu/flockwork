@@ -36,6 +36,7 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
       model: 'gemini-4-carbon',
       effort: 'max',
       permissionMode: 'manual',
+      readOnly: false,
       resumeSessionId: null,
       instructions: 'You are a chat in Orchestrator.',
       mcp: MCP,
@@ -149,6 +150,26 @@ describe('gemini adapter', () => {
     expect(events[0]).toEqual({ type: 'session', sessionId: 'gem-old' });
   });
 
+  it('a reading chat stays in agy default mode and refuses edits, also in auto mode', async () => {
+    const { start, requests, records } = setup({
+      turns: [
+        [
+          { permission: { toolCallId: 'e1', title: 'Edit a.ts', name: 'edit_file', kind: 'edit', rawInput: { TargetFile: 'a.ts' } } },
+          { permission: { toolCallId: 'r1', title: 'Run ls', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } } },
+        ],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto', readOnly: true });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Look around');
+    await waitFor((e) => e.type === 'turn_end');
+
+    expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).not.toContain('auto');
+    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId)).toEqual(['deny', 'allow']);
+    expect(events.some((e) => e.type === 'item' && e.item.type === 'error' && e.item.text.startsWith('Refused edit_file: this chat reads only'))).toBe(true);
+    expect(events.some((e) => e.type === 'state' && e.state === 'needs_permission')).toBe(false);
+  });
+
   it('ends a prompt with one turn_end that covers a message sent during it, one prompt open at a time', async () => {
     const { start, requests, records } = setup({
       turns: [
@@ -199,7 +220,7 @@ describe('gemini adapter', () => {
     expect(await missing.listExisting(account('gemini'))).toEqual([]);
     const dir = tempDir();
     await expect(
-      missing.start({ account: account('gemini'), cwd: dir, model: 'm', effort: null, permissionMode: 'auto', resumeSessionId: null, instructions: '', mcp: MCP }),
+      missing.start({ account: account('gemini'), cwd: dir, model: 'm', effort: null, permissionMode: 'auto', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP }),
     ).rejects.toThrow(/not installed|ENOENT/);
 
     // Found neither on PATH nor in ~/.local/bin.

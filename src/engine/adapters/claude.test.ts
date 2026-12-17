@@ -25,6 +25,7 @@ function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeA
       model: 'haiku',
       effort: 'low',
       permissionMode: 'manual',
+      readOnly: false,
       resumeSessionId: SID,
       instructions: 'You are a chat in Orchestrator.',
       mcp: MCP,
@@ -138,7 +139,7 @@ describe('claude adapter', () => {
       const fresh = await start({ resumeSessionId: null, account: account('claude', '~/.claude-personal') });
       const { waitFor } = recorder(fresh);
       const session = await waitFor((e) => e.type === 'session');
-      await start({ resumeSessionId: SID, account: account('claude', null), permissionMode: 'auto' });
+      await start({ resumeSessionId: SID, account: account('claude', null), permissionMode: 'auto', readOnly: true });
       await waitFor(() => records().filter((r) => r.kind === 'start').length === 2);
 
       const starts = records().filter((r) => r.kind === 'start');
@@ -152,6 +153,9 @@ describe('claude adapter', () => {
       expect(second.args).not.toContain('--session-id');
       expect(flag(first.args, '--permission-mode')).toBe('manual');
       expect(flag(second.args, '--permission-mode')).toBe('auto');
+      // A reading chat runs without the edit tools; a coder has them.
+      expect(first.args).not.toContain('--disallowedTools');
+      expect(flag(second.args, '--disallowedTools')).toBe('Edit,Write,MultiEdit,NotebookEdit');
       for (const { args } of [first, second]) {
         expect(args).not.toContain('--strict-mcp-config');
         expect(JSON.parse(flag(args, '--mcp-config')!)).toEqual({ mcpServers: { orch: { type: 'http', url: MCP.url, headers: MCP.headers } } });
@@ -195,6 +199,38 @@ describe('claude adapter', () => {
     const answers = records().filter((r) => r.kind === 'answer');
     expect(answers[0]).toEqual({ kind: 'answer', request_id: 'req-1', response: { behavior: 'allow', updatedInput: { command: 'touch x' } } });
     expect(answers[1].response.behavior).toBe('deny');
+  });
+
+  it('shows AskUserQuestion as a question, also in auto mode, and sends the answers back as the tool input', async () => {
+    const questions = [
+      { question: 'Which name?', header: 'Name', options: [{ label: 'Short', description: 'One word' }, { label: 'Long' }], multiSelect: false },
+    ];
+    const { start, records } = setup({
+      turns: [[{ ask: { request_id: 'q-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions } } } }, result()]],
+    });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Pick a name');
+
+    await waitFor((e) => e.type === 'item' && e.item.type === 'question');
+    expect(events.at(-1)).toEqual({
+      type: 'item',
+      item: {
+        type: 'question',
+        requestId: 'q-1',
+        questions: [
+          { question: 'Which name?', header: 'Name', options: [{ label: 'Short', description: 'One word' }, { label: 'Long', description: '' }], multiSelect: false },
+        ],
+      },
+    });
+    expect(events.some((e) => e.type === 'state' && e.state === 'needs_permission')).toBe(false);
+    chat.answerQuestion('q-1', { 'Which name?': 'Short' });
+    await waitFor((e) => e.type === 'turn_end');
+    expect(records().find((r) => r.kind === 'answer')).toEqual({
+      kind: 'answer',
+      request_id: 'q-1',
+      response: { behavior: 'allow', updatedInput: { questions, answers: { 'Which name?': 'Short' } } },
+    });
   });
 
   it('reports an account limit after the turn the account refused', async () => {

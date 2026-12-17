@@ -211,6 +211,29 @@ describe('permission requests', () => {
     expect(h.chat('Chat').state).toBe('working');
     hold.open();
   });
+
+  it('a question to the user shows as asked_you with a notification, and the answer goes back to the chat', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    const hold = gate();
+    h.scripts.set('Chat', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+    const questions = [{ question: 'Which file first?', header: 'File', options: [{ label: 'a.ts', description: '' }, { label: 'b.ts', description: '' }], multiSelect: false }];
+    h.proc('Chat').emit({ type: 'item', item: { type: 'question', requestId: 'q1', questions } });
+    // The CLI goes on reporting work while it waits; the chat still waits for the user.
+    h.proc('Chat').emit({ type: 'state', state: 'working' });
+    expect(h.chat('Chat').state).toBe('asked_you');
+    expect(h.events).toContainEqual({ type: 'notify', chatId: h.chat('Chat').id, title: 'Chat asked you', body: 'Which file first?' });
+
+    await h.cmd({ type: 'answer_question', chatId: h.chat('Chat').id, requestId: 'q1', answers: { 'Which file first?': 'b.ts' } });
+    expect(h.proc('Chat').answers).toEqual([{ requestId: 'q1', answers: { 'Which file first?': 'b.ts' } }]);
+    expect(h.chat('Chat').state).toBe('working');
+    await expect(h.cmd({ type: 'answer_question', chatId: h.chat('Chat').id, requestId: 'q1', answers: {} })).rejects.toThrow('not open');
+    hold.open();
+  });
 });
 
 describe('account limits', () => {
@@ -256,7 +279,8 @@ describe('account limits', () => {
     h.scripts.set('Limited', () => 'fresh answer');
     h.scripts.set('Asker', async (p, ctx) => (await ctx.call('ask', { chat: 'Limited', message: p })).text);
     h.proc('Limited').emit({ type: 'account_limit', resetsAt: '2026-12-17T11:00:00.000Z' });
-    expect(h.chat('Limited').state).toBe('account_limit');
+    expect(h.chat('Limited')).toMatchObject({ state: 'account_limit', limitResetsAt: '2026-12-17T11:00:00.000Z' });
+    expect(h.events.some((e) => e.type === 'notify' && e.chatId === h.chat('Limited').id && /limit until/.test(e.body))).toBe(true);
 
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'before' });
     expect(await h.waitFor(resultOf('Asker'), 'refused')).toBe(limitText('2026-12-17T11:00:00.000Z'));

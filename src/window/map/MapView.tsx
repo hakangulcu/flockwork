@@ -21,6 +21,7 @@ export interface MapProps {
   onGo(projectId: Id): void;
   onStopTask(id: Id): void;
   onStartSuggested(id: Id): void;
+  onDismissSuggested(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
   onBlank(): void;
 }
@@ -259,9 +260,14 @@ export function MapView(props: MapProps) {
           <button className="name" onClick={guard(() => props.onPickTask(r.t))}>
             {task.name}
           </button>
-          <span className="br" title={task.codeBranch ? `The code is on ${task.codeBranch}` : 'Own git worktree'}>
+          <span className="br" title={task.worktreePath ? `Worktree ${shortPath(task.worktreePath)}` : 'No worktree'}>
             <Icon name="branch" />
-            {task.codeBranch ?? task.branch ?? 'no branch yet'}
+            {task.branch ?? 'no branch yet'}
+            {task.codeBranch && task.codeBranch !== task.branch && (
+              <span className="code" title="The branch the code is really on: another worktree the coder works in">
+                code on {task.codeBranch}
+              </span>
+            )}
           </span>
           <span className="tok" title="Tokens in context now">
             {tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}
@@ -300,7 +306,10 @@ export function MapView(props: MapProps) {
           <p title={task.reason ?? ''}>{task.reason}</p>
           <div className="f">
             <span>{by ? <>from <Own account={model.account(by.accountId)} /> {by.name}</> : 'Suggested by a chat'}</span>
-            <button className="mini go" onClick={guard(() => props.onStartSuggested(task.id))}>
+            <button className="mini no" title="Not this task" onClick={guard(() => props.onDismissSuggested(task.id))}>
+              Dismiss
+            </button>
+            <button className="mini go" title="Make its worktree and start it" onClick={guard(() => props.onStartSuggested(task.id))}>
               Start
             </button>
           </div>
