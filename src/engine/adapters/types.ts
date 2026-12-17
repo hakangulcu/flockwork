@@ -1,0 +1,84 @@
+// The contract between the engine core and the provider adapters (Claude, Gemini).
+// The core only talks to chats through these types; the adapters only talk to the CLIs.
+
+import type {
+  Account,
+  Effort,
+  ExistingChat,
+  LimitWindow,
+  ModelInfo,
+  PermissionMode,
+  Provider,
+  TranscriptItem,
+} from '../../shared/protocol.js';
+
+// An ask waits this long for the answer inside the tool call, then returns a ticket
+// and the asker is woken once when the answer comes.
+export const ASK_WAIT_MS = 8 * 60_000;
+// Adapters must let a tool call of the app's MCP server run at least this long.
+export const TOOL_TIMEOUT_MS = 15 * 60_000;
+
+export interface AccountProbe {
+  signedIn: boolean;
+  plan: string | null;
+  models: ModelInfo[];
+  cliVersion: string | null;
+  testedVersion: boolean; // false: the app warns that this CLI version is untested
+}
+
+export interface StartOptions {
+  account: Account;
+  cwd: string;
+  model: string;
+  effort: Effort | null;
+  permissionMode: PermissionMode;
+  resumeSessionId: string | null; // continue this session; null = a new chat
+  // The app's intro, the chat's card and the merged rule text.
+  // Claude: appended to the system prompt. Gemini: sent ahead of the first prompt of a new session.
+  instructions: string;
+  // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
+  mcp: { name: string; url: string; headers: Record<string, string> };
+}
+
+export interface TurnUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  costUsd: number | null;
+  contextTokens: number | null;
+  contextWindow: number | null;
+}
+
+export type ChatProcessEvent =
+  | { type: 'session'; sessionId: string } // as soon as the CLI reports it
+  | { type: 'item'; item: TranscriptItem }
+  | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
+  | { type: 'turn_end'; resultText: string; usage: TurnUsage }
+  | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
+  | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run
+  | { type: 'exit'; code: number | null; error: string | null }; // without a stop() call this means crashed
+
+export interface ChatProcess {
+  readonly provider: Provider;
+  // Start a turn. The core calls it only when the chat is not in a turn.
+  prompt(text: string): void;
+  // A message from the user while a turn runs: delivered as soon as the CLI allows.
+  sendNow(text: string): void;
+  answerPermission(requestId: string, allow: boolean): void;
+  setModel(model: string): Promise<void>;
+  setEffort(effort: Effort): Promise<void>;
+  setPermissionMode(mode: PermissionMode): Promise<void>;
+  interrupt(): Promise<void>; // end the current turn, keep the chat
+  stop(): Promise<void>; // end the process; the session can be continued later
+  on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe
+}
+
+export interface Adapter {
+  readonly provider: Provider;
+  probe(account: Account): Promise<AccountProbe>; // no model call, no tokens
+  start(options: StartOptions): Promise<ChatProcess>;
+  // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
+  listExisting(account: Account): Promise<ExistingChat[]>;
+}
+
+export type Adapters = Record<Provider, Adapter>;
