@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent } from '../../src/shared/protocol.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
@@ -157,6 +157,29 @@ describe('stopping chats', () => {
     await done;
     expect(h.proc('Hangs').stopCalls).toBe(1);
     expect(h.proc('Late').stopCalls).toBe(1);
+  });
+});
+
+describe('window commands', () => {
+  it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
+    h = await startHarness();
+    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
+    const chat = await h.cmd<{ id: string; name: string }>({
+      type: 'open_chat',
+      projectId: project.id,
+      taskId: null,
+      parentId: null,
+      name: 'A',
+      accountId: h.account('Claude Work').id,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: 'hello',
+    });
+    expect(chat.name).toBe('A');
+    const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
+    expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
   });
 });
 

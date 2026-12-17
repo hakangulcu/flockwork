@@ -63,6 +63,7 @@ interface Runtime {
   startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
   startPromise: Promise<ChatProcess | null> | null;
   needsPermission: boolean; // shown until the user answers, whatever the chat waits on
+  permissionRequests: Set<string>; // open requests; the chat needs permission until the last is answered
   limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
   unsubscribe: (() => void) | null;
   inTurn: boolean;
@@ -326,6 +327,7 @@ export class Engine {
         startGen: 0,
         startPromise: null,
         needsPermission: false,
+        permissionRequests: new Set(),
         limit: null,
         unsubscribe: null,
         inTurn: false,
@@ -477,14 +479,14 @@ export class Engine {
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         this.transcript(chatId, event.item);
+        if (event.item.type === 'permission_request') {
+          r.permissionRequests.add(event.item.requestId);
+          this.showPermission(chat, r);
+        }
         return;
       case 'state':
         if (event.state === 'needs_permission') {
-          // Shown whatever the chat waits on, until the user answers it.
-          r.needsPermission = true;
-          chat.state = 'needs_permission';
-          this.saveChat(chat);
-          this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
+          if (!r.needsPermission) this.showPermission(chat, r);
           return;
         }
         if (event.state === 'idle' || chat.waitingFor || r.needsPermission) return;
@@ -523,7 +525,7 @@ export class Engine {
         r.unsubscribe = null;
         r.proc = null;
         r.inTurn = false;
-        r.needsPermission = false;
+        this.clearPermissions(r);
         if (r.stopping) return;
         for (const rec of [...r.outgoing]) this.cancelAsk(rec);
         chat.state = 'crashed';
@@ -540,7 +542,7 @@ export class Engine {
 
   private onTurnEnd(chat: Chat, r: Runtime, resultText: string, contextTokens: number | null, contextWindow: number | null): void {
     r.inTurn = false;
-    r.needsPermission = false;
+    this.clearPermissions(r);
     const at = this.now();
     chat.lastTurnAt = new Date(at).toISOString();
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
@@ -566,6 +568,21 @@ export class Engine {
     this.drain(chat.id);
   }
 
+  /* ---------- permission requests ---------- */
+
+  // Shown whatever the chat waits on, until the user answers the last open request.
+  private showPermission(chat: Chat, r: Runtime): void {
+    r.needsPermission = true;
+    chat.state = 'needs_permission';
+    this.saveChat(chat);
+    this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
+  }
+
+  private clearPermissions(r: Runtime): void {
+    r.needsPermission = false;
+    r.permissionRequests.clear();
+  }
+
   /* ---------- account limits ---------- */
 
   private setLimit(chat: Chat, r: Runtime, resetsAt: string | null): void {
@@ -577,7 +594,7 @@ export class Engine {
       r.limit.timer = setTimeout(() => this.limitText(chat), Math.min(wait + 1_000, 2 ** 31 - 1));
       r.limit.timer.unref();
     }
-    r.needsPermission = false;
+    this.clearPermissions(r);
     chat.state = 'account_limit';
     chat.waitingFor = null;
     this.saveChat(chat);
@@ -1202,7 +1219,7 @@ export class Engine {
     const proc = r.proc;
     r.proc = null;
     r.inTurn = false;
-    r.needsPermission = false;
+    this.clearPermissions(r);
     // A start still in flight is not used; the next message starts a fresh one.
     r.startGen++;
     r.starting = false;
@@ -1319,8 +1336,15 @@ export class Engine {
           card: { knows: '', sendMe: '', asksUserFirst: '' },
           openReason: null,
         });
-        this.ensureProcess(chat);
-        if (cmd.firstMessage) await this.userSend(chat, cmd.firstMessage);
+        // The chat exists from here on: a failing first message goes to its transcript, and the reply still
+        // carries the chat, so a retry does not create a second one.
+        try {
+          this.ensureProcess(chat);
+          if (cmd.firstMessage) await this.userSend(chat, cmd.firstMessage);
+        } catch (err) {
+          const text = `The first message could not be sent: ${err instanceof Error ? err.message : String(err)}`;
+          this.transcript(chat.id, { type: 'error', text });
+        }
         return chat;
       }
       case 'send': {
@@ -1332,7 +1356,9 @@ export class Engine {
         const r = this.runtime(cmd.chatId);
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
-        r.needsPermission = false;
+        r.permissionRequests.delete(cmd.requestId);
+        if (r.permissionRequests.size > 0) return null; // another request still waits for the user
+        this.clearPermissions(r);
         const chat = this.chat(cmd.chatId);
         if (chat.state === 'needs_permission') {
           chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';

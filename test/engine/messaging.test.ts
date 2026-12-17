@@ -191,6 +191,28 @@ describe('asks between chats', () => {
   });
 });
 
+describe('permission requests', () => {
+  it('a chat with two open requests needs permission until the last one is answered', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    const hold = gate();
+    h.scripts.set('Chat', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+    for (const requestId of ['r1', 'r2']) {
+      h.proc('Chat').emit({ type: 'item', item: { type: 'permission_request', requestId, tool: 'Bash', input: {} } });
+      h.proc('Chat').emit({ type: 'state', state: 'needs_permission' });
+    }
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'r1', allow: true });
+    expect(h.chat('Chat').state).toBe('needs_permission');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'r2', allow: false });
+    expect(h.chat('Chat').state).toBe('working');
+    hold.open();
+  });
+});
+
 describe('account limits', () => {
   const limitText = (resetsAt: string) => `Limited's account (Claude Personal) is at its limit until ${resetsAt}. Ask another chat.`;
 

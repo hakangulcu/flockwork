@@ -1,6 +1,7 @@
 // The engine process. The window starts it and reads the first stdout line: EngineReady JSON.
 // Everything else it says goes to stderr.
 
+import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -9,6 +10,7 @@ import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
 import { loadAccountEntries } from './accounts.js';
 import { Engine } from './engine.js';
+import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { parseOrigins, startServer } from './server.js';
 import { Store } from './store.js';
 
@@ -17,7 +19,16 @@ const log = (line: string): void => {
 };
 
 async function main(): Promise<void> {
+  cleanEnv(process.env);
   const dataDir = process.env.ORCHESTRATOR_DATA_DIR ?? path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator');
+  mkdirSync(dataDir, { recursive: true });
+  // One engine per data folder, checked before anything is opened or printed.
+  const lock = acquireLock(dataDir);
+  if (!lock.ok) {
+    log(`another engine is already running on ${dataDir} (pid ${lock.holder.pid}, started ${lock.holder.startedAt}); exiting`);
+    process.exit(1);
+  }
+  process.on('exit', () => lock.release());
   const store = new Store(dataDir);
   const accounts = loadAccountEntries(dataDir, os.homedir(), process.env.PATH ?? '');
 
@@ -66,6 +77,13 @@ async function main(): Promise<void> {
   };
   process.on('SIGTERM', () => void close());
   process.on('SIGINT', () => void close());
+  // Started by the app with stdin as a pipe: when the app goes away (even kill -9), stdin ends and the engine follows.
+  if (watchParent(process.stdin, () => {
+    log('the app closed its pipe: shutting down');
+    void close();
+  })) {
+    log('watching the app through stdin');
+  }
   // A bug must not take the chats' engine down silently.
   process.on('uncaughtException', (err) => log(`uncaught: ${err.stack ?? err.message}`));
   process.on('unhandledRejection', (err) => log(`unhandled rejection: ${String(err)}`));
