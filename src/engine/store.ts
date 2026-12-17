@@ -1,0 +1,221 @@
+// The engine's state on disk: node:sqlite, versioned with user_version and ordered migrations.
+// Records are stored as JSON next to the few columns that queries need.
+
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import type {
+  Account,
+  Chat,
+  Id,
+  Message,
+  PairCount,
+  Project,
+  RuleScope,
+  RuleSet,
+  Task,
+  TranscriptEvent,
+  TranscriptItem,
+} from '../shared/protocol.js';
+
+// Each entry moves the schema one version up. Append only; never edit a shipped migration.
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE accounts (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+  CREATE TABLE projects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE TABLE chats (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    to_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX messages_to_status ON messages (to_id, status);
+  CREATE TABLE pairs (a TEXT NOT NULL, b TEXT NOT NULL, round_trips INTEGER NOT NULL, PRIMARY KEY (a, b));
+  CREATE TABLE rules (scope TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE transcript (
+    chat_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    item TEXT NOT NULL,
+    PRIMARY KEY (chat_id, seq)
+  );
+  `,
+];
+
+export function scopeKey(scope: RuleScope): string {
+  if (scope.level === 'app') return 'app';
+  if (scope.level === 'project') return `project:${scope.projectId}`;
+  return `task:${scope.taskId}`;
+}
+
+type Row = Record<string, unknown>;
+const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
+
+export class Store {
+  readonly db: DatabaseSync;
+
+  constructor(dataDir: string) {
+    mkdirSync(dataDir, { recursive: true });
+    this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;');
+    this.migrate();
+  }
+
+  get schemaVersion(): number {
+    const row = this.db.prepare('PRAGMA user_version').get() as Row;
+    return Number(row.user_version);
+  }
+
+  private migrate(): void {
+    for (let v = this.schemaVersion; v < MIGRATIONS.length; v++) {
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec(MIGRATIONS[v]!);
+        this.db.exec(`PRAGMA user_version = ${v + 1}`);
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */
+
+  accountIdForKey(key: string): Id | undefined {
+    const row = this.db.prepare('SELECT id FROM accounts WHERE key = ?').get(key) as Row | undefined;
+    return row ? String(row.id) : undefined;
+  }
+
+  putAccount(key: string, account: Account): void {
+    this.db
+      .prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET key = excluded.key, data = excluded.data')
+      .run(account.id, key, JSON.stringify(account));
+  }
+
+  /* projects, tasks, chats */
+
+  listProjects(): Project[] {
+    return (this.db.prepare('SELECT data FROM projects').all() as Row[]).map((r) => parse<Project>(r)!);
+  }
+
+  putProject(project: Project): void {
+    this.db.prepare('INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)').run(project.id, JSON.stringify(project));
+  }
+
+  listTasks(): Task[] {
+    return (this.db.prepare('SELECT data FROM tasks').all() as Row[]).map((r) => parse<Task>(r)!);
+  }
+
+  putTask(task: Task): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO tasks (id, project_id, data) VALUES (?, ?, ?)')
+      .run(task.id, task.projectId, JSON.stringify(task));
+  }
+
+  listChats(): Chat[] {
+    return (this.db.prepare('SELECT data FROM chats').all() as Row[]).map((r) => parse<Chat>(r)!);
+  }
+
+  putChat(chat: Chat): void {
+    this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
+  }
+
+  /* messages */
+
+  putMessage(message: Message): void {
+    this.db
+      .prepare(
+        `INSERT INTO messages (id, to_id, kind, status, data) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET to_id = excluded.to_id, status = excluded.status, data = excluded.data`,
+      )
+      .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
+  }
+
+  getMessage(id: Id): Message | undefined {
+    return parse<Message>(this.db.prepare('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
+  }
+
+  // The newest `limit` messages before `beforeId` (or the newest overall), oldest first.
+  messagesBefore(beforeId: Id | null, limit: number): Message[] {
+    const rows = (
+      beforeId
+        ? this.db
+            .prepare('SELECT data FROM messages WHERE seq < (SELECT seq FROM messages WHERE id = ?) ORDER BY seq DESC LIMIT ?')
+            .all(beforeId, limit)
+        : this.db.prepare('SELECT data FROM messages ORDER BY seq DESC LIMIT ?').all(limit)
+    ) as Row[];
+    return rows.map((r) => parse<Message>(r)!).reverse();
+  }
+
+  countMessages(): number {
+    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM messages').get() as Row).n);
+  }
+
+  messagesTo(toId: Id, kind: Message['kind'], status: Message['status']): Message[] {
+    return (
+      this.db.prepare('SELECT data FROM messages WHERE to_id = ? AND kind = ? AND status = ? ORDER BY seq').all(toId, kind, status) as Row[]
+    ).map((r) => parse<Message>(r)!);
+  }
+
+  messagesWithStatus(statuses: Message['status'][]): Message[] {
+    const marks = statuses.map(() => '?').join(', ');
+    return (
+      this.db.prepare(`SELECT data FROM messages WHERE status IN (${marks}) ORDER BY seq`).all(...statuses) as Row[]
+    ).map((r) => parse<Message>(r)!);
+  }
+
+  /* pairs */
+
+  listPairs(): PairCount[] {
+    return (this.db.prepare('SELECT a, b, round_trips FROM pairs').all() as Row[]).map((r) => ({
+      a: String(r.a),
+      b: String(r.b),
+      roundTrips: Number(r.round_trips),
+    }));
+  }
+
+  addRoundTrip(x: Id, y: Id): PairCount {
+    const [a, b] = x < y ? [x, y] : [y, x];
+    this.db
+      .prepare('INSERT INTO pairs (a, b, round_trips) VALUES (?, ?, 1) ON CONFLICT(a, b) DO UPDATE SET round_trips = round_trips + 1')
+      .run(a, b);
+    const row = this.db.prepare('SELECT round_trips FROM pairs WHERE a = ? AND b = ?').get(a, b) as Row;
+    return { a, b, roundTrips: Number(row.round_trips) };
+  }
+
+  /* rules */
+
+  listRules(): RuleSet[] {
+    return (this.db.prepare('SELECT data FROM rules').all() as Row[]).map((r) => parse<RuleSet>(r)!);
+  }
+
+  putRules(rules: RuleSet): void {
+    this.db.prepare('INSERT OR REPLACE INTO rules (scope, data) VALUES (?, ?)').run(scopeKey(rules.scope), JSON.stringify(rules));
+  }
+
+  /* transcript */
+
+  appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
+    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row;
+    const seq = Number(row.s) + 1;
+    this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    return { chatId, seq, at, item };
+  }
+
+  transcriptAfter(chatId: Id, afterSeq: number, limit = 2000): TranscriptEvent[] {
+    return (
+      this.db
+        .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?')
+        .all(chatId, afterSeq, limit) as Row[]
+    ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+  }
+}

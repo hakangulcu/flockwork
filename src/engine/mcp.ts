@@ -1,0 +1,179 @@
+// The chats' MCP server: Streamable HTTP on /mcp/<chatId>, one bearer token per chat, so the engine knows
+// the caller and no chat can pose as another. Stateless: a fresh server and transport per HTTP request.
+
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CHAT_TOOLS, type ChatTool } from '../shared/protocol.js';
+import { MCP_SERVER_NAME, ToolError, type Engine, type ToolResult } from './engine.js';
+
+const MAX_BODY = 4 * 1024 * 1024;
+const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+
+const TOOLS = {
+  list_chats: {
+    description:
+      'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
+      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first). Also the limit left per account.',
+    schema: z.object({}),
+  },
+  ask: {
+    description:
+      'Ask another chat in the app and get its answer back as the result of this call. Write a message that stands on its own. ' +
+      'A busy chat gets it when its current turn ends. If the answer takes long you get a ticket instead, and the answer comes later as a new message.',
+    schema: z.object({
+      chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
+      message: z.string().min(1).describe('The question, with everything the other chat needs'),
+      reason: z.string().optional().describe('Why this chat'),
+    }),
+  },
+  tell: {
+    description: 'Send a message to another chat without waiting for an answer. A busy chat gets it when its current turn ends.',
+    schema: z.object({
+      chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
+      message: z.string().min(1).describe('The message'),
+    }),
+  },
+  open_chat: {
+    description:
+      'Open a new chat under you, in your project and task. Prefer a chat that is already open when what it knows helps; ' +
+      'open a new one for a different job or fresh eyes, and say why in reason. Set coder only for the one chat that writes the code in this task.',
+    schema: z.object({
+      name: z.string().min(1).describe('Short name, unique in the project'),
+      account: z.string().min(1).describe('Account name, as list_chats shows it'),
+      model: z.string().optional().describe('Model id; the rules\' default when left out'),
+      effort: effort.optional(),
+      purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),
+      sendMe: z.string().optional().describe('What a message to it should contain'),
+      asksUserFirst: z.string().optional().describe('What it never does without the user'),
+      reason: z.string().min(1).describe('Why a new chat and not an open one'),
+      coder: z.boolean().optional().describe('This chat answers for the code in the task'),
+    }),
+  },
+  new_task: {
+    description: 'Suggest a new task (another coding job with its own worktree) for the user to start from the map.',
+    schema: z.object({
+      name: z.string().min(1).describe('Short task name'),
+      reason: z.string().min(1).describe('Why it is a task of its own'),
+    }),
+  },
+} satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
+
+function inputSchema(schema: z.ZodObject): Record<string, unknown> {
+  const { $schema: _drop, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  return rest;
+}
+
+async function runTool(engine: Engine, chatId: string, name: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult> {
+  if (!(CHAT_TOOLS as readonly string[]).includes(name)) return { text: `Unknown tool ${name}.`, isError: true };
+  const tool = TOOLS[name as ChatTool];
+  const parsed = tool.schema.safeParse(rawArgs ?? {});
+  if (!parsed.success) return { text: `Invalid arguments: ${z.prettifyError(parsed.error)}`, isError: true };
+  const args = parsed.data as never;
+  try {
+    switch (name as ChatTool) {
+      case 'list_chats':
+        return engine.toolListChats(chatId);
+      case 'ask':
+        return await engine.toolAsk(chatId, args, signal);
+      case 'tell':
+        return await engine.toolTell(chatId, args);
+      case 'open_chat':
+        return engine.toolOpenChat(chatId, args);
+      case 'new_task':
+        return engine.toolNewTask(chatId, args);
+    }
+  } catch (err) {
+    if (err instanceof ToolError) return { text: err.message, isError: true };
+    return { text: `The app failed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
+  }
+  return { text: `Unknown tool ${name}.`, isError: true };
+}
+
+function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Server {
+  const server = new Server({ name: MCP_SERVER_NAME, version: '0.0.1' }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: CHAT_TOOLS.map((name) => ({
+      name,
+      description: TOOLS[name].description,
+      inputSchema: inputSchema(TOOLS[name].schema) as { type: 'object' },
+      // Claude defers MCP tools unless told to load them.
+      _meta: { 'anthropic/alwaysLoad': true },
+    })),
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const result = await runTool(engine, chatId, request.params.name, request.params.arguments, signal);
+    return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false };
+  });
+  return server;
+}
+
+const jsonRpcError = (res: ServerResponse, status: number, id: unknown, code: number, message: string): void => {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }));
+};
+
+function readBody(req: IncomingMessage): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const parts: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        resolve(null);
+        req.destroy();
+        return;
+      }
+      parts.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+// Handles one HTTP request to /mcp/<chatId>. The caller has checked Host and Origin.
+export async function handleMcpRequest(engine: Engine, chatId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const auth = req.headers.authorization ?? '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token || !engine.checkChatToken(chatId, token)) {
+    jsonRpcError(res, 401, null, -32001, 'Unauthorized');
+    return;
+  }
+  if (req.method !== 'POST') {
+    // Stateless server: no standalone SSE stream and no sessions to delete.
+    res.writeHead(405, { allow: 'POST' }).end();
+    return;
+  }
+  const raw = await readBody(req);
+  if (raw === null) {
+    jsonRpcError(res, 413, null, -32600, 'Request too large');
+    return;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    jsonRpcError(res, 400, null, -32700, 'Parse error');
+    return;
+  }
+  // agy 1.6 first sends server/discover (protocol 2026-07-28). It falls back to initialize only after a proper
+  // JSON-RPC error or a real discover answer; an empty 202 leaves it silently without tools.
+  const single = body as { method?: unknown; id?: unknown };
+  if (!Array.isArray(body) && single.method === 'server/discover') {
+    jsonRpcError(res, 200, single.id, -32601, 'Method not found: server/discover. Use initialize.');
+    return;
+  }
+
+  const aborted = new AbortController();
+  const server = buildServer(engine, chatId, aborted.signal);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on('close', () => {
+    if (!res.writableFinished) aborted.abort();
+    void transport.close();
+    void server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(req, res, body);
+}
