@@ -1,0 +1,135 @@
+// Small helpers shared by the Claude and Gemini adapters.
+
+import { execFile, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ChatProcessEvent } from './types.js';
+
+// Delivers chat events to listeners. Events raised before anyone listens are kept and handed
+// to the first listener, so the core never misses the 'session' event that comes right after start().
+export class EventHub {
+  private readonly listeners = new Set<(event: ChatProcessEvent) => void>();
+  private backlog: ChatProcessEvent[] | null = [];
+
+  emit(event: ChatProcessEvent): void {
+    if (this.backlog) {
+      this.backlog.push(event);
+      return;
+    }
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch {
+        // A listener's own error must not break the stream for the others.
+      }
+    }
+  }
+
+  on(listener: (event: ChatProcessEvent) => void): () => void {
+    this.listeners.add(listener);
+    const backlog = this.backlog;
+    if (backlog) {
+      this.backlog = null;
+      for (const event of backlog) this.emit(event);
+    }
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
+export function expandHome(p: string, home: string = os.homedir()): string {
+  if (p === '~') return home;
+  if (p.startsWith('~/')) return path.join(home, p.slice(2));
+  return p;
+}
+
+// Runs a short CLI command and returns its stdout. Rejects on a non-zero exit or a timeout.
+export function runCommand(
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      command,
+      args,
+      { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || error.message}`));
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
+// A new empty folder for a CLI run that must not touch any project (probes, listings).
+export async function withEmptyDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'orchestrator-'));
+  try {
+    return await fn(dir);
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+}
+
+export function parseVersion(text: string): string | null {
+  return /(\d+\.\d+\.\d+)/.exec(text)?.[1] ?? null;
+}
+
+// The last lines of a child's stderr, kept for the crash message.
+export class StderrTail {
+  private text = '';
+  push(chunk: Buffer | string): void {
+    this.text = (this.text + chunk.toString()).slice(-4000);
+  }
+  get value(): string {
+    return this.text.trim().split('\n').slice(-5).join('\n');
+  }
+}
+
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+// Sends a signal to the CLI and everything it started (it runs as its own process group).
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+// Ends a CLI started with `detached: true`: close stdin and wait, then SIGTERM to the group after
+// graceMs, SIGKILL after twice that. Once the CLI is gone, SIGKILL whatever it left in its group.
+export async function stopProcessGroup(child: ChildProcess, graceMs: number): Promise<void> {
+  const running = child.exitCode === null && child.signalCode === null;
+  const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
+  child.stdin?.end();
+  const term = setTimeout(() => signalGroup(child, 'SIGTERM'), graceMs);
+  const kill = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs * 2);
+  await exited;
+  clearTimeout(term);
+  clearTimeout(kill);
+  signalGroup(child, 'SIGKILL');
+}
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}

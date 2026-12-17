@@ -1,0 +1,53 @@
+// Test helpers: scenario files for the fake CLIs and an event recorder for chat processes.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Account } from '../../../shared/protocol.js';
+import type { ChatProcess, ChatProcessEvent } from '../types.js';
+
+export const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.mjs');
+export const FAKE_AGY = path.join(import.meta.dirname, 'fake-agy.mjs');
+
+export function tempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'orch-test-'));
+}
+
+// Writes a scenario and returns its path plus a reader for what the fake recorded.
+export function scenario(dir: string, body: Record<string, unknown>) {
+  const file = path.join(dir, `scenario-${Math.random().toString(36).slice(2)}.json`);
+  const record = `${file}.record`;
+  fs.writeFileSync(file, JSON.stringify({ ...body, record }));
+  return {
+    file,
+    records: (): any[] =>
+      fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
+  };
+}
+
+export function account(provider: 'claude' | 'gemini', configDir: string | null = null): Account {
+  return {
+    id: `${provider}-account`,
+    name: 'Test account',
+    provider,
+    configDir,
+    look: { color: 'blue', icon: 'person' },
+    signedIn: null,
+    plan: null,
+    models: [],
+  };
+}
+
+export function recorder(chat: ChatProcess) {
+  const events: ChatProcessEvent[] = [];
+  chat.on((e) => events.push(e));
+  const waitFor = async (match: (e: ChatProcessEvent) => boolean, timeoutMs = 10_000): Promise<ChatProcessEvent> => {
+    const started = Date.now();
+    for (;;) {
+      const found = events.find(match);
+      if (found) return found;
+      if (Date.now() - started > timeoutMs) throw new Error(`event not seen; got ${JSON.stringify(events)}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  return { events, waitFor };
+}
