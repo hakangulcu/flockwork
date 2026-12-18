@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import type { FinishResult, Id, Task } from '../../src/shared/protocol.js';
-import { git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
+import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -519,8 +519,36 @@ describe('suggested tasks', () => {
 
     h.scripts.set('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Not now', reason: 'Boss wants it', startNow: true })).text);
     const asked = await turn('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Master', message: 'start a task' })).text);
-    expect(asked).toMatch(/^Suggested the task "Not now" .* not started: startNow counts only in a turn the user started/);
+    expect(asked).toMatch(/^Suggested the task "Not now" .* not started: startNow counts only in a turn started by the user/);
     expect(task(h.engine.snapshot().tasks.find((x) => x.name === 'Not now')!.id).status).toBe('suggested');
+
+    // A turn another chat started stays so when the user writes during it.
+    const hold = gate();
+    h.scripts.set('Master', async (p, ctx) => {
+      if (p.includes('wrote')) return 'read it';
+      await hold.promise;
+      return (await ctx.call('new_task', { name: 'Still not', reason: 'Boss wants it', startNow: true })).text;
+    });
+    const boss = turn('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Master', message: 'start a task' })).text);
+    await h.waitFor(() => h.chat('Boss').waitingFor === h.chat('Master').id, 'Boss waits on Master');
+    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I wrote this mid-turn' });
+    hold.open();
+    expect(await boss).toMatch(/not started: startNow counts only in a turn started by the user/);
+
+    // The app's own note (a Start click on the map) is not the user's message either.
+    await turn('Master', async (_p, ctx) => {
+      await ctx.call('new_task', { name: 'Clicked', reason: 'Later' });
+      return 'suggested';
+    });
+    h.scripts.set('Master', async (p, ctx) => (p.startsWith('[From the app]') ? (await ctx.call('new_task', { name: 'From note', reason: 'x', startNow: true })).text : p));
+    await h.cmd({ type: 'start_suggested_task', taskId: h.engine.snapshot().tasks.find((x) => x.name === 'Clicked')!.id });
+    const noted = await h.waitFor(() => h.turns.find((t) => t.chat === 'Master' && t.prompt.startsWith('[From the app]') && t.result), 'the note turn');
+    expect(noted.result).toMatch(/not started: startNow counts only/);
+
+    // A blank name is refused before anything is recorded.
+    const blank = await turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name: '  ', reason: 'x', startNow: true })).text);
+    expect(blank).toMatch(/needs a name/);
+    expect(h.engine.snapshot().messages.filter((m) => m.kind === 'new_task' && !m.text.trim())).toEqual([]);
   });
 });
 

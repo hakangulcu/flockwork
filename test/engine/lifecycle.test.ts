@@ -60,7 +60,7 @@ describe('the engine process', () => {
   }, 60_000);
   afterAll(() => {
     for (const p of started) if (p.exitCode === null) p.kill('SIGKILL');
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // a killed process may still be writing
   });
 
   const run = (dataDir: string, stdin: 'pipe' | 'ignore') => {
@@ -97,7 +97,7 @@ describe('the engine process', () => {
     first.p.stdin!.end();
     expect(await within(first.exited, 5_000)).toBe(0);
     expect(existsSync(path.join(dataDir, 'engine.lock'))).toBe(false);
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 20_000);
 
   it('run from a terminal (stdin not a pipe), it keeps running until a signal', async () => {
@@ -107,6 +107,6 @@ describe('the engine process', () => {
     expect(await within(engine.exited, 500)).toBe('timeout');
     engine.p.kill('SIGTERM');
     expect(await within(engine.exited, 5_000)).toBe(0);
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 20_000);
 });

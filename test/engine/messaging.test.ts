@@ -237,6 +237,22 @@ describe('asks between chats', () => {
     expect(h.engine.snapshot().messages.find((m) => m.kind === 'tell')).toMatchObject({ status: 'failed', reason: expect.stringMatching(/^Not delivered/) });
   });
 
+  it('a dropped tell is delivered after all when the turn that should answer the ask crashes', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Helper: 'Claude Personal' });
+    h.scripts.set('Helper', async (_p, ctx) => {
+      await ctx.call('tell', { chat: 'Asker', message: 'the answer is 42' });
+      ctx.emit({ type: 'exit', code: 1, error: 'boom' });
+      return new Promise<string>(() => {});
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Helper', message: 'what is it?' })).text : p));
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    const told = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('the answer is 42')), 'the tell reached Asker');
+    expect(told.prompt).toContain('the answer is 42');
+    expect(h.engine.snapshot().messages.find((m) => m.kind === 'tell')).toMatchObject({ status: 'delivered' });
+  });
+
   it("a Claude chat's waiting ask reports progress, so a CLI that ends silent calls gets the answer in the call", async () => {
     h = await startHarness({ askProgressMs: 30 });
     await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
@@ -307,6 +323,10 @@ describe('hand over master', () => {
     const { id: taskId } = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'elsewhere' });
     await h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name: 'InTask', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     await expect(h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('InTask').id })).rejects.toThrow(/same place/);
+    // Nor a chat that does not run: a stopped heir would read nothing.
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Gone', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Gone').id });
+    await expect(h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Gone').id })).rejects.toThrow(/is stopped/);
 
     await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
     expect(h.chat('Kid').parentId).toBe(h.chat('Heir').id);

@@ -63,14 +63,14 @@ const TOOLS = {
   new_task: {
     description:
       'Suggest a new task (another coding job with its own worktree) for the user to start from the map. ' +
-      'Set startNow only when the user asked you, in this turn, for several tasks at once: then it starts now and you can staff it.',
+      'Set startNow only when the user asked you, in the message that started this turn, for several tasks at once: then it starts now and you can staff it.',
     schema: z.object({
       name: z.string().min(1).describe('Short task name'),
       reason: z.string().min(1).describe('Why it is a task of its own'),
       startNow: z
         .boolean()
         .optional()
-        .describe('Start it at once instead of suggesting it; honoured only in a turn the user started'),
+        .describe("Start it at once instead of suggesting it; honoured only in a turn the user's own message started"),
     }),
   },
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;

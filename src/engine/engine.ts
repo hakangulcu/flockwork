@@ -72,6 +72,7 @@ interface AskRec {
   call: { resolve: (r: ToolResult) => void } | null; // the asker's live tool call; null = a ticket
   timer: NodeJS.Timeout | null;
   done: boolean;
+  held?: { text: string; messageId: Id }[]; // tells to the asker held back because this ask's answer would carry them
 }
 
 interface Delivery {
@@ -103,7 +104,7 @@ interface Runtime {
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
-  userWrote: boolean; // the user's own message started this turn or came during it: new_task may start tasks at once
+  userStarted: boolean; // the user's own message started this turn: new_task may start tasks at once
   commandTurn: boolean; // the turn runs a slash command: its output is no news for a Mac notification
   lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
   toolNames: Map<string, string>; // callId -> tool name, this turn
@@ -545,7 +546,7 @@ export class Engine {
         unsubscribe: null,
         inTurn: false,
         turnFor: 'chat',
-        userWrote: false,
+        userStarted: false,
         commandTurn: false,
         lastStep: null,
         toolNames: new Map(),
@@ -984,7 +985,7 @@ export class Engine {
   private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
     r.inTurn = true;
     r.turnFor = turnFor(d);
-    r.userWrote = d.from === 'user' && !d.byApp;
+    r.userStarted = d.from === 'user' && !d.byApp;
     r.commandTurn = !!slashName(d.text);
     r.lastStep = null;
     r.toolNames.clear();
@@ -1153,14 +1154,16 @@ export class Engine {
     if (rec.done) return;
     this.finishAsk(rec);
     if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
-    if (rec.call) {
-      this.resolveCall(rec, { text: reason, isError: true });
-      return;
-    }
-    this.updateWaiting(rec.from);
+    const live = !!rec.call;
+    if (live) this.resolveCall(rec, { text: reason, isError: true });
+    else this.updateWaiting(rec.from);
     const asker = this.chats.get(rec.from);
-    if (asker && asker.state !== 'stopped') {
-      this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${reason}`, from: rec.to, waiter: null, messageId: null });
+    if (!asker || asker.state === 'stopped') return;
+    if (!live) this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${reason}`, from: rec.to, waiter: null, messageId: null });
+    // The tells held back for the answer that never came.
+    for (const t of rec.held ?? []) {
+      this.setMessageStatus(t.messageId, 'queued', 'Held back while its sender answered an ask, then sent: no answer came.');
+      this.deliver(asker, { text: t.text, from: rec.to, waiter: null, messageId: t.messageId });
     }
   }
 
@@ -1417,8 +1420,9 @@ export class Engine {
     // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
     // another paid turn with the same news. Kept in the log, delivered to no one.
     const cr = this.runtime(caller.id);
-    if (cr.inTurn && [...cr.turnWaiters, ...cr.questions].some((a) => a.from === target.id && !a.done)) {
-      this.newMessage({
+    const answering = cr.inTurn ? [...cr.turnWaiters, ...cr.questions].find((a) => a.from === target.id && !a.done) : undefined;
+    if (answering) {
+      const held = this.newMessage({
         from: caller.id,
         to: target.id,
         kind: 'tell',
@@ -1426,6 +1430,8 @@ export class Engine {
         status: 'failed',
         reason: `Not delivered: this turn of "${caller.name}" answers the ask of "${target.name}", and its reply goes back as the answer.`,
       });
+      // If the turn ends without answering (a crash, a limit, a stop), the tell goes after all.
+      (answering.held ??= []).push({ text: `${this.header(caller)}\n${args.message}`, messageId: held.id });
       return {
         text: `Not sent: "${target.name}" asked you, and the reply you end this turn with goes back to it as the answer. Put everything in that reply.`,
       };
@@ -1540,11 +1546,12 @@ export class Engine {
     const caller = this.caller(chatId);
     const project = this.projects.get(caller.projectId);
     if (!project) throw new ToolError('Your project is gone.');
+    if (!args.name.trim()) throw new ToolError('A task needs a name.');
     const r = this.runtime(caller.id);
     let why = '';
     if (args.startNow) {
-      if (!(r.inTurn && r.userWrote)) {
-        why = ' It is not started: startNow counts only in a turn the user started (or wrote to), not one another chat or the app started.';
+      if (!(r.inTurn && r.userStarted)) {
+        why = ' It is not started: startNow counts only in a turn started by the user, not one another chat or the app started.';
       } else {
         this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: args.name.trim(), reason: args.reason, status: 'delivered' });
         try {
@@ -1865,7 +1872,6 @@ export class Engine {
     } else if (r.inTurn) {
       this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
       r.turnFor = 'user';
-      r.userWrote = true;
       r.proc.sendNow(text, images?.data);
       // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
       for (const rec of [...r.outgoing]) this.ticket(rec);
@@ -1926,6 +1932,7 @@ export class Engine {
     if (to.projectId !== from.projectId || to.taskId !== from.taskId) {
       throw new Error(`"${to.name}" is not in the same place as "${from.name}": hand over to a chat ${from.taskId ? 'in the same task' : 'that is shared too'}.`);
     }
+    if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
     if (to.parentId === from.id) {
       to.parentId = from.parentId;
       this.saveChat(to);

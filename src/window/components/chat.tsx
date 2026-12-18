@@ -413,7 +413,7 @@ export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run })
   const k = model.kids(c.id).filter((x) => model.live(x));
   if (!k.length) return null;
   const heirs = model.chats.filter(
-    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped',
+    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped' && x.state !== 'crashed',
   );
   return (
     <div className="row2 w">
