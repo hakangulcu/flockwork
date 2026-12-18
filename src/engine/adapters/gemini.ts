@@ -547,7 +547,7 @@ class GeminiChat implements ChatProcess {
     let n = 0;
     while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
     const run = this.queued.splice(0, n || 1);
-    if (run.some((q) => !q.byApp)) this.sentDuring = true;
+    this.sentDuring = true;
     return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
   }
 
@@ -605,6 +605,10 @@ class GeminiChat implements ChatProcess {
   // agy tells the model only that its tool was refused: the app says why, once in a turn, as a message into it. After the
   // refusal itself, which agy waits for.
   private sayRefusal(text: string): void {
+    // The chat goes on after this: what it wrote so far is not its last text any more, and counts all the same.
+    this.flushText();
+    this.kept.push(...this.lastTexts.splice(0));
+    this.sentDuring = true;
     if (this.refusalSaid) return;
     this.refusalSaid = true;
     setTimeout(() => {

@@ -308,6 +308,25 @@ describe('gemini adapter', () => {
     expect(events.filter((e) => e.type === 'turn_end')).toEqual([expect.objectContaining({ resultText: 'Report' })]);
   });
 
+  it('keeps what a reading chat wrote before and after a refused tool, as the app\'s sentence makes it go on', async () => {
+    const say = (messageId: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } });
+    const { start } = setup({
+      turns: [
+        [
+          say('m1', 'The report: 42 findings.'),
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', name: 'write_to_file', title: 'Write', kind: 'edit', status: 'pending', rawInput: {} } },
+          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'edit', rawInput: {} } },
+          say('m2', 'It is not saved.'),
+        ],
+        [say('m3', 'See the report above.')],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto', readOnly: true });
+    const { waitFor } = recorder(chat);
+    chat.prompt('Report');
+    expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ earlierText: 'The report: 42 findings.\n\nIt is not saved.', resultText: 'See the report above.' });
+  });
+
   it('a shell command that exits nonzero is a failed tool result, though agy says completed', async () => {
     const run = (id: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', title: 'Run', status: 'pending', rawInput: { CommandLine: 'touch x' } } });
     const text = (t: string) => [{ type: 'content', content: { type: 'text', text: t } }];
