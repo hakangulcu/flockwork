@@ -1,15 +1,16 @@
 // Markdown as Claude and Gemini write it, parsed into plain data that components/Markdown.tsx turns into React nodes.
 // The text comes from a model, so it is never HTML: a tag in it is text like any other. Anything broken or unfinished
-// stays the text it was. Pure, and linear in the length of the input.
+// stays the text it was: an ugly line is fine, a lost or changed word, number or code character is not.
+// Pure, and linear in the length of the input.
 
 export type Inline =
   | string // line breaks are in the text
   | { t: 'b' | 'i' | 's'; c: Inline[] }
   | { t: 'code'; s: string }
-  | { t: 'link'; c: Inline[]; to: string };
+  | { t: 'link'; c: Inline[]; to: string; title?: string };
 
 export interface Item {
-  n: number | null; // its number in a numbered list
+  n: number | null; // its number in a numbered list, as written
   task: boolean | null; // a task list's box: ticked or not
   c: Block[];
 }
@@ -19,9 +20,9 @@ export type Align = 'left' | 'center' | 'right' | null;
 export type Block =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
-  | { t: 'code'; lang: string; s: string }
+  | { t: 'code'; lang: string; s: string } // lang: what the fence says after its signs, e.g. 'ts title="a.ts"'
   | { t: 'list'; ordered: boolean; loose: boolean; items: Item[] }
-  | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+  | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] } // a row can be shorter than the head
   | { t: 'quote'; c: Block[] }
   | { t: 'hr' };
 
@@ -33,9 +34,11 @@ const MAX_TARGET = 1000; // of a link
 
 const isSpace = (c: string | undefined) => c === undefined || c === ' ' || c === '\n' || c === '\t' || c === '\u00a0';
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+const isDigit = (c: string | undefined) => c !== undefined && /\p{N}/u.test(c);
 const PUNCT = /[!-/:-@[-`{-~]/;
+const ESCAPED = /[*_~`#|<>]/; // "\*" is a star; before anything else the "\" stays: "\d+\.\d+", "\\server"
 const DUNDER = /__[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*__/y; // __init__ is a name, not bold
-const URL = /(?:https?:\/\/|file:\/\/\/)[^\s<>"`|]+/y;
+const ADDRESS = /(?:https?:\/\/|file:\/\/\/)[^\s<>"`|]+/y;
 
 // Where code spans start and end, and which "]" closes which "[": one pass up front, so nothing is searched twice.
 function scan(s: string): { code: Map<number, { from: number; to: number; end: number }>; bracket: Map<number, number> } {
@@ -74,7 +77,7 @@ function scan(s: string): { code: Map<number, { from: number; to: number; end: n
 }
 
 // The target after "](", and where it ends; null when this is no link.
-function target(s: string, from: number): { to: string; end: number } | null {
+function target(s: string, from: number): { to: string; title?: string; end: number } | null {
   let depth = 0;
   for (let i = from; i < s.length && i - from < MAX_TARGET; i++) {
     const c = s[i];
@@ -82,11 +85,13 @@ function target(s: string, from: number): { to: string; end: number } | null {
     if (c === '(') depth++;
     else if (c === ')' && depth-- === 0) {
       let to = s.slice(from, i).trim();
-      to = /^(\S+)\s+(?:"[^"]*"|'[^']*')$/.exec(to)?.[1] ?? to; // a title after the address
+      const titled = /^(\S+)\s+(?:"([^"]*)"|'([^']*)')$/.exec(to);
+      const title = titled?.[2] ?? titled?.[3];
+      if (titled) to = titled[1]!;
       if (to.startsWith('<') && to.endsWith('>')) to = to.slice(1, -1);
       // Only a path may hold spaces: "[x](see below)" is text.
       if (!to || (/\s/.test(to) && !/^(file:\/\/|\/|~\/)/.test(to))) return null;
-      return { to, end: i + 1 };
+      return { to, ...(title ? { title } : {}), end: i + 1 };
     }
   }
   return null;
@@ -130,6 +135,13 @@ export function parseInline(s: string, links = true): Inline[] {
   const stack: Frame[] = [{ mark: '', c: [] }];
   let from = 0; // start of the text not put anywhere yet
   let i = 0;
+  let pair = -1; // where the next "**" after `i` is, once looked for
+  // Is the next "**" one that can only close? Then one between two words before it is no sign: "**x is 2**n here**".
+  const closedLater = (after: number): boolean => {
+    if (pair < after) pair = s.indexOf('**', after);
+    if (pair < 0) pair = s.length;
+    return pair < s.length && !isSpace(s[pair - 1]) && s[pair + 2] !== '*' && !isWord(s[pair + 2]);
+  };
   const add = (x: Inline, end: number) => {
     const top = stack[stack.length - 1]!;
     put(top.c, s.slice(from, i));
@@ -139,12 +151,14 @@ export function parseInline(s: string, links = true): Inline[] {
   while (i < s.length) {
     const c = s[i]!;
     if (c === '\\' && i + 1 < s.length && PUNCT.test(s[i + 1]!)) {
-      add(s[i + 1]!, i + 2);
+      if (ESCAPED.test(s[i + 1]!)) add(s[i + 1]!, i + 2);
+      else i += 2;
     } else if (c === '`') {
       const span = code.get(i);
       if (span) {
-        const text = s.slice(span.from, span.to).replaceAll('\n', ' ');
-        add({ t: 'code', s: /^ .*[^ ].* $/.test(text) ? text.slice(1, -1) : text }, span.end);
+        // A space that only keeps a "`" of the code away from the sign is no part of the code.
+        const tick = s[span.from] === ' ' && s[span.to - 1] === ' ' && (s[span.from + 1] === '`' || s[span.to - 2] === '`');
+        add({ t: 'code', s: tick ? s.slice(span.from + 1, span.to - 1) : s.slice(span.from, span.to) }, span.end);
       } else while (s[i] === '`') i++;
     } else if (c === '[' || (c === '!' && s[i + 1] === '[')) {
       const at = c === '!' ? i + 1 : i; // an image shows as a link: nothing is loaded
@@ -152,13 +166,13 @@ export function parseInline(s: string, links = true): Inline[] {
       const t = links && close !== undefined && s[close + 1] === '(' && close < lastClose ? target(s, close + 2) : null;
       if (t) {
         const label = parseInline(s.slice(at + 1, close), false);
-        add({ t: 'link', c: label.length ? label : [t.to], to: t.to }, t.end);
+        add({ t: 'link', c: label.length ? label : [t.to], to: t.to, ...(t.title ? { title: t.title } : {}) }, t.end);
       } else i = at + 1;
     } else if (links && (c === 'h' || c === 'f' || c === '<') && !isWord(s[i - 1])) {
       const angle = c === '<';
-      URL.lastIndex = angle ? i + 1 : i;
-      const found = URL.exec(s)?.[0];
-      const end = found === undefined ? 0 : URL.lastIndex;
+      ADDRESS.lastIndex = angle ? i + 1 : i;
+      const found = ADDRESS.exec(s)?.[0];
+      const end = found === undefined ? 0 : ADDRESS.lastIndex;
       if (found === undefined || (angle && s[end] !== '>')) i++;
       else if (angle) add({ t: 'link', c: [found], to: found }, end + 1);
       else {
@@ -179,13 +193,14 @@ export function parseInline(s: string, links = true): Inline[] {
         i += n;
         continue;
       }
-      // Stricter than CommonMark where agents write code without backticks: "2*3*4", "src/*.ts", "some_name".
+      // Stricter than CommonMark where agents write code without backticks: "2*3*4", "2**10", "src/*.ts", "some_name".
+      // A "**" right before a word closes all the same: Turkish suffixes are written so.
       const single = n === 1 && c === '*';
-      const opens =
-        !isSpace(after) &&
-        !/[,;)\]}/]/.test(after!) &&
-        (c === '_' ? !isWord(before) : !single || (!isWord(before) && !/[.:!?]/.test(after!)));
-      const closes = !isSpace(before) && (c === '_' ? !isWord(after) : !single || !/[/(]/.test(before!));
+      const inWord = isWord(before) && isWord(after);
+      const opens = !isSpace(after) && !/[,;)\]}/]/.test(after!) && !isWord(before) && !(single && /[.:!?]/.test(after!));
+      const closes =
+        !isSpace(before) &&
+        (c === '_' ? !isWord(after) : single ? !inWord && !/[/(]/.test(before!) : !inWord || !((isDigit(before) && isDigit(after)) || (c === '*' && closedLater(i + n))));
       let left = n;
       while (closes && left > 0) {
         let k = stack.length - 1;
@@ -221,15 +236,79 @@ export const plain = (c: Inline[]): string => c.map((x) => (typeof x === 'string
 
 /* ---------- lines ---------- */
 
-const FENCE = /^ *(`{3,}|~{3,})([^`]*)$/;
-const MARKER = /^( *)([-*+]|\d{1,9}[.)])(?:( +)(.*))?$/;
-const indentOf = (line: string) => {
+const TAB = 4;
+const width = (c: string | undefined) => (c === ' ' ? 1 : c === '\t' ? TAB : 0);
+const indentEnd = (line: string) => {
+  let i = 0;
+  while (width(line[i])) i++;
+  return i;
+};
+const columns = (space: string) => {
   let n = 0;
-  while (line[n] === ' ') n++;
+  for (const c of space) n += width(c);
   return n;
 };
+// Takes up to `cols` columns of indentation away. A tab wider than what is left to take stays whole in code, which
+// keeps its characters; elsewhere its rest becomes spaces.
+function dedent(line: string, cols: number, code: boolean): string {
+  let i = 0;
+  let at = 0;
+  for (; at < cols && width(line[i]); i++) {
+    const w = width(line[i]);
+    if (at + w > cols) return code ? line.slice(i) : ' '.repeat(at + w - cols) + line.slice(i + 1);
+    at += w;
+  }
+  return line.slice(i);
+}
+
+// What a fence says after its signs when that is a language: one word, with attributes like title="a.ts" or {1,3}.
+const LANGUAGE = /^\S+(?:\s+(?:\{[^{}]*\}|[\w:-]+=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|showLineNumbers|linenos))*$/;
+
+interface Fence {
+  mark: string;
+  space: string; // before it
+  lang: string;
+  text: string | null; // the rest of its line when that is no language: the first line of what it holds
+}
+function fenceAt(line: string): Fence | null {
+  const at = indentEnd(line);
+  const c = line[at];
+  if (c !== '`' && c !== '~') return null;
+  let end = at;
+  while (line[end] === c) end++;
+  const info = line.slice(end);
+  if (end - at < 3 || info.includes(c)) return null;
+  const lang = info.trim();
+  const isLanguage = lang.length <= 200 && LANGUAGE.test(lang);
+  return { mark: line.slice(at, end), space: line.slice(0, at), lang: isLanguage ? lang : '', text: lang && !isLanguage ? info : null };
+}
+
+interface Marker {
+  pad: number; // columns before it
+  content: number; // the column its text starts at
+  n: number | null; // in a numbered list
+  text: string;
+}
+function markerAt(line: string): Marker | null {
+  const at = indentEnd(line);
+  let end = at;
+  let n: number | null = null;
+  if (line[at] === '-' || line[at] === '*' || line[at] === '+') end++;
+  else {
+    while (end - at < 9 && line[end]! >= '0' && line[end]! <= '9') end++;
+    const digits = line.slice(at, end);
+    if (!digits || (digits[0] === '0' && digits.length > 1) || (line[end] !== '.' && line[end] !== ')')) return null; // "007." is text
+    n = Number(digits);
+    end++;
+  }
+  let from = end;
+  while (width(line[from])) from++;
+  if (from === end && end < line.length) return null;
+  const pad = columns(line.slice(0, at));
+  return { pad, content: pad + end - at + Math.min(columns(line.slice(end, from)) || 1, 4), n, text: line.slice(from) };
+}
 const isRule = (line: string) => {
-  const s = line.replaceAll(' ', '');
+  const s = line.replace(/[ \t]/g, '');
   return s.length >= 3 && (s[0] === '-' || s[0] === '*' || s[0] === '_') && s === s[0].repeat(s.length);
 };
 const closesFence = (line: string, mark: string) => {
@@ -283,9 +362,9 @@ function tableAt(lines: string[], i: number): { head: string[]; align: Align[] }
 // A line that ends the paragraph before it. Only a "1." starts a numbered list there: "in\n2026. Then" is prose.
 const startsBlock = (lines: string[], i: number): boolean => {
   const line = lines[i]!;
-  if (FENCE.test(line) || isRule(line) || /^ {0,3}>/.test(line) || heading(line)) return true;
-  const m = MARKER.exec(line);
-  return (!!m && !!m[4] && (!/\d/.test(m[2]!) || parseInt(m[2]!, 10) === 1)) || !!tableAt(lines, i);
+  if (fenceAt(line) || isRule(line) || /^ {0,3}>/.test(line) || heading(line)) return true;
+  const m = markerAt(line);
+  return (!!m && !!m.text && (m.n === null || m.n === 1)) || !!tableAt(lines, i);
 };
 
 function parseLines(lines: string[], depth: number): Block[] {
@@ -297,14 +376,17 @@ function parseLines(lines: string[], depth: number): Block[] {
       i++;
       continue;
     }
-    const fence = FENCE.exec(line);
+    const fence = fenceAt(line);
     if (fence) {
       // A fence nobody closed runs to the end: what it holds shows as it was written.
-      const pad = indentOf(line);
-      const body: string[] = [];
-      for (i++; i < lines.length && !closesFence(lines[i]!, fence[1]!); i++) body.push(lines[i]!.slice(Math.min(pad, indentOf(lines[i]!))));
+      const body: string[] = fence.text === null ? [] : [fence.text];
+      const pad = columns(fence.space);
+      for (i++; i < lines.length && !closesFence(lines[i]!, fence.mark); i++) {
+        const l = lines[i]!;
+        body.push(l.startsWith(fence.space) ? l.slice(fence.space.length) : dedent(l, pad, true));
+      }
       i++;
-      out.push({ t: 'code', lang: fence[2]!.trim().split(/\s/)[0]!, s: body.join('\n') });
+      out.push({ t: 'code', lang: fence.lang, s: body.join('\n') });
       continue;
     }
     const h = heading(line);
@@ -329,7 +411,7 @@ function parseLines(lines: string[], depth: number): Block[] {
       out.push({ t: 'quote', c: parseLines(body, depth + 1) });
       continue;
     }
-    if (depth < MAX_DEPTH && MARKER.test(line)) {
+    if (depth < MAX_DEPTH && markerAt(line)) {
       const list = listAt(lines, i, depth);
       out.push(list.block);
       i = list.end;
@@ -340,7 +422,6 @@ function parseLines(lines: string[], depth: number): Block[] {
       const rows: Inline[][][] = [];
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) {
         const row = cells(lines[i]!);
-        while (row.length < table.head.length) row.push('');
         if (row.length > table.head.length) row.push(row.splice(table.head.length - 1).join(' | ')); // no text is dropped
         rows.push(row.map((c) => parseInline(c)));
       }
@@ -355,58 +436,53 @@ function parseLines(lines: string[], depth: number): Block[] {
 }
 
 function listAt(lines: string[], start: number, depth: number): { block: Block; end: number } {
-  const first = MARKER.exec(lines[start]!)!;
-  const base = first[1]!.length;
-  const ordered = /\d/.test(first[2]!);
+  const first = markerAt(lines[start]!)!;
+  const base = first.pad;
+  const ordered = first.n !== null;
+  const sameList = (m: Marker | null): m is Marker => !!m && m.pad <= base + 1 && (m.n !== null) === ordered;
   const items: Item[] = [];
   let loose = false;
-  let last = 0;
+  let written = -1; // the number of the item before, as written and as shown
+  let shown = -1;
   let i = start;
   while (i < lines.length) {
-    const m = MARKER.exec(lines[i]!);
-    if (!m || m[1]!.length > base + 1 || /\d/.test(m[2]!) !== ordered || isRule(lines[i]!)) break;
+    const m = markerAt(lines[i]!);
+    if (!sameList(m) || isRule(lines[i]!)) break;
     // The item's own lines: everything indented further than its marker, however far models indent (2, 3 or 4).
-    const content = m[1]!.length + m[2]!.length + Math.min(m[3]?.length ?? 1, 4);
-    let text = m[4] ?? '';
-    const box = /^\[([ xX])\](?: |$)/.exec(text);
-    if (box) text = text.slice(4);
+    const box = /^\[([ xX])\](?: |$)/.exec(m.text);
+    const text = box ? m.text.slice(4) : m.text;
     const body = [text];
-    let fence = FENCE.exec(text)?.[1] ?? null;
+    let fence = fenceAt(text);
     let blank = 0;
     for (i++; i < lines.length; i++) {
       const l = lines[i]!;
+      if (fence) {
+        const own = dedent(l, m.content, true);
+        body.push(own);
+        if (closesFence(own, fence.mark)) fence = null;
+        continue;
+      }
       if (!l.trim()) {
         blank++;
         continue;
       }
-      const pad = indentOf(l);
-      const inside = fence !== null || pad > m[1]!.length + 1 || (!blank && !startsBlock(lines, i) && !MARKER.test(l));
+      const inside = columns(l.slice(0, indentEnd(l))) > m.pad + 1 || (!blank && !startsBlock(lines, i) && !markerAt(l));
       if (!inside) break;
       for (; blank > 0; blank--) body.push('');
-      const own = l.slice(Math.min(pad, content));
-      body.push(own);
-      if (fence !== null) {
-        if (closesFence(own, fence)) fence = null;
-      } else fence = FENCE.exec(own)?.[1] ?? null;
+      fence = fenceAt(l);
+      body.push(dedent(l, m.content, !!fence)); // a fence keeps the same tabs as the code in it
     }
-    const n = ordered ? Math.max(parseInt(m[2]!, 10), items.length ? last + 1 : 0) : null; // "1. 1. 1." counts up
-    last = n ?? 0;
-    items.push({ n, task: box ? box[1] !== ' ' : null, c: parseLines(body, depth + 1) });
-    if (blank && i < lines.length) {
-      const next = MARKER.exec(lines[i]!);
-      if (next && next[1]!.length <= base + 1 && /\d/.test(next[2]!) === ordered) loose = true;
+    if (m.n !== null) {
+      shown = m.n === written ? shown + 1 : m.n; // "1. 1. 1." counts up
+      written = m.n;
     }
+    items.push({ n: m.n === null ? null : shown, task: box ? box[1] !== ' ' : null, c: parseLines(body, depth + 1) });
+    if (blank && i < lines.length && sameList(markerAt(lines[i]!))) loose = true;
   }
   return { block: { t: 'list', ordered, loose, items }, end: i };
 }
 
-export function parseMarkdown(text: string): Block[] {
-  const lines = text
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((l) => l.replace(/^[ \t]+/, (pad) => pad.replaceAll('\t', '    ')));
-  return parseLines(lines, 0);
-}
+export const parseMarkdown = (text: string): Block[] => parseLines(text.replace(/\r\n/g, '\n').split('\n'), 0);
 
 /* ---------- one line of it ---------- */
 
@@ -428,13 +504,18 @@ function oneLine(raw: string): string {
 // The first line that says something: not blank, not bare Markdown, not inside a code block unless the text has
 // nothing else. skipHeadings: a heading counts only when nothing follows it.
 function firstLine(text: string, skipHeadings: boolean): string {
-  let code = false;
+  let code: Fence | null = null;
   let firstCode = '';
   let firstHeading = '';
   for (const raw of text.slice(0, 20_000).split('\n')) {
-    if (/^\s*(```|~~~)/.test(raw)) code = !code;
-    else if (code) firstCode ||= raw.trim();
-    else if (!BARE.test(raw)) {
+    const fence: Fence | null = code ? null : fenceAt(raw);
+    if (code) {
+      if (closesFence(raw, code.mark)) code = null;
+      else firstCode ||= raw.trim();
+    } else if (fence) {
+      code = fence;
+      firstCode ||= fence.text?.trim() ?? '';
+    } else if (!BARE.test(raw)) {
       const line = oneLine(raw);
       if (!line) continue;
       if (!skipHeadings || !heading(raw)) return line;
@@ -460,25 +541,32 @@ export function firstSentence(text: string): string {
 export interface FileRef {
   path: string; // the whole path, for the tooltip and to copy
   name: string; // its last part
-  lines: string; // "41-58", or ''
+  at: string; // the place in it, as it is written after a name: ":41-58", ":12:40" (line and column), or ''
 }
+
+const PLACE = /(?:#L(\d+)(?:-L?(\d+))?|#L\d+C\d+(?:-L?\d+(?:C\d+)?)?|:\d+-\d+|(?::\d+){1,2})$/;
 
 // The file a link points to, or null for an address on the web.
 export function fileRef(to: string): FileRef | null {
-  if (/^(?!file:)[a-z][a-z0-9+.-]+:/i.test(to) || to.startsWith('#')) return null;
+  if (/^(?!file:)[a-z][a-z0-9+.-]+:/i.test(to) && !/^[\w-]+\.\w+:\d/.test(to)) return null; // "App.tsx:12" is a file
+  if (to.startsWith('#')) return null;
   let path = to.replace(/^file:\/\/(?:localhost)?/i, '');
-  const at = /(?:#L?(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?|:(\d+)(?:[-:](\d+))?)$/.exec(path);
-  let lines = '';
-  if (at) {
-    path = path.slice(0, at.index);
-    const a = at[1] ?? at[3]!;
-    const b = at[2] ?? at[4];
-    lines = b && b !== a && Number(b) > Number(a) ? `${a}-${b}` : a;
+  const place = PLACE.exec(path);
+  let at = '';
+  if (place) {
+    path = path.slice(0, place.index);
+    at = place[1] ? `:${place[1]}${place[2] ? `-${place[2]}` : ''}` : place[0];
   }
   try {
     path = decodeURIComponent(path);
   } catch {
     // a lone "%": the path as it is
   }
-  return { path, name: path.replace(/\/+$/, '').split('/').pop() || path, lines };
+  return { path, name: path.replace(/\/+$/, '').split('/').pop() || path, at };
+}
+
+// Does a link's label say nothing more than its file's name and place? Then the short name can stand for it.
+export function saysNoMore(label: string, file: FileRef): boolean {
+  const l = fileRef(label);
+  return !!l && (l.at === '' || l.at === file.at) && (file.path === l.path || file.path.endsWith('/' + l.path.replace(/^\.\//, '')));
 }

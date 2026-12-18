@@ -97,7 +97,8 @@ export function describeTool(name: string, input: unknown): string {
   if (name === 'Edit' || name === 'Write' || name === 'MultiEdit') return `Editing ${basename(i.file_path)}`;
   if (name === 'Grep' || name === 'Glob') return 'Searching the code';
   if (name === 'Task' || name === 'Agent') return 'Running a subagent';
-  const about = typeof i.summary === 'string' && i.summary.trim() ? `: ${i.summary.trim()}` : '';
+  const wants = typeof i.summary === 'string' ? preview(i.summary) : '';
+  const about = wants && `: ${wants}`;
   const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/^[0-9a-f-]{36}$/.test(known) ? known : other) + about;
   if (name.endsWith('__ask')) return `Asking ${who(i.chat, 'another chat')}`;
   if (name.endsWith('__tell')) return `Writing to ${who(i.chat, 'another chat')}`;

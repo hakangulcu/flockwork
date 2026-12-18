@@ -1,8 +1,8 @@
 // The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
+import { Model, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
@@ -66,6 +66,13 @@ function Close({ onClose }: { onClose(): void }) {
   );
 }
 
+const ITEMS = 150;
+
+// A request of the chat that still waits for the user.
+const isOpen = (info: ChatInfo, item: TranscriptItem): boolean =>
+  (item.type === 'permission_request' && info.open.some((o) => o.requestId === item.requestId)) ||
+  (item.type === 'question' && info.asks.some((q) => q.requestId === item.requestId));
+
 function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
@@ -75,10 +82,24 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
   const scroll = useRef<HTMLDivElement>(null);
   const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
 
+  // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
+  const [count, setCount] = useState(ITEMS);
+  const waiting = info.open.length + info.asks.length > 0 ? items.findIndex(({ item }) => isOpen(info, item)) : -1;
+  const first = Math.max(0, Math.min(items.length - count, waiting < 0 ? Infinity : waiting));
+  const below = useRef<number | null>(null); // how far the view was from the end when older items were asked for
   useLayoutEffect(() => {
     const b = scroll.current;
-    if (b) b.scrollTop = b.scrollHeight;
-  }, [items.length]);
+    if (!b) return;
+    b.scrollTop = b.scrollHeight - (below.current ?? 0);
+    below.current = null;
+    if (first > 0 && b.scrollHeight < b.clientHeight * 2) setCount((n) => n * 2); // most of them draw nothing
+  }, [items.length, first]);
+  const older = () => {
+    const b = scroll.current!;
+    if (first === 0 || below.current !== null || b.scrollTop > b.clientHeight) return;
+    below.current = b.scrollHeight - b.scrollTop;
+    setCount(items.length - first + ITEMS);
+  };
 
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
@@ -92,38 +113,38 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         {a.name}
         <span className="m">{a.plan ?? ''}</span>
       </div>
-      <header>
+      <header className="ch">
+        <h2>{c.name}</h2>
         <div>
-          <h2>{c.name}</h2>
-          <p>
-            {model.label(c)}
-            {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-            {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
-          </p>
+          <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
+            Full size
+          </button>
+          {stoppable && (
+            <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+              Stop
+            </button>
+          )}
+          {c.state === 'crashed' && (
+            <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
+              Restart
+            </button>
+          )}
+          <RemoveButton c={c} onRemove={onRemove} />
+          <Close onClose={onClose} />
         </div>
-        <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
-          Full size
-        </button>
-        {stoppable && (
-          <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
-            Stop
-          </button>
-        )}
-        {c.state === 'crashed' && (
-          <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
-            Restart
-          </button>
-        )}
-        <RemoveButton c={c} onRemove={onRemove} />
-        <Close onClose={onClose} />
+        <p>
+          {model.label(c)}
+          {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
+          {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
+        </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
       <ChatSettings model={model} c={c} run={run}>
         <HandOver model={model} c={c} run={run} />
       </ChatSettings>
       <ChatMemory model={model} c={c} onMerge={onMerge} />
-      <div className="scroll" tabIndex={0} ref={scroll}>
-        {items.map(({ seq, item }) => {
+      <div className="scroll" tabIndex={0} ref={scroll} onScroll={older}>
+        {items.slice(first).map(({ seq, item }) => {
           switch (item.type) {
             case 'user_text':
               return item.from === 'user' ? (

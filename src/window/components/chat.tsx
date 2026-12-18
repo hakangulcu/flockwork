@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { readIncoming } from '../exchanges';
+import { preview } from '../markdown';
 import { Model, inputText, knowsParts, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
@@ -385,7 +386,7 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
 export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c: Chat; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
   const a = f && model.account(f.accountId);
-  const m = useMemo(() => readIncoming(text), [text]);
+  const m = useMemo(() => readIncoming(text, f?.name), [text, f?.name]);
   return (
     <div className="row in" style={{ '--c': a && accColor(a) } as React.CSSProperties}>
       <div className="who">
@@ -407,7 +408,7 @@ export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c
         </span>
       </div>
       {m.notes && <p className="note">{m.notes}</p>}
-      {m.summary && <p className="sum">{m.summary}</p>}
+      {m.summary && <p className="sum">{preview(m.summary)}</p>}
       <Long id={id} height={m.summary ? 200 : 340}>
         <Markdown text={m.text} />
       </Long>

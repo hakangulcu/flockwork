@@ -40,6 +40,7 @@ describe('exchanges', () => {
   it('a message without a line for the user shows the start of its text', () => {
     expect(gist(msg('q', 'ask', 1, { text: '## Job\nRead **it**', summary: 'Oku ve özetle' }))).toBe('Oku ve özetle');
     expect(gist(msg('q', 'ask', 1, { text: '**Read** it\nnow', summary: null }))).toBe('Read it');
+    expect(gist(msg('q', 'ask', 1, { summary: 'Check **both** `a.ts` files' }))).toBe('Check both a.ts files');
   });
 });
 
@@ -54,5 +55,7 @@ describe('a message as a chat got it', () => {
   it('leaves a message that only quotes such a header as it is', () => {
     const quoted = `It said:\n\n${head}For the user: x\ny`;
     expect(readIncoming(quoted)).toMatchObject({ summary: null, text: quoted });
+    // Kept by an older version, which joined the messages of two chats under the last one's name: shown as it was written.
+    expect(readIncoming(`${head}one\n\n[From chat "Other", project Demo, account X]\ntwo`, 'Other').text).toContain('[From chat "Lead"');
   });
 });

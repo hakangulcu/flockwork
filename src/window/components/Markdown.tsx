@@ -2,7 +2,7 @@
 // a link. Clicking a link copies its address or path.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { shortPath } from '../model';
-import { fileRef, parseMarkdown, plain, type Block, type Inline } from '../markdown';
+import { fileRef, parseMarkdown, plain, saysNoMore, type Block, type Inline } from '../markdown';
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
@@ -34,26 +34,26 @@ function useCopy(text: string): { said: string; click(): void } {
   };
 }
 
-function Link({ to, label, children }: { to: string; label: string; children: ReactNode }) {
+function Link({ to, label, title, children }: { to: string; label: string; title?: string; children: ReactNode }) {
   const file = fileRef(to);
-  const full = file ? file.path + (file.lines && `:${file.lines}`) : to;
+  const full = file ? file.path + file.at : to;
   const { said, click } = useCopy(full);
-  // A file reads as "name.py:1-9". Words that say more than its name stay, with the file after them.
-  const named = file && (label === file.name || label === to || label.startsWith(file.name + ':') || (label.includes('/') && file.path.endsWith(label)));
+  // A file reads as "name.py:1-9". A label that says more stays, with the file after it unless it names the file.
+  const named = file && saysNoMore(label, file);
   const ref = file && (
     <code>
       {file.name}
-      {file.lines && <span className="ln">:{file.lines}</span>}
+      {file.at && <span className="ln">{file.at}</span>}
     </code>
   );
   return (
-    <button type="button" className={'ref' + (file ? ' file' : '')} title={`${file ? shortPath(full) : to}\nClick to copy the ${file ? 'path' : 'address'}`} onClick={click}>
+    <button type="button" className={'ref' + (file ? ' file' : '')} title={`${title ? title + '\n' : ''}${file ? shortPath(full) : to}\nClick to copy the ${file ? 'path' : 'address'}`} onClick={click}>
       {named ? (
         ref
       ) : (
         <>
           {children}
-          {ref && <> {ref}</>}
+          {ref && !label.includes(file.name) && <> {ref}</>}
         </>
       )}
       {said && (
@@ -94,7 +94,7 @@ const inline = (c: Inline[]): ReactNode[] =>
         return <code key={i}>{x.s}</code>;
       case 'link':
         return (
-          <Link key={i} to={x.to} label={plain(x.c)}>
+          <Link key={i} to={x.to} title={x.title} label={plain(x.c)}>
             {inline(x.c)}
           </Link>
         );
@@ -130,7 +130,8 @@ function block(b: Block, key: number): ReactNode {
       ));
       const cls = b.loose ? 'loose' : undefined;
       return b.ordered ? (
-        <ol key={key} className={cls}>
+        // Room for long numbers ("2026."): they stand left of the text.
+        <ol key={key} className={cls} style={{ paddingLeft: Math.max(24, 14 + 8.5 * String(Math.max(...b.items.map((it) => it.n ?? 0))).length) }}>
           {items}
         </ol>
       ) : (
@@ -160,6 +161,7 @@ function block(b: Block, key: number): ReactNode {
                       {inline(c)}
                     </td>
                   ))}
+                  {r.length < b.head.length && <td colSpan={b.head.length - r.length} />}
                 </tr>
               ))}
             </tbody>

@@ -40,10 +40,10 @@ export function exchanges(messages: Message[]): Exchange[] {
 }
 
 // One line for a message: what its sender wrote for the user, else the start of its text.
-export const gist = (m: Message): string => m.summary || (m.kind === 'answer' ? firstSentence(m.text) : preview(m.text));
+export const gist = (m: Message): string => preview(m.summary ?? '') || (m.kind === 'answer' ? firstSentence(m.text) : preview(m.text));
 
 // A message as the engine hands it to a chat: "[From chat …]", the line for the user, then the text. The notes the
-// app puts before it stay apart.
+// app puts before it stay apart. Today every message and note is an item of its own; older transcripts hold them joined.
 export interface Incoming {
   how: 'message' | 'answer';
   notes: string; // '' when there are none
@@ -53,10 +53,13 @@ export interface Incoming {
 
 const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|Answer to your ask, ticket [^\]\n]*\] From chat "[^\n]*)\n/;
 
-export function readIncoming(text: string): Incoming {
+// sender: the name of the chat it is from. A first header with another name belongs to a message of another chat that an
+// older version joined in front: then all of it shows as it was written.
+export function readIncoming(text: string, sender?: string): Incoming {
   const head = HEAD.exec(text);
   // Only at the start, or after the app's own notes: the words may also stand in a message.
-  if (!head || (head.index > 0 && !text.startsWith('[Note from the app]'))) return { how: 'message', notes: '', summary: null, text };
+  const others = !!head && sender !== undefined && !head[0].includes(`From chat "${sender}"`);
+  if (!head || others || (head.index > 0 && !text.startsWith('[Note from the app]'))) return { how: 'message', notes: '', summary: null, text };
   let rest = text.slice(head.index + head[0].length);
   let summary: string | null = null;
   if (rest.startsWith(USER_LINE)) {

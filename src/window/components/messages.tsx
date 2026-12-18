@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
 import { gist, type Exchange, type ExchangeState } from '../exchanges';
-import { firstSentence } from '../markdown';
+import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
 import type { Limits } from '../state/sizes';
 import { Long } from './chat';
@@ -141,10 +141,10 @@ function Entry({ model, e, view, on, onPick }: { model: Model; e: Exchange; view
             {firstSentence(e.answer.text)}
           </span>
         )}
-        {e.state === 'failed' && e.ask?.reason && (
+        {e.state === 'failed' && e.ask?.statusReason && (
           <span className="ans">
             <b aria-hidden="true">↳</b>
-            {e.ask.reason}
+            {e.ask.statusReason}
           </span>
         )}
       </span>
@@ -196,9 +196,17 @@ export function ExchangePanel({ model, e, onOpenChat, close }: { model: Model; e
             <i className="st working" /> {other?.name ?? 'The other chat'} has not answered yet.
           </p>
         )}
+        {e.state === 'failed' && (
+          <p className="note xn">
+            {m.kind === 'ask' ? 'The question failed' : 'The message failed'}
+            {m.statusReason ? `: ${m.statusReason}` : '.'}
+          </p>
+        )}
+        {e.state !== 'failed' && m.statusReason && <p className="note xn">{m.statusReason}</p>}
         {m.reason && (
           <p className="note xw">
-            <b>{e.state === 'failed' ? 'Reason' : (WHY[m.kind] ?? 'Reason')}</b> {m.reason}
+            {/* Failed messages from an older version hold one of the two here, and do not say which. */}
+            <b>{e.state === 'failed' && m.statusReason === undefined ? 'Reason' : (WHY[m.kind] ?? 'Reason')}</b> {m.reason}
           </p>
         )}
         {chats.length > 0 && (
@@ -226,7 +234,7 @@ function Said({ model, m, fold }: { model: Model; m: Message; fold: number }) {
         <span>{m.kind === 'answer' ? 'answered' : m.kind === 'ask' ? 'asked' : ''}</span>
         <time dateTime={m.at}>{clock(m.at)}</time>
       </div>
-      {m.summary && <p className="sum">{m.summary}</p>}
+      {m.summary && <p className="sum">{preview(m.summary)}</p>}
       <Long key={m.id} id={'m:' + m.id} height={fold}>
         {m.from === 'user' ? <div className="txt">{m.text}</div> : <Markdown text={m.text} />}
       </Long>
