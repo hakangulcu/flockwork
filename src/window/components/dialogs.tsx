@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
+import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { FilterList } from './FilterList';
@@ -434,7 +435,6 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   const base = picked || (project?.baseBranch ?? 'main');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'name';
 
   const submit = async () => {
     setBusy(true);
@@ -466,7 +466,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
         </label>
         <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
-          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base} in its own worktree
+          Fetches first, then makes branch <code>task/{name.trim() ? slug(name) : 'name'}</code> from the newest origin/{base} in its own worktree
           {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
           {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
         </p>

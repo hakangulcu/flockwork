@@ -194,19 +194,34 @@ export class DemoEngine implements Connection {
       case 'finish_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t) throw new Error('No such task.');
-        for (const c of this.app.chats.filter((c) => c.taskId === t.id)) this.updateChat(c.id, { state: 'stopped', waitingFor: null });
         // The demo's branches count as pushed: only files git ignores keep the worktree, until the user deletes them.
         const ignored = ['dist/', 'notes.local'];
-        if (body.deleteIgnored && ignored.every((f) => body.deleteIgnored!.includes(f))) {
+        const remove = !!body.deleteIgnored && ignored.every((f) => body.deleteIgnored!.entries.includes(f));
+        if (remove || body.anyway) for (const c of this.app.chats.filter((c) => c.taskId === t.id)) this.updateChat(c.id, { state: 'stopped', waitingFor: null });
+        if (body.anyway) {
+          const text = `Finished anyway. The worktree at ${t.worktreePath} and its branch ${t.branch} stay; nothing was deleted.`;
+          const next: Task = { ...t, status: 'done', log: [...t.log, { at: now, level: 'info', text }] };
+          this.emit({ type: 'task', task: next });
+          return { task: next, removed: false, text, blockers: [], ignored: [], checkedAt: now };
+        }
+        if (remove) {
           const text = `Removed the worktree at ${t.worktreePath}; nothing in it was unsaved. The branch ${t.branch} stays. Deleted as you asked: ${ignored.join(', ')}. Also removed: node_modules.`;
           const next: Task = { ...t, status: 'done', worktreePath: null, codeWorktreePath: null, log: [...t.log, { at: now, level: 'info', text }] };
           this.emit({ type: 'task', task: next });
-          return { task: next, removed: true, text, ignored: [] };
+          return { task: next, removed: true, text, blockers: [], ignored: [], checkedAt: now };
         }
-        const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted.`;
-        const next: Task = { ...t, status: 'done', log: [...t.log, { at: now, level: 'warning', text }] };
+        const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The task stays open. Its chats go on.`;
+        const next: Task = { ...t, log: [...t.log, { at: now, level: 'warning', text }] };
         this.emit({ type: 'task', task: next });
-        return { task: next, removed: false, text, ignored };
+        const blockers = [{ text: 'the worktree has files git ignores that removing it would delete', items: ignored, fix: 'Move away what you want to keep.' }];
+        return { task: next, removed: false, text, blockers, ignored, checkedAt: now };
+      }
+      case 'reopen_task': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (!t?.worktreePath) throw new Error('No such task, or its worktree is gone.');
+        const next: Task = { ...t, status: 'open' };
+        this.emit({ type: 'task', task: next });
+        return next;
       }
       case 'start_suggested_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);

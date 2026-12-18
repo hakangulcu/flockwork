@@ -123,7 +123,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **agy** saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/orchestrator/`. Delete that folder
   to remove them.
 - **Task worktrees** in `~/.orchestrator/worktrees`, and their `task/<name>` branches in your repositories.
-  Finish in the app removes a task's worktree when nothing in it is unsaved or unpushed; branches always stay.
+  Finish in the app removes a task's worktree when nothing in it is unsaved, unpushed or unmerged (a squash or rebase
+  merge counts as merged). Otherwise the task stays open and shows what is in the way; **Finish anyway** closes it and
+  keeps the worktree, and **Reopen task** takes it up again. Branches always stay.
   To remove the rest by hand: `git worktree remove <path>` in the repository, then `git branch -D task/<name>`.
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.

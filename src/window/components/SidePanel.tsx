@@ -44,7 +44,7 @@ export function SidePanel(props: PanelProps) {
   let body: React.ReactNode = null;
   if (panel === 'chat' && model.chat(sel)) body = <ChatPanel key={sel!} {...props} c={model.chat(sel)!} />;
   else if (panel === 'task' && sel?.startsWith('t:') && model.task(sel.slice(2)))
-    body = <TaskPanel {...props} t={model.task(sel.slice(2))!} />;
+    body = <TaskPanel key={sel} {...props} t={model.task(sel.slice(2))!} />;
   else if (panel === 'message' && sel?.startsWith('m#') && model.exchange(sel.slice(2)))
     body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'setup') body = <SetupPanel {...props} />;
@@ -255,12 +255,12 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
   // The code is in another worktree than the task's own (paths compared without macOS's /private prefix).
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
-  // The last Finish's answer: when only files git ignores kept the worktree, it lists them for the user to delete.
+  // The last Finish's answer: what keeps the worktree. Files git ignores, when nothing else does, can be deleted here.
   const [outcome, setOutcome] = useState<FinishResult | null>(null);
-  const offer = outcome && outcome.task.id === t.id && t.worktreePath ? outcome.ignored : [];
-  const finish = (deleteIgnored?: string[]) => {
+  const kept = outcome && outcome.blockers.length > 0 && outcome.task.status === t.status && t.worktreePath ? outcome : null;
+  const finish = (how: { deleteIgnored?: { entries: string[]; listedAt: string }; anyway?: boolean } = {}) => {
     setBusy(true);
-    run({ type: 'finish_task', taskId: t.id, ...(deleteIgnored ? { deleteIgnored } : {}) })
+    run({ type: 'finish_task', taskId: t.id, ...how })
       .then((r) => {
         const res = r as FinishResult | null;
         if (res?.task) {
@@ -271,6 +271,40 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
       .catch(() => {})
       .finally(() => setBusy(false));
   };
+  const reopen = () => {
+    setBusy(true);
+    run({ type: 'reopen_task', taskId: t.id }, `${t.name} is open again`)
+      .then(() => setOutcome(null))
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  const blockers = kept && (
+    <>
+      {kept.blockers.map((b, i) => (
+        <div key={i} className="offer">
+          <p>
+            {b.text.replace(/^the /, 'The ')}
+            {b.items.length ? ':' : '.'}
+          </p>
+          {b.items.length > 0 && (
+            <ul>
+              {b.items.map((x) => (
+                <li key={x}>
+                  <code>{x}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="note">{b.fix}</p>
+        </div>
+      ))}
+      {kept.ignored.length > 0 && (
+        <button className="btn danger" style={{ marginTop: 8 }} disabled={busy} onClick={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
+          {busy ? 'Deleting…' : 'Delete these and finish'}
+        </button>
+      )}
+    </>
+  );
   return (
     <>
       <header>
@@ -333,22 +367,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             {finished && (
               <div className={'result' + (t.worktreePath ? ' kept' : '')} role="status">
                 <b>{t.worktreePath ? 'Worktree kept' : 'Worktree removed'}</b>
-                <p>{finished.text}</p>
-                {offer.length > 0 && (
-                  <div className="offer">
-                    <p>Only these files git ignores keep it. They are not caches git or your tools make again, so deleting them loses them:</p>
-                    <ul>
-                      {offer.map((f) => (
-                        <li key={f}>
-                          <code>{f}</code>
-                        </li>
-                      ))}
-                    </ul>
-                    <button className="btn danger" disabled={busy} onClick={() => finish(offer)}>
-                      {busy ? 'Deleting…' : 'Delete these and finish'}
-                    </button>
-                  </div>
-                )}
+                {blockers || <p>{finished.text}</p>}
               </div>
             )}
             <p style={{ margin: '12px 0' }}>
@@ -369,19 +388,37 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             ))}
             {t.status === 'done' && t.worktreePath && (
               <div style={{ display: 'flex', gap: 6, marginTop: 16, alignItems: 'center' }}>
+                <button className="btn" disabled={busy} onClick={reopen}>
+                  Reopen task
+                </button>
                 <button className="btn" disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
                   {busy ? 'Checking…' : 'Finish again'}
                 </button>
-                <span className="note">Once its branch is pushed or merged, this removes the kept worktree.</span>
+                <span className="note">Finish again removes the kept worktree once nothing in it would be lost.</span>
+              </div>
+            )}
+            {t.status === 'open' && kept && (
+              <div className="result kept" role="status">
+                <b>Not finished: the task stays open</b>
+                {blockers}
+                <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                  <button className="btn" disabled={busy} onClick={() => finish()}>
+                    {busy ? 'Checking…' : 'Check again'}
+                  </button>
+                  <button className="btn" disabled={busy} onClick={() => finish({ anyway: true })}>
+                    Finish anyway
+                  </button>
+                </div>
+                <p className="note">Finish anyway stops its chats and closes the task. The worktree and its branch stay on this Mac, and you can reopen it.</p>
               </div>
             )}
             {t.status === 'open' &&
               (asking ? (
                 <div className="confirm">
-                  <p>Finish stops the chats of this task. Its worktree is removed only when nothing in it is uncommitted and its branches are pushed or merged. Branches are never deleted.</p>
+                  <p>Finish first checks that nothing would be lost. Then it stops the chats of this task and removes its worktree. If something is uncommitted, or not pushed or merged, the task stays open and you see what. Branches are never deleted.</p>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button className="btn main" disabled={busy} onClick={() => finish()}>
-                      {busy ? 'Finishing…' : 'Finish task'}
+                      {busy ? 'Checking…' : 'Finish task'}
                     </button>
                     <button className="btn" disabled={busy} onClick={() => setAsking(false)}>
                       Cancel
@@ -396,9 +433,11 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
                   <button className="btn" disabled={!running} onClick={() => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`)}>
                     Stop everyone
                   </button>
-                  <button className="btn main" onClick={() => setAsking(true)}>
-                    Finish task
-                  </button>
+                  {!kept && (
+                    <button className="btn main" onClick={() => setAsking(true)}>
+                      Finish task
+                    </button>
+                  )}
                 </div>
               ))}
             {t.log.length > 0 && (
