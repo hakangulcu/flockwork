@@ -355,12 +355,15 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   };
 
   const stoppingCover = engine?.state === 'stopping' && (
-    <div className="cover" role="alertdialog" aria-label="Quitting">
+    <div className="cover" role="alertdialog" aria-label={engine.restart ? 'Restarting' : 'Quitting'}>
       <div>
         <h2>
           Stopping {engine.chats} {engine.chats === 1 ? 'chat' : 'chats'}…
         </h2>
-        <p>The app quits once the engine has stopped them. They can be continued when you open the app again.</p>
+        <p>
+          The app {engine.restart ? 'restarts' : 'quits'} once the engine has stopped them. They can be continued when{' '}
+          {engine.restart ? 'it is back' : 'you open the app again'}.
+        </p>
       </div>
     </div>
   );

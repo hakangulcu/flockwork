@@ -1,16 +1,18 @@
 // The Electron main process: starts the engine, opens the window, restarts the engine if it dies,
 // keeps both alive while the window is closed, and stops the engine (and waits for it) on quit.
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
-import { CHANNELS, type ConnectionInfo, type EngineState } from './bridge.js';
+import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild } from './bridge.js';
+import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
 const windowDir = path.join(dist, 'window');
 const enginePath = path.join(dist, 'engine', 'main.js');
+const folder = path.dirname(dist); // the checkout this app runs from
 const devUrl = process.env.ORCHESTRATOR_DEV_URL || null;
 const forceDemo = process.argv.includes('--demo');
 const APP_ORIGIN = 'app://orchestrator';
@@ -26,6 +28,11 @@ const STARTING_PAGE =
       '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:13px -apple-system,system-ui,sans-serif;color:GrayText;-webkit-app-region:drag">' +
       'Starting the engine…</body>',
   );
+
+// This start's arguments, with the app's own path made absolute (`electron dist/main/main.js` gives a relative one).
+const sameArgs = process.argv.slice(1);
+const ownPath = sameArgs.findIndex((a) => !a.startsWith('-'));
+if (ownPath >= 0) sameArgs[ownPath] = path.resolve(sameArgs[ownPath]!);
 
 // The page may only connect to the engine it was loaded for; a restarted engine reloads the page.
 const csp = (connection: ConnectionInfo) =>
@@ -46,14 +53,36 @@ app.setName('Orchestrator');
 // One app per data folder: Electron keeps its own files next to the engine's data (the default folder
 // is the same for both), so an app on another ORCHESTRATOR_DATA_DIR runs beside this one.
 if (process.env.ORCHESTRATOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.ORCHESTRATOR_DATA_DIR));
-if (!app.requestSingleInstanceLock()) {
-  console.error(
-    `Orchestrator already runs with its data in ${app.getPath('userData')}, so this one quits. ` +
-      'To run another beside it, give it its own ORCHESTRATOR_DATA_DIR.',
-  );
+// Where the open app runs from, for a second start to read. Not there: an app that has no Restart button.
+const folderFile = path.join(app.getPath('userData'), 'app-folder');
+if (!app.requestSingleInstanceLock({ folder })) {
+  console.error(alreadyOpen());
   app.quit(); // one app, one engine
 } else {
+  try {
+    mkdirSync(path.dirname(folderFile), { recursive: true });
+    if (devUrl) rmSync(folderFile, { force: true });
+    else writeFileSync(folderFile, folder);
+  } catch (e) {
+    log(`could not write ${folderFile}: ${e instanceof Error ? e.message : String(e)}`);
+  }
   main();
+}
+
+function alreadyOpen(): string {
+  let openFolder: string | null = null;
+  try {
+    openFolder = readFileSync(folderFile, 'utf8');
+  } catch {
+    // an older app, or one from `npm run dev`
+  }
+  const [from, next] =
+    openFolder === folder
+      ? ['', 'If you just built a newer version, press Restart in its window.']
+      : openFolder
+        ? [`, from ${openFolder}`, `To use the one in ${folder}, quit the open app (Cmd+Q) and start again.`]
+        : ['', 'To use a version you just built, quit the open app (Cmd+Q) and start again.'];
+  return `Orchestrator is already open${from}. Its window is in front now. ${next}\nTo run another beside it, give it its own ORCHESTRATOR_DATA_DIR.`;
 }
 
 function main() {
@@ -71,6 +100,13 @@ function main() {
   let noAsking = false; // a SIGTERM, logout or shutdown: quit like a confirmed Cmd+Q, without the dialog
   let stopping = false;
   let exitNow = false;
+  let build: string | null = null; // the one this app runs
+  try {
+    if (!devUrl) build = fingerprint(dist);
+  } catch {
+    // started while a build was being written: the finished one counts as new
+  }
+  let newBuild: string | null = null; // a newer one that is ready, as the window was told
   const notes = new Set<Notification>(); // a notification nobody references can lose its click
 
   const tell = (state: EngineState) => win?.webContents.send(CHANNELS.engineState, state);
@@ -101,7 +137,7 @@ function main() {
       if (engine === proc) engine = null;
       if (quitting) return;
       if (Date.now() - startedAt > STABLE_MS) attempts = 0;
-      restart(`The engine stopped (${signal ?? `code ${code}`})${lastLine ? `: ${lastLine}` : ''}.`);
+      restartEngine(`The engine stopped (${signal ?? `code ${code}`})${lastLine ? `: ${lastLine}` : ''}.`);
     });
     try {
       const ready = await proc.ready;
@@ -119,7 +155,7 @@ function main() {
     }
   }
 
-  function restart(reason: string) {
+  function restartEngine(reason: string) {
     if (quitting || restartTimer) return;
     if (attempts >= RESTARTS) {
       log(`giving up after ${attempts} attempts`);
@@ -139,6 +175,28 @@ function main() {
     }, wait);
   }
 
+  const told = (startedAgain: boolean): NewBuild | null => (newBuild ? { id: newBuild, startedAgain } : null);
+
+  // Looks for a newer build, when the window gets focus or the app is started again. False while one is being written.
+  async function checkBuild(startedAgain = false): Promise<boolean> {
+    const ready = await readyBuild(dist, [build, newBuild]);
+    if (ready === null) return false;
+    const next = ready === build ? null : ready;
+    const changed = next !== newBuild;
+    newBuild = next;
+    if (changed && next) log('a newer build is ready');
+    if (changed || (next && startedAgain)) win?.webContents.send(CHANNELS.newBuild, told(startedAgain));
+    return true;
+  }
+
+  async function restartApp() {
+    if (await checkBuild()) {
+      if (!quitting) await stopAndQuit(true);
+    } else if (win) {
+      await dialog.showMessageBox(win, { message: 'The new version is still being built.', detail: 'Press Restart again when the build is done.' });
+    }
+  }
+
   const fromWindow = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => !!win && e.sender === win.webContents;
 
   ipcMain.handle(CHANNELS.connection, async (e) => {
@@ -152,7 +210,7 @@ function main() {
   ipcMain.on(CHANNELS.retryEngine, (e) => {
     if (!fromWindow(e) || engine || restartTimer) return;
     attempts = 0;
-    restart('Trying again.');
+    restartEngine('Trying again.');
   });
   ipcMain.on(CHANNELS.useDemo, (e) => {
     if (!fromWindow(e) || connection?.mode !== 'failed') return;
@@ -166,6 +224,10 @@ function main() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? told(false) : null));
+  ipcMain.on(CHANNELS.restart, (e) => {
+    if (fromWindow(e) && newBuild && !quitting) void restartApp();
   });
   ipcMain.on(CHANNELS.notify, (e, n: unknown) => {
     if (!fromWindow(e) || !Notification.isSupported()) return;
@@ -219,13 +281,15 @@ function main() {
       win?.hide();
     });
     win.on('closed', () => (win = null));
+    if (!devUrl) win.on('focus', () => void checkBuild());
     // The page's CSP names the engine's port, so it loads once the engine is ready (or has failed).
     // Until then a static page says what is happening, so the window shows at once.
     if (connection === null) void win.loadURL(STARTING_PAGE);
     void connected.then(() => win?.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`));
   }
 
-  async function stopAndQuit() {
+  // With restart, the app starts again once everything has stopped.
+  async function stopAndQuit(restart = false) {
     quitting = true; // no restart from here on
     if (restartTimer) clearTimeout(restartTimer);
     restartTimer = null;
@@ -238,17 +302,17 @@ function main() {
         const { response } = await dialog.showMessageBox({
           signal: askAbort.signal,
           type: 'question',
-          buttons: ['Stop and quit', 'Cancel'],
+          buttons: [restart ? 'Stop and restart' : 'Stop and quit', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
-          message: `Stop ${n} working ${n === 1 ? 'chat' : 'chats'} and quit?`,
-          detail: 'They can be continued when you open the app again.',
+          message: `Stop ${n} working ${n === 1 ? 'chat' : 'chats'} and ${restart ? 'restart' : 'quit'}?`,
+          detail: `They can be continued when ${restart ? 'the app is back' : 'you open the app again'}.`,
         });
         asking = false;
         askAbort = null;
         if (response === 1 && !noAsking) {
           quitting = false;
-          if (!engine) restart('The engine stopped.');
+          if (!engine) restartEngine('The engine stopped.');
           return;
         }
       }
@@ -256,16 +320,24 @@ function main() {
       log(`stopping the engine${n ? ` and ${n} working ${n === 1 ? 'chat' : 'chats'}` : ''}`);
       if (n > 0) {
         win?.show();
-        tell({ state: 'stopping', chats: n });
+        tell({ state: 'stopping', chats: n, restart });
       }
       await proc.stop(10_000); // SIGTERM, then SIGKILL: no engine outlives the app
       log('engine stopped');
     }
     exitNow = true;
+    if (restart && !noAsking) {
+      log('starting again');
+      app.relaunch({ args: sameArgs }); // starts once this process is gone, so both locks are free
+    }
     app.exit(0);
   }
 
-  app.on('second-instance', show);
+  app.on('second-instance', (_e, _argv, _cwd, from) => {
+    show();
+    // Only a start from this app's own folder was told to press Restart here.
+    if (!devUrl) void checkBuild((from as { folder?: unknown } | null)?.folder === folder);
+  });
   app.on('activate', show);
   app.on('before-quit', (e) => {
     if (exitNow) return;
