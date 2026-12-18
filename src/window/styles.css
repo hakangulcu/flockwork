@@ -27,6 +27,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 
 .body{flex:1;display:flex;min-height:0;position:relative}
 .tree{width:246px;flex:none;background:var(--side);border-right:1px solid var(--line);overflow-y:auto;padding:4px 0 12px}
+.tree .filter{margin-bottom:2px;padding:0 16px}.tree .note{padding:0 16px}
 .tree h3{font-size:11px;font-weight:600;color:var(--soft);padding:12px 12px 5px 16px;display:flex;justify-content:space-between}
 .tree h3 button{color:var(--accent);font-weight:400}
 .tr{display:flex;align-items:center;gap:7px;width:100%;height:25px;padding:0 10px 0 calc(16px + var(--d,0)*14px);white-space:nowrap}
@@ -47,7 +48,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .rhead .name{font-weight:600}.rhead .name:hover{color:var(--accent)}.rhead .br{display:flex;align-items:center;gap:4px;font:11.5px var(--mono);color:var(--soft);flex:1;overflow:hidden}.rhead .tok{color:var(--soft);font-size:12px}
 .mini{height:22px;padding:0 9px;border-radius:4px;font-size:12px;border:1px solid var(--line2);background:var(--card);text-align:center}.mini:hover{background:var(--hover)}
 
-.node{position:absolute;width:252px;background:var(--card);border:1px solid var(--line2);border-radius:6px;cursor:pointer;user-select:none;-webkit-user-select:none;transition:transform .3s ease-out,opacity .2s}
+.node{position:absolute;width:252px;height:106px;background:var(--card);border:1px solid var(--line2);border-radius:6px;cursor:pointer;user-select:none;-webkit-user-select:none;transition:transform .3s ease-out,opacity .2s}
 .node:hover{border-color:var(--soft)}.node.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.node.waiting{border-color:var(--need)}
 .node.fade{opacity:.28}.node.drag{transition:none;z-index:9;opacity:.9;cursor:grabbing}.node.drop{outline:2px dashed var(--accent);outline-offset:2px}
 .acc{display:flex;align-items:center;gap:6px;height:25px;padding:0 9px;border-radius:5px 5px 0 0;background:color-mix(in srgb,var(--c) 15%,var(--card));color:var(--c);font-size:12px;font-weight:600;white-space:nowrap}
@@ -55,7 +56,9 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .nb{padding:7px 9px 0}.nb .t{display:flex;align-items:center;gap:7px}.nb strong{font-weight:600;font-size:13.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nb .d{color:var(--soft);font-size:12px;margin:1px 0 6px;display:flex;align-items:center;gap:6px;white-space:nowrap}.nb .d span{flex:1;overflow:hidden;text-overflow:ellipsis}.nb .d .mini{flex:none;height:18px;margin:-1px 0;padding:0 7px;font-size:11.5px;color:var(--soft)}.nb .d .mini:hover{color:var(--ink)}
 .ctx{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--soft);white-space:nowrap}.ctx u{flex:1;height:3px;border-radius:2px;background:var(--line)}.ctx u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.ctx.full u i{background:var(--need)}
-.ask{display:flex;gap:5px;align-items:center;margin-top:8px;padding:6px 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ask .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
+.first{display:flex;align-items:center;gap:12px;height:106px;margin:17px 19px 0;padding:0 16px;width:252px;border:1px dashed var(--line2);border-radius:6px;color:var(--soft)}.first p{flex:1}
 .subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
 .sub .st{width:6px;height:6px}
 .port{position:absolute;width:252px;height:44px;border:1px dashed var(--line2);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;transition:transform .3s ease-out}.port:hover{border-color:var(--accent)}.port span{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.port small{color:var(--accent);font-size:12px}
@@ -93,7 +96,10 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .set{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line)}.set .w{grid-column:1/-1}
 label{display:block;font-size:12px;color:var(--soft)}label select,label input,label textarea,.combo{display:block;width:100%;margin-top:3px;height:27px;padding:0 7px;border:1px solid var(--line2);border-radius:4px;background:var(--card);color:var(--ink);font-size:13px}label textarea{height:64px;padding:6px 7px;resize:vertical}
 .mem{padding:11px 14px;border-bottom:1px solid var(--line);font-size:12.5px}.mem .ctx{margin:6px 0 8px;font-size:12px}.mem .ctx u{height:5px}.mem p{color:var(--soft)}.mem .tags{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}.tag{font:11.5px var(--mono);padding:1px 7px;border:1px solid var(--line2);border-radius:4px}
-.scroll{flex:1;overflow-y:auto;padding:12px 14px}.row{margin-bottom:16px;overflow-wrap:anywhere}.row .who{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--soft);margin-bottom:2px}.row .who b{font-weight:600;color:var(--ink)}
+.scroll{flex:1;overflow-y:auto;padding:12px 14px}
+/* the settings give way before the transcript does */
+.about{flex:0 1 auto;min-height:0;overflow-y:auto}.about~.scroll{flex:1 0 180px}.about>*{flex:none}
+.fold{display:flex;gap:8px;align-items:center;flex:none;width:100%;padding:6px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--soft);white-space:nowrap}.fold:hover{background:var(--hover)}.fold span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis}.fold span:last-child{color:var(--accent)}.row{margin-bottom:16px;overflow-wrap:anywhere}.row .who{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--soft);margin-bottom:2px}.row .who b{font-weight:600;color:var(--ink)}
 /* who speaks: the user in a filled box, another chat behind a bar in its account's colour, the chat itself plain */
 .row.you{border-radius:8px;padding:8px 12px 10px;background:var(--pick)}
 .row.in,.said-by{border-left:3px solid var(--c,var(--line2));border-radius:0 8px 8px 0;padding:8px 12px 10px;background:color-mix(in srgb,var(--c,var(--line2)) 8%,transparent)}
@@ -102,7 +108,7 @@ label{display:block;font-size:12px;color:var(--soft)}label select,label input,la
 .use{margin-bottom:10px}.use div{display:flex;gap:8px;align-items:center}.use div>span:last-child{margin-left:auto;color:var(--soft);font-variant-numeric:tabular-nums}.use u{display:block;height:4px;border-radius:2px;margin-top:4px;background:var(--soft)}
 .note{color:var(--soft);font-size:12.5px}
 
-.status{height:24px;flex:none;display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--side);border-top:1px solid var(--line);font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden}.status span{display:flex;gap:6px;align-items:center}.status .r{margin-left:auto}
+.status{height:24px;flex:none;display:flex;flex-wrap:wrap;line-height:23px;gap:0 16px;padding:0 12px;background:var(--side);border-top:1px solid var(--line);font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden}.status span{display:flex;gap:6px;align-items:center}.status>span{flex:none}.status .r{margin-left:auto} /* what does not fit goes to a second line, out of sight, and covers nothing */
 .proto{flex:none;display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap;padding:5px 12px;border-top:1px dashed var(--line2);font-size:12px;color:var(--soft)}
 dialog{border:1px solid var(--line2);border-radius:8px;padding:16px 18px;width:min(460px,calc(100vw - 32px));background:var(--side);color:var(--ink)}dialog::backdrop{background:rgb(0 0 0/.45)}dialog h2{font-size:15px;font-weight:600;margin-bottom:12px}
 dialog form{display:grid;grid-template-columns:1fr 1fr;gap:10px}dialog .w{grid-column:1/-1}dialog .end{display:flex;justify-content:flex-end;gap:6px;grid-column:1/-1}
@@ -138,7 +144,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .status .lim{display:flex;gap:6px;align-items:center}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
 .st.offline{border-style:dashed;border-color:var(--gray)}
-.tab.add{font-size:16px;padding:0 12px;border-right:0}
+.tab.add{font-size:16px;padding:0 12px;border-right:0}.tabs~.tab.add{-webkit-app-region:no-drag}
 .empty{margin:auto;justify-content:center;max-width:380px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;padding:24px}
 .empty h2{font-size:15px;font-weight:600}.empty p{color:var(--soft);line-height:1.5}
 .offbar{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:6;background:var(--card);border:1px solid var(--need);color:var(--ink);border-radius:8px;padding:7px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.08);max-width:90%}
@@ -167,7 +173,9 @@ label small{display:block;font-size:12px;margin-top:3px}
 .err{color:var(--bad);font-size:12px;grid-column:1/-1}
 .mini.go{background:var(--btn);border-color:var(--btn);color:#fff}.mini.go:hover{filter:brightness(1.12)}.mini:disabled,.btn:disabled{opacity:.5;cursor:default}
 @media (max-width:1080px){.side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;box-shadow:-6px 0 18px rgb(0 0 0/.2)}}
-@media (max-width:860px){.status .wk{display:none}.tree,.lights{display:none}.status .opt{display:none}html.electron .lights{display:flex}}
+@media (max-width:1240px){.status .jobs{display:none}}
+@media (max-width:1080px){.status .wk{display:none}.acts{gap:4px;padding:0 8px 0 16px}.acts .btn{padding:0 8px}}
+@media (max-width:860px){.tree,.lights{display:none}html.electron .lights{display:flex}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 /* tasks: facts, Finish, the task log, questions for the user */
@@ -201,7 +209,7 @@ label small{display:block;font-size:12px;margin-top:3px}
 pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--side);border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin:2px 0 4px}pre.out.bad{color:var(--bad)}
 .row.think pre.out{font-style:normal}.row.think .tl{padding-left:0}
 .kids{margin:2px 0 4px 16px}
-.more{color:var(--accent);font-size:12px;margin:0 0 6px}
+.more{color:var(--accent);font-size:12px;margin:0 0 6px}.rows .more{display:block;width:100%;margin:0;padding:7px 12px;border-top:1px solid var(--line)}.rows .more:hover{background:var(--hover)}
 .diff{border:1px solid var(--line2);border-radius:6px;margin:4px 0 8px 22px;overflow:hidden;font:11.5px/1.5 var(--mono)}
 .dh{display:flex;align-items:center;gap:8px;padding:4px 8px;background:var(--side);border-bottom:1px solid var(--line)}.dh code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dh .tag{font-size:11px}
 .add{color:var(--ok)}.del{color:var(--bad)}
@@ -221,7 +229,7 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .pasted{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.pasted span{position:relative}.pasted img{width:56px;height:56px;object-fit:cover;border-radius:4px;border:1px solid var(--line2);display:block}
 .pasted button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:var(--card);border:1px solid var(--line2);text-align:center;line-height:15px;font-size:13px}
 .say.big{padding:10px 20px 14px}.say.big>*{max-width:900px;margin-left:auto;margin-right:auto}.say.big .cmds{left:max(20px,calc(50% - 450px));right:max(20px,calc(50% - 450px))}.say.big textarea{max-height:240px}
-.permit.ask{display:block;margin:2px 0 12px;padding:8px 10px;border-radius:6px} /* not the map card's .ask strip */
+.permit.ask{display:block;position:static;height:auto;margin:2px 0 12px;padding:8px 10px;border-radius:6px} /* not the map card's .ask strip */
 .cvw>div[data-key]{display:flow-root} /* a row's height includes its children's margins */
 .cv .set .row2.w{order:10;grid-column:1/-1;max-width:760px} /* the hand-over row goes under the settings, after the hint */
 .pill{overflow:hidden}.pill b{flex:none}

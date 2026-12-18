@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, type Chat, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -75,7 +75,7 @@ describe('what a working chat does', () => {
     expect(working({ step: { text: 'Running node --test', since: at } }, call)).toBe('Running node --test');
     expect(working({ step: { text: 'Running node --test', since: min(3) } }, call)).toBe('Running node --test · 3 min');
     expect(working({ step: { text: 'Running node --test test/engine/messaging.test.ts', since: min(3) } }, call)).toBe('Running node --test test/engine… · 3 min');
-    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('No sign for 6 min: Running node --test · 9 min');
+    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('No sign for 6 min: Running node --test');
   });
 
   it('thinks after a tool result, and no longer uses that tool', () => {
@@ -125,6 +125,43 @@ describe('a chat card after a restart', () => {
     const quit = add(s, { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
     expect(info(setState(quit, 'idle')).doing).toBe('Cut off when the app quit: your last message may not have been handled');
     expect(info(setState(s, 'idle')).doing).toBe('Stopped');
+  });
+});
+
+describe('chats that need the user', () => {
+  const quitNote: TranscriptItem = { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' };
+  const quiet = (s: ClientState, quietSince: string | null) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, quietSince } });
+  const needs = (s: ClientState, seen: readonly string[] = [], offline = false) => {
+    const m = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, offline, seen);
+    return m.needsYou(m.chat('c-code')!);
+  };
+  const look = (s: ClientState, at: string | null, seen: readonly string[] = []) => seenNow(seen, s.app!.chats, at);
+
+  it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {
+    expect(needs(setState(start(), 'needs_permission'))).toBe(true);
+    expect(needs(setState(start(), 'asked_you'))).toBe(true);
+    expect(needs(setState(start(), 'crashed'))).toBe(true);
+    expect(needs(setState(add(start(), quitNote), 'finished_unread'))).toBe(true);
+    expect(needs(quiet(setState(start(), 'working'), at))).toBe(true);
+
+    expect(needs(setState(start(), 'working'))).toBe(false);
+    expect(needs(setState(add(start(), { type: 'assistant_text', text: 'Done.' }), 'finished_unread'))).toBe(false);
+    expect(needs(setState(add(start(), quitNote), 'idle'))).toBe(false); // opened: the engine marked it read
+    expect(needs(quiet(setState(start(), 'crashed'), at), [], true)).toBe(false); // not connected: not known
+  });
+
+  it('stop counting once the user has looked, until it happens again', () => {
+    const crashed = setState(start(), 'crashed');
+    expect(needs(crashed, look(crashed, 'c-cli'))).toBe(true); // they look at another chat
+    const seen = look(crashed, 'c-code');
+    expect(needs(crashed, seen)).toBe(false);
+    expect(needs(crashed, look(crashed, null, seen))).toBe(false); // still seen after they look away
+    expect(needs(crashed, look(setState(crashed, 'working'), null, seen))).toBe(true); // it ran, and crashed again
+
+    const silent = quiet(setState(start(), 'working'), at);
+    const seenSilent = look(silent, 'c-code');
+    expect(needs(silent, seenSilent)).toBe(false);
+    expect(needs(quiet(silent, new Date(NOW + 600_000).toISOString()), seenSilent)).toBe(true); // a new silence
   });
 });
 

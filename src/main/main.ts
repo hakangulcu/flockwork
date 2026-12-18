@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
-import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild } from './bridge.js';
+import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
 
@@ -20,6 +20,8 @@ const pageOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
 const RESTARTS = 4; // attempts before the window says the engine failed
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
+// Orchestrator.app (scripts/mac-app.mjs), or the stock Electron, whose notifications macOS refuses.
+const ownApp = path.basename(path.resolve(process.execPath, '../../..')) === 'Orchestrator.app';
 const log = (line: string) => console.log(`[app] ${line}`);
 const STARTING_PAGE =
   'data:text/html;charset=utf-8,' +
@@ -108,6 +110,8 @@ function main() {
   }
   let newBuild: string | null = null; // a newer one that is ready, as the window was told
   const notes = new Set<Notification>(); // a notification nobody references can lose its click
+  let notesOff: NotesOff | null = null; // once macOS refused one, until it shows one
+  let needing: Set<string> | null = null; // the chats that need the user, as the window said
 
   const tell = (state: EngineState) => win?.webContents.send(CHANNELS.engineState, state);
   const setConnection = (next: ConnectionInfo) => {
@@ -241,7 +245,27 @@ function main() {
       win?.webContents.send(CHANNELS.openChat, chatId);
     });
     note.on('close', () => notes.delete(note));
+    note.on('show', () => setNotesOff(null));
+    note.on('failed', (_e, why) => {
+      notes.delete(note);
+      log(`macOS refused a notification: ${why}`);
+      setNotesOff(ownApp ? 'settings' : 'stock');
+    });
     note.show();
+  });
+  function setNotesOff(next: NotesOff | null) {
+    if (next === notesOff) return;
+    notesOff = next;
+    win?.webContents.send(CHANNELS.notesOff, next);
+  }
+  ipcMain.handle(CHANNELS.notesOff, (e) => (fromWindow(e) ? notesOff : null));
+  ipcMain.on(CHANNELS.needsYou, (e, ids: unknown) => {
+    if (!fromWindow(e) || !Array.isArray(ids)) return;
+    const before = needing;
+    needing = new Set(ids.map(String));
+    app.dock?.setBadge(needing.size ? String(needing.size) : '');
+    // The first list after a start is old news: the badge is enough.
+    if (before && !win?.isFocused() && [...needing].some((id) => !before.has(id))) app.dock?.bounce();
   });
 
   function show() {
@@ -255,6 +279,8 @@ function main() {
 
   function createWindow() {
     win = new BrowserWindow({
+      name: 'main', // Electron keeps this window's size and place under it, and brings it back onto a screen that is there
+      windowStatePersistence: true,
       width: 1440,
       height: 900,
       minWidth: 640,
@@ -272,6 +298,8 @@ function main() {
       },
     });
     win.once('ready-to-show', () => win?.show());
+    // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
+    win.once('show', () => Notification.isSupported());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     // Closing the window only hides it: the engine and its chats keep running, the Dock icon reopens it.
