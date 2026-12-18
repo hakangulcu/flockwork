@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -226,8 +226,9 @@ describe('CLIs a dead engine left behind', () => {
     try {
       const command = await h.waitFor(() => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')), 'the command runs');
       const store = new Store(dataDir);
-      store.putProcess({ chatId: a, pid: cli.pid!, startedAt: (await processStart(cli.pid!))! });
-      store.putProcess({ chatId: b, pid: terminal.pid!, startedAt: 'Thu Jan  1 00:00:00 2026' });
+      const engine = { pid: process.pid, startedAt: 'Thu Jan  1 00:00:00 2026' }; // dead: its pid is another process's now
+      store.putProcess({ chatId: a, pid: cli.pid!, startedAt: (await processStart(cli.pid!))!, engine });
+      store.putProcess({ chatId: b, pid: terminal.pid!, startedAt: 'Thu Jan  1 00:00:00 2026', engine });
       store.close();
       h = await startHarness({ dataDir });
       let alive: boolean[] | null = null;
@@ -244,6 +245,53 @@ describe('CLIs a dead engine left behind', () => {
         }
       }
     }
+  });
+
+  it('a CLI is on record from its start to its end, and an engine on a copy of the data leaves it alone while its own engine lives', async () => {
+    h = await startHarness();
+    const cli = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    const store = new Store(h.dataDir);
+    let two: Harness | null = null;
+    try {
+      h.claude.pid = cli.pid!;
+      await h.setup({ A: 'Claude Work' });
+      expect(await h.waitFor(() => store.listProcesses()[0], 'the record')).toMatchObject({ pid: cli.pid, chatId: h.chat('A').id });
+      store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
+      two = await startHarness({ dataDir: copy });
+      await two.cmd({ type: 'send', chatId: two.chat('A').id, text: 'go' });
+      await two.waitFor(() => two!.turns[0], 'the second engine has looked at the record'); // a chat starts only then
+      expect(isPidAlive(cli.pid!)).toBe(true);
+      await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+      expect(store.listProcesses()).toEqual([]);
+    } finally {
+      store.close();
+      await two?.close();
+      cli.kill('SIGKILL');
+    }
+  });
+});
+
+describe('a project that comes back', () => {
+  it('its chats are stopped, not stopping, and run again on the word of the user, also those of an older version', async () => {
+    h = await startHarness({ stopTimeoutMs: 100 });
+    const { projectId } = await h.setup({ Lead: 'Claude Work', Hangs: 'Claude Work' });
+    h.claude.stopBehaviour = 'hang';
+    void h.cmd({ type: 'remove_project', projectId });
+    const { dataDir, repo } = h;
+    await h.close(true);
+    const store = new Store(dataDir);
+    const chats = store.listChats();
+    expect(chats.find((c) => c.name === 'Hangs')!.stopping).toBe(true); // the app quit meanwhile
+    for (const c of chats) store.putChat({ ...c, stoppedAt: undefined }); // the older version did not keep it
+    store.close();
+    h = await startHarness({ dataDir });
+    await h.cmd({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
+    expect(h.chat('Hangs')).toMatchObject({ state: 'stopped', stopping: false });
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Hangs', message: 'hi' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'use Hangs again' });
+    expect((await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead' && t.result), 'Lead result')).result).toContain('hi');
   });
 });
 

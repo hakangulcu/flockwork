@@ -567,6 +567,21 @@ describe('a chat the user stopped', () => {
     await send('Lead', 'wake Loop');
     expect(await h.waitFor(resultOf('Loop'), 'Loop result')).toMatch(/^Refused: the user stopped "Checker"/);
     expect(turnsOf('Checker')).toHaveLength(before);
+    // An answer to a question is the user's word too.
+    const answered = gate();
+    h.scripts.set('Lead', async (_p, ctx) => {
+      await answered.promise;
+      return (await ctx.call('ask', { chat: 'Checker', message: 'three' })).text;
+    });
+    await send('Lead', 'ask me');
+    await h.waitFor(() => turnsOf('Lead').at(-1)!.prompt.includes('ask me'), 'Lead works again');
+    await stop('Checker');
+    await h.waitFor(() => new Date().toISOString() > h.chat('Checker').stoppedAt!, 'a later moment');
+    h.proc('Lead').emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Start Checker?', header: '', options: [], multiSelect: false }] } });
+    await h.cmd({ type: 'answer_question', chatId: h.chat('Lead').id, requestId: 'q', answers: { 'Start Checker?': 'yes' } });
+    answered.open();
+    await h.waitFor(() => turnsOf('Lead').at(-1)!.result, 'Lead result');
+    expect(turnsOf('Lead').at(-1)!.result).toBe('woken');
   });
 });
 
