@@ -68,6 +68,10 @@ const MIGRATIONS: string[] = [
   UPDATE messages SET status = 'dropped', data = json_set(data, '$.status', 'dropped')
     WHERE status = 'queued' AND kind NOT IN ('ask', 'tell', 'note');
   `,
+  // What the user chose in Setup for the whole app.
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
 ];
 
 export function scopeKey(scope: RuleScope): string {
@@ -146,6 +150,15 @@ export class Store {
     this.db
       .prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET key = excluded.key, data = excluded.data')
       .run(account.id, key, JSON.stringify(account));
+  }
+
+  setting(key: string): string | undefined {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as Row | undefined;
+    return row ? String(row.value) : undefined;
+  }
+
+  putSetting(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
   /* projects, tasks, chats */

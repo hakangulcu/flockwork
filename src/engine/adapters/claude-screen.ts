@@ -654,7 +654,7 @@ export class ScreenChat implements ChatProcess {
     if (results.length) return;
     const printed = /<local-command-std(?:out|err)>([\s\S]*?)<\/local-command-std(?:out|err)>/.exec(text);
     if (printed && this.command) return this.commandDone(stripVTControlCharacters(printed[1]!).trim());
-    if (text && this.ending) this.ending.now(); // it runs what waited: the turn before is over
+    if (this.unread.some((u) => squash(text).includes(squash(u)))) this.ending?.now(); // it runs what waited: the turn before is over
     this.read(text);
   }
 

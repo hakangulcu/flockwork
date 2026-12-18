@@ -7,6 +7,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { EngineEvent, WindowCommand } from '../shared/protocol.js';
 import type { Engine } from './engine.js';
+import type { Viewer } from './screens.js';
 import { handleMcpRequest } from './mcp.js';
 
 export interface ServerOptions {
@@ -118,9 +119,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       wss.handleUpgrade(req, socket, head, (ws) => {
         windows.add(ws);
         // Closing a window never stops a chat.
-        ws.on('close', () => windows.delete(ws));
+        const viewer: Viewer = { send: (event) => send(ws, event), waiting: () => ws.bufferedAmount };
+        ws.on('close', () => {
+          windows.delete(ws);
+          engine.screens.left(viewer);
+        });
         ws.on('error', (err) => log(`window connection error: ${String(err)}`));
-        ws.on('message', (data) => void onCommand(ws, String(data)));
+        ws.on('message', (data) => void onCommand(ws, viewer, String(data)));
         send(ws, { type: 'snapshot', state: engine.snapshot() });
       });
     } catch (err) {
@@ -130,15 +135,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
   wss.on('error', (err) => log(`WebSocket server error: ${String(err)}`));
 
-  const onCommand = async (ws: WebSocket, raw: string): Promise<void> => {
+  const onCommand = async (ws: WebSocket, viewer: Viewer, raw: string): Promise<void> => {
     try {
-      await runCommand(ws, raw);
+      await runCommand(ws, viewer, raw);
     } catch (err) {
       log(`command failed: ${String(err)}`);
     }
   };
 
-  const runCommand = async (ws: WebSocket, raw: string): Promise<void> => {
+  const runCommand = async (ws: WebSocket, viewer: Viewer, raw: string): Promise<void> => {
     let cmd: WindowCommand;
     try {
       cmd = JSON.parse(raw) as WindowCommand;
@@ -149,7 +154,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const id = typeof cmd.id === 'string' ? cmd.id : '';
     try {
-      const data = await engine.handleCommand(cmd);
+      const data = await engine.handleCommand(cmd, viewer);
       if (cmd.type === 'hello') send(ws, { type: 'snapshot', state: engine.snapshot() });
       send(ws, { type: 'reply', id, ok: true, data: data ?? null });
     } catch (err) {
