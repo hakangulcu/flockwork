@@ -314,7 +314,8 @@ function Working({ model, c }: { model: Model; c: Chat }) {
     <div className="ln1 busy" role="status">
       <span className="sign">✻</span>
       <div>
-        {what}… {shown} · esc to stop
+        {what}… {shown}
+        {!c.shell && ' · esc to stop'}
       </div>
     </div>
   );
