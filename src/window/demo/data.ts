@@ -365,6 +365,7 @@ export function makeDemo(now = Date.now()): DemoData {
     pairs,
     rules,
     accountsFile: `${HOME}/Library/Application Support/Orchestrator/accounts.json`,
+    apiKeySet: false,
   };
 
   // Transcripts: what each chat said and did. The cards read their current activity from these.

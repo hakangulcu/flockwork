@@ -56,6 +56,10 @@ const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export interface GeminiAdapterOptions {
   command?: string; // default: `agy` on PATH, else ~/.local/bin/agy
   commandArgs?: string[]; // put before agy's own arguments (tests run a fake agent through node)
+  // A chat in a task's worktree may use the repository's .git folder: git needs it there, and agy's sandbox hides it. Off:
+  // agy takes the folder as part of the workspace, so commands in its sandbox could also change .git/hooks and .git/config,
+  // which git then runs and reads outside every sandbox.
+  repoGitFolder?: boolean;
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
   stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
 }
@@ -104,7 +108,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
       const child = await spawnAcp(agy, commandArgs, startOptions.cwd);
-      const chat = new GeminiChat(child, startOptions, stopGraceMs);
+      const chat = new GeminiChat(child, startOptions, stopGraceMs, options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null);
       try {
         await withTimeout(chat.open(), timeoutMs, 'agy');
       } catch (error) {
@@ -239,9 +243,25 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+// The repository's .git folder when `dir` is one of its worktrees, else null.
+function gitFolderOf(dir: string): string | null {
+  try {
+    const own = path.resolve(dir, fs.readFileSync(path.join(dir, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim());
+    return path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim());
+  } catch {
+    return null; // the repository itself, a submodule, or no repository
+  }
+}
+
 interface PendingPermission {
   options: acp.PermissionOption[];
   resolve: (response: acp.RequestPermissionResponse) => void;
+}
+
+interface Queued {
+  text: string;
+  images: PromptImage[];
+  byApp?: boolean; // a word from this adapter to the running turn, not a message someone sent
 }
 
 class GeminiChat implements ChatProcess {
@@ -260,7 +280,9 @@ class GeminiChat implements ChatProcess {
   private instructionsPending: boolean;
   private replaying = false;
   private inTurn = false;
-  private queued: { text: string; images: PromptImage[] }[] = []; // sent during the turn, not given to agy yet
+  private queued: Queued[] = []; // sent during the turn, not given to agy yet
+  private readonly kinds = new Map<string, string>(); // tool call id -> its kind
+  private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
   private sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
@@ -285,6 +307,7 @@ class GeminiChat implements ChatProcess {
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly options: StartOptions,
     private readonly stopGraceMs: number,
+    private readonly gitFolder: string | null, // outside the chat's folder, for agy to let in
   ) {
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
@@ -315,18 +338,19 @@ class GeminiChat implements ChatProcess {
         headers: Object.entries(this.options.mcp.headers).map(([name, value]) => ({ name, value })),
       },
     ];
+    const more = this.gitFolder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.gitFolder] } : {};
     let opened: { configOptions?: acp.SessionConfigOption[] | null; _meta?: Json | null };
     if (this.options.resumeSessionId) {
       if (!init.agentCapabilities?.loadSession) throw new Error('This agy cannot continue a session (no session/load).');
       this.sessionId = this.options.resumeSessionId;
       this.replaying = true;
       try {
-        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers });
+        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more });
       } finally {
         this.replaying = false;
       }
     } else {
-      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers });
+      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers, ...more });
       this.sessionId = created.sessionId;
       opened = created;
     }
@@ -375,6 +399,7 @@ class GeminiChat implements ChatProcess {
     this.textOpen = false;
     this.kept = [];
     this.sentDuring = false;
+    this.refusalSaid = false;
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
     this.setState('working');
@@ -391,7 +416,6 @@ class GeminiChat implements ChatProcess {
   // and so does what came after it; nothing goes in while a permission request waits for the user.
   private sendQueued(): void {
     if (!this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
-    this.sentDuring = true;
     void this.send(this.nextQueued()!);
   }
 
@@ -426,7 +450,7 @@ class GeminiChat implements ChatProcess {
 
   async interrupt(): Promise<string[]> {
     if (!this.inTurn) return [];
-    const unread = this.queued.map((q) => q.text);
+    const unread = this.queued.filter((q) => !q.byApp).map((q) => q.text);
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
@@ -492,7 +516,6 @@ class GeminiChat implements ChatProcess {
     this.commandRuns = false;
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
-      this.sentDuring = true;
       void this.send(more);
       return;
     }
@@ -519,12 +542,12 @@ class GeminiChat implements ChatProcess {
   }
 
   // The messages sent during the turn, joined into one follow-up prompt; a slash command goes alone.
-  private nextQueued(): { text: string; images: PromptImage[] } | null {
+  private nextQueued(): Queued | null {
     if (!this.queued.length) return null;
-    if (slashName(this.queued[0]!.text)) return this.queued.shift()!;
     let n = 0;
     while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
-    const run = this.queued.splice(0, n);
+    const run = this.queued.splice(0, n || 1);
+    this.sentDuring = true;
     return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
   }
 
@@ -559,8 +582,13 @@ class GeminiChat implements ChatProcess {
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
     const appTool = toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
-    if (this.options.readOnly && !appTool && EDIT_KINDS.has(String(params.toolCall.kind))) {
-      this.item({ type: 'error', text: `Refused ${toolName(params.toolCall)}: this chat reads only; the task's coder changes the code.` });
+    const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
+    if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
+      const text =
+        `Refused ${toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
+        `(agy calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
+      this.item({ type: 'error', text });
+      this.sayRefusal(text);
       return choose(params.options, false);
     }
     if (this.permissionMode === 'auto' || appTool) return choose(params.options, true);
@@ -574,6 +602,22 @@ class GeminiChat implements ChatProcess {
     });
   }
 
+  // agy tells the model only that its tool was refused: the app says why, once in a turn, as a message into it. After the
+  // refusal itself, which agy waits for.
+  private sayRefusal(text: string): void {
+    // The chat goes on after this: what it wrote so far is not its last text any more, and counts all the same.
+    this.flushText();
+    this.kept.push(...this.lastTexts.splice(0));
+    this.sentDuring = true;
+    if (this.refusalSaid) return;
+    this.refusalSaid = true;
+    setTimeout(() => {
+      if (!this.inTurn || this.stopping || this.exited) return;
+      this.queued.push({ text: `[From the app] ${text} Go on without it, and say in your reply what you could not do.`, images: [], byApp: true });
+      this.sendQueued();
+    }, 0);
+  }
+
   private onUpdate(params: acp.SessionNotification): void {
     if (params.sessionId !== this.sessionId) return;
     const u = params.update as Json;
@@ -581,6 +625,7 @@ class GeminiChat implements ChatProcess {
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
     if (/^(agent_|tool_call)/.test(u.sessionUpdate)) this.hub.emit({ type: 'works' });
+    if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -711,7 +756,9 @@ class GeminiChat implements ChatProcess {
   }
 }
 
-const EDIT_KINDS = new Set(['edit', 'delete', 'move']);
+// The kinds of tool a reading chat may use. The others ACP knows are edit, delete, move, switch_mode and other: "other",
+// or no kind at all, can be anything, so it is refused too.
+const READER_KINDS: readonly acp.ToolKind[] = ['read', 'search', 'fetch', 'think', 'execute'];
 
 function agyMode(mode: PermissionMode): string {
   return mode === 'auto' ? 'auto' : 'default';

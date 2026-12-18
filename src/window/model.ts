@@ -18,7 +18,7 @@ import type {
   UserQuestion,
 } from '../shared/protocol';
 import { describeTool as describe, span } from '../shared/describe';
-import { accountProblem } from '../shared/protocol';
+import { GIVE_WORK, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 
@@ -108,8 +108,14 @@ const CUT_OFF = 'Cut off when the app quit: your last message may not have been 
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
+// What a permission request is for, after "wants to", and one that is no longer open.
+export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : `use ${tool}`);
+export const askedTo = (tool: string, input: unknown): string =>
+  tool === GIVE_WORK ? `Asked you: ${inputText(input)}` : `Asked to ${tool === 'Bash' ? 'run' : 'use'} ${inputText(input)}`;
+
 export function inputText(input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i.question === 'string' && Object.keys(i).length === 1) return i.question;
   if (typeof i.command === 'string') return i.command;
   if (typeof i.file_path === 'string') return i.file_path;
   try {
@@ -489,14 +495,14 @@ export class Model {
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
       else if (it.type === 'turn_end' || it.type === 'user_text') {
-        open = [];
+        open = open.filter((p) => p.tool === GIVE_WORK); // the app's own outlives the turn
         // A question stays open through text the user sends meanwhile: the engine records its answer.
         if (it.type === 'turn_end') asks = [];
         turnFrom = e.seq;
       }
     }
     const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
-    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId));
+    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId) && (p.tool !== GIVE_WORK || c.openRequests?.some((o) => o.requestId === p.requestId)));
     asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
@@ -511,7 +517,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
-    if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
+    if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;

@@ -5,7 +5,7 @@ import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { readIncoming } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, inputText, knowsParts, shortPath } from '../model';
+import { Model, inputText, knowsParts, shortPath, wantsTo } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
@@ -360,7 +360,7 @@ export function Composer(props: {
 export function PermissionCard({ tool, input, onAnswer }: { tool: string; input: unknown; onAnswer(allow: boolean): void }) {
   return (
     <div className="permit">
-      <p>Wants to {tool === 'Bash' ? 'run a command' : `use ${tool}`}</p>
+      <p>Wants to {wantsTo(tool)}</p>
       <ToolInput tool={tool} input={input} />
       <div>
         <button className="btn main" onClick={() => onAnswer(true)}>
