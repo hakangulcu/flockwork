@@ -479,7 +479,7 @@ export class Model {
       }
     }
     const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
-    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId) && (p.tool !== GIVE_WORK || c.openRequests?.includes(p.requestId)));
+    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId) && (p.tool !== GIVE_WORK || c.openRequests?.some((o) => o.requestId === p.requestId)));
     asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;

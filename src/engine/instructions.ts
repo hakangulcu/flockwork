@@ -27,7 +27,7 @@ const READER_RULE =
   '(CLAUDE.md, AGENTS.md or similar) to delegate coding to subagents or implementers.';
 
 // The chat that opened this one wrote its card: on one line, it cannot add lines that read like the app's or the user's.
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 
 export function buildInstructions(i: InstructionsInput): string {
   const where = [

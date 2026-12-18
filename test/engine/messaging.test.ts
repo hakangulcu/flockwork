@@ -1515,7 +1515,7 @@ describe('an Ask first chat that gives an Auto chat work', () => {
     await h.waitFor(() => card('X').length, 'the card');
     await new Promise((r) => setTimeout(r, 80));
     expect(card('X')).toEqual([{ type: 'permission_request', requestId: expect.any(String), tool: GIVE_WORK, input: { question: 'X asks before it acts, Y does not. Let X give Y work?' } }]);
-    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', quietSince: null, openRequests: [card('X')[0]!.requestId] });
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', quietSince: null, openRequests: [{ requestId: card('X')[0]!.requestId, question: 'X asks before it acts, Y does not. Let X give Y work?' }] });
     expect(h.turns.filter((t) => t.chat === 'Y')).toEqual([]);
 
     await answer('X', true);
@@ -1569,7 +1569,7 @@ describe('an Ask first chat that gives an Auto chat work', () => {
     const [reply] = await results('X');
     expect(reply!.text).toContain('The user has not said yet whether you may give "Y" work. Nothing was sent.');
     expect(reply!.text).toContain('may give "Z" work');
-    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', openRequests: card('X').map((c) => c.requestId) });
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', openRequests: card('X').map(({ requestId }) => ({ requestId })) });
 
     await h.cmd({ type: 'answer_permission', chatId: h.chat('X').id, requestId: card('X')[0]!.requestId, allow: true });
     expect(await h.waitFor(resultOf('X', 1), 'X heard')).toContain('The user said yes: you may give "Y" work');
@@ -1584,6 +1584,70 @@ describe('an Ask first chat that gives an Auto chat work', () => {
     await h.waitFor(() => card('X').length === 3, 'a new card');
     await h.cmd({ type: 'stop_chat', chatId: h.chat('X').id });
     expect(h.chat('X')).toMatchObject({ state: 'stopped', openRequests: [] });
+  });
+
+  const gone = (why: string, asker: string) =>
+    `[Note from the app] ${why} before the user answered: "${asker} asks before it acts, Y does not. Let ${asker} give Y work?" Nothing was sent, and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.\n\nhi`;
+
+  it.each([
+    ['its account hits the limit', 'Your account hit its limit'],
+    ['it crashes', 'You crashed'],
+    ['the app restarts', 'The app closed'],
+  ])('reads in its next turn that the request was closed without an answer when %s; nothing wakes it', async (what, why) => {
+    h = await startHarness({ askWaitMs: 30, quietMs: 60, quietCheckMs: 10 });
+    await h.setup({ X: 'Claude Work', Y: 'Claude Personal' });
+    await askFirst('X');
+    const hung = gate();
+    h.scripts.set('X', async (p, ctx) => {
+      const said = await caller(p, ctx);
+      await hung.promise;
+      return said;
+    });
+    await call('X', ['ask', { chat: 'Y', message: 'one' }]);
+    // The call has ended, so a chat that then gives no sign is quiet, open card or not.
+    await h.waitFor(() => h.chat('X').quietSince, 'X is quiet');
+    expect(h.chat('X').openRequests).toHaveLength(1);
+    hung.open();
+    expect((await results('X'))[0]!.text).toContain('Their answer comes to you as a new message');
+
+    if (what === 'the app restarts') {
+      const { dataDir } = h;
+      await h.close(true);
+      h = await startHarness({ dataDir });
+    } else if (what === 'it crashes') h.proc('X').emit({ type: 'exit', code: 1, error: null });
+    else h.proc('X').emit({ type: 'account_limit', resetsAt: null });
+    expect(h.chat('X').openRequests).toEqual([]);
+    h.scripts.set('X', () => 'ok');
+    const before = h.turns.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns).toHaveLength(before);
+    await say('X', 'hi');
+    expect((await h.waitFor(() => h.turns[before], 'X goes on')).prompt).toBe(gone(why, 'X'));
+  });
+
+  it('sends nothing when the user says yes after its turn was interrupted: the request is closed, and the click says so', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Boss: 'Claude Work', Y: 'Claude Personal' });
+    const opened = { projectId, taskId: null, parentId: h.chat('Boss').id, accountId: h.chat('Boss').accountId, model: 'sonnet', effort: null, firstMessage: null } as const;
+    await h.cmd({ type: 'open_chat', name: 'Kid', permissionMode: 'manual', ...opened });
+    await h.waitFor(() => h.chat('Kid')?.state === 'idle', 'Kid started');
+    const replies: ToolReply[] = [];
+    h.scripts.set('Kid', async (p, ctx) => (p === 'go' ? (replies.push(await ctx.call('ask', { chat: 'Y', message: 'one' })), 'sent') : 'ok'));
+    h.scripts.set('Boss', async (_p, ctx) => (await ctx.call('interrupt', { chat: 'Kid', reason: 'stuck' })).text);
+    await say('Kid', 'go');
+    await h.waitFor(() => card('Kid').length, 'the card');
+    await say('Boss', 'go');
+    await h.waitFor(resultOf('Boss'), 'interrupted');
+    expect(h.chat('Kid')).toMatchObject({ openRequests: [], state: expect.not.stringMatching('needs_permission') });
+    await expect(answer('Kid', true)).rejects.toThrow('That request is not open any more: nothing was sent.');
+    expect(h.chat('Kid').givesWorkTo ?? []).toEqual([]);
+    await h.waitFor(() => replies.length, 'the call ended');
+    expect(replies[0]).toMatchObject({ isError: true, text: expect.stringContaining('the request is closed') });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns.filter((t) => t.chat === 'Y')).toEqual([]);
+    expect(h.turns.filter((t) => t.chat === 'Kid')).toHaveLength(1);
+    await say('Kid', 'hi');
+    expect((await h.waitFor(() => h.turns.filter((t) => t.chat === 'Kid')[1], 'Kid goes on')).prompt).toBe(gone('"Boss" interrupted you', 'Kid'));
   });
 });
 

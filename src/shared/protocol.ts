@@ -168,7 +168,7 @@ export interface Chat {
   permissionMode: PermissionMode;
   // Ask first: the Auto chats the user let it give work to, and its GIVE_WORK requests still open (also between turns).
   givesWorkTo?: Id[];
-  openRequests?: string[];
+  openRequests?: { requestId: string; question: string }[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;

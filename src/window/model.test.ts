@@ -42,7 +42,7 @@ describe('open permission requests', () => {
 
   it("keeps the app's own request, to give another chat work, over the turns until the engine says it is closed", () => {
     const pair: TranscriptItem = { type: 'permission_request', requestId: 'pair-1', tool: GIVE_WORK, input: { question: 'Let X give Y work?' } };
-    const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, openRequests: ids } });
+    const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, openRequests: ids.map((requestId) => ({ requestId, question: 'Let X give Y work?' })) } });
     const s = add(openRequests(start(), ['pair-1']), pair, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, { type: 'user_text', text: 'go on', from: 'user' });
     expect(open(s)).toEqual(['pair-1']);
     expect(info(s).doing).toBe('Needs you: wants to give another chat work');
