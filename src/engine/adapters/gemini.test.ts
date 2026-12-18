@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
+import { git, makeRepo } from '../../../test/engine/harness.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
 const select = (id: string, currentValue: string, values: string[]) => ({
@@ -151,6 +152,24 @@ describe('gemini adapter', () => {
     expect(records().filter((r) => r.kind === 'answer')).toEqual([{ kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }]);
     expect(events.some((e) => e.type === 'item' && (e.item.type === 'assistant_text' || e.item.type === 'permission_request'))).toBe(false);
     expect(events[0]).toEqual({ type: 'session', sessionId: 'gem-old' });
+  });
+
+  it("names the repository's .git folder to agy for a chat in a task's worktree, only when told to and agy takes it", async () => {
+    const root = fs.realpathSync(tempDir());
+    const { repo } = makeRepo(root);
+    const worktree = path.join(root, 'task');
+    git(repo, 'worktree', 'add', '-q', '-b', 'job', worktree);
+    const sent = async (on: boolean, cwd: string, sessionCapabilities = {}, resumeSessionId: string | null = null) => {
+      const { start, requests } = setup({ sessionCapabilities }, on ? { repoGitFolder: true } : {});
+      await start({ cwd, resumeSessionId });
+      return requests(resumeSessionId ? 'session/load' : 'session/new')[0].additionalDirectories;
+    };
+    const takes = { additionalDirectories: {} };
+    expect(await sent(true, worktree, takes)).toEqual([path.join(repo, '.git')]);
+    expect(await sent(true, worktree, takes, 'gem-old')).toEqual([path.join(repo, '.git')]);
+    expect(await sent(false, worktree, takes)).toBeUndefined();
+    expect(await sent(true, worktree)).toBeUndefined();
+    expect(await sent(true, repo, takes)).toBeUndefined(); // its .git is inside
   });
 
   it('reports slash commands and image input, sends images, and shows diffs and images of tool calls', async () => {

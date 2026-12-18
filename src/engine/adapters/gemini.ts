@@ -56,6 +56,10 @@ const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export interface GeminiAdapterOptions {
   command?: string; // default: `agy` on PATH, else ~/.local/bin/agy
   commandArgs?: string[]; // put before agy's own arguments (tests run a fake agent through node)
+  // A chat in a task's worktree may use the repository's .git folder: git needs it there, and agy's sandbox hides it. Off:
+  // agy takes the folder as part of the workspace, so commands in its sandbox could also change .git/hooks and .git/config,
+  // which git then runs and reads outside every sandbox.
+  repoGitFolder?: boolean;
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
   stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
 }
@@ -104,7 +108,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
       const child = await spawnAcp(agy, commandArgs, startOptions.cwd);
-      const chat = new GeminiChat(child, startOptions, stopGraceMs);
+      const chat = new GeminiChat(child, startOptions, stopGraceMs, options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null);
       try {
         await withTimeout(chat.open(), timeoutMs, 'agy');
       } catch (error) {
@@ -239,6 +243,16 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+// The repository's .git folder when `dir` is one of its worktrees, else null.
+function gitFolderOf(dir: string): string | null {
+  try {
+    const own = path.resolve(dir, fs.readFileSync(path.join(dir, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim());
+    return path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim());
+  } catch {
+    return null; // the repository itself, a submodule, or no repository
+  }
+}
+
 interface PendingPermission {
   options: acp.PermissionOption[];
   resolve: (response: acp.RequestPermissionResponse) => void;
@@ -293,6 +307,7 @@ class GeminiChat implements ChatProcess {
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly options: StartOptions,
     private readonly stopGraceMs: number,
+    private readonly gitFolder: string | null, // outside the chat's folder, for agy to let in
   ) {
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
@@ -323,18 +338,19 @@ class GeminiChat implements ChatProcess {
         headers: Object.entries(this.options.mcp.headers).map(([name, value]) => ({ name, value })),
       },
     ];
+    const more = this.gitFolder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.gitFolder] } : {};
     let opened: { configOptions?: acp.SessionConfigOption[] | null; _meta?: Json | null };
     if (this.options.resumeSessionId) {
       if (!init.agentCapabilities?.loadSession) throw new Error('This agy cannot continue a session (no session/load).');
       this.sessionId = this.options.resumeSessionId;
       this.replaying = true;
       try {
-        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers });
+        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more });
       } finally {
         this.replaying = false;
       }
     } else {
-      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers });
+      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers, ...more });
       this.sessionId = created.sessionId;
       opened = created;
     }

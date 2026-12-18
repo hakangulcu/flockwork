@@ -71,7 +71,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 ## Where your data lives
 
 - `~/Library/Application Support/Orchestrator`: the app's database (projects, chats, messages, rules),
-  `accounts.json`, images pasted into chats, and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
+  `accounts.json`, images pasted into chats, each running Claude chat's key to the app's own tools (a file only you can
+  read, removed when the chat's CLI ends), and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
   folder; two apps with different data folders run side by side.
 - `~/.orchestrator/worktrees/<project>/<task>`: the tasks' worktrees. Set `ORCHESTRATOR_WORKTREES_DIR` to use
   another folder.
@@ -91,11 +92,16 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 
 - **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
   edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
-  only in a task, by the one chat that answers for its code, in the task's worktree. A reading chat can still run
-  shell commands, so this is not a sandbox.
+  only in a task, by the one chat that answers for its code, in the task's worktree. For Gemini the app refuses every
+  tool that agy does not report as one that reads, searches, fetches, thinks or runs a command, as far as agy asks
+  before it uses the tool; a harmless tool of an unknown kind is refused too. Not covered: shell commands, which can
+  change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
   strictest mode asks before file edits only: shell commands your agy settings allow run without asking.
+- **Ask first and other chats.** When an Ask first chat wants to ask or tell a chat in Auto, you are asked once for that
+  pair; your yes is kept. A chat it opens starts in Ask first too. Not covered: what the Auto chat then does, its answers
+  to questions, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
 - **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
   CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
   CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
