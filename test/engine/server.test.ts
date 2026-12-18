@@ -239,6 +239,12 @@ describe('the full-size chat view', () => {
 
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);
+    // While it asks the user, text is the answer; one of its commands is not.
+    const question = { question: 'Which format?', header: '', options: [{ label: 'ISO', description: '' }], multiSelect: false };
+    h.proc('A').emit({ type: 'item', item: { type: 'question', requestId: 'q1', questions: [question] } });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' })).rejects.toThrow(/answer its question first/);
+    expect(h.proc('A').answers).toEqual([]);
+    await h.cmd({ type: 'answer_question', chatId: h.chat('A').id, requestId: 'q1', answers: { 'Which format?': 'ISO' } });
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' });
     expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A'))).toMatchObject({ prompt: '/compact keep the plan' });
   });

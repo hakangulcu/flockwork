@@ -1647,6 +1647,10 @@ export class Engine {
     const r = this.runtime(chat.id);
     const [open] = r.userQuestions;
     if (pasted.length && r.proc && open) throw new Error('It waits for an answer to its question: answer it first, then send the image.');
+    const command = /^\/([^\s/]+)/.exec(text.trim())?.[1];
+    if (r.proc && open && command && chat.commands.some((x) => x.name === command)) {
+      throw new Error(`It waits for an answer to its question: answer its question first, then run /${command}.`);
+    }
     const images = pasted.length ? this.keepImages(chat, pasted) : undefined;
     if (r.proc && open) {
       // While it asks the user, what the user writes is their answer, in their own words.
