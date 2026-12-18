@@ -283,6 +283,7 @@ describe('claude adapter', () => {
         [
           { out: { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1797555000 } } },
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'You have hit your limit' }] } } },
+          { out: { type: 'assistant', parent_tool_use_id: 'agent-1', message: { model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'the subagent goes on' }] } } },
           result({ is_error: true, result: 'You have hit your limit', subtype: 'error_during_execution' }),
         ],
       ],
@@ -347,6 +348,23 @@ describe('claude adapter', () => {
     await waitFor((e) => e.type === 'turn_end' && e.resultText !== '');
     expect(events.filter((e) => e.type === 'turn_end').map((e) => (e as { resultText: string }).resultText)).toEqual(['', 'READY']);
     expect(events.some((e) => e.type === 'item' && e.item.type === 'error')).toBe(false);
+  });
+
+  it('an interrupt also hands back a message the CLI took when the model said nothing since', async () => {
+    const { start, records } = setup({
+      turns: [
+        [{ echo: true }, { waitUsers: 2 }, assistant([{ type: 'text', text: 'one' }]), result({ result: 'one' })],
+        [{ echo: true }, { ask: { request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: {} } } }, { hold: true }, result({ result: '' })],
+      ],
+    });
+    const chat = await start();
+    const { waitFor } = recorder(chat);
+    chat.prompt('First');
+    chat.sendNow('Second');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    chat.answerPermission('p1', true);
+    await waitFor(() => records().some((r) => r.kind === 'answer'));
+    expect(await chat.interrupt()).toEqual(['Second']);
   });
 
   it('keeps going after a malformed line from the CLI', async () => {

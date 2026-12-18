@@ -436,6 +436,21 @@ describe('gemini adapter', () => {
     expect(events.filter((e) => e.type === 'turn_end')).toHaveLength(2);
   });
 
+  it('an interrupt hands back a message agy took when the model said nothing since', async () => {
+    const call = (id: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', title: 'tail', status: 'in_progress', rawInput: {} } });
+    const { start, requests } = setup({ turns: [[call('s1'), { hold: true }], [call('s2'), { hold: true }], [{ hold: true }]] });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    const calls = () => events.filter((e) => e.type === 'item' && e.item.type === 'tool_call').length;
+    chat.prompt('First');
+    await waitFor(() => calls() === 1);
+    chat.sendNow('Second');
+    await waitFor(() => calls() === 2); // the model went on with it
+    chat.sendNow('Third');
+    await waitFor(() => requests('session/prompt').length === 3);
+    expect(await chat.interrupt()).toEqual(['Third']);
+  });
+
   it('ends a prompt with one turn_end that covers a message held while a permission request was open', async () => {
     const { start, requests, records } = setup({
       turns: [
@@ -474,7 +489,8 @@ describe('gemini adapter', () => {
   });
 
   it('reports an account limit before the turn ends', async () => {
-    const { start } = setup({ turns: [[{ fail: 'Resource exhausted: quota for Gemini models reached' }]] });
+    const done = { update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'the answer' } };
+    const { start } = setup({ turns: [[done, { fail: 'Resource exhausted: quota for Gemini models reached' }]] });
     const chat = await start();
     const { events, waitFor, works } = recorder(chat);
     chat.prompt('Hi');

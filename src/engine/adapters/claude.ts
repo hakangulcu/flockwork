@@ -341,6 +341,8 @@ class ClaudeChat implements ChatProcess {
   private turnOpen = false; // between prompt() and its one turn_end
   private interrupted = false;
   private readonly untaken = new Map<string, string>(); // user messages the CLI has not echoed yet: uuid -> text
+  private unseen: string[] = []; // those it took since the model's last word
+  private lastReply: string | null = null; // id of the model's last reply: it comes in several messages, a block each
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
   private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
@@ -388,6 +390,7 @@ class ClaudeChat implements ChatProcess {
     this.turnOpen = true;
     this.interrupted = false;
     this.earlier = [];
+    this.unseen = [];
     this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
     this.limitResetsAt = undefined;
     this.promptUuid = this.writeUser(text, images);
@@ -445,7 +448,7 @@ class ClaudeChat implements ChatProcess {
       ),
     );
     await this.control({ subtype: 'interrupt' });
-    return (await Promise.all(withdrawn)).flat();
+    return [...this.unseen, ...(await Promise.all(withdrawn)).flat()];
   }
 
   async stop(): Promise<void> {
@@ -576,8 +579,14 @@ class ClaudeChat implements ChatProcess {
   private onAssistant(m: Json): void {
     if (this.state === 'idle') this.setState('working'); // a queued message started a new turn
     const message = m.message ?? {};
-    if (message.model !== '<synthetic>') this.emit({ type: 'works' }); // that is the CLI's own text: an error, a limit
     const parent: string | null = m.parent_tool_use_id ?? null;
+    // '<synthetic>' is the CLI's own text: an error, a limit. A later block of the same reply was written before what came
+    // since its first one, such as the result of a call beside it.
+    if (!parent && message.model !== '<synthetic>' && (!message.id || message.id !== this.lastReply)) {
+      this.lastReply = message.id ?? null;
+      this.unseen = [];
+      this.emit({ type: 'works' });
+    }
     if (!parent) {
       if (typeof message.model === 'string' && message.model !== '<synthetic>') this.lastModel = message.model;
       const u = message.usage;
@@ -605,7 +614,9 @@ class ClaudeChat implements ChatProcess {
 
   private onUser(m: Json): void {
     if (m.isReplay) {
-      this.untaken.delete(m.uuid); // the CLI has taken this message
+      // The CLI has taken this message.
+      if (m.uuid !== this.promptUuid) this.unseen.push(...[this.untaken.get(m.uuid) ?? []].flat());
+      this.untaken.delete(m.uuid);
       return;
     }
     const content = m.message?.content;
@@ -685,17 +696,19 @@ class ClaudeChat implements ChatProcess {
       this.costSoFar = total;
     }
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
-    const resultText = typeof m.result === 'string' ? m.result : '';
+    const text = typeof m.result === 'string' ? m.result : '';
+    const resultText = m.is_error ? '' : text; // an error comes as the result's text too
+    let error: string | undefined;
     if (m.is_error && !this.interrupted) {
-      const errors = Array.isArray(m.errors) ? m.errors.join('\n') : '';
-      this.item({ type: 'error', text: resultText || errors || `The turn ended with ${m.subtype ?? 'an error'}.` });
+      error = text || (Array.isArray(m.errors) ? m.errors.join('\n') : '') || `The turn ended with ${m.subtype ?? 'an error'}.`;
+      this.item({ type: 'error', text: error });
     }
     // A message written during this turn that the CLI has not taken yet runs as another CLI turn:
     // it belongs to this prompt, so its result ends it.
     // If even the prompt itself was never echoed, this CLI does not replay messages: do not wait.
     const replays = !this.untaken.has(this.promptUuid);
     if (this.untaken.size > 0 && replays && !this.interrupted) {
-      if (!m.is_error && resultText) this.earlier.push(resultText);
+      if (resultText) this.earlier.push(resultText);
       return;
     }
     this.untaken.clear();
@@ -720,7 +733,7 @@ class ClaudeChat implements ChatProcess {
       this.emit({ type: 'account_limit', resetsAt: this.limitResetsAt ?? null });
     }
     this.limitResetsAt = undefined;
-    this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), usage });
+    this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), ...(error ? { error } : {}), usage });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
   }
 

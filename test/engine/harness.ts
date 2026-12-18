@@ -46,6 +46,7 @@ export class FakeProcess implements ChatProcess {
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
   private works = false; // no limit or error came first in this turn
+  private error = ''; // what the turn ends with when its script returns nothing after an error
   private turnNo = 0; // an interrupted turn's script may still run: what it returns is dropped
   stopCalls = 0;
   killCalls = 0;
@@ -60,6 +61,7 @@ export class FakeProcess implements ChatProcess {
 
   emit(e: ChatProcessEvent): void {
     if (e.type === 'account_limit' || (e.type === 'item' && e.item.type === 'error')) this.works = false;
+    if (e.type === 'item' && e.item.type === 'error' && !e.item.text.startsWith('Refused ')) this.error = e.item.text;
     for (const l of this.listeners) l(e);
   }
 
@@ -77,6 +79,7 @@ export class FakeProcess implements ChatProcess {
   prompt(text: string, images?: PromptImage[]): void {
     if (this.inTurn) throw new Error(`${this.name}: prompt() during a turn`);
     this.inTurn = true;
+    this.error = '';
     this.works = !this.fake.silent;
     const no = ++this.turnNo;
     if (!this.sessionSent) {
@@ -86,11 +89,14 @@ export class FakeProcess implements ChatProcess {
     const turn: Turn = { chat: this.name, prompt: text, result: null, ...(images?.length ? { images } : {}) };
     this.fake.turns.push(turn);
     this.emit({ type: 'state', state: 'working' });
+    let calls = 0; // that have not returned
     const ctx: TurnContext = {
       chat: this.name,
       cwd: this.options.cwd,
       emit: (e) => this.emit(e),
       call: async (tool, args = {}, opts = {}) => {
+        // The CLIs report a call before they make it; one beside a running call is no new word of the model.
+        if (!calls++ && this.works && no === this.turnNo) this.emit({ type: 'works' });
         // ask, tell and open_chat need a reason: tests about other things get one unless they pass the key.
         if (['ask', 'tell', 'open_chat'].includes(tool) && !('reason' in args)) args = { ...args, reason: 'test' };
         const timing = opts.idleMs ? { timeout: opts.idleMs, resetTimeoutOnProgress: true, onprogress: () => {} } : { timeout: 30_000 };
@@ -98,6 +104,7 @@ export class FakeProcess implements ChatProcess {
           content: { type: string; text: string }[];
           isError?: boolean;
         };
+        calls--;
         return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
       },
     };
@@ -119,10 +126,20 @@ export class FakeProcess implements ChatProcess {
       });
   }
 
+  // The running turn ends here with a limit or an error, whatever its script still does. False: it is in no turn.
+  breakOff(why: ChatProcessEvent): boolean {
+    if (!this.inTurn || !this.listeners.size) return false;
+    this.turnNo++;
+    this.emit(why);
+    this.endTurn('');
+    return true;
+  }
+
   private endTurn(resultText: string): void {
     this.emit({
       type: 'turn_end',
       resultText,
+      ...(this.error && !resultText ? { error: this.error } : {}),
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000, ...this.fake.turnUsage },
     });
     this.inTurn = false;

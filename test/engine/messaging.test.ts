@@ -3,6 +3,9 @@ import { cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { Store } from '../../src/engine/store.js';
 import { GIVE_WORK, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type ToolReply, type TurnContext } from './harness.js';
@@ -1387,6 +1390,69 @@ describe('hand over master', () => {
     expect(await prompt('Old')).not.toContain('Your ask to "Slow"');
   });
 
+  it.each(['answers with the ticket', 'tells news', 'asks back'])('a chat outside the team that still knows the old master %s: it goes to the heir, and the old one sleeps on', async (what) => {
+    h = await startHarness({ askWaitMs: 40 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Peer: 'Claude Personal' });
+    const work = gate();
+    const during = what === 'answers with the ticket';
+    h.scripts.set('Peer', async (p, ctx) => {
+      if (during ? p !== 'go' : !p.includes('which port')) return 'later';
+      await work.promise;
+      const ticket = during ? { ticket: /ticket: "([^"]+)"/.exec(h.proc('Peer').sentNow[0]!)![1] } : {};
+      return (await ctx.call(what === 'asks back' ? 'ask' : 'tell', { chat: 'Old', message: 'PEER-77', ...ticket })).text;
+    });
+    h.scripts.set('Old', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Peer', message: 'which port?' })).text : 'woke'));
+    h.scripts.set('Heir', () => 'HEIR-SAYS');
+    const send = (name: string) => h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
+    if (during) {
+      await send('Peer');
+      await h.waitFor(() => h.turns.some((t) => t.chat === 'Peer'), 'Peer works');
+    }
+    await send('Old');
+    await h.waitFor(resultOf('Old'), 'a ticket');
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    work.open();
+    const prompts = (name: string) => h.turns.filter((t) => t.chat === name).map((t) => t.prompt).join('\n');
+    if (what === 'tells news') {
+      const told = await h.waitFor(() => h.turns.find((t) => t.chat === 'Peer')?.result, 'told');
+      expect(told).toMatch(/"Heir"[^]*Not sent/);
+    } else await h.waitFor(() => prompts('Heir').includes('PEER-77'), 'the heir has it');
+    await h.waitFor(() => h.engine.snapshot().chats.every((c) => ['idle', 'finished_unread'].includes(c.state)), 'all done');
+    expect(prompts('Old')).toBe('go');
+  });
+
+  it('while an ask_many of the old master still runs: what its moved ask brings is the heir\'s alone', async () => {
+    h = await startHarness({ askWaitMs: 5_000 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Kid: 'Claude Personal', Auto: 'Claude Personal' });
+    for (const n of ['Old', 'Kid', 'Heir']) await h.cmd({ type: 'set_permission_mode', chatId: h.chat(n).id, mode: 'manual' });
+    // As if Old had opened it.
+    (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('Kid').id)!.parentId = h.chat('Old').id;
+    const work = gate();
+    const heirWorks = gate();
+    let got = '';
+    h.scripts.set('Kid', () => work.promise.then(() => 'KID-ANSWER'));
+    h.scripts.set('Heir', async () => (await heirWorks.promise, 'ok'));
+    h.scripts.set('Old', async (_p, ctx) => {
+      const ask = (chat: string) => ({ chat, message: 'job', reason: 'x', summary: 'x' });
+      got = (await ctx.call('ask_many', { asks: [ask('Kid'), ask('Auto')] })).text;
+      ctx.emit({ type: 'works' });
+      return 'ok';
+    });
+    const send = (name: string) => h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
+    await send('Heir');
+    await send('Old');
+    await h.waitFor(() => h.chat('Old').openRequests?.length && h.turns.some((t) => t.chat === 'Kid'), 'one runs, one waits for the user');
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    work.open();
+    const answer = () => h.engine.snapshot().messages.find((m) => m.text === 'KID-ANSWER');
+    await h.waitFor(answer, 'the answer');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Old').id, requestId: h.chat('Old').openRequests![0]!.requestId, allow: false });
+    await h.waitFor(() => got && resultOf('Old')(), 'the call returns');
+    expect(answer()).toMatchObject({ to: h.chat('Heir').id, status: 'queued' });
+    heirWorks.open();
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Heir' && t.prompt.includes('KID-ANSWER')), 'the heir reads it');
+  });
+
   it('of a master in a turn: its asks to chats of the user stay with it, and the heir is told', async () => {
     const { slow, old, turnsOf, handOver } = await oldAsksSlow(true);
     await handOver();
@@ -2275,6 +2341,147 @@ describe('a message that waits', () => {
     ]);
     await send('Lead', 'go on');
     expect((await h.waitFor(() => turnsOf('Lead')[1], 'Lead goes on')).prompt).toMatch(/RESULT-42\n\ngo on$/);
+  });
+
+  // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it.
+  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): () => string[] {
+    const s = scenario(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')), { sessionId: 's1', configOptions: [], turns });
+    const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };
+    const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter(command);
+    h[provider].start = (o) => real.start(o) as never;
+    return () =>
+      s.records().flatMap((r) => {
+        const text = r.method === 'session/prompt' ? r.params.prompt[0].text : r.message?.type === 'user' ? r.message.message.content : null;
+        return text ? [text as string] : [];
+      });
+  }
+
+  it('of a Claude turn that ends in an API error comes back, and an ask in it fails with the error', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Asker: 'Claude Personal' });
+    await end('a stop', 'Lead');
+    const text = 'API Error: Unable to connect to API (ConnectionRefused)';
+    const fails = [
+      { echo: true },
+      { out: { type: 'assistant', error: 'server_error', message: { model: '<synthetic>', content: [{ type: 'text', text }] } } },
+      { out: { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', result: text, usage: {}, total_cost_usd: 0 } },
+    ];
+    const works = [
+      { echo: true },
+      { out: { type: 'assistant', message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'ok' }] } } },
+      { out: { type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: {}, total_cost_usd: 0 } },
+    ];
+    const prompts = realCli('claude', [fails, fails, works]);
+    await send('Lead', 'FIRST');
+    await h.waitFor(() => h.chat('Lead').state === 'finished_unread', 'the error');
+    expect(status('FIRST')).toEqual(['queued']);
+    h.scripts.set('Asker', async (_p, ctx) => JSON.stringify(await ctx.call('ask', { chat: 'Lead', message: 'which port?' })));
+    await send('Asker');
+    const got = JSON.parse((await h.waitFor(() => turnsOf('Asker')[0]?.result, 'the ask fails'))!);
+    expect(got).toMatchObject({ isError: true, text: expect.stringContaining(text) });
+    expect(status('FIRST', 'which port?')).toEqual(['queued', 'failed']);
+    await send('Lead', 'SECOND');
+    await h.waitFor(() => status('FIRST', 'SECOND').every((s) => s === 'delivered'), 'read');
+    expect(prompts().at(-1)).toBe('FIRST\n\nSECOND');
+  });
+
+  it('of a Gemini turn that ends in an error comes back: an answer its model had not seen, and a message sent into the turn', async () => {
+    h = await startHarness({ geminiAskWaitMs: 5_000 });
+    await h.setup({ G: 'Gemini', Worker: 'Claude Personal' });
+    await end('a stop', 'G');
+    h.scripts.set('Worker', () => 'RESULT-42');
+    const prompts = realCli('gemini', [
+      [{ update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'mcp__orchestrator__ask', kind: 'other', status: 'in_progress', rawInput: {} } }, { hold: true }],
+      [{ update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'RESULT-42' } }, { fail: 'fetch failed: ECONNRESET' }],
+      [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'ok' } } }],
+    ]);
+    await send('G', 'work');
+    await h.waitFor(() => status('work')[0] === 'delivered', 'the tool call');
+    expect(await h.engine.toolAsk(h.chat('G').id, { chat: 'Worker', message: 'long job', reason: 'x' })).toMatchObject({ text: 'RESULT-42' });
+    await send('G', 'USERMSG');
+    await h.waitFor(() => h.chat('G').state === 'finished_unread', 'the error');
+    expect(status('RESULT-42', 'USERMSG')).toEqual(['queued', 'queued']);
+    await send('G', 'next');
+    await h.waitFor(() => status('RESULT-42', 'USERMSG', 'next').every((s) => s === 'delivered'), 'read');
+    expect(prompts().at(-1)).toMatch(/RESULT-42\n\nUSERMSG\n\nnext$/);
+  });
+
+  it('is sent after a failed turn only with what the user writes next, also a command', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' });
+    h.scripts.set('Lead', (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'error', text: 'API Error' } }), ''));
+    await send('Lead', 'FIRST');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result === '', 'it fails');
+    await send('Lead', '/compact');
+    await h.waitFor(() => turnsOf('Lead')[2]?.result === '', 'both were tried again, in order');
+    await settle();
+    expect(turnsOf('Lead').map((t) => t.prompt)).toEqual(['FIRST', 'FIRST', '/compact']);
+    h.scripts.set('Lead', () => 'ok');
+    await send('Lead', 'SECOND');
+    await h.waitFor(() => status('FIRST', '/compact', 'SECOND').every((s) => s === 'delivered'), 'read');
+    expect(turnsOf('Lead').slice(3).map((t) => t.prompt)).toEqual(['FIRST', '/compact', 'SECOND']);
+  });
+
+  it('a later tell of the same chat does not overtake one that waits for the turn to end', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', T: 'Claude Personal' });
+    const work = gate();
+    h.scripts.set('Lead', (p) => (p === 'go' ? work.promise.then(() => 'ok') : 'ok'));
+    h.scripts.set('T', async (p, ctx) => (await ctx.call('tell', { chat: 'Lead', message: p })).text);
+    await send('Lead');
+    await h.holdForUser('Lead');
+    await send('T', 'TELL-1');
+    await h.waitFor(() => turnsOf('T')[0]?.result, 'told');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Lead').id, requestId: 'hold', allow: true });
+    await send('T', 'TELL-2');
+    await h.waitFor(() => turnsOf('T')[1]?.result, 'told again');
+    expect(h.proc('Lead').sentNow).toEqual([]);
+    work.open();
+    await h.waitFor(() => turnsOf('Lead').map((t) => t.prompt).join().match(/TELL-1[^]*TELL-2/), 'in order');
+  });
+
+  it('an answer that waits in the queue is not read by the ask_many that returned its ticket', async () => {
+    h = await startHarness({ askWaitMs: 8_000, quietMs: 80, quietCheckMs: 20 });
+    await h.setup({ Lead: 'Claude Work', X: 'Claude Personal', Auto: 'Claude Personal' });
+    for (const n of ['Lead', 'X']) await h.cmd({ type: 'set_permission_mode', chatId: h.chat(n).id, mode: 'manual' });
+    const work = gate();
+    let got = '';
+    h.scripts.set('X', () => work.promise.then(() => 'X-ANSWER'));
+    h.scripts.set('Lead', async (_p, ctx) => {
+      const ask = (chat: string) => ({ chat, message: 'job', reason: 'x', summary: 'x' });
+      got = (await ctx.call('ask_many', { asks: [ask('X'), ask('Auto')] })).text;
+      ctx.emit({ type: 'works' });
+      return never();
+    });
+    await send('Lead');
+    await h.waitFor(() => h.chat('Lead').openRequests?.length && h.chat('X').quietSince, 'a ticket for X, and the request');
+    await settle();
+    work.open();
+    await h.waitFor(() => row('X-ANSWER'), 'the answer');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Lead').id, requestId: h.chat('Lead').openRequests![0]!.requestId, allow: false });
+    await h.waitFor(() => got, 'the call returns');
+    await settle();
+    expect([got.includes('X-ANSWER'), status('X-ANSWER')]).toEqual([false, ['queued']]);
+  });
+
+  it.each(['its asker is stopped, then the chat crashes', 'the app quits'])('a tell that the app held back for the answer is not lost when %s', async (how) => {
+    h = await startHarness({ askWaitMs: 5_000 });
+    await h.setup({ Asker: 'Claude Work', W: 'Claude Personal' });
+    let told = '';
+    h.scripts.set('W', async (_p, ctx) => ((told = (await ctx.call('tell', { chat: 'Asker', message: 'FOUND-BUG-3' })).text), never()));
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'W', message: 'job' })).text : 'ok'));
+    await send('Asker');
+    await h.waitFor(() => told, 'told');
+    expect(told).toMatch(/^Not sent/);
+    if (how === 'the app quits') await end('a quit', 'W');
+    else {
+      await end('a stop', 'Asker');
+      await end('a crash of the chat', 'W');
+    }
+    await settle();
+    const n = turnsOf('Asker').length;
+    await send('Asker', 'again');
+    expect(once((await h.waitFor(() => turnsOf('Asker')[n], 'again')).prompt, 'FOUND-BUG-3')).toBe(true);
   });
 
   it('at a limit without a reset time gets a try every few minutes, and stays queued when the try hits the limit too', async () => {
