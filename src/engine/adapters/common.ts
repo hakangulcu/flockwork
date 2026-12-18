@@ -134,9 +134,12 @@ type Root = { pid?: number | undefined };
 // The CLI and everything below it. Claude Code runs each Bash command in its own process group, so the CLI's group alone
 // misses them; and once the CLI is gone its commands cannot be found any more.
 interface Tree {
-  pids: number[];
   send(signal: NodeJS.Signals): void;
+  gone(ms: number): Promise<void>; // waits until none of it is left, at most this long
 }
+
+// After SIGKILL: a process the system cannot end must not hold its chat for good.
+const KILLED_WAIT_MS = 1_000;
 
 // From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
 // descendant by pid), never to a group whose leader is not the CLI or below it.
@@ -158,11 +161,14 @@ async function processTree(root: number): Promise<Tree> {
   }
   const groups = new Set([root, ...[...tree.values()].filter((g) => g === root || tree.has(g))]);
   const loners = [...tree].filter(([, g]) => !groups.has(g)).map(([p]) => p);
+  const pids = [root, ...tree.keys()];
   return {
-    pids: [root, ...tree.keys()],
     send(signal) {
       for (const g of groups) trySignal(-g, signal);
       for (const p of loners) trySignal(p, signal);
+    },
+    async gone(ms) {
+      for (const until = Date.now() + ms; Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 20));
     },
   };
 }
@@ -188,15 +194,18 @@ export async function stopProcess(child: ChildProcess, graceMs: number, interrup
     await exited;
   }
   tree.send('SIGKILL');
+  await tree.gone(KILLED_WAIT_MS);
 }
 
-// Ends a CLI that does not stop, and everything below it: SIGTERM, then SIGKILL after graceMs unless all are gone.
+// Ends a CLI that does not stop, and everything below it: SIGTERM, then SIGKILL after graceMs unless all are gone. Resolves
+// when all have ended.
 export async function killTree(child: Root, graceMs = 1_000): Promise<void> {
   if (!child.pid) return;
   const tree = await processTree(child.pid);
   tree.send('SIGTERM');
-  for (const until = Date.now() + graceMs; Date.now() < until && tree.pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 50));
+  await tree.gone(graceMs);
   tree.send('SIGKILL');
+  await tree.gone(KILLED_WAIT_MS);
 }
 
 // When a process started, as ps prints it: with the pid it names one process, as pids are used again. The same text
