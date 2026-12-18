@@ -622,6 +622,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
       {dialog === 'task' && projectForNew && (
         <NewTaskDialog
+          key={projectForNew}
           model={model}
           projectId={projectForNew}
           run={run}

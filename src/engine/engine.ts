@@ -34,6 +34,7 @@ import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
+import { listBranches } from './repos.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -2186,6 +2187,12 @@ export class Engine {
         this.store.putProject(project);
         this.emit({ type: 'project', project: { ...project } });
         return project;
+      }
+      case 'list_branches': {
+        if ('repoPath' in cmd.from) return listBranches(cmd.from.repoPath, null, cmd.remote);
+        const project = this.projects.get(cmd.from.projectId);
+        if (!project) throw new Error(`No project ${cmd.from.projectId}`);
+        return listBranches(project.repoPath, project.baseBranch, cmd.remote);
       }
       case 'create_task': {
         const project = this.projects.get(cmd.projectId);

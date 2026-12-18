@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
+const LS_REMOTE_TIMEOUT_MS = 10_000;
 const SETUP_TIMEOUT_MS = 15 * 60_000;
 const SETUP_KILL_GRACE_MS = 3_000;
 const COPIES_FILE = 'orchestrator-copies.json'; // in the worktree's own git folder: the files copied in, with their hashes
@@ -34,12 +35,12 @@ interface GitResult {
   err: string;
 }
 
-export function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<GitResult> {
+export function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, env: NodeJS.ProcessEnv = {}): Promise<GitResult> {
   return new Promise((resolve) => {
     execFile(
       'git',
       args,
-      { cwd, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } },
+      { cwd, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env } },
       (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout).trim(), err: String(stderr).trim() || (error ? error.message : '') }),
     );
   });
@@ -70,19 +71,34 @@ export async function branchNameProblem(name: string): Promise<string | null> {
   return r.ok && r.out === name ? null : bad;
 }
 
-// Null when `repo` has the branch `base`, locally or as a fetched remote branch (or is no git repository: then
+// The branches git knows here, newest commit first: local ones (remote null) and fetched remote ones.
+export async function branchesOf(repo: string): Promise<{ name: string; remote: string | null }[]> {
+  const refs = (await git(repo, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out.split('\n').filter(Boolean);
+  return refs.flatMap((r): { name: string; remote: string | null }[] => {
+    if (r.startsWith('refs/heads/')) return [{ name: r.slice('refs/heads/'.length), remote: null }];
+    const m = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(r);
+    return m && m[2] !== 'HEAD' ? [{ name: m[2]!, remote: m[1]! }] : [];
+  });
+}
+
+// The branches the remote has now, fetched or not; none when it does not answer in time. Never asks for a password.
+export async function remoteBranches(repo: string, remote: string): Promise<string[]> {
+  const ssh = process.env.GIT_SSH_COMMAND || (await git(repo, ['config', '--get', 'core.sshCommand'])).out || 'ssh';
+  const quiet = { GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes` };
+  const r = await git(repo, ['ls-remote', '--heads', '--end-of-options', remote], LS_REMOTE_TIMEOUT_MS, quiet);
+  if (!r.ok) return [];
+  return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
+}
+
+// Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: then
 // tasks say so when they start); otherwise why not, with the branches it has.
 export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {
   if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) return null;
-  const refs = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out.split('\n').filter(Boolean);
-  const names = new Set(
-    refs.flatMap((r) => {
-      if (r.startsWith('refs/heads/')) return [r.slice('refs/heads/'.length)];
-      const m = /^refs\/remotes\/[^/]+\/(.+)$/.exec(r);
-      return m && m[1] !== 'HEAD' ? [m[1]!] : [];
-    }),
-  );
+  const names = new Set((await branchesOf(repo)).map((b) => b.name));
   if (names.has(base)) return null;
+  // Picked from the remote's own list: a task's start fetches it.
+  const remote = await remoteOf(repo);
+  if (remote && (await remoteBranches(repo, remote)).includes(base)) return null;
   if (!names.size) return `${repo} has no branch "${base}". It has no branches yet: make a first commit.`;
   // The likely ones first: the usual bases, then names close to the one given, then the rest by name.
   const want = base.toLowerCase();
@@ -97,7 +113,7 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
   return `${repo} has no branch "${base}". Branches found: ${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
 }
 
-const USUAL_BASES = ['main', 'master', 'staging', 'develop', 'dev'];
+export const USUAL_BASES = ['main', 'master', 'staging', 'develop', 'dev'];
 const SHOWN_BRANCHES = 10;
 
 function editDistance(a: string, b: string): number {
@@ -130,11 +146,11 @@ export function copyProblem(repo: string, file: string): string | null {
   return null;
 }
 
-// The remote the base branch follows, else origin, else the only remote; null without remotes.
-async function baseRemote(repo: string, base: string): Promise<string | null> {
+// The remote the base branch follows (when a base is given), else origin, else the first remote; null without remotes.
+export async function remoteOf(repo: string, base?: string): Promise<string | null> {
   const remotes = (await git(repo, ['remote'])).out.split('\n').filter(Boolean);
   if (!remotes.length) return null;
-  const configured = (await git(repo, ['config', '--get', `branch.${base}.remote`])).out;
+  const configured = base ? (await git(repo, ['config', '--get', `branch.${base}.remote`])).out : '';
   if (configured && remotes.includes(configured)) return configured;
   return remotes.includes('origin') ? 'origin' : remotes[0]!;
 }
@@ -168,11 +184,12 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
     throw new Error(`${repo} is not a git repository, so the task cannot have its own worktree.`);
   }
   const notes: MadeWorktree['notes'] = [];
-  const remote = await baseRemote(repo, base);
+  const remote = await remoteOf(repo, base);
   let startPoint: string | null = null;
   if (remote) {
-    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, base]);
+    // The remote branch is named in full: a clone of one branch would not keep another one it fetches.
     const tracking = `refs/remotes/${remote}/${base}`;
+    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`]);
     if (!fetched.ok) {
       const why = fetched.err.split('\n').filter(Boolean).at(-1) ?? 'unknown error';
       if (await hasRef(repo, tracking)) {
@@ -611,7 +628,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   if (!existsSync(where) || !own) {
     return { removed: false, text: `There was no worktree to remove at ${where}.`, warnings, ignored: [] };
   }
-  const remote = await baseRemote(repo, spec.baseBranch);
+  const remote = await remoteOf(repo, spec.baseBranch);
   if (remote) {
     const f = await git(repo, ['fetch', '--quiet', '--no-tags', remote]);
     if (!f.ok) warnings.push(`Could not fetch ${remote}; checked against what was last fetched.`);

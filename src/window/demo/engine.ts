@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withCrowd } from './crowd';
@@ -240,6 +240,13 @@ export class DemoEngine implements Connection {
         };
         this.emit({ type: 'task', task });
         return task;
+      }
+      case 'list_branches': {
+        const { from } = body;
+        const base = ('projectId' in from && this.app.projects.find((p) => p.id === from.projectId)?.baseBranch) || 'main';
+        const names = [base, 'main', 'staging', 'develop', 'release/2.4', 'fix/checkout-totals', 'feature/saved-carts', 'spike/new-search', ...(body.remote ? ['release/2.3'] : [])];
+        const tasks = this.app.tasks.flatMap((t) => ('projectId' in from && t.projectId === from.projectId && t.branch) || []);
+        return { branches: [...new Set([...names, ...tasks])], base, problem: null } satisfies BranchList;
       }
       case 'update_project': {
         const p = this.app.projects.find((x) => x.id === body.projectId);

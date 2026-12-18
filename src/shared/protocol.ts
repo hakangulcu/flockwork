@@ -81,6 +81,13 @@ export interface Project {
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
 }
 
+// The branches a task can start from, the one to offer first and the likely ones on top.
+export interface BranchList {
+  branches: string[];
+  base: string | null; // to preselect: the project's base branch, or the repository's default one
+  problem: string | null; // why there is nothing to pick from
+}
+
 export type TaskStatus = 'suggested' | 'open' | 'done' | 'dismissed';
 
 // What happened to a task's worktree: fetch, setup command, code branch changes, finishing.
@@ -331,6 +338,9 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
+  // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.
+  // remote: also ask the remote (read only, can take seconds) for branches never fetched here.
+  | { type: 'list_branches'; from: { projectId: Id } | { repoPath: string }; remote: boolean }
   // Makes the task's worktree; the base branch defaults to the project's. Reply data: Task.
   | { type: 'create_task'; projectId: Id; name: string; baseBranch?: string }
   | { type: 'start_suggested_task'; taskId: Id } // makes its worktree, as create_task does

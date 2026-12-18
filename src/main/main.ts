@@ -6,7 +6,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
 import { CHANNELS, type ConnectionInfo, type EngineState } from './bridge.js';
 import { launchEngine, type EngineProcess } from './engine.js';
-import { readRepo } from './git.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -166,9 +165,7 @@ function main() {
       buttonLabel: 'Choose',
       properties: ['openDirectory', 'createDirectory'],
     });
-    const dir = r.canceled ? undefined : r.filePaths[0];
-    if (!dir) return null;
-    return { path: dir, ...(await readRepo(dir)) };
+    return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.on(CHANNELS.notify, (e, n: unknown) => {
     if (!fromWindow(e) || !Notification.isSupported()) return;

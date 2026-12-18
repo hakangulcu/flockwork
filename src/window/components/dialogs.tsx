@@ -4,6 +4,7 @@ import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
 import { Model, accountBlocked, ago, effectiveRules, modelLabelOf, shortPath } from '../model';
+import { BranchPicker } from './BranchPicker';
 import { Own } from './icons';
 import { GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
@@ -425,7 +426,8 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   const ref = useModal(onClose);
   const project = model.project(projectId);
   const [name, setName] = useSession('newtask:name', '');
-  const [base, setBase] = useSession('newtask:base', project?.baseBranch ?? 'main');
+  const [picked, setPicked] = useSession(`newtask:base:${projectId}`, ''); // per project: never another one's branch
+  const base = picked || (project?.baseBranch ?? 'main');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'name';
@@ -434,7 +436,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
     setBusy(true);
     setError('');
     try {
-      const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() || project?.baseBranch }));
+      const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() }));
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -458,12 +460,9 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
           What is the job?
           <input autoFocus required maxLength={60} placeholder="Fix the checkout totals" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label className="w">
-          Base branch
-          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
-        </label>
+        <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
-          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base.trim() || 'base'} in its own worktree
+          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base} in its own worktree
           {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
           {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
         </p>
@@ -491,8 +490,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
   const ref = useModal(onClose);
   const [name, setName] = useSession('newproject:name', '');
   const [repoPath, setRepoPath] = useSession('newproject:repo', '');
-  const [baseBranch, setBaseBranch] = useSession('newproject:base', 'main');
-  const [note, setNote] = useSession('newproject:note', '');
+  const [baseBranch, setBaseBranch] = useSession('newproject:base', '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -500,10 +498,9 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
     if (!bridge) return;
     const picked = await bridge.pickFolder();
     if (!picked) return;
-    setRepoPath(picked.path);
-    if (!name.trim()) setName(picked.path.split('/').filter(Boolean).pop() ?? '');
-    if (picked.baseBranch) setBaseBranch(picked.baseBranch);
-    setNote(picked.isGitRepo ? '' : 'This folder is not a git repository. Chats in tasks need one for their worktrees.');
+    setRepoPath(picked);
+    setBaseBranch('');
+    if (!name.trim()) setName(picked.split('/').filter(Boolean).pop() ?? '');
   };
 
   const submit = async () => {
@@ -546,15 +543,11 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
             )}
           </span>
         </label>
-        {note && <p className="note w">{note}</p>}
         <label>
           Name
           <input required maxLength={40} placeholder="Shop API" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label>
-          Base branch
-          <input required maxLength={100} value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} />
-        </label>
+        {repoPath && <BranchPicker run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />}
         <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
         {error && <p className="err">{error}</p>}
         <div className="end">

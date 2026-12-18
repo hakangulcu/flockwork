@@ -6,6 +6,7 @@ import { Model, clock, describeTool, inputText, shortPath, tok } from '../model'
 import { sameScope } from '../state/reducer';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
 import { AccountSetup } from './accounts';
+import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
@@ -412,11 +413,8 @@ function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
           );
         }}
       >
-        <label className="w">
-          Base branch
-          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
-        </label>
-        <p className="note w">New tasks branch off the newest origin/{base.trim() || 'base'}; the New task dialog can pick another.</p>
+        <BranchPicker wide run={run} from={{ projectId: p.id }} value={base} onChange={setBase} />
+        <p className="note w">New tasks branch off the newest origin/{base}; the New task dialog can pick another.</p>
         <label className="w">
           Setup command
           <input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
