@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import type { EngineEvent } from '../../src/shared/protocol.js';
+import type { EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -20,6 +20,24 @@ function connect(query: string, origin?: string): Promise<EngineEvent> {
       ws.close();
     });
     ws.once('error', reject);
+  });
+}
+
+// A command over the WebSocket, built as the window's client builds it; resolves with the reply's data.
+function windowCommand(body: WindowCommandBody): Promise<unknown> {
+  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+  const id = 'window-1';
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no reply')), 2000);
+    ws.once('open', () => ws.send(JSON.stringify({ id, ...body })));
+    ws.on('message', (data) => {
+      const m = JSON.parse(String(data)) as EngineEvent;
+      if (m.type !== 'reply' || m.id !== id) return;
+      clearTimeout(timer);
+      ws.close();
+      if (m.ok) resolve(m.data);
+      else reject(new Error(m.error));
+    });
   });
 }
 
@@ -198,8 +216,9 @@ describe('the full-size chat view', () => {
     expect(said.images).toEqual([{ id: expect.any(String), mimeType: 'image/png', bytes: 11 }]);
     // A file in the data folder, not a row: the window loads it by id.
     expect(readdirSync(path.join(h.dataDir, 'images'))).toEqual([`${said.images![0]!.id}.png`]);
-    expect(await h.cmd({ type: 'get_image', id: said.images![0]!.id })).toEqual({ mimeType: 'image/png', data: png });
-    await expect(h.cmd({ type: 'get_image', id: '../orchestrator.db' })).rejects.toThrow('No such image.');
+    // Over the window's connection, as the window sends commands: its own id first, then the body.
+    expect(await windowCommand({ type: 'get_image', imageId: said.images![0]!.id })).toEqual({ mimeType: 'image/png', data: png });
+    await expect(h.cmd({ type: 'get_image', imageId: '../orchestrator.db' })).rejects.toThrow('No such image.');
 
     const big = Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType: 'image/png', data: big }] })).rejects.toThrow(

@@ -1968,7 +1968,7 @@ export class Engine {
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
-        return this.images.read(cmd.id);
+        return this.images.read(cmd.imageId);
       case 'get_messages':
         return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
       case 'set_rules': {

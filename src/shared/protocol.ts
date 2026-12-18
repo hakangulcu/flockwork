@@ -321,7 +321,7 @@ export type WindowCommandBody =
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
-  | { type: 'get_image'; id: Id } // reply data: { mimeType, data } with data in base64
+  | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
   | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]
