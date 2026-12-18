@@ -7,7 +7,7 @@
 //   can put an earlier prompt into the line.
 // - Enter during a turn keeps the message until the turn ends. Esc then puts it back into the line.
 
-import { keysOf } from './screen-keys.js';
+import { commandOf, keysOf } from './screen-keys.js';
 
 export type AgyLineState = 'empty' | 'text' | 'menu' | 'unknown';
 
@@ -33,7 +33,7 @@ export class AgyLine {
   private menuAt = 0;
   private clears = 0; // Ctrl+U, one after the other
   private escAt = -Infinity;
-  private enters: { at: number; waits: boolean }[] = []; // when the user sent something; waits: until the turn ends
+  private enters: { at: number; waits: boolean; command: string | null }[] = []; // when the user sent something; waits: until the turn ends
 
   // mode: question: agy's question takes the keys now, not the line. menu: it says that one does. busy: a turn runs.
   constructor(
@@ -51,11 +51,13 @@ export class AgyLine {
     return !this.text && !this.lost && !this.unsure && !this.menu && !this.enters.some((e) => e.waits);
   }
 
-  // Did the user send the prompt that agy took now? Each Enter counts once.
-  entered(): boolean {
+  // Did the user send the prompt that agy took now? Each Enter counts once. One on a command speaks only for a prompt that
+  // starts with it: most commands send none.
+  entered(prompt: string): boolean {
     this.enters = this.enters.filter((e) => e.waits || this.now() - e.at < ENTER_MS);
-    const [sent] = this.enters.splice(0, 1);
-    if (!sent) return false;
+    const i = this.enters.findIndex((e) => !e.command || prompt.trim().startsWith(e.command));
+    if (i < 0) return false;
+    const [sent] = this.enters.splice(i, 1) as [(typeof this.enters)[number]];
     // It went out, with all that stood there: whatever hid the line then is closed.
     this.unsure = this.appText = false;
     if (this.menuAt <= sent.at) this.menu = null;
@@ -185,7 +187,7 @@ export class AgyLine {
   }
 
   private send(): void {
-    this.enters.push({ at: this.now(), waits: this.mode() === 'busy' });
+    this.enters.push({ at: this.now(), waits: this.mode() === 'busy', command: commandOf(this.text) });
     this.unsure ||= this.lost;
     [this.text, this.exact, this.lost] = ['', true, false];
   }

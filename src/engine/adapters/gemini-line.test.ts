@@ -51,25 +51,27 @@ test('a command may have opened a menu: Esc closes it, and two Esc at once open 
 
 test('an Enter of the user counts once as the user\'s word: at once, or when the turn that it waits for has ended', () => {
   const line = typed('one\r');
-  expect([line.entered(), line.entered()]).toEqual([true, false]);
+  expect([line.entered('words'), line.entered('words')]).toEqual([true, false]);
   line.push('\r'); // nothing in it
-  expect(line.entered()).toBe(false);
+  expect(line.entered('words')).toBe(false);
   line.push('late\r');
   now += 11_000;
-  expect(line.entered()).toBe(false);
+  expect(line.entered('words')).toBe(false);
+  line.push('/usage\r\x1b'); // it sends no prompt, as some others do
+  expect([line.entered('words'), line.entered('/usage')]).toEqual([false, true]);
 
   mode = 'busy';
   line.push('queued\r');
   now += 60_000;
   line.turnEnded(false);
-  expect([line.entered(), line.state]).toEqual([true, 'empty']);
+  expect([line.entered('words'), line.state]).toEqual([true, 'empty']);
   line.push('queued\r');
   line.turnEnded(true); // agy puts it back into the line
-  expect([line.entered(), line.state]).toEqual([false, 'unknown']);
+  expect([line.entered('words'), line.state]).toEqual([false, 'unknown']);
   mode = null;
 
   const recalled = typed('\x1b[A', '\r', 'next');
-  expect([recalled.state, recalled.entered(), recalled.state]).toEqual(['unknown', true, 'text']);
+  expect([recalled.state, recalled.entered('words'), recalled.state]).toEqual(['unknown', true, 'text']);
 });
 
 test('what answers a question of agy\'s goes to it; a question that a command only printed hides no text', () => {
@@ -77,7 +79,7 @@ test('what answers a question of agy\'s goes to it; a question that a command on
   expect(after('my own words\r')).toBe('empty');
   mode = 'menu';
   const line = typed('\x1b[B', '1', '\r');
-  expect([line.state, line.entered()]).toEqual(['empty', false]);
+  expect([line.state, line.entered('words')]).toEqual(['empty', false]);
   expect(after('half a text')).toBe('unknown');
   mode = null;
 });

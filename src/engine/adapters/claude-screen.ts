@@ -36,7 +36,6 @@ const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
 const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
-const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
@@ -89,9 +88,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
   private lastPrompt = '';
+  private touched = false; // the user typed into the line since the app began to
 
   private unread: string[] = []; // taken during a prompt, and not read by the model yet
-  private late: { text: string; at: number }[] = []; // typed, and given up on before the CLI took them
   private left: string[] = []; // while the app stops it: what the model has not read
   private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
@@ -214,6 +213,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   /* ---------- the line: the user's keys, and the app's messages ---------- */
 
   protected onKeys(keys: string): void {
+    if (!this.asks()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     if (keys.includes('\x1b[Z')) this.mayPlan = true; // Shift+Tab: the next hook tells the mode
@@ -233,18 +233,41 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return '';
   }
 
+  protected asks(): boolean {
+    return this.requests.size > 0 || this.status() === 'waiting';
+  }
+
   protected async type(out: Out): Promise<void> {
     out.typed = true;
     this.held = '';
+    this.touched = false;
+    const gone = () => this.exited || !this.outbox.includes(out);
+    // A question that opens meanwhile would take the text and its Enter for the answer. What is in the line stays, under it.
+    const answered = async () => {
+      while (!gone() && this.asks()) {
+        this.releaseKeys(); // the user answers it
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return !gone() && !this.touched;
+    };
     let keys = this.line.state === 'text' ? '\x13' : '';
     for (const image of out.images) {
+      if (!(await answered())) break;
       const file = path.join(this.options.dir, `${randomUUID()}.${image.mimeType.split('/')[1]}`);
       writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
       this.pty.write(keys + paste(file.replaceAll(' ', '\\ ')));
       keys = '';
       await new Promise((r) => setTimeout(r, 500)); // the CLI reads the file
     }
-    if (this.exited || !this.outbox.includes(out)) return this.releaseKeys();
+    const free = await answered();
+    if (gone()) return this.releaseKeys();
+    if (!free) {
+      // The user typed next to the image: it goes again, whole, once the line is empty.
+      out.stuck = this.line.appText = true;
+      this.setWaits(NOT_TAKEN);
+      return this.pump();
+    }
+    this.held ??= '';
     this.pty.write(keys + typed(out.text));
     if (slashName(out.text)) this.command = { at: Date.now() };
     this.after(1_000, () => {
@@ -261,7 +284,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const out = this.outbox[0];
     const isOut = !!out?.typed && (!!this.command || text.includes(squash(out.text)));
     // Only an Enter in the window makes it the user's word: a command that runs in the chat could call the hook too.
-    const byUser = !own && (!isOut || out.stuck) && this.line.entered() && !isOut;
+    if (!own && !isOut && this.tookLate(prompt)) return; // the CLI was told to stop it
+    const byUser = !own && (!isOut || out.stuck) && this.line.entered(prompt) && !isOut;
     if (isOut || (out?.typed && !byUser && !own)) {
       this.outbox.shift();
       this.command = null;
@@ -275,10 +299,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.lastPrompt = out.text;
       this.ending?.now(); // the turn goes on with it
     } else {
-      this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
-      const late = this.late.findIndex((l) => !byUser && text.includes(squash(l.text)));
-      // The engine has this one back, and sends it again; the CLI was told to stop it.
-      if (late >= 0) return void this.late.splice(late, 1);
+      if (!byUser && this.tookLate(prompt, true)) return;
       this.ending?.now();
       if (byUser) {
         this.line.sent();
@@ -483,6 +504,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
     this.requests.set(requestId, { call, tool, input, at: Date.now() });
+    this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
       const questions = toQuestions(input);
@@ -714,6 +736,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // Twice a second while a turn is open: what no hook tells.
   private look(): void {
+    this.giveBack();
     if (!this.turnOpen || this.interrupting) return;
     this.readTranscript();
     const status = this.status();

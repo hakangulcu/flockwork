@@ -21,23 +21,27 @@ const RULE_BYTES = 20_000;
 // The server's name in agy's rules, log and tool names: <plugin>_<server>.
 export const serverIn = (name: string): string => `${PLUGIN}_${name}`;
 
-const readJson = (file: string): Json => {
+// An empty file says nothing, as none does. Null: it cannot be read.
+const readJson = (file: string): Json | null => {
   try {
-    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return value && typeof value === 'object' ? value : {};
+    const text = existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
+    const value: unknown = JSON.parse(text || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
   } catch {
-    return {}; // not there, or not readable
+    return null;
   }
+};
+// Without these the chat would run without what the user denies there.
+const userSettings = (file: string): Json => {
+  const settings = readJson(file);
+  if (settings) return settings;
+  throw new Error(`The app cannot read ${file}, which holds your own rules for agy. Correct it, then start the chat again; or choose "No screen" for Gemini chats in Setup.`);
 };
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
 const quoted = (file: string): string => `'${file.replaceAll("'", `'\\''`)}'`;
 
-export interface ChatFolder {
-  args: string[]; // for agy
-  sendsAtOnce: boolean; // the user's agy sends a message at once during a turn; by default it waits for the turn's end
-}
-
-export function writeChatFolder(dir: string, home: string, o: StartOptions): ChatFolder {
+// Returns the arguments for agy.
+export function writeChatFolder(dir: string, home: string, o: StartOptions): string[] {
   const file = (name: string, text: string, mode = 0o600) => {
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true, mode: 0o700 });
     writeFileSync(path.join(dir, name), text, { mode, flag: 'wx' });
@@ -58,8 +62,8 @@ export function writeChatFolder(dir: string, home: string, o: StartOptions): Cha
   file(`${plugin}/mcp_config.json`, JSON.stringify({ mcpServers: { [o.mcp.name]: server } }), 0o400);
   inPieces(o.instructions).forEach((text, i) => file(`${plugin}/rules/chat-${i + 1}.md`, `---\ntrigger: always_on\n---\n\n${text}\n`, 0o400));
 
-  const user = readJson(path.join(home, '.gemini/antigravity-cli/settings.json'));
-  const servers = [path.join(home, '.gemini/config/mcp_config.json'), path.join(o.cwd, '.agents/mcp_config.json')].flatMap((f) => Object.keys(readJson(f).mcpServers ?? {}));
+  const user = userSettings(path.join(home, '.gemini/antigravity-cli/settings.json'));
+  const servers = [path.join(home, '.gemini/config/mcp_config.json'), path.join(o.cwd, '.agents/mcp_config.json')].flatMap((f) => Object.keys(readJson(f)?.mcpServers ?? {}));
   const rules = (user.permissions ?? {}) as Json;
   const state = quoted(path.join(dir, 'state.json'));
   const title = user.title?.type === 'command' && typeof user.title.command === 'string' ? `\n{ ${user.title.command}\n} < ${state}` : '';
@@ -72,14 +76,12 @@ export function writeChatFolder(dir: string, home: string, o: StartOptions): Cha
       ask: list(rules.ask),
     },
     agentMode: '', // asks before edits and commands; "auto" comes with --mode, the one mode that has no name there
+    queuedMessages: 'queue', // Alt+M then sends at once, and no other key has to
     title: { type: 'command', command: `cat > ${state}.$$ && mv ${state}.$$ ${state}${title}` },
     ...(user.editorMode === 'vim' ? { editorMode: 'default' } : {}), // there the app could not know what a key does
   };
   file('settings.json', JSON.stringify(settings));
-  return {
-    args: ['--add-dir', path.join(dir, 'app'), '--settings', path.join(dir, 'settings.json'), ...(o.permissionMode === 'auto' ? ['--mode', 'auto'] : [])],
-    sendsAtOnce: user.queuedMessages === 'send-immediately',
-  };
+  return ['--add-dir', path.join(dir, 'app'), '--settings', path.join(dir, 'settings.json'), ...(o.permissionMode === 'auto' ? ['--mode', 'auto'] : [])];
 }
 
 // Whole lines, as many as fit into one rule file.

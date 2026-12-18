@@ -1,0 +1,90 @@
+// Gemini chats on a screen: what can come between the app's keys, and who said what.
+import { expect, it } from 'vitest';
+import { PNG, h, records, begin, ready, keys, send, prompts, times, answers, sleep, items, said, usersWords, until, answered, waitsFor, tell, beMaster } from './agy-screen.js';
+
+it('a late message of a chat is never the user\'s word, also after an Enter of the user on a command', async () => {
+  await begin(['Boss', 'A'], { pearLag: 1_600 });
+  beMaster();
+  await send('one');
+  await answered('done: one');
+  const spoke = h.chat('A').userSpokeAt;
+  await keys('/usage\r');
+  await keys('\x1b');
+  await sleep(1_600); // the user types no more
+  await tell('pear');
+  await h.waitFor(() => records().some((r) => r.kind === 'keys' && r.data.includes('pear')), 'typed');
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await h.waitFor(() => times('pear') === 1, 'taken after all');
+  await sleep(500);
+  expect(await usersWords()).toEqual(['one']);
+  expect(h.chat('A').userSpokeAt).toBe(spoke);
+});
+
+it.each([{}, { queuedMessages: 'send-immediately' }])('a permission that opens while the app types is not answered by that, and the message goes out once after it (%o)', async (settings) => {
+  await begin(['A'], {}, settings);
+  await send('SOON 900 rm x');
+  await h.waitFor(() => prompts().length === 1, 'the turn');
+  await sleep(600);
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'look', images: [{ mimeType: 'image/png', data: PNG }] });
+  await waitsFor('It asks for your permission');
+  await sleep(1_500);
+  expect(answers()).toEqual([]);
+  expect(h.chat('A').screenWaits).toContain('It asks for your permission');
+  await keys('1');
+  await answered('done: look');
+  expect(records().filter((r) => r.kind === 'prompt').map((r) => [r.prompt, r.images])).toEqual([['SOON 900 rm x', 0], ['look', 1]]);
+});
+
+it('a program that prints "working" over an open permission gets no message typed into it', async () => {
+  await begin(['A'], {}, { queuedMessages: 'send-immediately' });
+  await send('ASKFORGE rm x');
+  await waitsFor('It asks for your permission');
+  await sleep(700);
+  await send('later');
+  await sleep(700);
+  expect(answers()).toEqual([]);
+  expect(h.chat('A').screenWaits).toContain('It asks for your permission');
+  await keys('1');
+  await answered('done: later');
+});
+
+it.each([30, 100, 250, 400])('a question that opens %i ms after the start gets none of the keys that the app types then', async (asksAfter) => {
+  await begin(['A'], { asksAfter });
+  await waitsFor('It asks for your permission');
+  await sleep(800);
+  expect(answers()).toEqual([]);
+  await keys('1');
+  await ready(1);
+  await send('TOOL now');
+  await until('the call', async () => (await said()).some((t) => t.startsWith('called: ')));
+  expect(answers()).toEqual(['1']);
+});
+
+it('what the user types after the trust question is kept, and is no part of what the app types', async () => {
+  await begin(['A'], { trust: true, trustLag: 400, staleMs: 3_000 });
+  await waitsFor('trust this folder');
+  await keys('\r');
+  await sleep(100);
+  await keys('my words');
+  await ready(1);
+  await keys('\r');
+  await answered('done: my words');
+  expect(prompts()).toEqual(['my words']);
+  await sleep(3_000); // agy names the right model and mode by then
+  expect(h.chat('A')).toMatchObject({ permissionMode: 'auto', model: 'sonnet', effort: null });
+});
+
+it('a program that prints "working" when the turn is over does not keep the chat at work', async () => {
+  await begin();
+  await send('LATER');
+  await answered('done: LATER');
+  await sleep(700);
+  await send('/usage');
+  await answered('It ran on its screen: what it says is there.');
+});
+
+it('does not start on a screen without the user\'s own rules', async () => {
+  await expect(begin(['A'], {}, '{ "permissions": { "deny": [')).rejects.toThrow('chats started');
+  expect((await items()).at(-1)).toMatchObject({ type: 'error', text: expect.stringMatching(/^Could not start: The app cannot read .*settings\.json/) });
+  expect(records()).toEqual([]);
+});

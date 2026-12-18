@@ -1,56 +1,7 @@
-// Gemini chats on a screen of their own: the engine and the real adapter with a fake interactive agy in a pseudo-terminal.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
-import type { TranscriptItem } from '../../src/shared/protocol.js';
+// Gemini chats on a screen of their own, with the engine and a fake agy.
+import { expect, it } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
-import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
-import { startHarness, type Harness } from './harness.js';
-
-const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-agy-screen.mjs');
-let h: Harness;
-let records: () => any[];
-afterEach(() => h.close());
-
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, settings: object = {}): Promise<void> {
-  h = await startHarness({ quietCheckMs: 200 });
-  const home = path.join(tempDir(), "the user's home");
-  mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
-  mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
-  writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), JSON.stringify(settings));
-  writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { theirs: {} } }));
-  const s = scenario(home, { home, ...cli });
-  records = s.records;
-  const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'chats') });
-  h.gemini.start = (o) => real.start({ ...o, model: 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
-  await h.setup(Object.fromEntries(chats.map((c) => [c, 'Gemini'])));
-  if (!cli.trust) await ready(chats.length);
-}
-// The app has opened /mcp and closed it again.
-const ready = (n: number) => h.waitFor(() => records().filter((r) => r.kind === 'keys' && r.data === '\x1b').length >= n, 'the screens');
-const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
-const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
-const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt.trim()] : []));
-const times = (word: string) => prompts().join('\n').split(word).length - 1; // that agy read it
-const starts = () => records().filter((r) => r.kind === 'start');
-const items = async (chat = 'A') =>
-  ((await h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
-const said = async (chat = 'A') => (await items(chat)).flatMap((i) => (i.type === 'assistant_text' ? [i.text.trim()] : []));
-const usersWords = async () => (await items()).flatMap((i) => (i.type === 'user_text' && i.from === 'user' ? [i.text] : []));
-const until = async (what: string, test: () => Promise<boolean>) => {
-  const end = Date.now() + 12_000;
-  while (!(await test())) {
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify([records().filter((r) => r.kind !== 'start').slice(-12), h.chat('A'), (await items()).slice(-6)])}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-};
-const answered = (text: string, chat = 'A') => until(text, async () => (await said(chat)).includes(text) && h.chat(chat).state === 'finished_unread');
-const holds = (text = 'HOLD on') => h.waitFor(() => prompts().at(-1) === text && h.chat('A').step?.text.includes('sleep 99'), 'its command');
-const waitsFor = (words: string) => h.waitFor(() => h.chat('A').screenWaits?.includes(words), words);
-const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)?.status;
-const tell = (message: string) => h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message, reason: 'news' });
-const beMaster = () => void (h.chat('A').parentId = h.chat('Boss').id);
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, waitsFor, status, tell, beMaster } from './agy-screen.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -192,7 +143,7 @@ it('Esc ends the turn; a message that had not reached the model is the chat\'s n
   await send('HOLD on');
   await holds();
   await tell('pear');
-  await h.waitFor(() => records().some((r) => r.kind === 'keys' && r.data === '\x1bm'), 'sent');
+  await typedAndSent('pear');
   await keys('\x1b');
   await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
   expect((await items()).filter((i) => i.type === 'note' && i.text === 'You interrupted it on its screen.')).toHaveLength(1);
@@ -207,11 +158,10 @@ it('a master interrupts: what the chat had not read goes out once, and what the 
   await begin(['Boss', 'A'], { slowStep: true });
   beMaster();
   const stop = () => h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
-  const sentNow = (n: number) => h.waitFor(() => records().filter((r) => r.kind === 'keys' && r.data === '\x1bm').length === n, 'sent');
   await send('HOLD on');
   await holds();
   await tell('pear');
-  await sentNow(1);
+  await typedAndSent('pear');
   await stop();
   await send('next');
   await until('next', async () => (await said()).some((t) => t.includes('next')));
@@ -220,7 +170,7 @@ it('a master interrupts: what the chat had not read goes out once, and what the 
   await send('HOLD on');
   await holds();
   await tell('plum');
-  await sentNow(2);
+  await typedAndSent('plum');
   await new Promise((r) => setTimeout(r, 1_100));
   await keys('my draft');
   await stop();
@@ -311,7 +261,7 @@ it('"No screen" in Setup counts for Gemini alone', async () => {
 });
 
 it('in a task\'s worktree a Gemini chat starts without a screen: agy would ask there whether the user trusts the folder', async () => {
-  h = await startHarness();
+  await beginPlain();
   const { projectId } = await h.setup({ Worker: 'Gemini', Claude: 'Claude Work' }, { task: true });
   await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Shared', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null });
   await h.waitFor(() => h.chat('Shared').state === 'idle', 'its start');

@@ -2,7 +2,7 @@
 // so it must know whether something is there. It never reads the screen for this: what it cannot follow is 'unknown', and
 // then it types nothing. Which keys leave the line alone was tried on the CLI (2.1.353).
 
-import { CLICK, keysOf } from './screen-keys.js';
+import { CLICK, commandOf, keysOf } from './screen-keys.js';
 
 // text: a draft the CLI puts away and brings back around a message (Ctrl+S). command: a half-typed "/command" or
 // "!command", which it would not bring back. unknown: anything may stand there. It is empty again after Ctrl+C, or once the
@@ -37,7 +37,7 @@ export class InputLine {
   private escAt = -Infinity; // the last Esc that the CLI may take as the first of two
   private endedAt = -Infinity; // the last Esc that ended a turn or closed a menu
   private rewind = false; // the rewind menu may be open: an Enter in it puts an earlier prompt into the line
-  private enters: number[] = []; // when the user pressed Enter in it
+  private enters: { at: number; command: string | null }[] = []; // when the user pressed Enter in it
 
   // mode: menu: a question or a menu takes the keys now, not the line. busy: Ctrl+C ends the turn, and a draft stays.
   constructor(
@@ -88,10 +88,13 @@ export class InputLine {
     if (this.text) [this.text, this.stash] = ['', this.text];
   }
 
-  // Did the user send the prompt that the CLI took now? Each Enter counts once.
-  entered(): boolean {
-    this.enters = this.enters.filter((at) => this.now() - at < ENTER_MS);
-    return this.enters.shift() !== undefined;
+  // Did the user send the prompt that the CLI took now? Each Enter counts once. One on a command speaks only for a prompt
+  // that starts with it: most commands send none.
+  entered(prompt: string): boolean {
+    this.enters = this.enters.filter((e) => this.now() - e.at < ENTER_MS);
+    const i = this.enters.findIndex((e) => !e.command || prompt.trim().startsWith(e.command));
+    if (i >= 0) this.enters.splice(i, 1);
+    return i >= 0;
   }
 
   push(data: string): void {
@@ -192,7 +195,7 @@ export class InputLine {
 
   private enter(): void {
     if (this.text.endsWith('\\') && this.exact) return this.insert('\n', 1);
-    this.enters.push(this.now());
+    this.enters.push({ at: this.now(), command: commandOf(this.text) });
     if (/^\/\S*$/.test(this.text)) this.command = this.text;
     // An open list of files takes the Enter, as a command that wants more words does.
     if (this.command || /(^|\s)@\S*$/.test(this.text)) this.lost = true;

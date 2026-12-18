@@ -10,7 +10,10 @@
 //   turn ends only when the log or agy's own data (next) agrees, and it never counts as a word of the user.
 // - Its "title" command (gemini-config.ts) gets its session, model, mode, context and quota at each change: state.json here.
 // - Enter sends a message. During a turn it waits for the turn's end; Alt+M sends it at once: the model reads it at its next
-//   step, and a command that runs then goes on in the background. A paste arrives as it was, only without zero-width signs.
+//   step, and a command that runs then goes on in the background. On an idle chat Alt+M sends too, also a command.
+// - An open permission takes Enter for "Yes": it can open at any moment, between a look and a key. So the app never presses
+//   Enter. Alt+M does nothing in an open menu.
+// - A paste arrives as it was, only without zero-width signs. Nothing takes an attached image out of the line again.
 // - Esc ends the turn. What had not reached the model goes back into the line.
 // - Nothing tells that a menu is open, and there is no place for a draft: the app types only into a line that the user's keys
 //   left empty (gemini-line.ts).
@@ -23,6 +26,7 @@ import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.
 import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { lineDiff } from './diff.js';
+import { AgyChoice } from './gemini-choice.js';
 import { serverIn } from './gemini-config.js';
 import { AgyLine } from './gemini-line.js';
 import type { ChatProcess, PromptImage } from './types.js';
@@ -37,9 +41,9 @@ const TOOLS_MS = 6_000; // the app's tools are there within this
 const CONFIRM_MS = 8_000; // agy takes a message the app typed within this
 const LAG_MS = 1_500; // its state and the log agree within this
 const LOST_MS = 3_000; // a turn that agy says is over, and whose log has no end
-const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
-const CHOICE_MS = 5_000; // a key that changes the model or the mode shows in state.json within this
-const SETTLED_MS = 10_000; // while it starts, agy names another model and mode there for some seconds
+const FALSE_MS = 2_000; // a state that only a command printed
+const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes on within this
+const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
 const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
@@ -63,7 +67,6 @@ export interface GeminiScreenOptions {
   model: string | null; // its name, as agy shows it; null: not known
   effort: Effort | null; // the level it starts with; null: the model's own
   permissionMode: PermissionMode;
-  sendsAtOnce: boolean;
   stopGraceMs: number;
   onExit: () => void;
 }
@@ -83,8 +86,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private signal = { state: '', kind: '', at: 0 };
   private signalRest = ''; // the start of a signal whose end follows
   private starting = false;
-  private readonly startedAt = Date.now();
-  private asks: string | null = null; // what agy itself waits for
+  private asking: string | null = null; // what agy itself waits for
   private known: Json = {}; // state.json
   private knownText = '';
   private sessionId = '';
@@ -107,18 +109,20 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private kept: string[] = [];
   private sentDuring = false;
   private spent = { input: null as number | null, cached: null as number | null, output: null as number | null };
-  private late: { text: string; at: number }[] = []; // typed, and given back to the engine before agy took them
+  private readonly attached = new Set<string>(); // images that stand in the line
+  private unsent: Out | null = null; // a question opened while the app typed it: it may stand in the line
   private menuIsOurs = false; // a command of the app's may have opened one
   private limits = '';
-  private shown: { model: string; effort: string; mode: string } | null = null; // as agy last said them
-  private chosen: PermissionMode;
+  private readonly choice: AgyChoice;
+  private saidEdits = false;
+  private keysFrom = Infinity; // since when the user's keys are for the chat, and not for what it asks first
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs);
-    this.chosen = options.permissionMode;
+    this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
-      if (!this.ready) return 'question';
-      if (this.signal.state === 'blocked') return this.calls.some((c) => c.name === 'ask_question') ? 'question' : 'menu';
+      if (!this.ready && this.asking) return this.asking === TRUST ? 'menu' : 'question'; // a sign-in takes a text
+      if (this.signal.state === 'blocked' || this.known.tool_confirmation_pending) return this.calls.some((c) => c.name === 'ask_question') ? 'question' : 'menu';
       return this.works() ? 'busy' : null;
     });
     this.held = ''; // a key before it has started would answer what it asks first, unseen
@@ -161,7 +165,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   canRestart(): boolean {
-    return this.takesKeys && !this.turnOpen && !this.works() && this.signal.state !== 'blocked' && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
+    return this.takesKeys && !this.turnOpen && !this.works() && !this.asks() && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
   }
 
   async interrupt(): Promise<string[]> {
@@ -187,9 +191,10 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     }
     const unread = this.outbox.filter((o) => !o.prompt);
     if (waits()) {
-      this.late.push({ text: typed!.text, at: Date.now() });
-      if (free) this.clearLine(typed!);
-      else {
+      if (free) {
+        this.late.push({ text: typed!.text, at: Date.now() });
+        this.clearLine(typed!);
+      } else {
         // It stands between words of the user's, who decides about both: sent again, the chat could read it twice.
         unread.splice(0, unread.length, ...unread.filter((o) => o !== typed));
         this.item({ type: 'error', text: LEFT_IN_LINE });
@@ -210,10 +215,25 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   protected onKeys(keys: string): void {
     this.menuIsOurs = false; // the user is in it
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
+    // It answered what agy asks first, perhaps: what follows is for the line.
+    if (!this.ready && this.asking && keys.endsWith('\r')) {
+      this.held = '';
+      const { at } = this.signal;
+      this.after(HOLD_MS, () => this.signal.at === at && this.releaseKeys());
+    }
+  }
+
+  // agy's signal and what it says of itself must both have nothing open: a command's output could print the one.
+  protected asks(): boolean {
+    this.readState();
+    const { agent_state: state, tool_confirmation_pending: pending } = this.known;
+    return this.signal.state === 'blocked' || !!pending || !state || ['authenticating', 'initializing'].includes(state) || this.calls.some((c) => c.name === 'ask_question');
   }
 
   protected blocked(): string | null {
-    if (this.signal.state === 'blocked' || this.justTyped()) return '';
+    if (this.asks() || this.justTyped()) return '';
+    // A command waits for the end of the turn.
+    if (this.works() && slashName(this.outbox[0]!.text)) return '';
     if (this.menuIsOurs && !this.line.free) {
       this.menuIsOurs = false;
       this.pty.write('\x1b'); // what a command of the app's opened, if it did
@@ -226,20 +246,35 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   protected async type(out: Out): Promise<void> {
     out.typed = true;
+    this.unsent = null;
     this.held = '';
     this.line.appRows = out.text.split('\n').length;
-    for (const image of out.images) {
+    const gone = () => this.exited || !this.outbox.includes(out);
+    const command = !!slashName(out.text);
+    const pieces: (() => number)[] = out.images.filter((i) => !this.attached.has(i.data)).map((image) => () => {
       const file = path.join(this.options.dir, `${randomUUID()}.${image.mimeType.split('/')[1]}`);
       writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
       this.pty.write(paste(file.replaceAll(' ', '\\ '))); // it takes the path of an image for the image
-      await new Promise((r) => setTimeout(r, 500));
+      this.attached.add(image.data);
+      return 500;
+    });
+    pieces.push(() => {
+      this.pty.write(paste(command ? out.text.trim() : typedText(out.text)));
+      return 60;
+    });
+    for (const write of pieces) {
+      if (!gone() && !this.asks()) await new Promise((r) => setTimeout(r, write()));
     }
-    const command = !!slashName(out.text);
-    this.pty.write(paste(command ? out.text.trim() : typedText(out.text)));
-    await new Promise((r) => setTimeout(r, 60));
-    if (this.exited || !this.outbox.includes(out)) return this.releaseKeys();
+    if (gone()) return this.releaseKeys();
+    if (this.asks()) {
+      // A question has opened: what the app has typed may stand in the line under it.
+      this.unsent = out;
+      out.stuck = this.line.appText = true;
+      this.releaseKeys();
+      return this.pump();
+    }
     const during = this.works();
-    this.pty.write(during && !command && !this.options.sendsAtOnce ? '\x1bm' : '\r');
+    this.pty.write(SEND);
     if (command) this.command = { at: Date.now() };
     this.after(1_000, () => {
       if (this.outbox[0] === out && !this.command) this.line.appText = true;
@@ -247,6 +282,19 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     });
     // During a turn the model reads it at its next step, whenever that is.
     if (!during) this.confirm(out, CONFIRM_MS, NOT_TAKEN);
+  }
+
+  // The question is closed: the app takes out of the line what it had typed, and types it again.
+  private typeAgain(): void {
+    const out = this.unsent;
+    if (!out || this.interrupting || this.asks() || this.justTyped()) return;
+    if (this.outbox[0] !== out || !out.stuck) this.unsent = null;
+    else if (!this.line.free) this.setWaits(NOT_TAKEN);
+    else {
+      this.unsent = null;
+      this.clearLine(out);
+      this.pump();
+    }
   }
 
   // Deletes a message of the app's, which stands alone in the line.
@@ -257,11 +305,12 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   // agy took a message: one the app typed, the user's, or what the user's command asked for.
   private took(prompt: string, images: number): void {
-    const text = squash(prompt);
     const out = this.outbox[0];
-    const isOut = !!out?.typed && (!!this.command || text.includes(squash(out.text)));
+    const isOut = !!out?.typed && (!!this.command || squash(prompt).includes(squash(out.text)));
+    this.attached.clear();
+    if (!isOut && this.tookLate(prompt)) return;
     if (isOut) {
-      if (out.stuck) this.line.entered(); // the user sent it
+      if (out.stuck) this.line.entered(prompt); // the user sent it
       this.outbox.shift();
       this.command = null;
       this.confirmed();
@@ -270,11 +319,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       if (images < out.images.length) this.item({ type: 'error', text: 'agy did not take the image of this message, only its text. Paste the path of the image on its screen instead.' });
     } else {
       // Only an Enter in the window makes it the user's word: what a chat runs could write to the log too.
-      const byUser = this.line.entered();
-      this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
-      const late = this.late.findIndex((l) => !byUser && text.includes(squash(l.text)));
-      // The engine has this one back, and sends it again.
-      if (late >= 0) return void this.late.splice(late, 1);
+      const byUser = this.line.entered(prompt);
+      if (!byUser && this.tookLate(prompt, true)) return;
       this.began(byUser ? prompt.trim() : null);
     }
     if (this.busy) this.sentDuring = true;
@@ -327,7 +373,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.signal = { state, kind, at: Date.now() };
     if (state === 'working') this.workedAt = this.signal.at;
     if (state === 'blocked') return this.onBlocked(kind, plain(msg).replace(/\s+/g, ' ').trim().slice(0, 200));
-    this.waitsFor(null);
+    if (!this.ready || !this.asks()) this.waitsFor(null);
     if (!this.ready && state === 'idle') void this.started();
     this.settle();
     this.pump();
@@ -338,13 +384,14 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       const { at } = this.signal;
       const ask = (why: string) => {
         if (this.signal.at !== at) return;
-        this.held = null; // from here on the user sees what the keys answer
+        this.held = null; // what was pressed before goes nowhere; from here on the user sees what the keys answer
         this.waitsFor(why);
       };
       if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
       else ask(TRUST);
       return;
     }
+    this.releaseKeys(); // the next ones answer it
     const ends = /[.?!…]$/.test(what) ? '' : '.';
     if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer on its screen.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
@@ -353,42 +400,72 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   // What agy waits for goes before what a message of the app waits for.
   private waitsFor(why: string | null): void {
-    if (this.asks === why) return;
-    this.asks = why;
+    if (this.asking === why) return;
+    this.asking = why;
     super.setWaits(why);
   }
 
   protected override setWaits(why: string | null): void {
-    if (!this.asks) super.setWaits(why);
+    if (!this.asking) super.setWaits(why);
   }
 
   // Past its first questions. The MCP servers start with the first message, too late for the first turn, or when the /mcp
-  // panel opens: the app opens it, and closes it again.
+  // panel opens: the app opens it, and closes it again. A question can open here too, and the user may have typed already.
   private async started(): Promise<void> {
     if (this.starting) return;
-    this.starting = true;
-    this.ready = true;
+    this.starting = this.ready = true;
+    this.keysFrom = Date.now();
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const listed = () => existsSync(path.join(this.options.dir, 'listed'));
+    // Any key of the app's could answer a question.
+    const closed = async () => {
+      while (this.asks() && !this.exited) await wait(50);
+      this.held ??= '';
+      return !this.exited;
+    };
     this.held ??= '';
     if (this.options.sessionId) await wait(300); // it draws what was said before
-    this.pty.write(paste('/mcp'));
-    await wait(60);
-    this.pty.write('\r');
-    const listed = path.join(this.options.dir, 'listed');
-    for (const end = Date.now() + TOOLS_MS; !existsSync(listed) && Date.now() < end && !this.exited; ) await wait(50);
-    await wait(150);
+    for (let asked = true; asked && !this.exited; ) {
+      await this.untilFree();
+      if (this.exited) return;
+      this.pty.write(paste('/mcp'));
+      await wait(60);
+      asked = this.asks();
+      if (!asked) this.pty.write(SEND);
+      for (const end = Date.now() + TOOLS_MS; !asked && !listed() && Date.now() < end && !this.exited; asked = this.asks()) await wait(50);
+      await wait(150);
+      if (!(await closed())) return;
+      this.pty.write('\x1b');
+      await wait(200); // read together with the next key it would be Alt
+      if (!(await closed())) return;
+      // A question that opened on the way may have left it in the line, next to words of the user's perhaps.
+      if (this.line.free) this.pty.write('\x15\x15');
+      else this.line.appText = asked;
+      asked &&= !listed();
+    }
     if (this.exited) return;
-    this.pty.write('\x1b');
-    if (!existsSync(listed)) this.item({ type: 'error', text: NO_TOOLS });
-    await wait(200);
+    if (!listed()) this.item({ type: 'error', text: NO_TOOLS });
     this.takesKeys = true;
     this.releaseKeys();
     this.pump();
   }
 
+  // Until no question is open and nothing stands in the line. The user's keys wait only while the app types.
+  private async untilFree(): Promise<void> {
+    for (const since = Date.now(); !this.exited; await new Promise((r) => setTimeout(r, 50))) {
+      const asks = this.asks();
+      if (!asks && this.line.state === 'empty' && this.line.free && !this.works()) break;
+      if (asks && this.signal.state !== 'blocked' && Date.now() - since < START_MS) continue; // state.json comes a moment later
+      if (this.held !== null) this.releaseKeys();
+      this.setWaits(!this.known.agent_state ? NO_SIGNAL : this.works() ? null : HALF_TYPED);
+    }
+    this.held ??= '';
+    this.setWaits(null);
+  }
+
   private notStarted(): void {
     if (this.ready) return;
-    if (!this.asks && !this.signal.state) {
+    if (!this.asking && !this.signal.state) {
       this.held = null;
       super.setWaits(this.known.agent_state === 'idle' ? NO_SIGNAL : ASKS_FIRST);
     }
@@ -409,7 +486,6 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.known = now;
     const id = typeof now.conversation_id === 'string' ? now.conversation_id : '';
     if (/^[\w-]+$/.test(id) && id !== this.sessionId) this.follow(id, 0);
-    if (this.byUser()) this.settings(now);
     this.onQuota((now.quota ?? {}) as Json);
   }
 
@@ -428,44 +504,26 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.emit({ type: 'session', sessionId: id });
   }
 
-  // The user pressed a key just now, so what changes is the user's choice.
-  private byUser(): boolean {
-    return this.takesKeys && Date.now() - this.line.lastKey < CHOICE_MS;
-  }
-
-  // Tells the engine what the user changed on the screen: what differs from what agy said before, or from what it was told to
-  // start with. Also at a turn's end: agy takes another model, without a word, when it does not know the one it is given.
-  private settings(now: Json): void {
-    const effort = String(now.model?.effort ?? '');
-    const name = String(now.model?.display_name ?? now.model?.id ?? '');
+  // Tells the engine what the user changed on the screen.
+  private settings(): void {
+    if (!this.knownText) return;
+    const { model: is, cycle_mode: mode } = this.known;
+    const effort = String(is?.effort ?? '');
+    const name = String(is?.display_name ?? is?.id ?? '');
     const model = effort && name.toLowerCase().endsWith(` (${effort})`) ? name.slice(0, -effort.length - 3) : name; // "Gemini Neon (Low)"
-    const { options } = this;
-    const was = this.shown ?? { model: options.model ?? model, effort: options.effort ?? effort, mode: options.permissionMode === 'auto' ? 'auto' : 'default' };
-    this.shown = { model, effort, mode: String(now.cycle_mode ?? 'default') };
-    const changed = {
-      ...(model && model !== was.model ? { model: { id: model, label: model } } : {}),
-      ...(effort && effort !== was.effort ? { effort: effort as Effort } : {}),
-      ...this.modeChange(was.mode, this.shown.mode),
-    };
-    if (changed.model || changed.effort) this.line.ran();
-    if (Object.keys(changed).length) this.emit({ type: 'settings', ...changed });
-  }
-
-  private modeChange(was: string, now: string): { permissionMode?: PermissionMode } {
-    if (now === was || now === 'plan') return {};
-    if (now === 'accept-edits') {
-      // Between the two that the map knows. Shift+Tab also passes it on the way to auto.
-      this.after(CHOICE_MS, () => void (this.shown?.mode === now && this.item({ type: 'note', text: ACCEPTS_EDITS })));
-      return this.choose('manual');
-    }
-    // Asking less is the user's choice: a key of the user's comes before it.
-    return now === 'auto' ? (this.byUser() ? this.choose('auto') : {}) : this.choose('manual');
-  }
-
-  private choose(mode: PermissionMode): { permissionMode?: PermissionMode } {
-    if (mode === this.chosen) return {};
-    this.chosen = mode;
-    return { permissionMode: mode };
+    const { lastKey } = this.line;
+    const change = this.choice.see({ model, effort, mode: String(mode ?? 'default') }, lastKey > this.keysFrom ? lastKey : 0);
+    if (!change) return;
+    if (change.model || change.effort) this.line.ran();
+    if (Object.keys(change).length) this.emit({ type: 'settings', ...change });
+    // Shift+Tab also passes it on the way to auto.
+    const edits = () => this.known.cycle_mode === 'accept-edits';
+    if (!edits()) this.saidEdits = false;
+    else this.after(5_000, () => {
+      if (!edits() || this.saidEdits) return;
+      this.saidEdits = true;
+      this.item({ type: 'note', text: ACCEPTS_EDITS });
+    });
   }
 
   private onQuota(quota: Json): void {
@@ -512,7 +570,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   private onModel(l: Json): void {
-    if (this.signal.state === 'blocked' && this.ready && Date.parse(String(l.created_at)) > this.signal.at) this.unblocked(); // it goes on
+    if (this.signal.state === 'blocked' && this.ready && Date.parse(String(l.created_at)) > this.signal.at) this.corrected('working'); // it goes on
     if (!this.busy && this.workedAt > this.endedAt) {
       // Without a prompt before it, agy goes on by itself: a command in the background ended, for example.
       this.began(null);
@@ -613,7 +671,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.setWaits(null);
     this.turnOpen = false;
     this.readState();
-    if (this.knownText && Date.now() - this.startedAt > SETTLED_MS) this.settings(this.known);
+    this.settings();
     if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     if (error && /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error)) {
@@ -657,14 +715,18 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private look(): void {
     this.readState();
     this.readLog();
-    // A question that only a command printed: agy itself has nothing open.
-    if (this.ready && this.signal.state === 'blocked' && !this.calls.length && this.known.agent_state === 'idle' && Date.now() - this.signal.at > 2_000) this.unblocked();
+    this.settings();
+    // Work or a question that only a command printed: agy itself is idle.
+    if (this.ready && ['blocked', 'working'].includes(this.signal.state) && !this.calls.length && this.known.agent_state === 'idle' && Date.now() - this.signal.at > FALSE_MS) this.corrected('idle');
+    if (this.ready && this.asking && !this.asks()) this.waitsFor(null);
+    this.giveBack();
+    this.typeAgain();
     if (this.command && !this.works() && Date.now() - this.command.at > LAG_MS) this.commandDone();
     this.settle();
   }
 
-  private unblocked(): void {
-    this.signal = { state: this.busy ? 'working' : 'idle', kind: '', at: Date.now() };
+  private corrected(state: 'working' | 'idle'): void {
+    this.signal = { state, kind: '', at: Date.now() };
     this.waitsFor(null);
     this.pump();
   }

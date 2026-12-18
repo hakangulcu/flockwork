@@ -13,6 +13,7 @@ import type { ChatProcessEvent, PromptImage } from './types.js';
 
 type Json = Record<string, any>;
 
+const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 
 export const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
@@ -95,9 +96,11 @@ export abstract class CliScreen {
   protected readonly outbox: Out[] = [];
   protected command: { at: number } | null = null; // the first of the outbox is a slash command, and runs
   protected held: string | null = null; // the user's keys while the app types
+  private aside = ''; // of these, what was pressed before a question opened: it would answer that, unseen
   private readonly child: EventEmitter & { pid: number; exitCode: number | null; signalCode: null; stdin: { end(): void } };
   protected state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private waits: string | null = null;
+  protected late: { text: string; at: number }[] = []; // typed, and given back to the engine before the CLI took them
   private lastAlive = 0;
   private firstOutput = ''; // until it has started: why it could not
   private readonly timers = new Set<NodeJS.Timeout>();
@@ -143,6 +146,7 @@ export abstract class CliScreen {
   protected abstract onKeys(keys: string): void; // of the user, on their way to the CLI
   protected abstract blocked(): string | null; // why nothing can be typed now: '' for a moment, else what the user can do. Null: it can.
   protected abstract type(out: Out): Promise<void>;
+  protected abstract asks(): boolean; // a question is open, or a menu: it takes the next key
 
   private userTyped(data: string): void {
     const keys = data.replaceAll('\x1a', ''); // Ctrl+Z would stop the CLI for good: no shell is there to bring it back
@@ -156,10 +160,19 @@ export abstract class CliScreen {
     this.pty.write(keys);
   }
 
+  // To the line, so after the question when one has opened meanwhile.
   protected releaseKeys(): void {
     const keys = this.held;
     this.held = null;
-    if (keys) this.userTyped(keys);
+    if (keys && this.asks()) this.aside += keys;
+    else if (keys) this.userTyped(keys);
+  }
+
+  protected giveBack(): void {
+    if (!this.aside || this.held !== null || this.asks()) return;
+    const keys = this.aside;
+    this.aside = '';
+    this.userTyped(keys);
   }
 
   protected justTyped(): boolean {
@@ -169,6 +182,7 @@ export abstract class CliScreen {
   // Types the next message once the line is free, one at a time.
   protected pump(): void {
     clearTimeout(this.pumpTimer);
+    this.giveBack();
     const out = this.outbox[0];
     if (!out || !this.takesKeys || this.exited || this.interrupting) return;
     if (out.typed && !out.stuck) return;
@@ -195,6 +209,16 @@ export abstract class CliScreen {
 
   protected confirmed(): void {
     clearTimeout(this.confirmTimer);
+  }
+
+  // Did the CLI take one of those after all? The engine has it back, and sends it again. This comes before the question
+  // whether the user sent it: an Enter of the user's could be for something else. more: it may be a part of the prompt.
+  protected tookLate(prompt: string, more = false): boolean {
+    this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
+    const text = squash(prompt);
+    const i = this.late.findIndex((l) => (more ? text.includes(squash(l.text)) : text === squash(l.text)));
+    if (i >= 0) this.late.splice(i, 1);
+    return i >= 0;
   }
 
   /* ---------- the process ---------- */

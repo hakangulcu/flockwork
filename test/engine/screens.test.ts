@@ -11,6 +11,7 @@ import type { Viewer } from '../../src/engine/screens.js';
 import { startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 let h: Harness;
 let records: () => any[];
 afterEach(() => h.close());
@@ -372,4 +373,36 @@ it('"No screen" in Setup starts the next chats without one', async () => {
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
   expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true });
+});
+
+it('a permission that opens while the app types an image is not answered by that, and the message goes out once after it', async () => {
+  await begin();
+  await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
+  await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'started again');
+  await send('SOON rm x');
+  await h.waitFor(() => prompts().length === 1, 'the turn');
+  await new Promise((r) => setTimeout(r, 450));
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'look', images: [{ mimeType: 'image/png', data: PNG }] });
+  await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+  expect(h.chat('A').state).toBe('needs_permission');
+  await keys('y');
+  await answered('done: [Image #1] look');
+  expect(prompts()).toEqual(['SOON rm x', '[Image #1] look']);
+});
+
+it('a late message of a chat is never the user\'s word, also after an Enter of the user on a command', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_600 });
+  h.chat('A').parentId = h.chat('Boss').id;
+  await keys('/menu\r');
+  await new Promise((r) => setTimeout(r, 200));
+  await keys('\x1b');
+  await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
+  await h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message: 'pear', reason: 'news' });
+  await h.waitFor(() => prompts().length === 1, 'typed');
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect((await items()).filter(({ item }) => item.type === 'user_text' && item.from === 'user')).toEqual([]);
+  expect(h.chat('A').userSpokeAt ?? null).toBeNull();
 });

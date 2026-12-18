@@ -138,7 +138,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   Setup > **Claude chats** > **No screen** runs the chats that start from then on without one, drawn as below.
 - **A Gemini chat on its own screen.** The same with Antigravity (`agy`). Its permissions and questions are answered on the
   screen; the card shows what it asks. agy cannot put half a text away: while something may stand in its line, a message
-  waits, and the card says what to press. agy asks in each new folder whether you trust it; so that no chat in a
+  waits, and the card says what to press. The app never presses Enter there, which would also say yes to a permission that has
+  just opened: it sends with Alt+M. For that, Enter during a turn waits for the turn's end, also if your agy settings send at
+  once. agy asks in each new folder whether you trust it; so that no chat in a
   task waits for that, only Gemini chats in the project's own folder get a screen, and those in a worktree run without one.
   Esc on the screen puts a message that the chat had not read back into the line; the app takes its own out again. Setup >
   **Gemini chats** > **No screen** runs the chats that start from then on without one.

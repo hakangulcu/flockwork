@@ -57,12 +57,12 @@ test('knows what a Ctrl+C, a menu and an Enter did', () => {
   mode = 'menu';
   line.push('\r\r');
   expect(line.state).toBe('unknown'); // an earlier prompt may stand there
-  // Two commands: each Enter speaks for one prompt, and only for a while.
-  expect([line.entered(), line.entered(), line.entered()]).toEqual([true, true, false]);
+  // An Enter on a command speaks for no other prompt. Any other speaks for one, and only for a while.
+  expect([line.entered('words'), line.entered('/cost'), line.entered('/cost')]).toEqual([false, true, false]);
   mode = null;
   line.push('\x03late\r');
   now = 20_000;
-  expect(line.entered()).toBe(false);
+  expect(line.entered('late')).toBe(false);
 });
 
 test('two Esc count as one double press only where the CLI takes them as one', () => {

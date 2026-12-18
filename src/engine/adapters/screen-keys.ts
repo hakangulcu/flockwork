@@ -7,6 +7,9 @@ const KEY = /^\x1b(?:\[[\d;]*[A-Za-z~]|O[A-Za-z]|[^\x1b[\]OP])/;
 
 export const CLICK = /^\x1b\[(?:<0;|M )/;
 
+// The "/command" or "!command" that a line starts with.
+export const commandOf = (text: string): string | null => /^[/!]\S*/.exec(text.trim())?.[0] ?? null;
+
 export interface Key {
   key: string; // as it was sent
   paste: string | null; // the pasted text

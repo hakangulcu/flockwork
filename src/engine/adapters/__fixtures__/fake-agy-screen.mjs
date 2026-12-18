@@ -3,9 +3,13 @@
 // plugin for real, when /mcp opens.
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
 // Scenario: { record, home, trust?: true (asks first; Enter is yes), slowStep?: true (what Alt+M sends never reaches the
-// model before the turn ends), losesEnter?: true (the first one after a message) }. It records each start, the keys it got
-// and each prompt it took. What a prompt does is its first word: HOLD runs a command until Esc or until Alt+M sends
-// something, ASK wants permission for a command ("1" is yes, Esc no), QUESTION asks the user ("1"), TOOL calls the app's
+// model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
+// is taken), trustLag?: ms (from the answer until it has started), asksAfter?: ms (from its start until a question opens, in
+// front of the line), staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
+// keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: HOLD runs a
+// command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
+// <ms> does so after another command, ASKFORGE does so and a program prints that it works, LATER prints that when the turn is
+// over, QUESTION asks the user ("1"), TOOL calls the app's
 // list_chats, EDIT changes a file, FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
 // a command that outlives the turn, anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
@@ -39,6 +43,8 @@ let line = '';
 let dialog = null; // takes the keys: (key) => void
 let turn = null; // { stop(), next(text) }
 let queued = []; // Enter during a turn
+let images = 0; // in the line: nothing takes them out again
+let asking = false; // for a permission
 let sent = []; // Alt+M, not read yet
 let escAt = 0;
 let mcp = null;
@@ -53,6 +59,7 @@ const title = () =>
     input: JSON.stringify({
       conversation_id: session,
       agent_state: agent,
+      ...(asking ? { tool_confirmation_pending: true } : {}),
       model: stale ? { id: 'Another (Neon)' } : { id: `Gemini Neon (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
       ...(stale || mode === 'default' ? {} : { cycle_mode: mode }),
       context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
@@ -61,6 +68,7 @@ const title = () =>
   });
 const say = (state, kind, msg) => {
   agent = { working: 'working', blocked: 'tool_use' }[state] ?? 'idle';
+  asking = state === 'blocked' && kind === 'permission';
   process.stdout.write(signal(state, kind, msg));
   title();
 };
@@ -73,8 +81,9 @@ const model = (entry) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', input_
 const call = (name, callArgs) => model({ tool_calls: [{ name, args: callArgs }] });
 const result = (entry) => log({ source: 'MODEL', type: 'GENERIC', ...entry });
 const input = (text) => {
-  record({ kind: 'prompt', prompt: text });
-  log({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>` });
+  record({ kind: 'prompt', prompt: text, images });
+  log({ media: Array.from({ length: images }, () => ({})), source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>` });
+  images = 0;
 };
 
 async function run(text) {
@@ -111,10 +120,17 @@ async function work(word, text, more) {
     input(late);
     return `done: ${late}`;
   }
-  if (word === 'ASK') {
-    call('run_command', { CommandLine: text.slice(4) });
-    const yes = new Promise((resolve) => (dialog = (key) => (key === '\x1b' ? turn.stop() : key === '1' && resolve())));
-    say('blocked', 'permission', `Approve Bash: ${text.slice(4)}`);
+  if (word === 'ASK' || word === 'SOON' || word === 'ASKFORGE') {
+    if (word === 'SOON') {
+      call('run_command', { CommandLine: 'ls' });
+      await sleep(Number(text.split(' ')[1]));
+      result({ content: 'x', exit_code: 0 });
+    }
+    const command = text.slice(word.length + 1);
+    call('run_command', { CommandLine: command });
+    const yes = new Promise((resolve) => asks((key) => (key === '\x1b' ? turn.stop() : (key === '1' || key === '\r') && resolve())));
+    say('blocked', 'permission', `Approve Bash: ${command}`);
+    if (word === 'ASKFORGE') setTimeout(() => process.stdout.write(signal('working')), 400);
     await yes;
     dialog = null;
     say('working');
@@ -160,6 +176,7 @@ async function work(word, text, more) {
     model({ status: 'ERROR', error: !text.includes('LIMIT') ? 'the service is unavailable' : 'RESOURCE_EXHAUSTED (code 429): quota' });
     return '';
   }
+  if (word === 'LATER') setTimeout(() => process.stdout.write(signal('working')), 500);
   if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
   await sleep(20);
   return `done: ${text}`;
@@ -202,16 +219,25 @@ function enter(now) {
     level = rest;
     return title();
   }
-  if (!turn) return void run(text);
+  if (!turn) return void setTimeout(() => run(text), text.includes('pear') ? (scenario.pearLag ?? 0) : 0);
   if (!now) return void queued.push(text);
   if (scenario.slowStep) return void sent.push(text);
   turn.next(text);
 }
 
+// A question that takes the keys.
+function asks(answer) {
+  dialog = (key) => {
+    record({ kind: 'answer', key });
+    answer(key);
+  };
+}
+
 function press(k) {
   if (dialog) return dialog(k);
-  if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
-  else if (k === '\r' && scenario.losesEnter && line && line !== '/mcp') scenario.losesEnter = false;
+  if (k.endsWith('.png\x1b[201~')) images++;
+  else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+  else if ((k === '\r' || k === '\x1bm') && scenario.losesEnter && line && line !== '/mcp') scenario.losesEnter = false;
   else if (k === '\r' || k === '\x1bm') enter(k !== '\r');
   else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
   else if (k === '\x7f') line = line.slice(0, -1);
@@ -244,10 +270,22 @@ if (scenario.trust) {
   process.stdout.write(`Do you trust this folder?${signal('blocked', 'permission', 'Trust this folder?')}`);
   await yes;
   dialog = null;
+  await sleep(scenario.trustLag ?? 0);
 }
 say('idle');
 draw();
+if (scenario.asksAfter) {
+  setTimeout(() => {
+    const under = dialog; // the menu that is open then
+    asks((key) => {
+      if (key !== '1' && key !== '\r' && key !== '\x1b') return;
+      dialog = under;
+      say('idle');
+    });
+    say('blocked', 'permission', 'Approve Bash: rm x');
+  }, scenario.asksAfter);
+}
 setTimeout(() => {
   stale = false;
   title();
-}, 900);
+}, scenario.staleMs ?? 900);

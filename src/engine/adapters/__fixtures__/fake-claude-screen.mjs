@@ -4,7 +4,7 @@
 // Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true, slowHook?: ms before a prompt's hook,
 // losesEnter?: true (the first one after a paste) }. It records each start, the keys it got and each prompt it took.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, ASK wants permission for a
-// command ("y" or Esc on the screen), QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
+// command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
@@ -117,7 +117,8 @@ async function screen() {
       return new Promise(() => {});
     }
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
-    if (word === 'ASK' || word === 'QUESTION') return ask(word, prompt);
+    if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
+    if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
     return `done: ${prompt}`;
   }
@@ -125,11 +126,11 @@ async function screen() {
   async function ask(word, prompt) {
     const id = `toolu_${randomUUID()}`;
     const [tool, input] =
-      word === 'ASK' ? ['Bash', { command: prompt.slice(4) }] : ['AskUserQuestion', { questions: [{ question: 'Tea?', header: 'Drink', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] }];
+      word !== 'QUESTION' ? ['Bash', { command: prompt.slice(word.length + 1) }] : ['AskUserQuestion', { questions: [{ question: 'Tea?', header: 'Drink', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] }];
     says({ type: 'tool_use', id, name: tool, input });
     await hook('PreToolUse', { tool_name: tool, tool_input: input, tool_use_id: id });
     const here = new AbortController();
-    const onScreen = new Promise((resolve) => (dialog = (key) => resolve(key)));
+    const onScreen = new Promise((resolve) => (dialog = (key) => (record({ kind: 'answer', key }), resolve(key))));
     status('waiting');
     const answer = await Promise.race([onScreen, hook('PermissionRequest', { tool_name: tool, tool_input: input, signal: here.signal })]).catch(() => '');
     dialog = null;
@@ -177,7 +178,8 @@ async function screen() {
 
   async function key(k) {
     if (dialog) return dialog(k);
-    if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+    if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
+    else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
     else if (k === '\r' && !mounted) return;
     else if (k === '\r' && scenario.losesEnter && line) scenario.losesEnter = false;
     else if (k === '\r') {

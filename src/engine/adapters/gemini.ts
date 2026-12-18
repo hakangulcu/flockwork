@@ -92,11 +92,10 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     const dir = fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-')); // only the user can read it
     const onExit = () => fs.rmSync(dir, { recursive: true, force: true });
     try {
-      const folder = writeChatFolder(dir, home, o);
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
       const model = modelName(models, o.model, o.effort);
-      const args = [...commandArgs, '--no-server', '--model', model, ...folder.args, ...(gitFolder ? ['--add-dir', gitFolder] : [])];
+      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
       if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
       const env = { ...chatEnv(), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
       const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
@@ -110,7 +109,6 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         model: models.find((m) => m.id === o.model)?.label ?? null,
         effort: (model.slice(o.model.length + 1) || null) as Effort | null,
         permissionMode: o.permissionMode,
-        sendsAtOnce: folder.sendsAtOnce,
         stopGraceMs,
         onExit,
       });
