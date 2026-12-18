@@ -1,6 +1,6 @@
 // What chats say to each other: the Messages panel under the map, where an ask and its answer are one entry, and the
 // side panel that shows one exchange as a short conversation.
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
 import { gist, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
@@ -57,6 +57,8 @@ function Title({ model, m, view }: { model: Model; m: Message; view?: string }) 
 
 /* ---------- the Messages panel ---------- */
 
+const ROWS = 40; // drawn at once; "Show older" adds as many
+
 export function Log(props: {
   model: Model;
   view: string;
@@ -71,16 +73,17 @@ export function Log(props: {
   onOlder(): void;
 }) {
   const { model, view, shut } = props;
+  const [rows, setRows] = useState({ view, n: ROWS });
+  const n = rows.view === view ? rows.n : ROWS;
   const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
-  const list = model.exchanges
-    .filter((e) => {
-      const m = (e.ask ?? e.answer)!;
-      const a = proj(m.from);
-      const b = proj(m.to);
-      if (view === 'all') return a !== null && b !== null && a !== b;
-      return a === view || b === view;
-    })
-    .slice(0, 40);
+  const all = model.exchanges.filter((e) => {
+    const m = (e.ask ?? e.answer)!;
+    const a = proj(m.from);
+    const b = proj(m.to);
+    if (view === 'all') return a !== null && b !== null && a !== b;
+    return a === view || b === view;
+  });
+  const list = all.slice(0, n);
   const hidden = model.app.messagesHidden;
   return (
     <section className={'log' + (shut ? ' shut' : '')} style={shut ? undefined : { height: props.height }} aria-label="Messages">
@@ -91,18 +94,6 @@ export function Log(props: {
           {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
           {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
         </span>
-        {hidden > 0 && !shut && (
-          <button
-            className="mini"
-            disabled={props.loadingOlder}
-            onClick={(e) => {
-              e.stopPropagation();
-              props.onOlder();
-            }}
-          >
-            Show older
-          </button>
-        )}
         <button className="x" aria-label={`${shut ? 'Show' : 'Hide'} messages`}>
           {shut ? '▴' : '▾'}
         </button>
@@ -114,8 +105,20 @@ export function Log(props: {
           ))}
           {!list.length && (
             <p className="note" style={{ padding: '6px 12px' }}>
-              No messages yet. When chats write to each other, you see it here and on the map.
+              {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
             </p>
+          )}
+          {(all.length > n || hidden > 0) && (
+            <button
+              className="more"
+              disabled={props.loadingOlder}
+              onClick={() => {
+                setRows({ view, n: n + ROWS });
+                if (all.length < n + ROWS && hidden > 0) props.onOlder(); // the rest is still with the engine
+              }}
+            >
+              {props.loadingOlder ? 'Reading older messages…' : 'Show older'}
+            </button>
           )}
         </div>
       )}

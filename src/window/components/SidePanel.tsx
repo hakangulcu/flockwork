@@ -5,7 +5,7 @@ import { RemoveButton } from '../map/MapView';
 import { Model, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
-import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
+import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, PermissionCard, QuestionCard, writeTo } from './chat';
 import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
@@ -141,10 +141,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <ChatSettings model={model} c={c} run={run}>
-        <HandOver model={model} c={c} run={run} />
-      </ChatSettings>
-      <ChatMemory model={model} c={c} onMerge={onMerge} />
+      <ChatAbout model={model} c={c} run={run} onMerge={onMerge} />
       <div className="scroll" tabIndex={0} ref={scroll} onScroll={older}>
         {items.slice(first).map(({ seq, item }) => {
           switch (item.type) {
@@ -228,7 +225,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
               return null;
           }
         })}
-        {!items.length && <p className="note">No messages yet.</p>}
+        {!items.length && <FirstMessage model={model} c={c} />}
       </div>
       <Composer
         model={model}
@@ -236,7 +233,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         run={run}
         drafted={drafted}
         onDrafted={onDrafted}
-        placeholder={c.openElsewhere ? 'Read only while it is open elsewhere' : info.asks.length ? 'Your answer to its question, in your own words' : `Message ${c.name}`}
+        placeholder={writeTo(c, info.asks.length)}
         footer={<ComposerFooter model={model} c={c} />}
       />
     </>
@@ -337,7 +334,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             {t.status === 'suggested' && (
               <>
                 <p className="note" style={{ marginBottom: 12 }}>
-                  Start makes its worktree: a branch task/… from the newest origin/{t.baseBranch}.
+                  Start makes its worktree: a branch task/… from the newest {t.baseBranch}.
                 </p>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn main" disabled={starting.has(t.id)} onClick={() => onStartTask(t.id)}>
@@ -490,7 +487,7 @@ function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Pr
         }}
       >
         <BranchPicker wide run={run} from={{ projectId: p.id }} value={base} onChange={setBase} />
-        <p className="note w">New tasks branch off the newest origin/{base}; the New task dialog can pick another.</p>
+        <p className="note w">New tasks branch off the newest {base} (the remote's, if there is one); the New task dialog can pick another.</p>
         <label className="w">
           Setup command
           <input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
@@ -590,7 +587,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
   const project = view !== 'all' ? model.project(view) : undefined;
   const tasks = project ? model.tasks.filter((t) => t.projectId === project.id && t.status === 'open') : [];
   const selTask = sel?.startsWith('t:') ? sel.slice(2) : model.chat(sel)?.taskId;
-  const [level, setLevel] = useState<'app' | 'project' | 'task'>('app');
+  const [level, setLevel] = useState<'app' | 'project' | 'task'>(project ? 'project' : 'app');
   const [taskId, setTaskId] = useState<Id>(tasks.find((t) => t.id === selTask)?.id ?? tasks[0]?.id ?? '');
   const scope: RuleScope | null =
     level === 'app' ? { level: 'app' } : level === 'project' ? (project ? { level: 'project', projectId: project.id } : null) : taskId ? { level: 'task', taskId } : null;

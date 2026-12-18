@@ -8,9 +8,10 @@ import { Log } from './components/messages';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
-import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
+import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
+import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
@@ -38,6 +39,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
+  const [showKey, setShowKey] = useState(0);
   const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
   const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
   const [olderBusy, setOlderBusy] = useState(false);
@@ -132,11 +134,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   );
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
+  const seen = useSeen(client.app && !offline ? client.app.chats : null, openChat);
   const model = useMemo(
-    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline) : null),
+    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen) : null),
     // tick refreshes times and warm or cold
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app, client.transcripts, client.answered, hidden, tick, offline],
+    [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
 
   const loadTranscript = useCallback(
@@ -162,7 +165,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (status !== 'open' || !app) return;
     // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
     for (const c of app.chats) {
-      if ((needsYou(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+      if ((awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
     }
   }, [app, status, client.transcripts, loadTranscript]);
 
@@ -193,6 +196,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
+  const needing = model?.chats.filter((c) => model.live(c) && model.needsYou(c)).map((c) => c.id) ?? [];
+  const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
+  useEffect(() => {
+    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
+  }, [bridge, needs]);
+
   // First view: the project with the most chats.
   useEffect(() => {
     if (!app) return;
@@ -213,6 +222,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         setFitKey((k) => k + 1);
       }
       setSel(id);
+      setShowKey((k) => k + 1);
       setPanel('chat');
       loadTranscript(id);
       if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
@@ -242,6 +252,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setSel(null);
     setPanel('');
     setFitKey((k) => k + 1);
+  };
+  const newChatIn = (taskId: Id) => {
+    forget('newchat:');
+    sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
+    setDialog('new');
   };
   const shutAll = () => {
     setSel(null);
@@ -344,7 +359,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const boss = model?.chat(c?.parentId);
     if (!c || !to || !boss) return;
     setSel(toId);
-    setFitKey((k) => k + 1);
     hideThen(
       chatId,
       `${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`,
@@ -460,8 +474,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
-  // A project with no chats and no tasks yet: the map says what to do next.
-  const emptyProject = view !== 'all' && !model.chats.some((c) => c.projectId === view) && !model.tasks.some((t) => t.projectId === view && t.status !== 'dismissed');
+  // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
+  const emptyProject =
+    view !== 'all' &&
+    !model.chats.some((c) => c.projectId === view && model.live(c)) &&
+    !model.tasks.some((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   // No account can run a chat: say so before the user tries.
   const noAccount = model.offline || model.usableAccounts.length
     ? null
@@ -480,8 +497,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         view={view}
         onGo={go}
         onNeeds={() => {
-          const c = model.chats.find((x) => needsYou(x) && model.live(x));
-          if (c) open(c.id);
+          const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length]; // pressed again: the one after it
+          if (next) open(next);
         }}
         onRules={() => {
           setPanel('rules');
@@ -568,6 +585,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             only={only}
             overlay={overlay}
             fitKey={fitKey}
+            showKey={showKey}
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
             onFullChat={openFull}
@@ -576,6 +594,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               setSel('t:' + id);
               setPanel('task');
             }}
+            onNewChatIn={newChatIn}
             onGo={go}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
@@ -590,7 +609,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                 {offbar}
                 {emptyProject && (
                   <div className="empty" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                    <h2>Nothing here yet</h2>
+                    <h2>{model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}</h2>
                     <p>
                       Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
                       branch and worktree, and one chat in it writes the code.
@@ -645,11 +664,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
           starting={startingTasks}
           onStartTask={startSuggested}
-          onNewChatIn={(taskId) => {
-            forget('newchat:');
-            sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
-            setDialog('new');
-          }}
+          onNewChatIn={newChatIn}
         />
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} />
@@ -675,10 +690,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onClose={() => {
             setDialog('');
             forget('newchat:');
-          }}
-          onUse={(id) => {
-            open(id);
-            setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
           }}
           onOpened={openSoon}
           onSetup={openSetup}
