@@ -5,6 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   PROTOCOL_VERSION,
+  accountProblem,
   type Account,
   type AccountLimits,
   type AppState,
@@ -33,6 +34,7 @@ import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import {
+  baseBranchProblem,
   branchNameProblem,
   copyIntoWorktree,
   copyProblem,
@@ -119,6 +121,9 @@ export interface EngineOptions {
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
+  // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
+  rescanAccounts?: () => AccountEntry[];
+  accountsFile?: string | null; // shown in Setup
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
@@ -156,6 +161,8 @@ export class Engine {
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
+  private readonly rescan: (() => AccountEntry[]) | null;
+  private readonly accountsFile: string | null;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -167,22 +174,10 @@ export class Engine {
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
+    this.rescan = options.rescanAccounts ?? null;
+    this.accountsFile = options.accountsFile ?? null;
 
-    for (const entry of options.accounts) {
-      const key = accountKey(entry);
-      const account: Account = {
-        id: this.store.accountIdForKey(key) ?? randomUUID(),
-        name: entry.name,
-        provider: entry.provider,
-        configDir: entry.configDir,
-        look: entry.look,
-        signedIn: null,
-        plan: null,
-        models: [],
-      };
-      this.store.putAccount(key, account);
-      this.accounts.set(account.id, account);
-    }
+    for (const entry of options.accounts) this.addAccount(entry);
     for (const p of this.store.listProjects()) this.projects.set(p.id, p);
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -264,6 +259,47 @@ export class Engine {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
+  // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, name and look
+  // from the entry. Returns it when it is new.
+  private addAccount(entry: AccountEntry): Account | null {
+    const key = accountKey(entry);
+    const id = this.store.accountIdForKey(key);
+    const known = id ? this.accounts.get(id) : undefined;
+    if (known) {
+      Object.assign(known, { name: entry.name, look: entry.look });
+      return null;
+    }
+    const account: Account = {
+      id: id ?? randomUUID(),
+      name: entry.name,
+      provider: entry.provider,
+      configDir: entry.configDir,
+      look: entry.look,
+      installed: null,
+      signedIn: null,
+      plan: null,
+      models: [],
+      cliVersion: null,
+      testedVersion: null,
+    };
+    this.store.putAccount(key, account);
+    this.accounts.set(account.id, account);
+    return account;
+  }
+
+  // Setup's Rescan: accounts found since the start join, and every account is checked again.
+  async rescanAccounts(): Promise<Account[]> {
+    if (this.rescan) {
+      for (const entry of this.rescan()) {
+        const added = this.addAccount(entry);
+        if (added) this.log(`found a new account: ${added.name}`);
+      }
+      for (const a of this.accounts.values()) this.emit({ type: 'account', account: a });
+    }
+    await this.probeAccounts();
+    return [...this.accounts.values()];
+  }
+
   async probeAccounts(): Promise<void> {
     await Promise.all(
       [...this.accounts.values()].map(async (account) => {
@@ -271,8 +307,18 @@ export class Engine {
         if (!adapter) return;
         try {
           const probe = await adapter.probe(account);
-          Object.assign(account, { signedIn: probe.signedIn, plan: probe.plan, models: probe.models });
-          if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion ?? 'unknown'} is untested`);
+          Object.assign(account, {
+            installed: probe.installed,
+            signedIn: probe.signedIn,
+            plan: probe.plan,
+            models: probe.models,
+            cliVersion: probe.cliVersion,
+            testedVersion: probe.installed ? probe.testedVersion : null,
+          });
+          const problem = accountProblem(account);
+          if (problem) this.log(`${account.name}: ${problem.what}`);
+          else if (!probe.cliVersion) this.log(`${account.name}: could not read the CLI version`);
+          else if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion} is untested`);
         } catch (err) {
           this.log(`${account.name}: probe failed: ${String(err)}`);
           account.signedIn = false;
@@ -330,6 +376,7 @@ export class Engine {
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
+      accountsFile: this.accountsFile,
     };
   }
 
@@ -494,9 +541,17 @@ export class Engine {
     ]);
   }
 
-  // Throws when no adapter can run chats of this account's provider.
+  // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing or signed out.
+  private cannotRun(account: Account): string | null {
+    if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
+    const problem = accountProblem(account);
+    return problem ? `Chats on ${account.name} cannot run: ${problem.what}. ${problem.fix}` : null;
+  }
+
+  // Throws, before any CLI is started, when chats on this account cannot run.
   private assertRunnable(account: Account, error: (m: string) => Error = (m) => new Error(m)): void {
-    if (!this.adapters[account.provider]) throw error(`No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`);
+    const why = this.cannotRun(account);
+    if (why) throw error(why);
   }
 
   private notify(chat: Chat, title: string, body: string): void {
@@ -1199,11 +1254,18 @@ export class Engine {
           card: c.card,
         };
       });
-    const limitsLeft = [...this.accounts.values()].map((a) => {
+    // Accounts chats can be opened on, with the limit left: "not known yet" until the account's CLI reports it
+    // (after a turn), "not reported" when it does not report that window. Accounts that cannot run are listed apart.
+    const usable = [...this.accounts.values()].filter((a) => !this.cannotRun(a));
+    const limitsLeft = usable.map((a) => {
       const l = this.limits.get(a.id);
-      const left = (w: AccountLimits['fiveHour'] | undefined) => (w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : null);
+      const silent = a.provider === 'gemini' || l?.reported === false;
+      const left = (w: AccountLimits['fiveHour'] | undefined) =>
+        w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : silent || l ? 'not reported' : 'not known yet';
       return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly) };
     });
+    const unusable = [...this.accounts.values()].filter((a) => !usable.includes(a));
+    const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
     // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
@@ -1214,7 +1276,7 @@ export class Engine {
         branch: t.branch,
         coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
       }));
-    return { text: JSON.stringify({ chats, limitsLeft, tasks }, null, 1) };
+    return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
   }
 
   async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string }, signal?: AbortSignal): Promise<ToolResult> {
@@ -1799,6 +1861,11 @@ export class Engine {
       case 'create_project': {
         const badName = await branchNameProblem(cmd.baseBranch.trim());
         if (badName) throw new Error(badName);
+        const folder = real(cmd.repoPath);
+        const same = [...this.projects.values()].find((p) => real(p.repoPath) === folder);
+        if (same) throw new Error(`Project "${same.name}" already uses ${cmd.repoPath}: open it, or pick another folder.`);
+        const noBase = await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim());
+        if (noBase) throw new Error(noBase);
         const project: Project = {
           id: randomUUID(),
           name: cmd.name.trim(),
@@ -1946,6 +2013,18 @@ export class Engine {
         this.answerUserQuestion(this.chat(cmd.chatId), this.runtime(cmd.chatId), cmd.requestId, cmd.answers, text);
         return null;
       }
+      case 'restart_chat': {
+        const chat = this.chat(cmd.chatId);
+        const r = this.runtime(chat.id);
+        if (r.proc || r.starting) throw new Error(`"${chat.name}" is running.`);
+        this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
+        this.assertRunnable(this.accountOf(chat));
+        if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
+        this.ensureProcess(chat);
+        return chat;
+      }
+      case 'rescan_accounts':
+        return this.rescanAccounts();
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
         return null;
@@ -2028,6 +2107,7 @@ export class Engine {
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
         this.assertAllowed(project.id, cmd.taskId, account);
+        this.assertRunnable(account);
         const holder = this.holder(account.id, cmd.sessionId);
         if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
         if (cmd.taskId) {

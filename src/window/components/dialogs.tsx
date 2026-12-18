@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
-import { Model, accountBlocked, ago, effectiveRules, shortPath } from '../model';
+import { accountProblem } from '../../shared/protocol';
+import { Model, accountBlocked, ago, effectiveRules, modelLabelOf, shortPath } from '../model';
 import { Own } from './icons';
 import { useSession } from '../state/session';
 import { idOf, openNewChat, taskOfPlace } from './newChat';
@@ -23,13 +24,14 @@ function useModal(onClose: () => void) {
 
 const STOP = new Set(['the', 'for', 'and', 'with', 'questions', 'about']);
 
-export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened }: {
+export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened, onSetup }: {
   model: Model;
   projectId: Id;
   run: Run;
   onClose(): void;
   onUse(chatId: Id): void;
   onOpened(chatId: Id): void;
+  onSetup(): void;
 }) {
   const ref = useModal(onClose);
   const live = model.chats.filter((c) => c.projectId === projectId && model.live(c));
@@ -49,9 +51,26 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   // "Answers for the code" is offered only where a task has no coder yet.
   const canCode = place === '+' || (!!placeTask && !placeTask.coderChatId);
   const rules = effectiveRules(model.app.rules, projectId, placeTask?.id ?? null);
-  const accounts = model.accounts.filter((a) => !accountBlocked(rules, a));
+  // Offered: accounts the rules allow whose CLI is installed and signed in.
+  const accounts = model.usableAccounts.filter((a) => !accountBlocked(rules, a));
   // Why an account is not offered, once per reason.
-  const blocked = [...new Set(model.accounts.map((a) => accountBlocked(rules, a)).filter((x): x is string => !!x))];
+  const blocked = [
+    ...new Set([
+      ...model.accounts.flatMap((a) => {
+        const p = accountProblem(a);
+        return p ? [`${a.name}: ${p.what.replace(`${a.name} is `, '')}, see Setup`] : [];
+      }),
+      ...model.usableAccounts.map((a) => accountBlocked(rules, a)).filter((x): x is string => !!x),
+    ]),
+  ];
+  // Nothing to offer: why, in words a newcomer can act on.
+  const none = !model.accounts.length
+    ? 'No Claude Code or Antigravity CLI was found on this Mac.'
+    : !model.usableAccounts.length
+      ? 'No account can run a chat yet: ' + model.accounts.map((a) => accountProblem(a)?.what ?? `${a.name} is being checked`).join('; ') + '.'
+      : !accounts.length
+        ? 'The rules here allow none of your accounts. ' + blocked.join('. ') + '.'
+        : null;
   const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
   const [modelId, setModelId] = useSession('newchat:model', '');
@@ -76,7 +95,8 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   }, [name, live]);
 
   const submit = async () => {
-    if (!acc || !mi) return setError('No account is allowed here. Check the rules.');
+    if (none || !acc) return setError(none ?? 'No account is offered here.');
+    if (!mi) return setError(`The models of ${acc.name} are still being read. Try again in a moment.`);
     setBusy(true);
     setError('');
     try {
@@ -136,10 +156,32 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
             </button>
           </div>
         )}
+        {none && (
+          <div className="hint" role="alert">
+            <span>{none} Setup says what to install or sign in to.</span>
+            <button
+              type="button"
+              className="btn main"
+              onClick={() => {
+                ref.current?.close();
+                onSetup();
+              }}
+            >
+              Open Setup
+            </button>
+          </div>
+        )}
         <label>
           Where
-          <select value={where} onChange={(e) => setWhere(e.target.value)}>
-            <option value="">Shared, on its own</option>
+          <select
+            value={where}
+            onChange={(e) => {
+              setWhere(e.target.value);
+              // A new task is where code gets written: its first chat writes it unless the user unticks that.
+              if (e.target.value === '+') setCoder(true);
+            }}
+          >
+            <option value="">Shared, on its own (reads only)</option>
             {openTasks.map((t) => (
               <option key={t.id} value={'t:' + t.id}>
                 In {t.name}, on its own
@@ -151,9 +193,14 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
                 {c.taskId ? ` (${model.task(c.taskId)?.name ?? ''})` : ''}
               </option>
             ))}
-            <option value="+">In a new task</option>
+            <option value="+">In a new task (writes code)</option>
           </select>
         </label>
+        <p className="note w">
+          {place === '+'
+            ? 'A new task gets its own branch and worktree; this chat writes the code there.'
+            : 'Shared chats read and answer, they cannot edit files. To change code, pick "In a new task".'}
+        </p>
         <label>
           Account
           <select value={acc?.id ?? ''} onChange={(e) => setAccountId(e.target.value)}>
@@ -306,14 +353,14 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
               onClick={() => setPick(x.sessionId)}
             >
               <strong>{x.title}</strong>
-              <span>
-                <code>{shortPath(x.cwd)}</code>
-                {x.model && <span>{model.account(accountId).models.find((m) => m.id === x.model)?.label ?? x.model}</span>}
-                <span>{ago(x.lastUsedAt, model.now)}</span>
+              <span className="meta">
+                <code title={x.cwd}>{shortPath(x.cwd)}</code>
+                {x.model && <i>{modelLabelOf(x.model, model.account(accountId).models)}</i>}
+                <i>{ago(x.lastUsedAt, model.now)}</i>
                 {x.inAppChat ? (
-                  <span className="tag">In the app: {x.inAppChat}</span>
+                  <i className="tag">In the app: {x.inAppChat}</i>
                 ) : (
-                  x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>
+                  x.openElsewhere && <i className="tag ro2">Open elsewhere: read only</i>
                 )}
               </span>
             </button>

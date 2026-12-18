@@ -465,6 +465,7 @@ describe('claude adapter', () => {
       },
     });
     expect(await signedIn.adapter.probe(account('claude'))).toEqual({
+      installed: true,
       signedIn: true,
       plan: 'Claude Max',
       models: [
@@ -479,7 +480,22 @@ describe('claude adapter', () => {
     expect(start.args).toContain('--no-session-persistence');
 
     const signedOut = setup({ init: { account: { tokenSource: 'none' }, models: [] }, version: '2.0.1' });
-    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ signedIn: false, plan: null, testedVersion: false });
+    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: false, plan: null, testedVersion: false });
+  });
+
+  it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {
+    const home = tempDir();
+    const before = process.env.PATH;
+    process.env.PATH = home; // neither on PATH nor in <home>/.local/bin
+    try {
+      const missing = createClaudeAdapter({ home });
+      expect(await missing.probe(account('claude'))).toEqual({ installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false });
+      await expect(
+        missing.start({ account: account('claude'), cwd: home, model: 'haiku', effort: null, permissionMode: 'auto', readOnly: true, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null }),
+      ).rejects.toThrow('claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.');
+    } finally {
+      process.env.PATH = before;
+    }
   });
 
   it('lists the chats on disk with titles, models and the ones open elsewhere', async () => {

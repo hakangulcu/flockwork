@@ -17,6 +17,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
+import { accountProblem } from '../shared/protocol';
 
 const MIN = 60_000;
 
@@ -287,6 +288,29 @@ export function writePreview(tool: string, input: unknown, first = 8): { path: s
   return { path, edit: pairs.length > 0, head: rows.slice(0, first), rest: rows.slice(first), total: rows.length };
 }
 
+// A model as the account's CLI lists it. Chats read from disk name the full id ("claude-opus-5-5") where the CLI
+// lists an alias ("opus", "Opus 5.5"): that id matches the listed model of the same family and version.
+export function matchModel(id: string, models: ModelInfo[]): ModelInfo | undefined {
+  const exact = models.find((m) => m.id === id);
+  if (exact) return exact;
+  const label = claudeLabel(id);
+  if (!label) return undefined;
+  const words = label.toLowerCase();
+  return models.find((m) => m.label.toLowerCase().startsWith(words) || m.label.toLowerCase().includes(`${words} `) || m.label.toLowerCase().endsWith(words));
+}
+
+// "claude-opus-5-5" or "claude-haiku-5-5-20261001" -> "Opus 5.5"; null for other ids.
+function claudeLabel(id: string): string | null {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[[^\]]*\])?$/.exec(id);
+  if (!m) return null;
+  return `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}`;
+}
+
+// A model's label for people: the listed label, else a readable form of the id.
+export function modelLabelOf(id: string, models: ModelInfo[]): string {
+  return matchModel(id, models)?.label ?? claudeLabel(id) ?? id;
+}
+
 // An account's limits for the status bar: the windows it reports, and when it last did.
 export function limitsText(account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
   const parts = [
@@ -295,7 +319,9 @@ export function limitsText(account: Account, l: AccountLimits | undefined, now: 
   ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
   // reported false: the account's CLI reports no limits at all (agy); an older engine says nothing, so go by provider.
   if (l?.reported === false || (!l && account.provider === 'gemini')) return { parts: [], asOf: null, none: 'limits not reported' };
-  if (!parts.length) return { parts, asOf: null, none: 'limit unknown' };
+  // No reading yet: Claude reports its limits with a chat's turn. A reading without these windows: not reported.
+  if (!l) return { parts, asOf: null, none: 'limit not known yet' };
+  if (!parts.length) return { parts, asOf: null, none: 'limits not reported' };
   // The engine keeps the last reading across restarts, with its time: one no chat has refreshed for a while
   // (often from an earlier run) says when it is from.
   const old = !!l && now - Date.parse(l.updatedAt) > 15 * MIN;
@@ -361,9 +387,12 @@ export class Model {
         provider: 'claude',
         configDir: null,
         look: { color: 'gray', icon: 'circle' },
+        installed: null,
         signedIn: null,
         plan: null,
         models: [],
+        cliVersion: null,
+        testedVersion: null,
       }
     );
   }
@@ -392,10 +421,14 @@ export class Model {
     return this.pairCount.get(x < y ? x + '|' + y : y + '|' + x) ?? 0;
   }
   modelInfo(c: Chat): ModelInfo | undefined {
-    return this.account(c.accountId).models.find((m) => m.id === c.model);
+    return matchModel(c.model, this.account(c.accountId).models);
   }
   modelLabel(c: Chat): string {
-    return this.modelInfo(c)?.label ?? c.model;
+    return modelLabelOf(c.model, this.account(c.accountId).models);
+  }
+  // Accounts chats can be opened on now: not missing their CLI, not signed out.
+  get usableAccounts(): Account[] {
+    return this.accounts.filter((a) => !accountProblem(a));
   }
   ctxPct(c: Chat): number | null {
     return c.contextTokens != null && c.contextWindow ? Math.min(100, Math.round((c.contextTokens / c.contextWindow) * 100)) : null;
@@ -471,7 +504,7 @@ export class Model {
       }
       case 'crashed': {
         const err = [...items].reverse().find((i) => i.type === 'error');
-        return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed';
+        return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
         return 'Stopped';

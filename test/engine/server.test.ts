@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -286,6 +287,86 @@ describe('accounts', () => {
     expect(loadAccountEntries(h.dataDir, h.dataDir, '')[0]).toMatchObject({ name: 'Office', look });
     await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: 'gemini', look })).rejects.toThrow('already called "Gemini"');
     await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: '  ', look })).rejects.toThrow('needs a name');
+  });
+
+  // A Mac home with the default Claude folder, a ~/.claude-personal with a config, and agy in ~/.local/bin.
+  const fakeHome = () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    mkdirSync(path.join(home, '.claude'));
+    mkdirSync(path.join(home, '.claude-personal'));
+    writeFileSync(path.join(home, '.claude-personal', 'settings.json'), '{}');
+    mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+    writeFileSync(path.join(home, '.local', 'bin', 'agy'), '#!/bin/sh\n');
+    chmodSync(path.join(home, '.local', 'bin', 'agy'), 0o755);
+    return home;
+  };
+
+  it('adds the accounts found on this Mac that accounts.json lacks, on every start and on a rescan, keeping what the user wrote', async () => {
+    const home = fakeHome();
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-data-'));
+    const file = path.join(dataDir, 'accounts.json');
+    // Written on a first start before anything was installed: it must not freeze detection.
+    writeFileSync(file, '[]');
+    expect(loadAccountEntries(dataDir, home, '').map((a) => [a.name, a.configDir, a.look])).toEqual([
+      ['Claude', null, { color: 'blue', icon: 'briefcase' }],
+      ['Claude Personal', path.join(home, '.claude-personal'), { color: 'orange', icon: 'person' }],
+      ['Gemini', null, { color: 'green', icon: 'star' }],
+    ]);
+    // A partial file the user wrote: their entry and its own fields stay, the same folder is not added twice,
+    // and an entry without a look gets the one of its provider and folder, not of its position.
+    writeFileSync(file, JSON.stringify([{ name: 'Home', provider: 'claude', configDir: '~/.claude-personal', note: 'mine' }]));
+    const entries = loadAccountEntries(dataDir, home, '');
+    expect(entries.map((a) => [a.name, a.look.icon])).toEqual([['Home', 'person'], ['Claude', 'briefcase'], ['Gemini', 'star']]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))[0]).toEqual({ name: 'Home', provider: 'claude', configDir: '~/.claude-personal', note: 'mine' });
+    expect(loadAccountEntries(dataDir, home, '')).toEqual(entries);
+
+    // Nothing found at start; Rescan in Setup adds what was installed since, without a restart, and checks it.
+    const bare = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    let scanHome = bare;
+    h = await startHarness({ accounts: [], rescanAccounts: () => loadAccountEntries(h.dataDir, scanHome, '') });
+    expect(h.engine.snapshot().accounts).toEqual([]);
+    scanHome = home;
+    const found = await h.cmd<Account[]>({ type: 'rescan_accounts' });
+    expect(found.map((a) => [a.name, a.installed, a.signedIn])).toEqual([['Claude', true, true], ['Claude Personal', true, true], ['Gemini', true, true]]);
+    expect(h.events.filter((e) => e.type === 'account').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('never starts a chat on an account whose CLI is missing or signed out, and says why and what to do', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work', Helper: 'Claude Personal' });
+    h.claude.probeAs['Claude Personal'] = { installed: false, signedIn: false, models: [], cliVersion: null };
+    h.gemini.probeAs['Gemini'] = { signedIn: false, models: [] };
+    const accounts = await h.cmd<Account[]>({ type: 'rescan_accounts' });
+    expect(accounts.find((a) => a.name === 'Claude Personal')).toMatchObject({ installed: false, signedIn: false, cliVersion: null });
+    const open = (account: string, name: string) =>
+      h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: claude (Claude Code) is not installed.');
+    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. In a terminal run `agy` and sign in');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
+    expect(h.gemini.started).toEqual([]);
+
+    // Masters: list_chats leaves them out of the usable accounts, open_chat and asks are refused with the reason.
+    const listed = JSON.parse(h.engine.toolListChats(h.chat('Master').id).text);
+    expect(listed.limitsLeft.map((l: { account: string }) => l.account)).toEqual(['Claude Work']);
+    expect(listed.limitsLeft[0]).toMatchObject({ fiveHour: 'not known yet', weekly: 'not known yet' });
+    expect(listed.accountsThatCannotRun.map((a: { account: string }) => a.account)).toEqual(['Claude Personal', 'Gemini']);
+    expect(() => h.engine.toolOpenChat(h.chat('Master').id, { name: 'C', account: 'Gemini', purpose: 'p', reason: 'r' })).toThrow('Gemini is not signed in');
+
+    // A crashed chat on that account restarts only once its CLI is back.
+    h.proc('Helper').emit({ type: 'exit', code: 1, error: 'boom' });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'hi' })).rejects.toThrow('claude (Claude Code) is not installed');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id })).rejects.toThrow('claude (Claude Code) is not installed');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
+    h.claude.probeAs = {};
+    await h.cmd({ type: 'rescan_accounts' });
+    await h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id });
+    await h.waitFor(() => h.chat('Helper').state === 'idle', 'Helper restarted');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper', 'Helper']);
+
+    // A limit window the CLI does not report is "not reported", not "not known yet".
+    h.proc('Master').emit({ type: 'limits', fiveHour: null, weekly: { usedPct: 30, resetsAt: null } });
+    const after = JSON.parse(h.engine.toolListChats(h.chat('Master').id).text);
+    expect(after.limitsLeft.find((l: { account: string }) => l.account === 'Claude Work')).toMatchObject({ fiveHour: 'not reported', weekly: { leftPct: 70 } });
   });
 });
 

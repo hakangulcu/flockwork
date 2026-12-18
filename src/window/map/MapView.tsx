@@ -25,6 +25,7 @@ export interface MapProps {
   onStartSuggested(id: Id): void;
   onDismissSuggested(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
+  onRestart(chatId: Id): void; // a crashed chat's CLI starts again
   onBlank(): void;
 }
 
@@ -45,7 +46,7 @@ export function mapInput(model: Model, view: string): MapInput {
         project: c.projectId,
         task: c.taskId && open.has(c.taskId) ? c.taskId : null,
         parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
-        tall: info.open.length > 0,
+        tall: info.open.length > 0 || c.state === 'crashed',
         subs: info.subs.length + (c.isCoder ? 1 : 0),
       };
     }),
@@ -84,7 +85,11 @@ export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number 
       {heat && (
         <span
           className={'heat ' + heat}
-          title={heat === 'warm' ? 'Warm: the next message reuses the cache and costs less' : 'Cold: the next message reads the whole chat again'}
+          title={
+            heat === 'warm'
+              ? 'Warm: the prompt cache is still fresh, so the next message is cheaper'
+              : 'Cold: the prompt cache has expired, so the next message reads the whole chat again at full price'
+          }
         >
           {heat}
         </span>
@@ -352,6 +357,7 @@ export function MapView(props: MapProps) {
           onOpen={guard(() => props.onOpenChat(k))}
           onFull={guard(() => props.onFullChat(k))}
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
+          onRestart={() => !skip.current && props.onRestart(c.id)}
         />,
       );
     }
@@ -450,6 +456,7 @@ function ChatNode(props: {
   onOpen: (e: React.MouseEvent) => void;
   onFull: (e: React.MouseEvent) => void;
   onAnswer: (allow: boolean) => void;
+  onRestart: () => void;
 }) {
   const { model, c } = props;
   const a = model.account(c.accountId);
@@ -503,6 +510,14 @@ function ChatNode(props: {
           </button>
           <button className="mini" onClick={() => props.onAnswer(false)}>
             Deny
+          </button>
+        </div>
+      )}
+      {c.state === 'crashed' && !info.open[0] && (
+        <div className="ask" onClick={(e) => e.stopPropagation()}>
+          <code title={info.doing}>Its CLI stopped. Restart starts it again; the chat keeps what it knew.</code>
+          <button className="mini" onClick={props.onRestart}>
+            Restart
           </button>
         </div>
       )}

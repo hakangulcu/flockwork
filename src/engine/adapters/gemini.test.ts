@@ -330,7 +330,7 @@ describe('gemini adapter', () => {
 
   it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {
     const missing = createGeminiAdapter({ command: '/nonexistent/agy' });
-    expect(await missing.probe(account('gemini'))).toMatchObject({ signedIn: false, models: [], cliVersion: null });
+    expect(await missing.probe(account('gemini'))).toMatchObject({ installed: false, signedIn: false, models: [], cliVersion: null });
     expect(await missing.listExisting(account('gemini'))).toEqual([]);
     const dir = tempDir();
     await expect(
@@ -360,6 +360,7 @@ describe('gemini adapter', () => {
       ],
     });
     expect(await adapter.probe(account('gemini'))).toEqual({
+      installed: true,
       signedIn: true,
       plan: null,
       models: [

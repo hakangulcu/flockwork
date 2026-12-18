@@ -31,9 +31,12 @@ export function account(provider: 'claude' | 'gemini', configDir: string | null 
     provider,
     configDir,
     look: { color: 'blue', icon: 'person' },
+    installed: null,
     signedIn: null,
     plan: null,
     models: [],
+    cliVersion: null,
+    testedVersion: null,
   };
 }
 

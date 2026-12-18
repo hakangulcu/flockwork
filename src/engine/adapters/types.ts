@@ -21,6 +21,7 @@ export const ASK_WAIT_MS = 8 * 60_000;
 export const TOOL_TIMEOUT_MS = 15 * 60_000;
 
 export interface AccountProbe {
+  installed: boolean; // the CLI was found; false: nothing else could be read
   signedIn: boolean;
   plan: string | null;
   models: ModelInfo[];

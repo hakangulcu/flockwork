@@ -29,7 +29,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
@@ -51,7 +51,7 @@ const QUESTION_TOOL = 'AskUserQuestion';
 const CONTROL_TIMEOUT_MS = 30_000;
 
 export interface ClaudeAdapterOptions {
-  command?: string; // default: `claude` on PATH
+  command?: string; // default: `claude` on PATH, else ~/.local/bin/claude
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
   stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 5 s)
@@ -62,15 +62,20 @@ const ownPids = new Set<number>();
 
 type Json = Record<string, any>;
 
+export const CLAUDE_MISSING = 'claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.';
+
 export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter {
-  const command = options.command ?? 'claude';
   const commandArgs = options.commandArgs ?? [];
   const home = options.home ?? os.homedir();
+  // Looked up on every use: a CLI installed while the app runs is found without a restart.
+  const findCommand = () => findCli(options.command ?? 'claude', home);
 
   return {
     provider: 'claude',
 
     async probe(account) {
+      const command = findCommand();
+      if (!command) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
       const env = claudeEnv(account, home);
       const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env })
         .then(parseVersion)
@@ -79,6 +84,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const info = (init?.account ?? null) as Json | null;
       const signedIn = !!info && info.tokenSource !== 'none' && !!(info.email || info.subscriptionType || info.organization || info.tokenSource);
       return {
+        installed: true,
         signedIn,
         plan: signedIn ? (info?.subscriptionType ?? null) : null,
         models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
@@ -88,6 +94,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     },
 
     async start(startOptions) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
       const sessionId = startOptions.resumeSessionId ?? randomUUID();
       const args = [...commandArgs, ...claudeArgs(startOptions, sessionId)];
       const child = spawn(command, args, {

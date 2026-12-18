@@ -130,6 +130,15 @@ describe('task worktrees', () => {
     await expect(h.cmd({ ...project, baseBranch: 'two..dots' })).rejects.toThrow('"two..dots" is not a valid branch name.');
     await expect(create(projectId, 'Evil', evil)).rejects.toThrow('is not a valid branch name.');
     expect(existsSync(marker)).toBe(false);
+    // A base branch the repository does not have, and a second project on the same folder, are refused at once.
+    const clone = path.join(path.dirname(h.repo), 'clone');
+    git(path.dirname(h.repo), 'clone', '--quiet', h.origin, 'clone');
+    await expect(h.cmd({ type: 'create_project', name: 'Staging', repoPath: clone, baseBranch: 'staging' })).rejects.toThrow(
+      `${clone} has no branch "staging". Branches found: main.`,
+    );
+    await expect(h.cmd({ type: 'create_project', name: 'Again', repoPath: h.repo + '/', baseBranch: 'main' })).rejects.toThrow(
+      `Project "Demo" already uses ${h.repo}/: open it, or pick another folder.`,
+    );
     expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main']);
     expect(h.engine.snapshot().tasks).toEqual([]);
 
@@ -484,7 +493,8 @@ describe('a shared master staffs a task', () => {
     const master = h.chat('Master').id;
     const open = (name: string, taskId: string, account = 'Claude Personal') => () =>
       h.engine.toolOpenChat(master, { name, account, purpose: 'p', reason: 'r', taskId });
-    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: h.repo, baseBranch: 'main' });
+    git(path.dirname(h.repo), 'clone', '--quiet', h.origin, 'other');
+    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: path.join(path.dirname(h.repo), 'other'), baseBranch: 'main' });
     const elsewhere = await create(other.id, 'Elsewhere');
     expect(open('A', elsewhere.id)).toThrow('No task "' + elsewhere.id + '" in your project. list_chats lists the tasks.');
     h.engine.toolNewTask(master, { name: 'Later', reason: 'r' });

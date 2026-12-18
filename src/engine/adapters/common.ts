@@ -58,6 +58,23 @@ export function chatEnv(): NodeJS.ProcessEnv {
   return dropClaudeCodeVars({ ...process.env });
 }
 
+// Where a CLI is: its path as given (when it holds a slash), else on PATH, else where its own installer puts it
+// (~/.local/bin, for claude and agy). Null when it is not there or cannot be run.
+export function findCli(command: string, home: string = os.homedir(), pathEnv: string = process.env.PATH ?? ''): string | null {
+  const candidates = command.includes('/')
+    ? [command]
+    : [...pathEnv.split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, command)), path.join(home, '.local', 'bin', command)];
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // keep looking
+    }
+  }
+  return null;
+}
+
 // Runs a short CLI command and returns its stdout. Rejects on a non-zero exit or a timeout.
 export function runCommand(
   command: string,

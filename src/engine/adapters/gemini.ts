@@ -28,7 +28,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
@@ -52,7 +52,7 @@ let lastPlan: string | null = null; // the subscription tier agy reported on the
 
 export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter {
   const commandArgs = options.commandArgs ?? [];
-  const command = () => options.command ?? findAgy();
+  const command = () => findCli(options.command ?? 'agy'); // looked up on every use: an install is found without a restart
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopGraceMs = options.stopGraceMs ?? 3_000;
 
@@ -62,7 +62,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     // `agy --version` and `agy models`, in an empty folder: no session, no tokens.
     async probe() {
       const agy = command();
-      if (!agy) return { signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
+      if (!agy) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
       return withEmptyDir(async (dir) => {
         const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
           .then(parseVersion)
@@ -71,6 +71,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
           .then(parseModels)
           .catch(() => null);
         return {
+          installed: true,
           signedIn: !!models && models.length > 0,
           plan: lastPlan,
           models: models ?? [],
@@ -151,23 +152,6 @@ async function spawnAcp(agy: string, commandArgs: string[], cwd: string): Promis
   });
   child.on('error', () => {}); // later errors (a failed kill) show up as the exit event
   return child;
-}
-
-// agy on PATH, else ~/.local/bin/agy; null when neither exists.
-function findAgy(): string | null {
-  const candidates = [
-    ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, 'agy')),
-    path.join(os.homedir(), '.local', 'bin', 'agy'),
-  ];
-  for (const candidate of candidates) {
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // keep looking
-    }
-  }
-  return null;
 }
 
 function acpStream(child: ChildProcessWithoutNullStreams): acp.Stream {

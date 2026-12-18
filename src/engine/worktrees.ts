@@ -70,6 +70,23 @@ export async function branchNameProblem(name: string): Promise<string | null> {
   return r.ok && r.out === name ? null : bad;
 }
 
+// Null when `repo` has the branch `base`, locally or as a fetched remote branch (or is no git repository: then
+// tasks say so when they start); otherwise why not, with the branches it has.
+export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {
+  if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) return null;
+  const refs = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out.split('\n').filter(Boolean);
+  const names = new Set(
+    refs.flatMap((r) => {
+      if (r.startsWith('refs/heads/')) return [r.slice('refs/heads/'.length)];
+      const m = /^refs\/remotes\/[^/]+\/(.+)$/.exec(r);
+      return m && m[1] !== 'HEAD' ? [m[1]!] : [];
+    }),
+  );
+  if (names.has(base)) return null;
+  const list = [...names].sort();
+  return `${repo} has no branch "${base}". ${list.length ? `Branches found: ${list.slice(0, 20).join(', ')}${list.length > 20 ? ', …' : ''}.` : 'It has no branches yet: make a first commit.'}`;
+}
+
 // Null when `file` (a path in the project's files to copy) may be copied from `repo`; otherwise why not.
 export function copyProblem(repo: string, file: string): string | null {
   const refuse = (why: string) => `Refused to copy "${file}": ${why}.`;
