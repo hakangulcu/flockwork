@@ -209,7 +209,10 @@ export interface Message {
   text: string;
   replyTo: Id | null; // for 'answer'
   status: 'queued' | 'delivered' | 'answered' | 'failed';
-  reason: string | null; // open_chat and new_task: why; ask: why this chat
+  reason: string | null; // open_chat and new_task: why; ask and tell: why this chat
+  // Why it has its status: why it failed, or was held back. Null: it failed and the cause is not known; missing: nothing
+  // to say, or a message from before version 5, which kept a failure's cause in `reason`.
+  statusReason?: string | null;
   // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
   summary?: string | null;
   at: IsoTime;
