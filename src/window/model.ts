@@ -99,10 +99,10 @@ export { span };
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
 
-// The note of a master that ended the chat's last turn, or null.
+// The note of who ended the chat's last turn, a master or the user on its screen, or null.
 const interruptedBy = (items: TranscriptItem[]): string | null => {
   const turn = items.slice(items.findLastIndex((i) => i.type === 'user_text') + 1);
-  const note = turn.find((i) => i.type === 'note' && i.text.includes('" interrupted this turn: '));
+  const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
 const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
@@ -574,8 +574,8 @@ export class Model {
       }
       if (it.type === 'tool_result') results.add(it.callId);
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
-      // Its result is in and nothing came since: it thinks, whatever tool came last.
-      if (it.type === 'tool_call' && c.state === 'working' && results.has(it.callId)) return c.step?.text ?? 'Thinking';
+      // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
+      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (c.step?.text ?? 'Thinking') : 'Finished';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';

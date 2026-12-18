@@ -137,6 +137,11 @@ describe('a chat card after a restart', () => {
     const quit = add(s, { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
     expect(info(setState(quit, 'idle')).doing).toBe('Cut off when the app quit: your last message may not have been handled');
     expect(info(setState(s, 'idle')).doing).toBe('Stopped');
+    // The CLI gives a call it cut a result.
+    const cut = add(s, { type: 'tool_result', callId: 't1', ok: false, text: 'Rejected' });
+    expect(info(setState(cut, 'idle')).doing).toBe('Finished');
+    const note = 'You interrupted it on its screen.';
+    for (const state of ['finished_unread', 'idle'] as const) expect(info(setState(add(cut, { type: 'note', text: note }), state)).doing).toBe(note);
   });
 });
 
