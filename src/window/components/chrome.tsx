@@ -1,5 +1,5 @@
 // The parts around the map: project tabs, the chat tree and the status bar.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
@@ -23,6 +23,10 @@ export function TopBar(props: {
   const { model, view } = props;
   const live = model.chats.filter((c) => model.live(c));
   const n = live.filter((c) => model.needsYou(c)).length;
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [view]);
   return (
     <div className="bar">
       <div className="lights" aria-hidden="true">
@@ -30,7 +34,7 @@ export function TopBar(props: {
         <i />
         <i />
       </div>
-      <div className="tabs" role="tablist" aria-label="Projects">
+      <div className="tabs" role="tablist" aria-label="Projects" ref={tabs}>
         {[{ id: 'all', name: 'All projects' }, ...model.projects].map((p) => {
           const cs = live.filter((c) => c.projectId === p.id);
           const q = cs.filter((c) => model.needsYou(c)).length;
@@ -46,10 +50,11 @@ export function TopBar(props: {
             </button>
           );
         })}
-        <button className="tab add" title="New project" aria-label="New project" onClick={props.onNewProject}>
-          +
-        </button>
       </div>
+      {/* Beside the tabs, not in them: many projects scroll, and this stays. */}
+      <button className="tab add" title="New project" aria-label="New project" onClick={props.onNewProject}>
+        +
+      </button>
       <div className="acts">
         {n > 0 && (
           <button className="btn need" onClick={props.onNeeds}>
@@ -94,13 +99,16 @@ export function Tree(props: {
   const { model, view, sel, only } = props;
   const live = model.chats.filter((c) => model.live(c));
   const cs = view === 'all' ? live : live.filter((c) => c.projectId === view);
+  const row = (c: Chat, d: number) => (
+    <button key={c.id} className={'tr' + (sel === c.id ? ' on' : '')} style={{ '--d': d } as React.CSSProperties} onClick={() => props.onOpen(c.id)} onDoubleClick={() => props.onFull(c.id)}>
+      <i className={'st ' + model.dot(c)} />
+      <span className={'n' + (c.unread ? ' unread' : '')}>{c.name}</span>
+      <Own account={model.account(c.accountId)} />
+    </button>
+  );
   const leaf = (c: Chat, d: number): React.ReactNode => (
     <div key={c.id} style={{ display: 'contents' }}>
-      <button className={'tr' + (sel === c.id ? ' on' : '')} style={{ '--d': d } as React.CSSProperties} onClick={() => props.onOpen(c.id)} onDoubleClick={() => props.onFull(c.id)}>
-        <i className={'st ' + model.dot(c)} />
-        <span className={'n' + (c.unread ? ' unread' : '')}>{c.name}</span>
-        <Own account={model.account(c.accountId)} />
-      </button>
+      {row(c, d)}
       {model
         .kids(c.id)
         .filter((k) => model.live(k) && k.taskId === c.taskId)
@@ -110,6 +118,9 @@ export function Tree(props: {
   const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
   const lone = cs.filter((c) => !c.taskId);
+  const [filter, setFilter] = useState('');
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? cs.filter((c) => words.every((w) => c.name.toLowerCase().includes(w))) : null;
   // A chat sits under its task, never under the shared chats, even when a shared chat manages it: a group's roots are
   // its chats whose master is not in the same group.
   const rootOf = (taskId: Id | null) => (c: Chat) => {
@@ -118,7 +129,29 @@ export function Tree(props: {
   };
   return (
     <nav className="tree" aria-label="Chats">
-      {view === 'all' ? (
+      {(cs.length > 8 || filter) && (
+        <input
+          type="search"
+          className="filter"
+          aria-label="Find a chat"
+          placeholder="Find a chat"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && found?.[0]) props.onOpen(found[0].id);
+            if (e.key !== 'Escape' || !filter) return;
+            e.stopPropagation(); // clears the filter only, and leaves the panel open
+            setFilter('');
+          }}
+        />
+      )}
+      {found ? (
+        <>
+          <h3>Found</h3>
+          {found.map((c) => row(c, 0))}
+          {!found.length && <p className="note">No chat matches “{filter.trim()}”.</p>}
+        </>
+      ) : view === 'all' ? (
         <>
           <h3>Projects</h3>
           {model.projects.map((p) => {
@@ -250,7 +283,7 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
         </span>
       )}
       {jobs.same + jobs.fresh > 0 && (
-        <span className="opt" title="Jobs a master chat gave other chats: to a chat it already had, or to a chat it opened for the job">
+        <span className="jobs" title="Jobs a master chat gave other chats: to a chat it already had, or to a chat it opened for the job">
           Jobs: {jobs.same} to a chat that knew it, {jobs.fresh} to a new chat
         </span>
       )}

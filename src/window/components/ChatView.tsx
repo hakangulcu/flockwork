@@ -6,7 +6,7 @@ import type { Chat, Id } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
 import { Model, awaitsAnswer, clock, inputText, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, FromChat, PermissionCard, QuestionCard, type Run } from './chat';
+import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, PermissionCard, QuestionCard, writeTo, type Run } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 
@@ -145,11 +145,8 @@ export function ChatView(props: {
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <ChatSettings model={model} c={c} run={run}>
-        <HandOver model={model} c={c} run={run} />
-      </ChatSettings>
-      <ChatMemory model={model} c={c} onMerge={props.onMerge} />
-      <Transcript rows={rows} draw={draw} empty={!events ? 'Loading the chat…' : 'No messages yet.'} />
+      <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
+      <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} />
       <Composer
         big
         model={model}
@@ -158,13 +155,7 @@ export function ChatView(props: {
         drafted={props.draft}
         onDrafted={props.onDrafted}
         footer={<ComposerFooter model={model} c={c} />}
-        placeholder={
-          c.openElsewhere
-            ? 'Read only while it is open elsewhere'
-            : info.asks.length
-              ? 'Your answer to its question, in your own words'
-              : `Message ${c.name}. "/" for its commands; paste or drop images.`
-        }
+        placeholder={writeTo(c, info.asks.length, '. "/" for its commands; paste or drop images.')}
       />
       {props.toast}
     </section>
@@ -280,7 +271,7 @@ function Status({ status }: { status: ToolCall['status'] }) {
 // row wrapper contains its children's margins); the browser's scroll anchoring keeps the view still when a row
 // above it changes height. At the bottom, new rows keep the view there; but when the user opens or unfolds
 // something, the line they clicked stays where it was.
-function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: string }) {
+function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState({ top: 0, height: 800 });
@@ -394,7 +385,7 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
           </div>
         ))}
         <div style={{ height: after }} aria-hidden="true" />
-        {!rows.length && <p className="note">{empty}</p>}
+        {!rows.length && empty}
       </div>
     </div>
   );

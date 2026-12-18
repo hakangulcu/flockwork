@@ -428,9 +428,8 @@ export class Model {
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
-    const step = text && `${text} · ${span(ms)}`;
-    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${step ? `: ${step}` : ''}`;
-    return c.state === 'working' && ms >= MIN ? step : null;
+    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
+    return c.state === 'working' && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];
@@ -535,7 +534,7 @@ export class Model {
         return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
-        return 'Stopped';
+        return 'Stopped: write to it to go on';
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
