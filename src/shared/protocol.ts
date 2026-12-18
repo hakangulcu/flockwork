@@ -175,6 +175,9 @@ export interface Chat {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
+  // Ask first: the Auto chats the user let it give work to, and its GIVE_WORK requests still open (also between turns).
+  givesWorkTo?: Id[];
+  openRequests?: { requestId: string; question: string }[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
@@ -202,6 +205,11 @@ export interface Chat {
   // When the user removed it from the app; null = it is in the app. Its CLI session stays, and continue_chat on that
   // session brings the same chat back.
   removedAt: IsoTime | null;
+  stopping?: boolean; // while state is 'stopped': its CLI has not ended yet
+  // When the user last stopped it, and when the user last said something to it. Only the user's word lifts a stop: said to
+  // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
+  stoppedAt?: IsoTime | null;
+  userSpokeAt?: IsoTime | null;
 }
 
 export interface SlashCommand {
@@ -231,6 +239,10 @@ export interface Message {
   summary?: string | null;
   at: IsoTime;
 }
+
+// The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
+// { question }.
+export const GIVE_WORK = 'give_work';
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -348,6 +360,7 @@ export interface AppState {
   pairs: PairCount[];
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
+  apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
 }
 
 export type EngineEvent =
@@ -452,5 +465,5 @@ export interface EngineReady {
 
 /* ---------- the tools every chat gets from the app's MCP server ---------- */
 
-export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
+export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];

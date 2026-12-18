@@ -18,7 +18,7 @@ import type {
   UserQuestion,
 } from '../shared/protocol';
 import { describeTool as describe, span } from '../shared/describe';
-import { accountProblem } from '../shared/protocol';
+import { GIVE_WORK, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 
@@ -61,10 +61,24 @@ export const STATE_DOT: Record<ChatState, string> = {
 
 // Nothing came from its CLI for minutes: shown like a chat that needs attention, though its master may have it in hand.
 export const isQuiet = (c: Chat) => c.quietSince !== null;
-export const needsYou = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
+// Its turn goes on only with the user's answer: a permission or a question.
+export const awaitsAnswer = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat';
+
+// What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
+// none: the engine keeps that chat unread until it is opened.
+export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
+
+// The troubles the user has seen: those still there, and the one of the chat they look at. The same list when nothing changed.
+export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
+  const next = chats.flatMap((c) => {
+    const trouble = troubleOf(c);
+    return trouble && (c.id === lookingAt || seen.includes(trouble)) ? [trouble] : [];
+  });
+  return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
+}
 
 export const tok = (n: number) => {
   const k = n / 1000;
@@ -89,12 +103,19 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && i.text.includes('" interrupted this turn: '));
   return note?.type === 'note' ? note.text : null;
 };
+const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
+// What a permission request is for, after "wants to", and one that is no longer open.
+export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : `use ${tool}`);
+export const askedTo = (tool: string, input: unknown): string =>
+  tool === GIVE_WORK ? `Asked you: ${inputText(input)}` : `Asked to ${tool === 'Bash' ? 'run' : 'use'} ${inputText(input)}`;
+
 export function inputText(input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i.question === 'string' && Object.keys(i).length === 1) return i.question;
   if (typeof i.command === 'string') return i.command;
   if (typeof i.file_path === 'string') return i.file_path;
   try {
@@ -317,6 +338,7 @@ export class Model {
     readonly now = Date.now(),
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
+    private readonly seen: readonly string[] = [], // see troubleOf
   ) {
     for (const c of [...app.removedChats, ...app.chats.filter((x) => hidden.has(x.id))]) this.goneById.set(c.id, c);
     // The chats of a hidden one show under its own master meanwhile, where they go once it is removed.
@@ -396,7 +418,15 @@ export class Model {
     return this.offline ? 'offline' : isQuiet(c) ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
+  }
+  // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
+  needsYou(c: Chat): boolean {
+    if (this.offline) return false;
+    if (awaitsAnswer(c)) return true;
+    const trouble = troubleOf(c);
+    if (trouble) return !this.seen.includes(trouble);
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
@@ -404,9 +434,8 @@ export class Model {
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
-    const step = text && `${text} · ${span(ms)}`;
-    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${step ? `: ${step}` : ''}`;
-    return c.state === 'working' && ms >= MIN ? step : null;
+    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
+    return c.state === 'working' && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];
@@ -466,14 +495,14 @@ export class Model {
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
       else if (it.type === 'turn_end' || it.type === 'user_text') {
-        open = [];
+        open = open.filter((p) => p.tool === GIVE_WORK); // the app's own outlives the turn
         // A question stays open through text the user sends meanwhile: the engine records its answer.
         if (it.type === 'turn_end') asks = [];
         turnFrom = e.seq;
       }
     }
     const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
-    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId));
+    open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId) && (p.tool !== GIVE_WORK || c.openRequests?.some((o) => o.requestId === p.requestId)));
     asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
@@ -485,7 +514,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
-    if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
+    if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
@@ -511,12 +540,11 @@ export class Model {
         return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
-        return 'Stopped';
+        return c.stopping ? 'Stopping' : 'Stopped: write to it to go on';
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        const last = items.at(-1);
-        if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return CUT_OFF;
+        if (isCutOff(items.at(-1))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';

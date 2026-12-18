@@ -7,7 +7,8 @@
 // card it does not connect is routed around the cards instead, and each label sits on its own line
 // where it covers no card, header or other label: where no line has room for it, the label's place is
 // found first and the line drawn through it.
-// Card places depend on chats and tasks only (placeMap); message lines are drawn on top (routeMap).
+// Card places depend on chats and tasks only (placeMap), never on a chat's state or on what else is open in the
+// window; message lines are drawn on top (routeMap). A map laid out before keeps its places (Kept).
 
 export type Pt = [number, number];
 
@@ -16,8 +17,7 @@ export interface MapChat {
   project: string;
   task: string | null; // an open task, or null for a shared chat
   parent: string | null;
-  tall: boolean; // the card shows a permission box
-  subs: number; // chips under the card
+  subs: number; // chips under the card: they hang into the gap below it and move nothing
 }
 
 export interface MapMsg {
@@ -82,6 +82,14 @@ export interface Layout<M extends MapMsg = MapMsg> {
   n: number;
 }
 
+// Where a view's cards are: the boxes in each row, by key, and every card's place. Also remembers boxes that are gone,
+// so that an Undo brings them back where they were.
+export interface Kept {
+  rows: string[][];
+  grid: string; // the sizes of its grids (gridOf)
+  at: Record<string, Pt>;
+}
+
 // How a project is packed: the widest row of boxes, and the columns of a grid of helpers and of lone chats.
 export interface Shape {
   wrap: number;
@@ -104,12 +112,13 @@ const LGY = 60; // between rows of a grid of helpers
 const SGX = 96; // between lone chats: room for a label on a line between two of them
 const SGY = 48; // between rows of lone chats
 const PAD = 20;
+const LOW = 32; // under a task's cards: room for the chips of the lowest
 const HEAD = 52; // a task region's header and the room under it
 const RHEAD = 34; // the drawn header: task name and branch
 const FOOT = 26; // chips under a card
+const NODE_H = 106;
 const M = 6; // lines keep this far from cards they do not connect
 
-export const nodeH = (c: MapChat) => 106 + (c.tall ? 28 : 0);
 export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
 
 export function projH(input: MapInput, projectId: string): number {
@@ -149,7 +158,7 @@ export function pairs<M extends MapMsg>(input: MapInput, msgs: M[], all = false)
 interface Item {
   w: number;
   h: number;
-  mid?: boolean;
+  key: string; // the same box in the next layout
   put: (x: number, y: number) => void;
 }
 
@@ -205,7 +214,6 @@ function forest(group: MapChat[], leaf: number): Forest {
     const k = kids(c.id);
     return k.length > leaf && k.every((x) => !kids(x.id).length) ? leaf : 0;
   };
-  const rowH = (row: MapChat[]) => Math.max(...row.map((x) => nodeH(x) + footOf(x)));
   const memo = new Map<string, { w: number; h: number }>();
   const size = (c: MapChat, seen = new Set<string>()): { w: number; h: number } => {
     const hit = memo.get(c.id);
@@ -213,19 +221,16 @@ function forest(group: MapChat[], leaf: number): Forest {
     seen.add(c.id);
     const k = kids(c.id).filter((x) => !seen.has(x.id));
     let s: { w: number; h: number };
-    if (!k.length) s = { w: W, h: nodeH(c) + footOf(c) };
+    if (!k.length) s = { w: W, h: NODE_H };
     else if (grid(c)) {
       const g = grid(c);
-      const rows = chunk(k, g);
-      s = {
-        w: Math.max(W, g * W + (g - 1) * LGX),
-        h: nodeH(c) + GY + rows.reduce((t, r) => t + rowH(r), 0) + LGY * (rows.length - 1),
-      };
+      const rows = Math.ceil(k.length / g);
+      s = { w: g * W + (g - 1) * LGX, h: NODE_H + GY + rows * NODE_H + LGY * (rows - 1) };
     } else {
       const ks = k.map((x) => size(x, seen));
       s = {
         w: Math.max(W, ks.reduce((t, x) => t + x.w, 0) + GX * (k.length - 1)),
-        h: nodeH(c) + GY + Math.max(...ks.map((x) => x.h)),
+        h: NODE_H + GY + Math.max(...ks.map((x) => x.h)),
       };
     }
     memo.set(c.id, s);
@@ -239,7 +244,7 @@ function forest(group: MapChat[], leaf: number): Forest {
       const s = size(c);
       put(c, x + (s.w - W) / 2, y, top);
       const k = kids(c.id).filter((x1) => !done.has(x1.id));
-      const ky = y + nodeH(c) + GY;
+      const ky = y + NODE_H + GY;
       const g = grid(c);
       if (g) {
         const n = Math.min(k.length, g);
@@ -250,7 +255,7 @@ function forest(group: MapChat[], leaf: number): Forest {
             done.add(x1.id);
             put(x1, gx0 + j * (W + LGX), ry, false);
           });
-          ry += rowH(row) + LGY;
+          ry += NODE_H + LGY;
         }
         return;
       }
@@ -269,15 +274,14 @@ function forest(group: MapChat[], leaf: number): Forest {
 // Chats that head no chats, in rows of `single`.
 function loneGrid(lone: MapChat[], single: number) {
   const rows = chunk(lone, Math.max(1, single));
-  const rh = (row: MapChat[]) => Math.max(...row.map((c) => nodeH(c) + footOf(c)));
   const cols = Math.min(lone.length, Math.max(1, single));
   return {
     w: cols * W + (cols - 1) * SGX,
-    h: rows.reduce((s, r) => s + rh(r), 0) + SGY * (rows.length - 1),
+    h: rows.length * NODE_H + SGY * (rows.length - 1),
     put: (x: number, y: number, node: (c: MapChat, x: number, y: number) => void) => {
       for (const row of rows) {
         row.forEach((c, j) => node(c, x + j * (W + SGX), y));
-        y += rh(row) + SGY;
+        y += NODE_H + SGY;
       }
     },
   };
@@ -299,7 +303,7 @@ function prepare(input: MapInput): Prep {
       if (l) l.push(c);
       else byTask.set(c.task, [c]);
     }
-    for (const t of input.tasks) if (t.project === input.view && byTask.has(t.id)) groups.push({ task: t.id, chats: byTask.get(t.id)! });
+    for (const t of input.tasks) if (t.project === input.view) groups.push({ task: t.id, chats: byTask.get(t.id) ?? [] });
     groups.push({ task: null, chats: byTask.get(null) ?? [] });
   }
   const cache = new Map<number, Forest[]>();
@@ -318,12 +322,13 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
   const out: Placed = { pos: {}, regs: [], n: 0 };
   const pos = out.pos;
   const list: Item[] = [];
-  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: nodeH(c), root, reg, foot: footOf(c) });
+  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: NODE_H, root, reg, foot: footOf(c) });
 
   if (input.view === 'all') {
     for (const p of input.projects) {
       const h = projH(input, p.id);
       list.push({
+        key: 'proj:' + p.id,
         w: PROJ_W,
         h,
         put: (x, y) => {
@@ -353,6 +358,7 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
       for (const c of trees) {
         const s = f.size(c);
         list.push({
+          key: 'tree:' + c.id,
           w: s.w,
           h: s.h,
           put: (x, y) =>
@@ -365,9 +371,9 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
       if (lone.length) {
         const gr = loneGrid(lone, shape.single);
         list.push({
+          key: 'lone',
           w: gr.w,
           h: gr.h,
-          mid: true,
           put: (x, y) =>
             gr.put(x, y, (c, cx1, cy1) => {
               const o = node(c, cx1, cy1, true);
@@ -378,28 +384,30 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
       return;
     }
     // A task: its trees side by side, and its lone chats in the same grid as shared ones, beside or under them.
+    // Without chats it is as large as with one, so the first chat moves nothing.
     const tid = g.task;
     const tw = trees.reduce((s, c) => s + f.size(c).w, 0) + GX * Math.max(0, trees.length - 1);
     const th = trees.length ? Math.max(...trees.map((c) => f.size(c).h)) : 0;
     const gr = lone.length ? loneGrid(lone, shape.single) : null;
     const stack = !!gr && trees.length > 0 && shape.stack;
-    const cw = !gr ? tw : !trees.length ? gr.w : stack ? Math.max(tw, gr.w) : tw + GX + gr.w;
-    const ch = !gr ? th : !trees.length ? gr.h : stack ? th + SGY + gr.h : Math.max(th, gr.h);
+    const cw = !gr ? tw || W : !trees.length ? gr.w : stack ? Math.max(tw, gr.w) : tw + GX + gr.w;
+    const ch = !gr ? th || NODE_H : !trees.length ? gr.h : stack ? th + SGY + gr.h : Math.max(th, gr.h);
     const w = Math.max(380, cw + PAD * 2);
-    const h = HEAD + ch + PAD;
+    const h = HEAD + ch + LOW;
     list.push({
+      key: 'task:' + tid,
       w,
       h,
       put: (x, y) => {
         const r: Region = { t: tid, x, y, w, h };
         out.regs.push(r);
-        let rx = x + (w - (stack ? tw : cw)) / 2;
+        let rx = x + PAD; // from the left, so that more chats move none of these
         for (const c of trees) {
           f.place(c, rx, y + HEAD, (k, kx, ky, top) => node(k, kx, ky, top, r));
           rx += f.size(c).w + GX;
         }
         if (gr) {
-          const gx = stack ? x + (w - gr.w) / 2 : x + (w - cw) / 2 + (trees.length ? tw + GX : 0);
+          const gx = x + PAD + (trees.length && !stack ? tw + GX : 0);
           gr.put(gx, y + HEAD + (stack ? th + SGY : 0), (c, cx1, cy1) => node(c, cx1, cy1, true, r));
         }
       },
@@ -408,9 +416,9 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
   // A suggested task waits for one click to start.
   for (const s of input.suggested.filter((s) => s.project === input.view)) {
     list.push({
+      key: 'sug:' + s.id,
       w: SUGGEST_W,
       h: SUGGEST_H,
-      mid: true,
       put: (x, y) => {
         const o: Box = (pos['sug:' + s.id] = {
           x,
@@ -430,31 +438,44 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
 
 const gaps = (input: MapInput) => (input.view === 'all' ? { gx: 250, gy: 70 } : { gx: 72, gy: 40 });
 
-// Rows of boxes, each row as wide as `wrap` at most; places them when `put`. Returns the size.
-function pack(input: MapInput, list: Item[], wrap: number, put: boolean): { w: number; h: number } {
+// Rows of boxes, each row as wide as `wrap` at most.
+function wrapped(input: MapInput, list: Item[], wrap: number): Item[][] {
+  const { gx } = gaps(input);
+  const rows: Item[][] = [];
+  let rw = 0;
+  for (const it of list) {
+    const row = rows.at(-1);
+    if (row && rw + gx + it.w <= wrap + 0.5) {
+      rw += gx + it.w;
+      row.push(it);
+    } else {
+      rw = it.w;
+      rows.push([it]);
+    }
+  }
+  return rows;
+}
+
+// The size of the rows under each other; places their boxes when `put`.
+function pack(input: MapInput, rows: Item[][], put = false): { w: number; h: number } {
   const { gx, gy } = gaps(input);
   let y = 0;
-  let i = 0;
   let w = 0;
-  while (i < list.length) {
-    const row = [list[i++]!];
-    let rw = row[0]!.w;
-    while (i < list.length && rw + gx + list[i]!.w <= wrap + 0.5) {
-      rw += gx + list[i]!.w;
-      row.push(list[i++]!);
+  for (const row of rows) {
+    let x = 0;
+    for (const r of row) {
+      if (put) r.put(x, y);
+      x += r.w + gx;
     }
-    const rh = Math.max(...row.map((r) => r.h));
-    if (put) {
-      let x = 0;
-      for (const r of row) {
-        r.put(x, r.mid && row.length > 1 ? y + (rh - r.h) / 2 : y);
-        x += r.w + gx;
-      }
-    }
-    w = Math.max(w, rw);
-    y += rh + gy;
+    w = Math.max(w, x - gx);
+    y += Math.max(...row.map((r) => r.h)) + gy;
   }
   return { w, h: Math.max(0, y - gy) };
+}
+
+function place(input: MapInput, out: Placed, rows: Item[][]): void {
+  out.regs.length = 0;
+  pack(input, rows, true);
 }
 
 // Every packing worth trying: grid widths for helpers and lone chats, lone chats of a task beside or
@@ -1098,6 +1119,7 @@ export interface Board {
   regs: Region[];
   boss: Pt[][];
   n: number;
+  kept: Kept; // for the next layout of this view
 }
 
 // Every box and task header, to keep lines and labels off them.
@@ -1158,10 +1180,11 @@ function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Re
   return boss;
 }
 
-function boardOf(input: MapInput, placed: Placed): Board {
+function boardOf(input: MapInput, placed: Placed, rows: string[][], grid: string, was?: Kept): Board {
   const world = worldOf(placed.pos, placed.regs);
   return {
     ...placed,
+    kept: { rows, grid, at: { ...was?.at, ...Object.fromEntries(Object.entries(placed.pos).map(([k, b]): [string, Pt] => [k, [b.x, b.y]])) } },
     boss: bossLines(input, placed.pos, cardGrid(placed.pos, placed.regs), world),
   };
 }
@@ -1327,10 +1350,14 @@ export function routeMap<M extends MapMsg>(input: MapInput, board: Board, ps: Ma
   };
 }
 
+const gridOf = ({ leaf, single, stack }: Shape) => `${leaf}/${single}/${stack}`;
+const keysOf = (rows: Item[][]) => rows.map((r) => r.map((i) => i.key));
+
 function placeShape(input: MapInput, prep: Prep, shape: Shape): Board {
   const { items: list, out } = items(prep, shape);
-  pack(input, list, shape.wrap, true);
-  return boardOf(input, out);
+  const rows = wrapped(input, list, shape.wrap);
+  place(input, out, rows);
+  return boardOf(input, out, keysOf(rows), gridOf(shape));
 }
 
 export interface Area {
@@ -1340,22 +1367,34 @@ export interface Area {
 
 const fitOf = (l: { w: number; h: number }, box: Area) => Math.min((box.width - 48) / l.w, (box.height - 76) / l.h);
 
-// Tries the packings and keeps the one that shows the map largest in the area; among those that all
-// fit at full size, the most compact one.
-export function placeMap(input: MapInput, box: Area): Board {
+// How large a packing shows in the area, with room for labels on lines that leave the boxes.
+const fitsAt = (input: MapInput, rows: Item[][], box: Area) => {
+  const e = pack(input, rows);
+  return e.w ? fitOf({ w: e.w + 40, h: e.h + 24 }, box) : 1;
+};
+
+// A map the user knows is laid out anew only when that shows it clearly larger.
+const WORTH_IT = 0.7;
+
+// The places of every card. `box` is the room the window has for the map, whatever else is open in it. With `kept` the
+// cards stay where they were, as far as they can; otherwise it tries the packings and takes the one that shows the map
+// largest, and among those that all fit at full size the most compact one.
+export function placeMap(input: MapInput, box: Area, kept?: Kept): Board {
   const prep = prepare(input);
-  let best: { shape: Shape; list: Item[]; out: Placed } | null = null;
+  const all = shapesOf(prep);
+  let best: { shape: Shape; out: Placed; rows: Item[][] } | null = null;
   let score: [number, number] = [-1, -1];
-  for (const x of shapesOf(prep)) {
-    const e = pack(input, x.list, x.shape.wrap, false);
-    // Room for labels on lines that leave the boxes.
-    const f = e.w ? fitOf({ w: e.w + 40, h: e.h + 24 }, box) : 1;
+  for (const x of all) {
+    const rows = wrapped(input, x.list, x.shape.wrap);
+    const f = fitsAt(input, rows, box);
     const sc: [number, number] = [Math.min(1, f), f];
     if (sc[0] > score[0] + 0.001 || (Math.abs(sc[0] - score[0]) <= 0.001 && sc[1] > score[1] + 0.001)) {
-      best = x;
+      best = { ...x, rows };
       score = sc;
     }
   }
+  const same = kept && stay(input, all, kept, box, score[0] * WORTH_IT);
+  if (same) return same;
   if (!best)
     return placeShape(input, prep, {
       wrap: Infinity,
@@ -1363,8 +1402,66 @@ export function placeMap(input: MapInput, box: Area): Board {
       single: 1,
       stack: false,
     });
-  pack(input, best.list, best.shape.wrap, true);
-  return boardOf(input, best.out);
+  place(input, best.out, best.rows);
+  return boardOf(input, best.out, keysOf(best.rows), gridOf(best.shape));
+}
+
+// The layout that moves the fewest cards from where they were, and those the least: each box in the row it was in, new
+// ones where they push the fewest away. Undefined when no such layout shows at `min` or larger.
+function stay(input: MapInput, all: { shape: Shape; list: Item[]; out: Placed }[], kept: Kept, box: Area, min: number): Board | undefined {
+  type Try = { grid: string; out: Placed; items: Map<string, Item>; rows: string[][] };
+  const boxesOf = (t: Try) => t.rows.map((r) => r.flatMap((k) => t.items.get(k) ?? [])).filter((r) => r.length);
+  // The cards that move, whether the grids change, how far the cards move in all, and how large the map shows; null
+  // when too small.
+  const costOf = (t: Try): number[] | null => {
+    const f = fitsAt(input, boxesOf(t), box);
+    if (Math.min(1, f) < min) return null;
+    place(input, t.out, boxesOf(t));
+    let moved = 0;
+    let far = 0;
+    for (const [k, b] of Object.entries(t.out.pos)) {
+      const was = kept.at[k];
+      const d = was ? Math.hypot(b.x - was[0], b.y - was[1]) : 0;
+      if (d > 0.5) moved++;
+      far += d;
+    }
+    return [moved, t.grid === kept.grid ? 0 : 1, far, -f];
+  };
+  const bestOf = (tries: Try[]): Try | undefined => {
+    let best: { t: Try; cost: number[] } | undefined;
+    for (const t of tries) {
+      const cost = costOf(t);
+      if (!cost) continue;
+      const i = best ? cost.findIndex((v, n) => Math.abs(v - best!.cost[n]!) > 0.001) : 0;
+      if (!best || (i >= 0 && cost[i]! < best.cost[i]!)) best = { t, cost };
+    }
+    return best?.t;
+  };
+  const known = new Set(kept.rows.flat());
+  // The sizes of the grids first, with the new boxes at the end; then the best place for each new box.
+  let best = bestOf(
+    [...new Map(all.map((x) => [x.list, x])).values()].flatMap(({ shape, list, out }) => {
+      const grid = gridOf(shape);
+      const items = new Map(list.map((i) => [i.key, i]));
+      const fresh = list.filter((i) => !known.has(i.key)).map((i) => i.key);
+      return [
+        { grid, out, items, rows: [...kept.rows, ...fresh.map((k) => [k])] },
+        { grid, out, items, rows: [...kept.rows.slice(0, -1), [...(kept.rows.at(-1) ?? []), ...fresh]] },
+      ];
+    }),
+  );
+  if (!best) return;
+  for (const k of [...best.items.keys()].filter((k) => !known.has(k)).slice(0, 4)) {
+    const now: Try = best;
+    const rest = now.rows.map((r) => r.filter((x) => x !== k)).filter((r) => r.length);
+    const at: string[][][] = [
+      ...rest.map((_, i) => rest.map((r, j) => (j === i ? [...r, k] : r))), // at the end of a row
+      ...[...rest, null].map((_, i) => [...rest.slice(0, i), [k], ...rest.slice(i)]), // or in one of its own
+    ];
+    best = bestOf([now, ...at.map((rows) => ({ ...now, rows }))]) ?? now;
+  }
+  place(input, best.out, boxesOf(best)); // the boxes were last placed for another try
+  return boardOf(input, best.out, best.rows, best.grid, kept);
 }
 
 export function build<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], shape: Shape): Layout<M> {
@@ -1391,18 +1488,37 @@ export function round(input: Pt[], r = 8): string {
   return d + `L${pts[pts.length - 1]}`;
 }
 
-// Scale and offset that fit the map in the area; a selected box stays in view when it does not fit.
-// `whole` (the Fit button): everything in the visible area, however small; otherwise cards stay readable (74 % at least)
-// and a selected card is kept in view.
-export function fitTransform(L: Layout, box: Area, sel?: Box, whole = false): { scale: number; tx: number; ty: number } {
-  if (whole) sel = undefined;
+export interface View {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+// Scale and offset that fit the map in the area. `whole` (the Fit button): everything, however small; otherwise cards
+// stay readable (74 % at least) and the map starts at its top left corner.
+export function fitTransform(L: Layout, box: Area, whole = false): View {
   const scale = Math.max(whole ? 0.2 : 0.74, Math.min(1, (box.width - 48) / L.w, (box.height - 76) / L.h));
   const w = L.w * scale;
   const h = L.h * scale;
-  const hold = (v: number, size: number, room: number) => Math.max(room - size - 16, Math.min(16, v));
-  let tx = w > box.width - 32 ? hold(sel ? box.width / 2 - (sel.x + sel.w / 2 - L.x0) * scale : 16, w, box.width) : (box.width - w) / 2;
-  let ty = h > box.height - 60 ? hold(sel ? box.height / 2 - (sel.y + sel.h / 2 - L.y0) * scale : 16, h, box.height - 36) : Math.max(16, (box.height - 36 - h) / 2);
-  tx -= L.x0 * scale;
-  ty -= L.y0 * scale;
-  return { scale, tx, ty };
+  const tx = w > box.width - 32 ? 16 : (box.width - w) / 2;
+  const ty = h > box.height - 60 ? 16 : Math.max(16, (box.height - 36 - h) / 2);
+  return { scale, tx: tx - L.x0 * scale, ty: ty - L.y0 * scale };
+}
+
+const onScreen = (b: Rect, v: View): Rect => ({ x: b.x * v.scale + v.tx, y: b.y * v.scale + v.ty, w: b.w * v.scale, h: b.h * v.scale });
+
+// Pans only as far as needed to show a box in the area, and not at all when it is in sight already.
+export function reveal(v: View, b: Rect, box: Area): View {
+  const r = onScreen(b, v);
+  const by = (at: number, size: number, room: number, end: number) =>
+    at >= 0 && at + size <= room ? 0 : at < 16 || size > room - 16 - end ? 16 - at : room - end - size - at;
+  return { ...v, tx: v.tx + by(r.x, r.w, box.width, 16), ty: v.ty + by(r.y, r.h, box.height, 48) }; // 48: clear of the zoom buttons
+}
+
+// Whether the view can stay as it is after the map changed: all of it is in sight, or zooming out would not show more
+// and some of it is.
+export function stillGood(L: Layout, box: Area, v: View, whole = false): boolean {
+  const all = onScreen({ x: L.x0, y: L.y0, w: L.w, h: L.h }, v);
+  if (all.x >= 0 && all.y >= 0 && all.x + all.w <= box.width && all.y + all.h <= box.height) return true;
+  return fitTransform(L, box, whole).scale > v.scale - 0.001 && Object.values(L.pos).some((b) => hits(onScreen(b, v), { x: 0, y: 0, w: box.width, h: box.height }));
 }

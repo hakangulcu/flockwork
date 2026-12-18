@@ -20,7 +20,8 @@ const log = (line: string): void => {
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
-  const dataDir = process.env.ORCHESTRATOR_DATA_DIR ?? path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator');
+  // Absolute: the CLIs get files in it by name, and run in the projects' folders.
+  const dataDir = path.resolve(process.env.ORCHESTRATOR_DATA_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator'));
   mkdirSync(dataDir, { recursive: true });
   // One engine per data folder, checked before anything is opened or printed.
   const lock = acquireLock(dataDir);
@@ -34,7 +35,7 @@ async function main(): Promise<void> {
 
   let adapters: Partial<Adapters> = {};
   try {
-    adapters = createAdapters();
+    adapters = createAdapters({ claude: { configDir: path.join(dataDir, 'chat-configs') } });
   } catch (err) {
     log(`no providers: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -99,6 +100,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  log(`failed to start: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  // The window shows the last line.
+  if (err instanceof Error && err.stack) log(`failed to start: ${err.stack}`);
+  log(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

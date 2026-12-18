@@ -1,11 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { loadAccountEntries } from '../../src/engine/accounts.js';
+import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
+import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
@@ -122,7 +125,7 @@ describe('the chats MCP server', () => {
     expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
     // Claude's CLI runs only the marked calls of one step side by side: two asks must start together.
-    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'tell']);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'ask_many', 'tell']);
   });
 
   it("a chat's token cannot act as another chat", async () => {
@@ -152,13 +155,13 @@ describe('stopping chats', () => {
 
   it('a chat stopped while it starts runs again on the next message, and a failing stop does not hurt the engine', async () => {
     h = await startHarness();
-    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const { projectId } = await h.setup({});
     const starting = gate();
     h.claude.startGate = starting.promise;
     h.claude.stopBehaviour = 'reject';
     const chat = await h.cmd<{ id: string }>({
       type: 'open_chat',
-      projectId: project.id,
+      projectId,
       taskId: null,
       parentId: null,
       name: 'A',
@@ -168,9 +171,11 @@ describe('stopping chats', () => {
       permissionMode: 'auto',
       firstMessage: null,
     });
-    await h.cmd({ type: 'stop_chat', chatId: chat.id });
+    const stopped = h.cmd({ type: 'stop_chat', chatId: chat.id });
     await h.cmd({ type: 'send', chatId: chat.id, text: 'hello' });
+    expect(h.claude.started).toHaveLength(1); // the next CLI waits for the end of the one that still starts
     starting.open();
+    await stopped;
     const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result), 'A answered');
     expect(turn.prompt).toBe('hello');
     expect(h.chat('A').state).toBe('finished_unread');
@@ -204,6 +209,89 @@ describe('stopping chats', () => {
     // A process that does not stop in time is killed with everything it started; one that stopped is not.
     expect(h.proc('Hangs').killCalls).toBe(1);
     expect(h.proc('Late').killCalls).toBe(0);
+  });
+});
+
+describe('CLIs a dead engine left behind', () => {
+  it('are ended when the engine starts, with all they run, before their chat starts again; a process that only has the pid of one is left alone', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', B: 'Claude Work' });
+    const { dataDir } = h;
+    const [a, b] = [h.chat('A').id, h.chat('B').id];
+    await h.close(true);
+    // Like a CLI: in its own group, with a command in a group of its own, and no reaction to SIGTERM.
+    const pidFile = path.join(dataDir, 'command.pid');
+    const cli = spawn('sh', ['-c', 'trap "" TERM; set -m; sh -c \'trap "" TERM; echo $$ > "$0"; while :; do sleep 1; done\' "$0" & wait', pidFile], { detached: true, stdio: 'ignore' });
+    const terminal = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    try {
+      const command = await h.waitFor(() => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')), 'the command runs');
+      const store = new Store(dataDir);
+      const engine = { pid: process.pid, startedAt: 'Thu Jan  1 00:00:00 2026' }; // dead: its pid is another process's now
+      store.putProcess({ chatId: a, pid: cli.pid!, startedAt: (await processStart(cli.pid!))!, engine });
+      store.putProcess({ chatId: b, pid: terminal.pid!, startedAt: 'Thu Jan  1 00:00:00 2026', engine });
+      store.close();
+      h = await startHarness({ dataDir });
+      let alive: boolean[] | null = null;
+      h.scripts.set('A', () => ((alive = [cli.pid!, command].map(isPidAlive)), 'ok'));
+      await h.cmd({ type: 'send', chatId: a, text: 'go on' });
+      expect(await h.waitFor(() => alive, 'A works again')).toEqual([false, false]);
+      expect(isPidAlive(terminal.pid!)).toBe(true);
+    } finally {
+      for (const p of [cli, terminal]) {
+        try {
+          process.kill(-p.pid!, 'SIGKILL');
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
+  });
+
+  it('a CLI is on record from its start to its end, and an engine on a copy of the data leaves it alone while its own engine lives', async () => {
+    h = await startHarness();
+    const cli = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    const store = new Store(h.dataDir);
+    let two: Harness | null = null;
+    try {
+      h.claude.pid = cli.pid!;
+      await h.setup({ A: 'Claude Work' });
+      expect(await h.waitFor(() => store.listProcesses()[0], 'the record')).toMatchObject({ pid: cli.pid, chatId: h.chat('A').id });
+      store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
+      two = await startHarness({ dataDir: copy });
+      await two.cmd({ type: 'send', chatId: two.chat('A').id, text: 'go' });
+      await two.waitFor(() => two!.turns[0], 'the second engine has looked at the record'); // a chat starts only then
+      expect(isPidAlive(cli.pid!)).toBe(true);
+      await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+      expect(store.listProcesses()).toEqual([]);
+    } finally {
+      store.close();
+      await two?.close();
+      cli.kill('SIGKILL');
+    }
+  });
+});
+
+describe('a project that comes back', () => {
+  it('its chats are stopped, not stopping, and run again on the word of the user, also those of an older version', async () => {
+    h = await startHarness({ stopTimeoutMs: 100 });
+    const { projectId } = await h.setup({ Lead: 'Claude Work', Hangs: 'Claude Work' });
+    h.claude.stopBehaviour = 'hang';
+    void h.cmd({ type: 'remove_project', projectId });
+    const { dataDir, repo } = h;
+    await h.close(true);
+    const store = new Store(dataDir);
+    const chats = store.listChats();
+    expect(chats.find((c) => c.name === 'Hangs')!.stopping).toBe(true); // the app quit meanwhile
+    for (const c of chats) store.putChat({ ...c, stoppedAt: undefined }); // the older version did not keep it
+    store.close();
+    h = await startHarness({ dataDir });
+    await h.cmd({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
+    expect(h.chat('Hangs')).toMatchObject({ state: 'stopped', stopping: false });
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Hangs', message: 'hi' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'use Hangs again' });
+    expect((await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead' && t.result), 'Lead result')).result).toContain('hi');
   });
 });
 
@@ -299,6 +387,7 @@ describe('removing chats', () => {
     for (const name of ['Gone', 'Stopped', 'With its project']) {
       h.scripts.set(name, async (_p, ctx) => {
         const answer = ctx.call('ask', { chat: 'Busy', message: `question from ${name}` });
+        answer.catch(() => {}); // the removal can end it before the tell below returns
         await h.waitFor(() => sent(`question from ${name}`)?.status === 'queued', `${name} asked`);
         await ctx.call('tell', { chat: 'Busy', message: `news from ${name}` }); // behind the question in Busy's queue
         return (await answer).text;
@@ -471,13 +560,22 @@ describe('removing a project', () => {
 });
 
 describe('window commands', () => {
+  it('says that an API key is set in the environment, never the key', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'made-up-key');
+    h = await startHarness();
+    const state = h.engine.snapshot();
+    vi.unstubAllEnvs();
+    expect(state.apiKeySet).toBe(true);
+    expect(JSON.stringify(state)).not.toContain('made-up-key');
+  });
+
   it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
     h = await startHarness();
-    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const { projectId } = await h.setup({});
     vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
     const chat = await h.cmd<{ id: string; name: string }>({
       type: 'open_chat',
-      projectId: project.id,
+      projectId,
       taskId: null,
       parentId: null,
       name: 'A',

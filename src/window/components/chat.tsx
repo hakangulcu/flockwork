@@ -5,13 +5,14 @@ import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { readIncoming } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, inputText, knowsParts, shortPath } from '../model';
+import { Model, inputText, knowsParts, shortPath, wantsTo } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
+import { useShort } from '../state/sizes';
 
 export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
@@ -21,7 +22,7 @@ export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands y
 
 /* ---------- settings ---------- */
 
-export function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
+function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
   const a = model.account(c.accountId);
   // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
   const models = a.models.some((m) => m.id === c.model)
@@ -80,6 +81,62 @@ export function ChatSettings({ model, c, run, children }: { model: Model; c: Cha
   );
 }
 
+// The settings and the memory of a chat, above its transcript. In a low window they fold into one line, so the transcript
+// keeps the room.
+export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
+  const short = useShort();
+  const [open, setOpen] = useSession('about', false);
+  const pct = model.ctxPct(c);
+  return (
+    <>
+      {short && (
+        <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="chev">{open ? '▾' : '▸'}</span>
+          <span>
+            {[model.modelLabel(c), c.effort, c.permissionMode === 'auto' ? 'Auto' : 'Ask first', pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+          </span>
+          <span>Settings</span>
+        </button>
+      )}
+      {(!short || open) && (
+        <div className="about">
+          <ChatSettings model={model} c={c} run={run}>
+            <HandOver model={model} c={c} run={run} />
+          </ChatSettings>
+          <ChatMemory model={model} c={c} onMerge={onMerge} />
+        </div>
+      )}
+    </>
+  );
+}
+
+// Instead of an empty transcript: what the chat was given while its CLI still starts.
+export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loading?: boolean }) {
+  if (c.lastTurnAt) return <p className="note">{loading ? 'Loading the chat…' : 'No messages yet.'}</p>;
+  const given = model.messages.filter((m) => m.to === c.id && (m.kind === 'user' || m.kind === 'ask' || m.kind === 'tell'));
+  if (!given.length) return <p className="note">{c.state === 'starting' ? 'Starting. You can write to it already.' : 'No messages yet.'}</p>;
+  return (
+    <>
+      {given.map((m) => (
+        <div key={m.id} className={m.from === 'user' ? 'row you' : 'row in'}>
+          <div className="who">
+            <b>{m.from === 'user' ? 'You' : (model.named(m.from)?.name ?? 'A closed chat')}</b>
+          </div>
+          <div className="txt">{m.text}</div>
+        </div>
+      ))}
+      {c.state === 'starting' && <p className="note">The chat is starting; it reads this first.</p>}
+    </>
+  );
+}
+
+// What to type into, by the chat's state.
+export function writeTo(c: Chat, asks: number, more = ''): string {
+  if (c.openElsewhere) return 'Read only while it is open elsewhere';
+  if (asks) return 'Your answer to its question, in your own words';
+  return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name}${more}`;
+}
+
 /* ---------- composer ---------- */
 
 interface Pasted {
@@ -130,6 +187,10 @@ export function Composer(props: {
   const [pick, setPick] = useState(0);
   const [menuShut, setMenuShut] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  // A chat that opens is ready to be written to, unless the user is typing somewhere else.
+  useEffect(() => {
+    if (!document.activeElement?.matches('input, textarea, select, [contenteditable]')) box.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     if (!drafted) return;
     setDraft(drafted);
@@ -299,7 +360,7 @@ export function Composer(props: {
 export function PermissionCard({ tool, input, onAnswer }: { tool: string; input: unknown; onAnswer(allow: boolean): void }) {
   return (
     <div className="permit">
-      <p>Wants to {tool === 'Bash' ? 'run a command' : `use ${tool}`}</p>
+      <p>Wants to {wantsTo(tool)}</p>
       <ToolInput tool={tool} input={input} />
       <div>
         <button className="btn main" onClick={() => onAnswer(true)}>
@@ -426,7 +487,7 @@ export function mergeTarget(model: Model, c: Chat): Chat | undefined {
 
 // Hand its managed chats to another chat in the same place (only for a chat that manages some): in the same task, or
 // another shared chat for a shared master. The engine refuses any other.
-export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   const [heir, setHeir] = useState('');
   const k = model.kids(c.id).filter((x) => model.live(x));
   if (!k.length) return null;
@@ -464,7 +525,7 @@ export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run })
 }
 
 // Why a master opened it (with "Use an open chat instead"), what it already knows, what it asks first, its context.
-export function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
+function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
   const up = model.chat(c.parentId);
   const target = c.openReason ? mergeTarget(model, c) : undefined;
   const knows = knowsParts(c.card.knows);
