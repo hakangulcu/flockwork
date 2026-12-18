@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { Model, inputText, jobsText, needsYou, preview, shortPath, taskRun, tok } from '../model';
-import { LABEL_W, chooseLayout, ends, fitTransform, key, pairs, round, type Area, type MapInput, type MapMsg } from './layout';
+import { LABEL_W, ends, fitTransform, key, pairs, placeMap, round, routeMap, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
 
@@ -119,9 +119,12 @@ export function MapView(props: MapProps) {
   const input = useMemo(() => mapInput(model, view), [model, view]);
   const msgs = useMemo(() => mapMessages(model), [model]);
   const ps = useMemo(() => pairs(input, msgs), [input, msgs]);
-  // The layout changes only with what it is made from, not with every state change of a chat.
-  const shape = JSON.stringify([input, ps.map((p) => [p.k, p.from, p.to, p.m.id, p.m.lw]), area]);
-  const L = useMemo(() => chooseLayout(input, ps, area), [shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Cards move only when chats, tasks or the area change, not with messages or a chat's state;
+  // a new message only draws the lines again (cheap).
+  const boardKey = JSON.stringify([input, area]);
+  const board = useMemo(() => placeMap(input, area), [boardKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const routeKey = JSON.stringify(ps.map((p) => [p.k, p.from, p.to, p.n, p.m.id, p.m.lw]));
+  const L = useMemo(() => routeMap(input, board, ps), [board, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
 
   const move = (ease: boolean) => {

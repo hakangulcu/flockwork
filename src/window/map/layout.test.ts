@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseLayout, fitTransform, pairs, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { chooseLayout, fitTransform, pairs, placeMap, routeMap, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
 const AREA = { width: 1194, height: 676 };
@@ -13,12 +13,17 @@ const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
   suggested: [],
 });
 let order = 0;
-const msg = (a: string, b: string, lw = 160): MapMsg => ({ id: `m${++order}`, a, b, order, lw });
+const msg = (a: string, b: string, lw = 160): MapMsg => ({
+  id: `m${++order}`,
+  a,
+  b,
+  order,
+  lw,
+});
 const lay = (i: MapInput, msgs: MapMsg[] = []) => chooseLayout(i, pairs(i, msgs), AREA);
 
 const inside = (r: { x: number; y: number; w: number; h: number }, p: Pt) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
-const cuts = (p: Pt, q: Pt, r: Box) =>
-  Math.min(p[0], q[0]) < r.x + r.w && Math.max(p[0], q[0]) > r.x && Math.min(p[1], q[1]) < r.y + r.h && Math.max(p[1], q[1]) > r.y;
+const cuts = (p: Pt, q: Pt, r: Box) => Math.min(p[0], q[0]) < r.x + r.w && Math.max(p[0], q[0]) > r.x && Math.min(p[1], q[1]) < r.y + r.h && Math.max(p[1], q[1]) > r.y;
 const onLine = (pts: Pt[], c: Pt) =>
   pts.slice(1).some((q, i) => {
     const p = pts[i]!;
@@ -43,15 +48,109 @@ function expectClean(L: Layout, i: MapInput) {
   const labels: { k: string; x: number; y: number; w: number; h: number }[] = [];
   for (const r of L.rs) {
     expect(crossed(r.pts, [r.p.from, r.p.to]), `line ${r.p.k}`).toEqual([]);
+    for (const k of [r.p.from, r.p.to])
+      expect(
+        r.pts.slice(1).some((q, n) =>
+          cuts(r.pts[n]!, q, {
+            x: L.pos[k]!.x + 1,
+            y: L.pos[k]!.y + 1,
+            w: L.pos[k]!.w - 2,
+            h: L.pos[k]!.h - 2,
+          }),
+        ),
+        `line ${r.p.k} back through ${k}`,
+      ).toBe(false);
     expect(onLine(r.pts, [r.px, r.py]), `label of ${r.p.k} sits on its line`).toBe(true);
-    const box = { k: r.p.k, x: r.px - r.lw / 2, y: r.py - 10.5, w: r.lw, h: 21 };
+    const box = {
+      k: r.p.k,
+      x: r.px - r.lw / 2,
+      y: r.py - 10.5,
+      w: r.lw,
+      h: 21,
+    };
     const heads = L.regs.map((g) => ({ ...g, h: 34 }));
     for (const [k, b] of [...boxes, ...heads.map((h) => [h.t, h] as const)])
-      expect(cuts([box.x, box.y], [box.x + box.w, box.y + box.h], { ...b, h: b.h + ((b as Box).foot ?? 0) }), `label of ${r.p.k} over ${k}`).toBe(false);
+      expect(
+        cuts([box.x, box.y], [box.x + box.w, box.y + box.h], {
+          ...b,
+          h: b.h + ((b as Box).foot ?? 0),
+        }),
+        `label of ${r.p.k} over ${k}`,
+      ).toBe(false);
     for (const o of labels) expect(cuts([box.x, box.y], [box.x + box.w, box.y + box.h], o), `labels ${r.p.k} and ${o.k}`).toBe(false);
     labels.push(box);
   }
   expect(byId.size).toBe(i.chats.length);
+}
+
+// A small, seeded random number source, so a failing map can be drawn again.
+function rng(seed: number) {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+// A map like the ones people make: shared chats and tasks, masters with helpers, masters that staff a task,
+// asks between peers, a loop of masters after a hand-over, a chat in another project, a suggested task.
+function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] } {
+  const r = rng(seed);
+  const pick = <T>(l: T[]): T => l[Math.floor(r() * l.length)]!;
+  const n = size ?? 2 + Math.floor(r() * 39);
+  const tasks = Array.from({ length: size ? 3 + Math.floor(r() * 6) : Math.floor(r() * 4) }, (_, k) => `t${k}`);
+  const chats: MapChat[] = [];
+  for (let k = 0; k < n; k++) {
+    const task = tasks.length && r() < 0.5 ? pick(tasks) : null;
+    let parent: string | null = null;
+    if (chats.length && r() < 0.65) {
+      const same = chats.filter((c) => c.task === task);
+      parent = (same.length && r() < 0.75 ? pick(same) : pick(chats)).id;
+    }
+    chats.push({
+      id: `c${k}`,
+      project: 'p',
+      task,
+      parent,
+      tall: r() < 0.15,
+      subs: r() < 0.2 ? 2 : 0,
+    });
+  }
+  if (n > 2 && r() < 0.2) {
+    const a = pick(chats);
+    const b = pick(chats.filter((c) => c !== a));
+    a.parent = b.id;
+    b.parent = a.id;
+  }
+  if (r() < 0.2)
+    chats.push({
+      id: 'q1',
+      project: 'q',
+      task: null,
+      parent: null,
+      tall: false,
+      subs: 0,
+    });
+  const msgs: MapMsg[] = [];
+  for (let k = Math.floor(r() * 14); k > 0; k--) {
+    const a = pick(chats);
+    const x = r();
+    const sibs = chats.filter((c) => c !== a && c.parent && c.parent === a.parent);
+    const b = x < 0.35 && a.parent ? chats.find((c) => c.id === a.parent)! : x < 0.6 && sibs.length ? pick(sibs) : pick(chats.filter((c) => c !== a));
+    msgs.push(msg(a.id, b.id, 60 + Math.floor(r() * 170)));
+  }
+  const i: MapInput = {
+    view: 'p',
+    projects: [{ id: 'p' }, { id: 'q' }],
+    tasks: tasks.map((id) => ({ id, project: 'p' })),
+    chats,
+    suggested: r() < 0.15 ? [{ id: 's1', project: 'p' }] : [],
+  };
+  return { i, msgs };
 }
 
 const fit = (L: Layout) => Math.min(1, (AREA.width - 48) / L.w, (AREA.height - 76) / L.h);
@@ -80,7 +179,14 @@ describe('map layout', () => {
     const L = lay(i, [msg('a', 'a1'), msg('b1', 'b'), msg('a1', 'b1'), msg('lone', 'a2')]);
     const span = (ids: string[]) => {
       const bs = ids.map((id) => L.pos[id]!);
-      return { x: Math.min(...bs.map((b) => b.x)), y: Math.min(...bs.map((b) => b.y)), w: 0, h: 0, x2: Math.max(...bs.map((b) => b.x + b.w)), y2: Math.max(...bs.map((b) => b.y + b.h)) };
+      return {
+        x: Math.min(...bs.map((b) => b.x)),
+        y: Math.min(...bs.map((b) => b.y)),
+        w: 0,
+        h: 0,
+        x2: Math.max(...bs.map((b) => b.x + b.w)),
+        y2: Math.max(...bs.map((b) => b.y + b.h)),
+      };
     };
     const A = span(['a', 'a1', 'a2']);
     const B = span(['b', 'b1']);
@@ -88,25 +194,69 @@ describe('map layout', () => {
     expectClean(L, i);
   });
 
-  it('fits a master with 8 helpers among 15 chats in the window, with no line through another card', () => {
-    const helpers = Array.from({ length: 8 }, (_, n) => chat(`h${n}`, 'master'));
-    const others = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].map((id) => chat(id));
-    const i = input([chat('master'), ...helpers, ...others]);
-    const msgs = [
-      ...helpers.flatMap((h) => [msg('master', h.id), msg(h.id, 'master')]),
-      msg('x1', 'x2'),
-      msg('x2', 'x3'),
-      msg('x3', 'x1'),
-      msg('h6', 'master'),
-      msg('master', 'h7'),
-      msg('x4', 'h1'),
-    ];
-    const L = lay(i, msgs);
-    expect(Object.keys(L.pos)).toHaveLength(15);
-    expect(fit(L)).toBeGreaterThanOrEqual(0.74);
-    expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
-    expectClean(L, i);
+  it('fits a master with 8 helpers among 15 chats in the window, shared or in a task, with no line through another card', () => {
+    const fits: number[] = [];
+    for (const task of [null, 't']) {
+      const helpers = Array.from({ length: 8 }, (_, n) => chat(`h${n}`, 'master', task));
+      const others = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].map((id) => chat(id, null, task));
+      const i = input([chat('master', null, task), ...helpers, ...others], task ? [task] : []);
+      const msgs = [
+        ...helpers.flatMap((h) => [msg('master', h.id), msg(h.id, 'master')]),
+        msg('x1', 'x2'),
+        msg('x2', 'x3'),
+        msg('x3', 'x1'),
+        msg('h6', 'master'),
+        msg('master', 'h7'),
+        msg('x4', 'h1'),
+      ];
+      const L = lay(i, msgs);
+      expect(Object.keys(L.pos)).toHaveLength(15);
+      expect(fit(L), task ? 'in a task' : 'shared').toBeGreaterThanOrEqual(0.74);
+      expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
+      expectClean(L, i);
+      fits.push(fit(L));
+    }
+    expect(fits[1]).toBeGreaterThan(fits[0]! - 0.05);
   });
+
+  it('keeps the label of an ask between two helpers off their cards', () => {
+    for (const lone of [false, true]) {
+      const i = input([chat('m'), chat('a', 'm'), chat('b', 'm'), ...(lone ? [chat('z')] : [])]);
+      const L = lay(i, [msg('m', 'a'), msg('m', 'b'), msg('a', 'b'), ...(lone ? [msg('b', 'z')] : [])]);
+      expectClean(L, i);
+    }
+  });
+
+  it('draws any realistic map without a line through another card or a label over a card', () => {
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 500; seed++) {
+      const { i, msgs } = randomMap(seed);
+      try {
+        expectClean(lay(i, msgs), i);
+      } catch (e) {
+        bad.push(`seed ${seed}: ${(e as Error).message.split('\n')[0]}`);
+      }
+    }
+    expect(bad.slice(0, 8), `${bad.length} of 500 maps`).toEqual([]);
+  }, 120_000);
+
+  it('lays out 300 chats in 100 ms, and routes a new message in 16 ms', () => {
+    const times: string[] = [];
+    for (const n of [100, 200, 300]) {
+      const { i, msgs } = randomMap(n * 7, n);
+      const best = (f: () => void) => Math.min(...[0, 1, 2].map(() => ((t) => (f(), performance.now() - t))(performance.now())));
+      const full = best(() => lay(i, msgs));
+      const board = placeMap(i, AREA);
+      const more = [...msgs, msg(i.chats[3]!.id, i.chats[n - 2]!.id)];
+      const ms = best(() => routeMap(i, board, pairs(i, more)));
+      times.push(`${n} chats (${Object.keys(board.pos).length} cards, ${board.regs.length} tasks): layout ${full.toFixed(1)} ms, new message ${ms.toFixed(1)} ms`);
+      if (n === 300) {
+        expect(full, times.join('; ')).toBeLessThan(100);
+        expect(ms, times.join('; ')).toBeLessThan(16);
+      }
+    }
+    console.log(times.join('\n'));
+  }, 60_000);
 
   it('lays out a three-level tree in a task and as shared chats', () => {
     for (const task of ['t', null]) {

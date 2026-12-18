@@ -51,7 +51,7 @@ describe.each([
     for (const view of ['all', ...app.projects.map((p) => p.id)]) {
       const input = mapInput(model, view);
       const ps = pairs(input, mapMessages(model));
-      for (const shape of shapes(input, ps)) {
+      for (const shape of shapes(input)) {
         const L = build(input, ps, shape);
         const boxes = Object.entries(L.pos);
         for (const [i, [ka, a]] of boxes.entries())
