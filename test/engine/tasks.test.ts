@@ -263,6 +263,23 @@ describe('task worktrees', () => {
     expect(r2.removed).toBe(false);
     expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted.`);
     expect(readFileSync(path.join(edited.worktreePath!, '.env'), 'utf8')).toBe('KEY=changed\n');
+
+    // Caches and dependency folders are made again by tools: they do not keep a worktree; anything else ignored does.
+    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), '.venv/\n__pycache__/\nnotes.local\n');
+    const made = (wt: string, ...files: string[]) =>
+      files.forEach((f) => {
+        mkdirSync(path.dirname(path.join(wt, f)), { recursive: true });
+        writeFileSync(path.join(wt, f), 'x\n');
+      });
+    const cached = await create(projectId, 'Caches');
+    made(cached.worktreePath!, '.venv/bin/python', '__pycache__/a.pyc', 'src/x/__pycache__/b.pyc', 'src/y/__pycache__/c.pyc');
+    const r3 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: cached.id });
+    expect(r3.removed).toBe(true);
+    expect(r3.text).toMatch(/ Also removed: \.venv, __pycache__ \(3\)\.$/);
+    const notes = await create(projectId, 'Notes');
+    made(notes.worktreePath!, '.venv/bin/python', 'notes.local');
+    const r4 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id });
+    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local. Nothing was deleted.`);
   });
 
   it('Finish stops a setup command that still runs instead of waiting for it', async () => {

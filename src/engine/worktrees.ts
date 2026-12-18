@@ -3,7 +3,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -400,15 +400,27 @@ function realParent(p: string): string {
 
 /* ---------- finishing ---------- */
 
+// Ignored folders and files that tools make again (caches, dependencies): removing them loses nothing.
+const REGENERABLE = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.DS_Store']);
+const regenerable = (rel: string): string | undefined => rel.split(/[\\/]/).find((part) => REGENERABLE.has(part));
+
 // What removing a worktree would lose: the number of changed or untracked files, and the files git ignores
-// (named, up to a few) that are not unchanged copies of the project's files to copy. Worktrees inside it
-// (`skip`) are checked on their own. A string is git's error.
-async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>): Promise<{ changed: number; ignored: string[] } | string> {
+// (named, up to a few) that are not unchanged copies of the project's files to copy nor caches. `caches` counts
+// the ignored caches and dependency folders that go with it, by name. Worktrees inside it (`skip`) are checked
+// on their own. A string is git's error.
+async function unsavedFiles(
+  wt: string,
+  skip: string[],
+  copies: Record<string, string>,
+): Promise<{ changed: number; ignored: string[]; caches: Map<string, number>; untrackedCopies: string[] } | string> {
   const status = await git(wt, ['status', '--porcelain', '-z', '--ignored']);
   if (!status.ok) return status.err;
   const tokens = status.out.split('\0').filter(Boolean);
   let changed = 0;
   const ignored: string[] = [];
+  const caches = new Map<string, number>();
+  const untrackedCopies: string[] = []; // git removes a worktree only without untracked files: these go first
+  const cache = (name: string) => caches.set(name, (caches.get(name) ?? 0) + 1);
   const isCopy = (file: string) => {
     const rel = path.relative(wt, file);
     try {
@@ -425,17 +437,30 @@ async function unsavedFiles(wt: string, skip: string[], copies: Record<string, s
       changed++;
       continue;
     }
+    const whole = code === '!!' ? regenerable(rel.replace(/\/$/, '')) : undefined;
+    if (whole) {
+      cache(whole); // git lists an ignored folder once: no need to look inside
+      continue;
+    }
     walk(path.join(wt, rel), skip, (file) => {
-      if (isCopy(file)) return true;
+      if (isCopy(file)) {
+        if (code === '??') untrackedCopies.push(file);
+        return true;
+      }
       if (code === '??') {
         changed++;
+        return true;
+      }
+      const inCache = regenerable(path.relative(wt, file));
+      if (inCache) {
+        cache(inCache);
         return true;
       }
       ignored.push(path.relative(wt, file));
       return ignored.length <= 5; // a few names are enough
     });
   }
-  return { changed, ignored: ignored.sort() };
+  return { changed, ignored: ignored.sort(), caches, untrackedCopies };
 }
 
 export interface FinishSpec {
@@ -475,6 +500,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
 
   const problems: string[] = [];
   const copies = readCopies(task);
+  const caches = new Map<string, number>();
+  const dropFirst: string[] = [];
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
     const files = await unsavedFiles(w.path, nested.map((n) => n.path).filter((n) => n !== w.path), w === own ? copies : {});
@@ -483,6 +510,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       continue;
     }
     const { changed, ignored } = files;
+    for (const [name, n] of files.caches) caches.set(name, (caches.get(name) ?? 0) + n);
+    dropFirst.push(...files.untrackedCopies);
     if (changed) problems.push(`${shown} has uncommitted changes (${changed} ${changed === 1 ? 'file' : 'files'})`);
     if (ignored.length) {
       const names = ignored.slice(0, 5).join(', ') + (ignored.length > 5 ? ', and more' : '');
@@ -504,6 +533,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   if (problems.length) {
     return { removed: false, text: `Kept the worktree at ${where}: ${problems.join('; ')}. Nothing was deleted.`, warnings };
   }
+  // Unchanged copies of the project's files that git does not ignore: copies of what is still in the repository.
+  for (const f of dropFirst) rmSync(f, { force: true });
   for (const w of [...nested].sort((a, b) => b.path.length - a.path.length)) {
     const r = await git(repo, ['worktree', 'remove', w.path]);
     if (!r.ok) return { removed: false, text: `Kept the worktree at ${where}: git did not remove ${w.path} (${r.err}).`, warnings };
@@ -511,5 +542,12 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const r = await git(repo, ['worktree', 'remove', where]);
   if (!r.ok) return { removed: false, text: `Kept the worktree at ${where}: git did not remove it (${r.err}).`, warnings };
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
-  return { removed: true, text: `Removed the worktree at ${where}; nothing in it was unsaved. The branch${toCheck.length > 1 ? 'es' : ''} ${branches} stay${toCheck.length > 1 ? '' : 's'}.`, warnings };
+  const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
+  return {
+    removed: true,
+    text:
+      `Removed the worktree at ${where}; nothing in it was unsaved. The branch${toCheck.length > 1 ? 'es' : ''} ${branches} stay${toCheck.length > 1 ? '' : 's'}.` +
+      (also.length ? ` Also removed: ${also.join(', ')}.` : ''),
+    warnings,
+  };
 }
