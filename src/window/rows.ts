@@ -10,7 +10,7 @@ export interface ToolCall {
   input: unknown;
   at: string;
   endAt: string | null;
-  status: 'running' | 'ok' | 'failed';
+  status: 'running' | 'ok' | 'failed' | 'stopped'; // stopped: its turn ended (or was cut) before a result came
   result: string | null;
   images: ImageRef[];
   diffs: FileDiff[];
@@ -29,6 +29,7 @@ export type Row =
   | { kind: 'question'; key: string; requestId: string; questions: UserQuestion[]; raw: string | null }
   | { kind: 'answered'; key: string; text: string }
   | { kind: 'error'; key: string; text: string }
+  | { kind: 'note'; key: string; text: string } // from the app, e.g. that the turn was cut when the app quit
   | { kind: 'turn'; key: string; at: string; costUsd: number | null; outputTokens: number | null };
 
 // Tools that only look: Claude's Read, Grep, Glob, LS, and agy's view_file, grep_search, find_by_name, list_dir and the like.
@@ -36,10 +37,15 @@ const LOOKS = /^(Read|Grep|Glob|LS)$|^(view|read|grep|find|list|search|glob|code
 const READS = /^Read$|^(view|read)(_|$)/i;
 const looks = (t: ToolCall) => LOOKS.test(t.name) && !t.subagent && !t.diffs.length && !t.images.length && !t.children.length;
 
-export function buildRows(events: TranscriptEvent[]): Row[] {
+// live: the chat runs now (in a turn or waiting for one); in a chat that does not run, no call is running.
+export function buildRows(events: TranscriptEvent[], live = true): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
+  // A turn end, or the app's note that a turn was cut, ends every call still without a result.
+  const stopAll = () => {
+    for (const t of calls.values()) if (t.status === 'running') t.status = 'stopped';
+  };
   for (const { chatId, seq, at, item } of events) {
     // Keys carry the chat: fold state kept by key never spills into another chat.
     const key = `${chatId}/s:${seq}`;
@@ -106,12 +112,18 @@ export function buildRows(events: TranscriptEvent[]): Row[] {
       case 'error':
         rows.push({ kind: 'error', key, text: item.text });
         break;
+      case 'note':
+        stopAll();
+        rows.push({ kind: 'note', key, text: item.text });
+        break;
       case 'turn_end':
+        stopAll();
         rows.push({ kind: 'turn', key, at, costUsd: item.costUsd, outputTokens: item.outputTokens });
         break;
     }
   }
   // A turn that ended (or a chat that stopped) leaves no call running.
+  if (!live) stopAll();
   for (const tool of calls.values()) tool.children = group(tool.children);
   return group(rows as Row[]);
 }
