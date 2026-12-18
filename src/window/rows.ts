@@ -4,6 +4,7 @@
 import type { FileDiff, Id, ImageRef, TranscriptEvent, UserQuestion } from '../shared/protocol';
 
 export interface ToolCall {
+  key: string; // unique in the chat: agy's call ids start again in each process
   callId: string;
   name: string;
   input: unknown;
@@ -37,9 +38,12 @@ const looks = (t: ToolCall) => LOOKS.test(t.name) && !t.subagent && !t.diffs.len
 
 export function buildRows(events: TranscriptEvent[]): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
-  const calls = new Map<string, ToolCall>();
-  for (const { seq, at, item } of events) {
-    const key = 's:' + seq;
+  const calls = new Map<string, ToolCall>(); // the latest call with each id
+  const before = new Set<ToolCall>(); // calls made before the last turn end or user message
+  for (const { chatId, seq, at, item } of events) {
+    // Keys carry the chat: fold state kept by key never spills into another chat.
+    const key = `${chatId}/s:${seq}`;
+    if (item.type === 'user_text' || item.type === 'turn_end') for (const t of calls.values()) before.add(t);
     switch (item.type) {
       case 'user_text':
         rows.push({ kind: 'user', key, at, text: item.text, from: item.from, images: item.images ?? [] });
@@ -51,8 +55,12 @@ export function buildRows(events: TranscriptEvent[]): Row[] {
         rows.push({ kind: 'thinking', key, text: item.text });
         break;
       case 'tool_call': {
-        if (calls.has(item.callId)) break; // a repeated call id (a resumed turn): the first one stands
+        // The same id again in the same turn repeats the call (the first one stands); after a turn end or a
+        // user message it is a new call (a new agy process numbers its calls from the start again).
+        const known = calls.get(item.callId);
+        if (known && !before.has(known)) break;
         const tool: ToolCall = {
+          key: `${chatId}/t:${seq}`,
           callId: item.callId,
           name: item.name,
           input: item.input,
@@ -67,8 +75,8 @@ export function buildRows(events: TranscriptEvent[]): Row[] {
         };
         calls.set(item.callId, tool);
         const parent = item.subagentOf ? calls.get(item.subagentOf) : undefined;
-        if (parent) parent.children.push({ kind: 'tool', key: 't:' + item.callId, tool });
-        else rows.push({ kind: 'tool', key: 't:' + item.callId, tool });
+        if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
+        else rows.push({ kind: 'tool', key: tool.key, tool });
         break;
       }
       case 'tool_result': {
@@ -113,8 +121,8 @@ function group<T extends Row>(rows: T[]): T[] {
   const out: T[] = [];
   let run: ToolCall[] = [];
   const flush = () => {
-    if (run.length === 1) out.push({ kind: 'tool', key: 't:' + run[0]!.callId, tool: run[0]! } as T);
-    else if (run.length > 1) out.push({ kind: 'group', key: 'g:' + run[0]!.callId, tools: run } as T);
+    if (run.length === 1) out.push({ kind: 'tool', key: run[0]!.key, tool: run[0]! } as T);
+    else if (run.length > 1) out.push({ kind: 'group', key: 'g:' + run[0]!.key, tools: run } as T);
     run = [];
   };
   for (const row of rows) {

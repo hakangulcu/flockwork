@@ -56,6 +56,24 @@ describe('chat view rows', () => {
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
   });
 
+  it('keys rows per chat, and keeps a tool call id that a new agy process uses again apart from the old call', () => {
+    const items: TranscriptItem[] = [
+      call('1', 'run_command', { CommandLine: 'ls' }),
+      done('1', 'first'),
+      { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null },
+      { type: 'user_text', text: 'again', from: 'user' },
+      call('1', 'run_command', { CommandLine: 'pwd' }),
+      done('1', 'second'),
+    ];
+    const rows = buildRows(events(items));
+    const tools = rows.flatMap((r) => (r.kind === 'tool' ? [r] : []));
+    expect(tools.map((r) => r.tool.result)).toEqual(['first', 'second']);
+    expect(new Set(tools.map((r) => r.key)).size).toBe(2);
+    // The same transcript in another chat: no key in common, so unfolding a row there unfolds nothing here.
+    const other = buildRows(events(items).map((e) => ({ ...e, chatId: 'd' })));
+    expect(other.some((r) => rows.some((x) => x.key === r.key))).toBe(false);
+  });
+
   it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {
     const heights = Array.from({ length: 5000 }, (_, i) => (i % 7 === 0 ? 120 : 28));
     const total = heights.reduce((a, b) => a + b, 0);
