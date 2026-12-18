@@ -55,6 +55,11 @@ export class ImageCache {
     return entry.url;
   }
 
+  // The URL of an image already loaded, so a row coming back into view draws at its height at once.
+  peek(id: string): string | null {
+    return this.entries.get(id)?.ready ?? null;
+  }
+
   release(id: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;

@@ -250,8 +250,10 @@ function Status({ status }: { status: ToolCall['status'] }) {
   );
 }
 
-// The rows of a long transcript, drawn only where they can be seen. Heights are measured as rows appear;
-// the browser's scroll anchoring keeps the view still when a row above it changes height.
+// The rows of a long transcript, drawn only where they can be seen. Heights are measured as rows appear (each
+// row wrapper contains its children's margins); the browser's scroll anchoring keeps the view still when a row
+// above it changes height. At the bottom, new rows keep the view there; but when the user opens or unfolds
+// something, the line they clicked stays where it was.
 function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
@@ -259,6 +261,19 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
   const [, measured] = useReducer((n: number) => n + 1, 0);
   const stick = useRef(true); // at the bottom: new rows keep it there
   const frame = useRef(0);
+  const anchor = useRef<{ el: Element; top: number; until: number } | null>(null);
+  // Puts the line the user clicked back where it was, for a moment after the click (heights settle late).
+  const hold = () => {
+    const a = anchor.current;
+    const b = box.current;
+    if (!a || !b) return;
+    if (!a.el.isConnected || performance.now() > a.until) {
+      anchor.current = null;
+      return;
+    }
+    const delta = a.el.getBoundingClientRect().top - a.top;
+    if (Math.abs(delta) >= 1) b.scrollTop += delta;
+  };
   const observer = useMemo(
     () =>
       new ResizeObserver((entries) => {
@@ -267,13 +282,14 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
           const el = e.target as HTMLElement;
           const key = el.dataset.key;
           if (!key || !el.isConnected) continue;
-          const h = el.offsetHeight;
+          const h = e.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height; // not rounded: no drift
           if (heights.current.get(key) !== h) {
             heights.current.set(key, h);
             changed = true;
           }
         }
         if (changed) measured();
+        hold();
       }),
     [],
   );
@@ -282,7 +298,8 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
 
   useLayoutEffect(() => {
     const b = box.current;
-    if (b && stick.current) b.scrollTop = b.scrollHeight;
+    if (anchor.current) hold();
+    else if (b && stick.current) b.scrollTop = b.scrollHeight;
   });
   useLayoutEffect(() => {
     const b = box.current;
@@ -298,6 +315,15 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
       className="scroll cvs"
       tabIndex={0}
       ref={box}
+      onClickCapture={(e) => {
+        // Opening a line or "show all": the view follows the clicked line, not the bottom.
+        const el = (e.target as Element).closest('[aria-expanded], .more');
+        if (!el) return;
+        stick.current = false;
+        anchor.current = { el, top: el.getBoundingClientRect().top, until: performance.now() + 1000 };
+      }}
+      onWheel={() => (anchor.current = null)}
+      onKeyDown={() => (anchor.current = null)}
       onScroll={(e) => {
         const b = e.currentTarget;
         stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40;

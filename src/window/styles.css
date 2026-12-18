@@ -191,3 +191,4 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .pasted button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:var(--card);border:1px solid var(--line2);text-align:center;line-height:15px;font-size:13px}
 .say.big{padding:10px 20px 14px}.say.big>*{max-width:900px;margin-left:auto;margin-right:auto}.say.big .cmds{left:max(20px,calc(50% - 450px));right:max(20px,calc(50% - 450px))}.say.big textarea{max-height:240px}
 .permit.ask{display:block;margin:2px 0 12px;padding:8px 10px;border-radius:6px} /* not the map card's .ask strip */
+.cvw>div[data-key]{display:flow-root} /* a row's height includes its children's margins */

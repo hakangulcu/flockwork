@@ -395,7 +395,7 @@ const images = new ImageCache(100 * 1024 * 1024);
 
 // An image kept by the engine, loaded once per window while some row shows it.
 export function Img({ image, run }: { image: ImageRef; run: Run }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(() => images.peek(image.id));
   const [failed, setFailed] = useState(false);
   const [big, setBig] = useState(false);
   useEffect(() => {
