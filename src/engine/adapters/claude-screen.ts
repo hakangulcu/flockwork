@@ -386,8 +386,8 @@ export class ScreenChat implements ChatProcess {
       if (this.busy) this.unread.push(prompt);
       this.began(text);
     }
-    this.releaseKeys();
     if (!this.busy) this.works();
+    this.releaseKeys();
     this.setState(this.asking() ? 'needs_permission' : 'working');
     this.pump();
   }
@@ -805,7 +805,11 @@ export class ScreenChat implements ChatProcess {
       return;
     }
     if (++this.idleSeen < (this.escaped ? 2 : 6)) return;
-    if (this.escaped) this.line.set(this.lastPrompt); // Esc before the model's first word: the prompt stands in the line again
+    if (this.escaped) {
+      // Esc before the model's first word: the prompt stands in the line again, so it is the user's now and not sent again.
+      this.line.set(this.lastPrompt);
+      this.tookUp();
+    }
     this.stopped();
   }
 
