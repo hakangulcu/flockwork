@@ -17,7 +17,7 @@ export const plainName = (name: string): string => name.replace(ODD, ' ').replac
 // Two names that look the same have the same key.
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|for ?the ?user)(?![\p{L}\p{N}])/u;
+const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket)(?![\p{L}\p{N}])/u;
 
 // Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
 // Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
@@ -27,7 +27,6 @@ function looksLikeMarker(line: string): boolean {
   const word = plain.search(/\p{L}/u);
   const open = plain.lastIndexOf('[', word);
   if (word < 0 || open < 0 || plain.slice(open, word).includes(']')) return false;
-  if (/^\[[^[\]]*\]\([^\s()]+\)/.test(plain.slice(open))) return false; // a Markdown link
   return MARKER.test(plain.slice(word).replace(/[^\p{L}\p{N}\s"',]+/gu, '').replace(/\s+/g, ' ').toLowerCase());
 }
 
