@@ -245,8 +245,16 @@ describe('the full-size chat view', () => {
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' })).rejects.toThrow(/answer its question first/);
     expect(h.proc('A').answers).toEqual([]);
     await h.cmd({ type: 'answer_question', chatId: h.chat('A').id, requestId: 'q1', answers: { 'Which format?': 'ISO' } });
+    // A note from the app waiting for A's next turn is not glued in front of a command: it goes with the next message.
+    const b = await h.cmd<{ id: string }>({ type: 'open_chat', projectId: h.chat('A').projectId, taskId: null, parentId: h.chat('A').id, name: 'B', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.waitFor(() => h.chat('B').state === 'idle', 'B started');
+    await h.cmd({ type: 'send', chatId: b.id, text: 'use ISO dates' });
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' });
-    expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A'))).toMatchObject({ prompt: '/compact keep the plan' });
+    expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result))).toMatchObject({ prompt: '/compact keep the plan' });
+    await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go on' });
+    const next = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1]);
+    expect(next.prompt).toMatch(/^\[Note from the app\] The user wrote to your chat "B": use ISO dates\n\ngo on$/);
   });
 });
 

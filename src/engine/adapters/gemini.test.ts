@@ -155,6 +155,7 @@ describe('gemini adapter', () => {
 
   it('reports slash commands and image input, sends images, and shows diffs and images of tool calls', async () => {
     const png = Buffer.from('fake png bytes').toString('base64');
+    const png2 = Buffer.from('other png bytes').toString('base64');
     const { start, requests, images } = setup({
       promptCapabilities: { image: true },
       afterOpen: [
@@ -166,7 +167,10 @@ describe('gemini adapter', () => {
           { update: { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'completed', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
           { update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a.txt', name: 'replace_file_content', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/a.txt', oldText: 'a\nb\nc\n', newText: 'a\nB\nc\n' }] } },
           { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' } },
-          { update: { sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'View pic.png', name: 'view_file', kind: 'read', status: 'completed', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }] } },
+          // Each update's content replaces the one before: the same image again is not kept twice.
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'View pic.png', name: 'view_file', kind: 'read', status: 'pending', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'in_progress', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: png2 } }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: png2 } }] } },
         ],
       ],
     });
@@ -193,9 +197,33 @@ describe('gemini adapter', () => {
     expect(results.map((r) => [r.callId, r.diffs, r.images])).toEqual([
       ['w1', [{ path: '/r/new.txt', created: true, truncated: false, hunks: [{ oldStart: 0, newStart: 1, lines: ['+one'] }] }], undefined],
       ['e1', [{ path: '/r/a.txt', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: [' a', '-b', '+B', ' c'] }] }], undefined],
-      ['v1', undefined, [{ id: 'img-1', mimeType: 'image/png', bytes: expect.any(Number) }]],
+      ['v1', undefined, [{ id: 'img-1', mimeType: 'image/png', bytes: expect.any(Number) }, { id: 'img-2', mimeType: 'image/png', bytes: expect.any(Number) }]],
     ]);
-    expect(images.saved).toHaveLength(1);
+    expect(images.saved).toHaveLength(2);
+  });
+
+  it('sends a slash command to agy as the whole prompt: instructions wait, and queued messages are not glued to it', async () => {
+    const { start, requests } = setup({
+      turns: [[], [{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }], [], [], []],
+    });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('/review the parser');
+    await waitFor((e) => e.type === 'turn_end');
+    chat.prompt('First');
+    await waitFor((e) => e.type === 'state' && e.state === 'needs_permission');
+    chat.sendNow('Second');
+    chat.sendNow('/compact');
+    chat.sendNow('Third');
+    chat.answerPermission(askedId(events), true);
+    await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
+    expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual([
+      '/review the parser',
+      'You are a chat in Orchestrator.\n\n---\n\nFirst',
+      'Second',
+      '/compact',
+      'Third',
+    ]);
   });
 
   it('sends a message without its images when agy does not take images, and says so', async () => {

@@ -2,6 +2,7 @@
 // app's hands (its session, model, settings or login). Hidden from the "/" menu and refused when sent.
 
 import type { SlashCommand } from '../shared/protocol.js';
+import { slashName } from './adapters/common.js';
 
 const TERMINAL = 'It needs the interactive terminal; run it there.';
 
@@ -35,7 +36,7 @@ const REFUSED: Record<string, string> = {
 
 // Why the app refuses this message as a command, or null (also for any text that is no command).
 export function commandRefusal(text: string): string | null {
-  const name = /^\/([^\s/]+)/.exec(text.trim())?.[1];
+  const name = slashName(text);
   if (!name) return null;
   const why = REFUSED[name.toLowerCase()];
   return why ? `/${name} does not run in the app. ${why}` : null;

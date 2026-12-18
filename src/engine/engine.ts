@@ -26,6 +26,7 @@ import {
 } from '../shared/protocol.js';
 import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
 import { commandRefusal, usableCommands } from './commands.js';
+import { slashName } from './adapters/common.js';
 import { ImageStore, imageProblem } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
@@ -878,8 +879,9 @@ export class Engine {
     r.turnWaiters = d.waiter ? [d.waiter] : [];
     this.setMessageStatus(d.messageId, 'delivered');
     let text = d.text;
-    // Notes about the user's messages to this chat's managed chats are read on its next turn.
-    const notes = this.store.messagesTo(chat.id, 'note', 'queued');
+    // Notes about the user's messages to this chat's managed chats are read on its next turn; never in front of
+    // a slash command, which must be the whole prompt: they wait for the turn after it.
+    const notes = slashName(d.text) ? [] : this.store.messagesTo(chat.id, 'note', 'queued');
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
       for (const n of notes) this.saveMessage({ ...n, status: 'delivered' });
@@ -1647,7 +1649,7 @@ export class Engine {
     const r = this.runtime(chat.id);
     const [open] = r.userQuestions;
     if (pasted.length && r.proc && open) throw new Error('It waits for an answer to its question: answer it first, then send the image.');
-    const command = /^\/([^\s/]+)/.exec(text.trim())?.[1];
+    const command = slashName(text);
     if (r.proc && open && command && chat.commands.some((x) => x.name === command)) {
       throw new Error(`It waits for an answer to its question: answer its question first, then run /${command}.`);
     }
@@ -1676,6 +1678,10 @@ export class Engine {
     if (!r.proc) {
       r.queue.unshift(d); // the user's message goes first, once the process runs
       this.ensureProcess(chat);
+    } else if (r.inTurn && command) {
+      // A command waits for the turn to end and runs as its own turn: sent now, the CLI would take it as text.
+      r.queue.unshift(d);
+      this.setMessageStatus(d.messageId, 'queued');
     } else if (r.inTurn) {
       this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
       r.turnFor = 'user';

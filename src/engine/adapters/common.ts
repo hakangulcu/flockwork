@@ -147,6 +147,13 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
 }
 
 // What a tool result says in place of an image the app did not keep.
+// The command's name when the text is a slash command ("/compact keep the plan"), else null. A path such as
+// "/Users/me/a.txt is broken" is no command. A command must reach the CLI as the whole prompt: nothing goes in
+// front of it, and it is never joined with other messages.
+export function slashName(text: string): string | null {
+  return /^\/([A-Za-z][\w:.-]*)(?=\s|$)/.exec(text.trimStart())?.[1] ?? null;
+}
+
 export function imageNote(base64: string): string {
   const mb = ((base64.length * 3) / 4 / 1024 / 1024).toFixed(1);
   return `[An image of ${mb} MB was not kept: the app keeps PNG, JPEG, GIF and WebP images up to 5 MB.]`;

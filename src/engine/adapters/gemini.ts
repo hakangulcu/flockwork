@@ -21,16 +21,19 @@
 //   tool calls carry { type: 'diff', path, oldText, newText } and image content. Checked with the fake agent only.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
+
+// What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
+type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
 export const TESTED_AGY_VERSIONS = ['1.6.0'];
 
@@ -225,7 +228,7 @@ class GeminiChat implements ChatProcess {
   private readonly permissions = new Map<string, PendingPermission>();
   private readonly toolCalls = new Set<string>();
   private readonly toolResults = new Set<string>();
-  private readonly toolExtras = new Map<string, { diffs: FileDiff[]; images: ImageRef[]; notes: string[] }>(); // until the result
+  private readonly toolExtras = new Map<string, ToolExtras>(); // until the result
   private imageInput = false;
   private sessionId = '';
   private configOptions: acp.SessionConfigOption[] = [];
@@ -397,7 +400,8 @@ class GeminiChat implements ChatProcess {
     let next: { text: string; images: PromptImage[] } | null = first;
     while (next !== null) {
       let body = next.text;
-      const withInstructions = this.instructionsPending;
+      // The app's instructions go with the first message that is not a slash command.
+      const withInstructions = this.instructionsPending && !slashName(next.text);
       if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
       const prompt: acp.ContentBlock[] = [{ type: 'text', text: body }];
       if (next.images.length && this.imageInput) {
@@ -422,11 +426,7 @@ class GeminiChat implements ChatProcess {
         if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
         this.queued = [];
       }
-      const queued = this.queued.splice(0);
-      next =
-        queued.length && !this.stopping && !this.exited
-          ? { text: queued.map((q) => q.text).join('\n\n'), images: queued.flatMap((q) => q.images) }
-          : null;
+      next = this.stopping || this.exited ? null : this.nextQueued();
     }
     this.inTurn = false;
     if (this.exited) return;
@@ -442,6 +442,16 @@ class GeminiChat implements ChatProcess {
     };
     this.hub.emit({ type: 'turn_end', resultText: this.turnLastText, usage });
     if (!this.inTurn) this.setState('idle'); // a listener may already have started the next prompt
+  }
+
+  // The messages sent during the turn, joined into one follow-up prompt; a slash command goes alone.
+  private nextQueued(): { text: string; images: PromptImage[] } | null {
+    if (!this.queued.length) return null;
+    if (slashName(this.queued[0]!.text)) return this.queued.shift()!;
+    let n = 0;
+    while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
+    const run = this.queued.splice(0, n);
+    return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
   }
 
   private async setOption(configId: string, value: string, mustExist = false): Promise<void> {
@@ -553,19 +563,28 @@ class GeminiChat implements ChatProcess {
     this.hub.emit({ type: 'commands', commands });
   }
 
-  // Diffs and images a tool call carries; an update may repeat them, so the last ones per file count.
+  // Diffs and images a tool call carries. ACP: an update's content replaces the content before it, so the last
+  // update with content counts; an image seen before in the same call reuses its file instead of a new one.
   private toolContent(u: Json): void {
     if (!Array.isArray(u.content) || this.toolResults.has(u.toolCallId)) return;
-    const extras = this.toolExtras.get(u.toolCallId) ?? { diffs: [], images: [], notes: [] };
+    const before = this.toolExtras.get(u.toolCallId);
+    const kept = before?.kept ?? new Map<string, ImageRef | string>();
+    const extras: ToolExtras = { diffs: [], images: [], notes: [], kept };
     for (const c of u.content as Json[]) {
       if (c?.type === 'diff' && typeof c.path === 'string' && typeof c.newText === 'string') {
         const diff = lineDiff(c.path, typeof c.oldText === 'string' ? c.oldText : null, c.newText);
         extras.diffs = [...extras.diffs.filter((d) => d.path !== c.path), diff];
       } else if (c?.type === 'content' && c.content?.type === 'image' && typeof c.content.data === 'string') {
-        if (extras.images.length + extras.notes.length >= 8) continue; // the same image again in a later update
-        const ref = this.options.saveImage(String(c.content.mimeType ?? ''), c.content.data);
-        if (ref) extras.images.push(ref);
-        else extras.notes.push(imageNote(c.content.data));
+        const data: string = c.content.data;
+        const key = createHash('sha256').update(data).digest('hex');
+        let got = kept.get(key);
+        if (got === undefined) {
+          if (kept.size >= 8) continue;
+          got = this.options.saveImage(String(c.content.mimeType ?? ''), data) ?? imageNote(data);
+          kept.set(key, got);
+        }
+        if (typeof got === 'string') extras.notes.push(got);
+        else if (!extras.images.some((i) => i.id === got.id)) extras.images.push(got);
       }
     }
     this.toolExtras.set(u.toolCallId, extras);
