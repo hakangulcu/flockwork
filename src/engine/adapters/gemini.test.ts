@@ -350,6 +350,12 @@ describe('gemini adapter', () => {
 
     const { start } = setup({ crash: 'agy: not signed in' });
     await expect(start()).rejects.toThrow(/agy: not signed in/);
+
+    // `agy models` failing says nothing about the sign-in unless agy says so.
+    const offline = setup({ modelsFail: 'Error: request timed out' });
+    expect(await offline.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: null, models: [], cliVersion: '1.6.0' });
+    const signedOut = setup({ modelsFail: 'You are not signed in. Run agy to sign in.' });
+    expect(await signedOut.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: false });
   });
 
   it('probes and lists without creating a session, in an empty folder', async () => {

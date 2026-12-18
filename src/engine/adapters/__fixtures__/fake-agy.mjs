@@ -1,7 +1,8 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, promptCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, promptCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// modelsFail: `models` prints this to stderr and exits 1.
 // promptCapabilities goes into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
@@ -21,6 +22,10 @@ if (args[0] === '--version') {
   process.exit(0);
 }
 if (args[0] === 'models') {
+  if (scenario.modelsFail) {
+    process.stderr.write(scenario.modelsFail + '\n');
+    process.exit(1);
+  }
   process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n');
   process.exit(0);
 }

@@ -496,6 +496,9 @@ describe('claude adapter', () => {
 
     const signedOut = setup({ init: { account: { tokenSource: 'none' }, models: [] }, version: '2.0.1' });
     expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: false, plan: null, testedVersion: false });
+    // A CLI that fails before it says who is signed in leaves the question open: "could not check", not signed out.
+    const failed = setup({ initFails: 'API Error: Connection error.' });
+    expect(await failed.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null, plan: null, cliVersion: '2.1.352' });
   });
 
   it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {

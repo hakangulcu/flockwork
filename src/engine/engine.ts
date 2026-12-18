@@ -345,8 +345,11 @@ export class Engine {
           else if (!probe.cliVersion) this.log(`${account.name}: could not read the CLI version`);
           else if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion} is untested`);
         } catch (err) {
+          // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
+          // "not installed" without throwing, so a probe that throws found its CLI.
           this.log(`${account.name}: probe failed: ${String(err)}`);
-          account.signedIn = false;
+          account.installed = account.installed ?? true;
+          account.signedIn = null;
         }
         // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
         const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
@@ -1903,11 +1906,12 @@ export class Engine {
       case 'create_project': {
         const badName = await branchNameProblem(cmd.baseBranch.trim());
         if (badName) throw new Error(badName);
+        const noBase = await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim());
+        if (noBase) throw new Error(noBase);
+        // Checked after the last wait, so two calls for one folder at the same time cannot both pass.
         const folder = real(cmd.repoPath);
         const same = [...this.projects.values()].find((p) => real(p.repoPath) === folder);
         if (same) throw new Error(`Project "${same.name}" already uses ${cmd.repoPath}: open it, or pick another folder.`);
-        const noBase = await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim());
-        if (noBase) throw new Error(noBase);
         const project: Project = {
           id: randomUUID(),
           name: cmd.name.trim(),
@@ -1957,13 +1961,16 @@ export class Engine {
           const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
           if (by) {
             // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it. A chat that
-            // cannot run now (stopped, its account banned or signed out) reads it on its next turn instead.
+            // cannot run now (stopped, at its limit, its task done, its account banned or signed out) reads it on its
+            // next turn instead.
             const text =
               `The user started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
               'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.';
             const r = this.runtime(by.id);
             const blocked =
               by.state === 'stopped' ||
+              this.doneText(by) ||
+              this.limitText(by) ||
               accountRefusal(this.rulesFor(by.projectId, by.taskId), this.accountOf(by)) ||
               this.cannotRun(this.accountOf(by)) ||
               (!r.proc && !existsSync(by.cwd));
@@ -2067,6 +2074,10 @@ export class Engine {
         const chat = this.chat(cmd.chatId);
         const r = this.runtime(chat.id);
         if (r.proc || r.starting) throw new Error(`"${chat.name}" is running.`);
+        // The same guards as a message from the user: it would start the CLI just the same.
+        if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+        const done = this.doneText(chat);
+        if (done) throw new Error(done);
         this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
         this.assertRunnable(this.accountOf(chat));
         if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);

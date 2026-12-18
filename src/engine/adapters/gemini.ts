@@ -36,6 +36,9 @@ import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage,
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
 export const TESTED_AGY_VERSIONS = ['1.6.0'];
+// What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
+// else that fails says nothing about the sign-in.
+const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -67,12 +70,17 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
           .then(parseVersion)
           .catch(() => null);
+        let signedOut = false;
         const models = await runCommand(agy, [...commandArgs, 'models'], { cwd: dir, env: chatEnv(), timeoutMs: 60_000 })
           .then(parseModels)
-          .catch(() => null);
+          .catch((error: Error) => {
+            signedOut = SIGNED_OUT.test(error.message);
+            return null;
+          });
         return {
           installed: true,
-          signedIn: !!models && models.length > 0,
+          // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
+          signedIn: models?.length ? true : signedOut ? false : null,
           plan: lastPlan,
           models: models ?? [],
           cliVersion,

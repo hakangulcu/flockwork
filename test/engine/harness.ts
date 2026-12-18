@@ -157,9 +157,12 @@ export class FakeAdapter implements Adapter {
 
   // What probe() reports for an account, by name, in place of a signed-in CLI (a missing or signed-out one).
   probeAs: Record<string, Partial<AccountProbe>> = {};
+  // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
+  probeFails = new Set<string>();
 
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
+    if (this.probeFails.has(account.name)) throw new Error('probe broke');
     const models = this.provider === 'claude' ? ['sonnet', 'haiku'] : ['gemini-neon'];
     return {
       installed: true,

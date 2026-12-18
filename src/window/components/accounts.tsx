@@ -69,6 +69,11 @@ export function AccountStatus({ a }: { a: Account }) {
         <p className="err" role="status">
           <b>{problem.what[0]!.toUpperCase() + problem.what.slice(1)}.</b> {problem.fix}
         </p>
+      ) : a.signedIn === null ? (
+        <p role="status">
+          <b>Could not check whether {cli} is signed in</b> (it failed or did not answer). Chats can still start; press
+          Rescan to check again.
+        </p>
       ) : (
         <p>
           Installed and signed in{a.plan ? `: ${a.plan}` : ''}

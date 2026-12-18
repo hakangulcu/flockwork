@@ -3,7 +3,7 @@
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
 // It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
 
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, Provider } from '../shared/protocol.js';
 import { expandHome } from './adapters/common.js';
@@ -80,9 +80,17 @@ export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>):
 function sameAccount(a: Pick<AccountEntry, 'provider' | 'configDir'>, b: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): boolean {
   if (a.provider !== b.provider) return false;
   if (a.provider === 'gemini') return true;
+  // By the real folder: a folder named through a link is the same account.
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
   const norm = (dir: string | null) => {
-    const full = dir ? path.resolve(expandHome(dir, home)) : null;
-    return full === path.join(home, '.claude') ? null : full;
+    const full = dir ? real(path.resolve(expandHome(dir, home))) : null;
+    return full === real(path.join(home, '.claude')) ? null : full;
   };
   return norm(a.configDir) === norm(b.configDir);
 }

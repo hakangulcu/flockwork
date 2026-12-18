@@ -199,7 +199,11 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened,
         <p className="note w">
           {place === '+'
             ? 'A new task gets its own branch and worktree; this chat writes the code there.'
-            : 'Shared chats read and answer, they cannot edit files. To change code, pick "In a new task".'}
+            : place
+              ? canCode
+                ? "It works in the task's worktree. Tick the box below if it writes the code; otherwise it reads and reports."
+                : "It works in the task's worktree and reads and reports; the task's coder chat writes the code."
+              : 'Shared chats read and answer, they cannot edit files. To change code, pick "In a new task".'}
         </p>
         <label>
           Account

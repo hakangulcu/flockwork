@@ -25,7 +25,7 @@ export const TOOL_TIMEOUT_MS = 15 * 60_000;
 
 export interface AccountProbe {
   installed: boolean; // the CLI was found; false: nothing else could be read
-  signedIn: boolean;
+  signedIn: boolean | null; // null: the CLI could not be asked, or did not say
   plan: string | null;
   models: ModelInfo[];
   cliVersion: string | null;

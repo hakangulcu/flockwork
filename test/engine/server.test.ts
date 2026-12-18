@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -331,6 +331,10 @@ describe('accounts', () => {
     expect(entries.map((a) => [a.name, a.look.icon])).toEqual([['Home', 'person'], ['Claude', 'briefcase'], ['Gemini', 'star']]);
     expect(JSON.parse(readFileSync(file, 'utf8'))[0]).toEqual({ name: 'Home', provider: 'claude', configDir: '~/.claude-personal', note: 'mine' });
     expect(loadAccountEntries(dataDir, home, '')).toEqual(entries);
+    // A folder named through a link is the same folder.
+    symlinkSync(path.join(home, '.claude-personal'), path.join(dataDir, 'personal-link'));
+    writeFileSync(file, JSON.stringify([{ name: 'Linked', provider: 'claude', configDir: path.join(dataDir, 'personal-link') }]));
+    expect(loadAccountEntries(dataDir, home, '').map((a) => a.name)).toEqual(['Linked', 'Claude', 'Gemini']);
 
     // Nothing found at start; Rescan in Setup adds what was installed since, without a restart, and checks it.
     const bare = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
@@ -374,6 +378,15 @@ describe('accounts', () => {
     await h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id });
     await h.waitFor(() => h.chat('Helper').state === 'idle', 'Helper restarted');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper', 'Helper']);
+
+    // A probe that fails or throws says nothing about the sign-in: "could not check", and chats still open.
+    h.gemini.probeAs = { Gemini: { signedIn: null, models: [] } };
+    expect((await h.cmd<Account[]>({ type: 'rescan_accounts' })).find((a) => a.name === 'Gemini')).toMatchObject({ installed: true, signedIn: null });
+    h.gemini.probeAs = {};
+    h.gemini.probeFails.add('Gemini');
+    expect((await h.cmd<Account[]>({ type: 'rescan_accounts' })).find((a) => a.name === 'Gemini')).toMatchObject({ installed: true, signedIn: null });
+    await open('Gemini', 'B');
+    expect(h.gemini.started.map((s) => s.name)).toEqual(['B']);
 
     // A limit window the CLI does not report is "not reported", not "not known yet".
     h.proc('Master').emit({ type: 'limits', fiveHour: null, weekly: { usedPct: 30, resetsAt: null } });

@@ -139,7 +139,10 @@ describe('task worktrees', () => {
     await expect(h.cmd({ type: 'create_project', name: 'Again', repoPath: h.repo + '/', baseBranch: 'main' })).rejects.toThrow(
       `Project "Demo" already uses ${h.repo}/: open it, or pick another folder.`,
     );
-    expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main']);
+    // Two calls for one new folder at the same time: one project.
+    const both = await Promise.allSettled(['One', 'Two'].map((name) => h.cmd({ type: 'create_project', name, repoPath: clone, baseBranch: 'main' })));
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main', 'main']);
     expect(h.engine.snapshot().tasks).toEqual([]);
 
     mkdirSync(path.join(h.dataDir, 'outside'));
@@ -236,6 +239,7 @@ describe('task worktrees', () => {
     expect(h.chat('Coder').state).toBe('stopped');
     // A done task's chats do not start again; asks to them are answered at once.
     await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Task "Unpushed" is done.');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id })).rejects.toThrow('Task "Unpushed" is done.');
     await openChat(projectId, null, 'Asker');
     expect(await turn('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'status?' })).text)).toBe('Task "Unpushed" is done.');
     expect(h.chat('Coder').state).toBe('stopped');
@@ -331,13 +335,17 @@ describe('task worktrees', () => {
     const t = await create(projectId, 'Racing');
     await openChat(projectId, t.id, 'Coder', true);
     await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
-    const [first, send, second] = await Promise.allSettled([
-      h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id }),
+    const finished = h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    await h.waitFor(() => h.chat('Coder').state === 'stopped', 'Finish stopped the coder');
+    const [first, send, second, restart] = await Promise.allSettled([
+      finished,
       h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'one more thing' }),
       h.cmd({ type: 'finish_task', taskId: t.id }),
+      h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id }),
     ]);
     expect(first).toMatchObject({ status: 'fulfilled', value: { removed: true } });
     expect((send as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
+    expect((restart as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
     expect((second as PromiseRejectedResult).reason.message).toBe('Task "Racing" is already finishing.');
     await new Promise((r) => setTimeout(r, 100));
     expect(h.claude.started.filter((s) => s.name === 'Coder')).toHaveLength(1);
@@ -487,6 +495,18 @@ describe('suggested tasks', () => {
     await expect(h.cmd({ type: 'start_suggested_task', taskId: unwanted.id })).rejects.toThrow('not a suggestion');
     const next = await turn('Master', (p) => p);
     expect(next).toContain('The user dismissed the task you suggested, "Not wanted".');
+
+    // Started while the master is at its account limit: it reads the news once the limit resets.
+    await turn('Master', async (_p, ctx) => {
+      await ctx.call('new_task', { name: 'While limited', reason: 'Later' });
+      return 'suggested';
+    });
+    h.proc('Master').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await h.waitFor(() => h.chat('Master').state === 'account_limit', 'Master at its limit');
+    const limited = h.engine.snapshot().tasks.find((x) => x.name === 'While limited')!;
+    await h.cmd({ type: 'start_suggested_task', taskId: limited.id });
+    const notes = h.engine.snapshot().messages.filter((m) => m.to === h.chat('Master').id && m.text.includes('"While limited"'));
+    expect(notes.map((m) => [m.kind, m.status])).toEqual([['note', 'queued']]);
   });
 });
 

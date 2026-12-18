@@ -224,6 +224,8 @@ describe('existing chats', () => {
     expect((await go('free')).name).toBe('Same (2)');
     await expect(h.cmd({ type: 'set_model', chatId: held.id, model: 'haiku' })).rejects.toThrow('"Same" is open elsewhere: read only until it is closed there.');
     await expect(h.cmd({ type: 'set_effort', chatId: held.id, effort: 'low' })).rejects.toThrow('open elsewhere');
+    await expect(h.cmd({ type: 'restart_chat', chatId: held.id })).rejects.toThrow('"Same" is open elsewhere');
+    expect(h.claude.started).toEqual([]);
 
     // Closed in the terminal: the app sees it by itself and tells the window, without anyone writing to it first.
     h.claude.existing[0] = { ...h.claude.existing[0]!, openElsewhere: false };

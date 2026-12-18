@@ -82,7 +82,9 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         .catch(() => null);
       const init = await withEmptyDir((dir) => initializeOnly(command, commandArgs, env, dir)).catch(() => null);
       const info = (init?.account ?? null) as Json | null;
-      const signedIn = !!info && info.tokenSource !== 'none' && !!(info.email || info.subscriptionType || info.organization || info.tokenSource);
+      // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
+      const signedIn =
+        info?.tokenSource === 'none' ? false : info && (info.email || info.subscriptionType || info.organization || info.tokenSource) ? true : null;
       return {
         installed: true,
         signedIn,
