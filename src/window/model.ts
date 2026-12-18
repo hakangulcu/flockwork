@@ -331,9 +331,24 @@ export function limitsText(account: Account, l: AccountLimits | undefined, now: 
   return { parts, asOf: old ? l!.updatedAt : null, none: null };
 }
 
+// The state as it is once a project is removed: its chats only name old messages, and a chat of another project that
+// one of them managed moves up.
+export function withoutProject(app: AppState, projectId: Id): AppState {
+  const gone = new Map(app.chats.filter((c) => c.projectId === projectId).map((c) => [c.id, c]));
+  const master = (id: Id | null): Id | null => (id && gone.has(id) ? master(gone.get(id)!.parentId) : id);
+  return {
+    ...app,
+    projects: app.projects.filter((p) => p.id !== projectId),
+    tasks: app.tasks.filter((t) => t.projectId !== projectId),
+    chats: app.chats.filter((c) => !gone.has(c.id)).map((c) => (c.parentId && gone.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c)),
+    removedChats: [...app.removedChats, ...gone.values()],
+  };
+}
+
 export class Model {
   readonly chats: Chat[];
   private readonly chatById = new Map<Id, Chat>();
+  private readonly goneById = new Map<Id, Chat>(); // hidden or removed: only old messages still name them
   private readonly accountById = new Map<Id, Account>();
   private readonly kidsOf = new Map<Id, Chat[]>();
   private readonly info = new Map<Id, ChatInfo>();
@@ -347,7 +362,13 @@ export class Model {
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
   ) {
-    const shown = app.chats.filter((c) => !hidden.has(c.id));
+    for (const c of [...app.removedChats, ...app.chats.filter((x) => hidden.has(x.id))]) this.goneById.set(c.id, c);
+    // The chats of a hidden one show under its own master meanwhile, where they go once it is removed.
+    const master = (id: Id | null): Id | null => {
+      const gone = id && hidden.has(id) ? this.goneById.get(id) : undefined;
+      return gone ? master(gone.parentId) : id;
+    };
+    const shown = app.chats.filter((c) => !hidden.has(c.id)).map((c) => (c.parentId && hidden.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c));
     this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null })) : shown;
     for (const a of app.accounts) this.accountById.set(a.id, a);
     for (const c of this.chats) this.chatById.set(c.id, c);
@@ -375,6 +396,10 @@ export class Model {
 
   chat(id: Id | null | undefined): Chat | undefined {
     return id ? this.chatById.get(id) : undefined;
+  }
+  // The chat an old message names, also when it is no longer in the app.
+  named(id: Id | null | undefined): Chat | undefined {
+    return this.chat(id) ?? (id ? this.goneById.get(id) : undefined);
   }
   task(id: Id | null | undefined): Task | undefined {
     return id ? this.app.tasks.find((t) => t.id === id) : undefined;

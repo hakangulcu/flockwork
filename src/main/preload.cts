@@ -1,7 +1,7 @@
 // Runs in the sandboxed window before the page. Gives the page a small, fixed API and nothing else.
 // CommonJS on purpose: sandboxed preload scripts cannot be ES modules.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ConnectionInfo, EngineState, OrchestratorBridge, PickedFolder } from './bridge.js';
+import type { ConnectionInfo, EngineState, OrchestratorBridge } from './bridge.js';
 
 // Kept in step with CHANNELS in bridge.ts (a sandboxed preload cannot import other files).
 const CH = {
@@ -31,7 +31,7 @@ const bridge: OrchestratorBridge = {
   onEngineState: (listener) => listen<EngineState>(CH.engineState, listener),
   retryEngine: () => ipcRenderer.send(CH.retryEngine),
   useDemo: () => ipcRenderer.send(CH.useDemo),
-  pickFolder: () => ipcRenderer.invoke(CH.pickFolder) as Promise<PickedFolder | null>,
+  pickFolder: () => ipcRenderer.invoke(CH.pickFolder) as Promise<string | null>,
 };
 
 contextBridge.exposeInMainWorld('orchestrator', bridge);

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
-import { gate, startHarness, type Harness } from './harness.js';
+import { gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -190,6 +190,267 @@ describe('stopping chats', () => {
     // A process that does not stop in time is killed with everything it started; one that stopped is not.
     expect(h.proc('Hangs').killCalls).toBe(1);
     expect(h.proc('Late').killCalls).toBe(0);
+  });
+});
+
+describe('removing chats', () => {
+  const open = (projectId: string, name: string, over: Record<string, unknown> = {}) =>
+    h.cmd<{ id: string }>({
+      type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account('Claude Work').id,
+      model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null, ...over,
+    });
+
+  it('a removed chat is gone for the user and for other chats, also after a restart; the ask to it ends; its name is free', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Asker: 'Claude Work', Gone: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Gone', async () => {
+      await hold.promise;
+      return 'too late';
+    });
+    h.scripts.set('Asker', async (p, ctx) => (await ctx.call(p === 'list' ? 'list_chats' : 'ask', p === 'list' ? {} : { chat: 'Gone', message: p })).text);
+    const asked = async (text: string) => {
+      await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text });
+      return (await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt === text && t.result !== null), text)).result;
+    };
+    const gone = h.chat('Gone').id;
+    const waiting = asked('first?');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Gone'), 'Gone works on it');
+    await h.cmd({ type: 'remove_chat', chatId: gone });
+    expect(h.proc('Gone').stopCalls).toBe(1);
+    expect(await waiting).toBe('The user removed "Gone" from the app.');
+    hold.open();
+
+    const isGone = async () => {
+      expect(h.engine.snapshot().chats.map((c) => c.name)).not.toContain('Gone');
+      expect(h.engine.snapshot().removedChats.map((c) => c.id)).toEqual([gone]); // still names its old messages
+      expect(await asked('list')).not.toContain(gone);
+      expect(await asked('second?')).toBe('The user removed "Gone" from the app. Use list_chats.');
+      for (const cmd of [{ type: 'send', chatId: gone, text: 'hi' }, { type: 'restart_chat', chatId: gone }, { type: 'set_model', chatId: gone, model: 'haiku' }] as const) {
+        await expect(h.cmd(cmd)).rejects.toThrow('"Gone" was removed from the app. Existing chats can bring it back.');
+      }
+      await expect(h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Asker').id, toChatId: gone })).rejects.toThrow('was removed');
+      await expect(open(projectId, 'Under it', { parentId: gone })).rejects.toThrow('was removed');
+    };
+    await isGone();
+    const dataDir = h.dataDir;
+    const scripts = h.scripts;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    for (const [k, v] of scripts) h.scripts.set(k, v);
+    await isGone();
+    expect(h.claude.started.map((s) => s.name)).not.toContain('Gone');
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('open_chat', { name: 'Gone', account: 'Claude Work', purpose: 'a new one' })).text);
+    expect(await asked('reopen')).toMatch(/^Opened "Gone"/);
+  });
+
+  it('a message queued for it before a restart is never delivered once it is removed', async () => {
+    h = await startHarness();
+    await h.setup({ Teller: 'Claude Work', Busy: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Busy', async () => {
+      await hold.promise;
+      return 'ok';
+    });
+    h.scripts.set('Teller', async (_p, ctx) => (await ctx.call('tell', { chat: 'Busy', message: 'for later' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    const queued = () => h.engine.snapshot().messages.find((m) => m.text === 'for later');
+    await h.waitFor(() => queued()?.status === 'queued', 'tell queued');
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(queued()!.status).toBe('queued');
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Busy').id });
+    expect(queued()).toMatchObject({ status: 'failed', reason: 'The user removed "Busy" from the app.' });
+    expect(h.claude.started).toEqual([]);
+  });
+
+  it.each(['at once', 'after a restart'])('its asks still in a queue never run, %s; what it told stays', async (when) => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Gone: 'Claude Work', Stopped: 'Claude Work', 'With its project': 'Claude Work' });
+    const other = path.join(h.dataDir, 'other');
+    git(h.dataDir, 'clone', '--quiet', h.origin, other);
+    const { id: otherId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: other, baseBranch: 'main' });
+    const busy = (await open(otherId, 'Busy')).id;
+    const hold = gate();
+    h.scripts.set('Busy', async (p) => {
+      if (p === 'long job') await hold.promise;
+      return 'ok';
+    });
+    await h.cmd({ type: 'send', chatId: busy, text: 'long job' });
+    const sent = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
+    for (const name of ['Gone', 'Stopped', 'With its project']) {
+      h.scripts.set(name, async (_p, ctx) => {
+        const answer = ctx.call('ask', { chat: 'Busy', message: `question from ${name}` });
+        await h.waitFor(() => sent(`question from ${name}`)?.status === 'queued', `${name} asked`);
+        await ctx.call('tell', { chat: 'Busy', message: `news from ${name}` }); // behind the question in Busy's queue
+        return (await answer).text;
+      });
+      await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
+      await h.waitFor(() => sent(`news from ${name}`)?.status === 'queued', `${name} asked and told`);
+    }
+    if (when === 'after a restart') {
+      const { dataDir, scripts } = h;
+      await h.close(true);
+      h = await startHarness({ dataDir });
+      for (const [k, v] of scripts) h.scripts.set(k, v);
+    }
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Gone').id });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Stopped').id }); // stopped first, removed later
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Stopped').id });
+    await h.cmd({ type: 'remove_project', projectId });
+    hold.open();
+    await h.cmd({ type: 'send', chatId: busy, text: 'go on' }); // after a restart its queue waits for this
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Busy' && t.prompt.includes('news from With its project') && t.result !== null), 'Busy through its queue');
+    const read = h.turns.filter((t) => t.chat === 'Busy').map((t) => t.prompt).join('\n');
+    for (const name of ['Gone', 'Stopped', 'With its project']) {
+      expect(read).toContain(`news from ${name}`);
+      expect(read).not.toContain(`question from ${name}`);
+      expect(sent(`question from ${name}`)!.status).toBe('failed');
+    }
+  });
+
+  it('its chats move up to its master, and its task can get another coder', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const { id: top } = await open(projectId, 'Top', { taskId });
+    const { id: mid } = await open(projectId, 'Mid', { taskId, parentId: top, coder: true });
+    await open(projectId, 'Kid', { taskId, parentId: mid });
+    await h.cmd({ type: 'remove_chat', chatId: mid });
+    expect(h.chat('Kid').parentId).toBe(top);
+    const task = () => h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+    expect(task()).toMatchObject({ coderChatId: null, status: 'open' });
+    expect(existsSync(task().worktreePath!)).toBe(true);
+    await h.cmd({ type: 'remove_chat', chatId: top });
+    expect(h.chat('Kid').parentId).toBeNull();
+    const next = await open(projectId, 'Next coder', { taskId, coder: true });
+    expect(task().coderChatId).toBe(next.id);
+  });
+});
+
+describe('removing a project', () => {
+  it('its tab, tasks and chats leave, stay out after a restart with nothing started, and adding the repository brings them back', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Worker: 'Claude Work', Alone: 'Claude Work' }, { task: true });
+    const other = path.join(h.dataDir, 'other');
+    git(h.dataDir, 'clone', '--quiet', h.origin, other);
+    const { id: otherId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: other, baseBranch: 'main' });
+    const outside = (name: string, parentId: string | null) =>
+      h.cmd<{ id: string }>({
+        type: 'open_chat', projectId: otherId, taskId: null, parentId, name, accountId: h.account('Claude Work').id,
+        model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null,
+      });
+    const worker = h.chat('Worker').id;
+    await outside('Asker', worker);
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: 'npm ci', copyFiles: [] });
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Alone').id });
+    const { worktreePath, branch } = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+    writeFileSync(path.join(worktreePath!, 'half-done.txt'), 'not committed');
+
+    const hold = gate();
+    h.scripts.set('Worker', async () => {
+      await hold.promise;
+      return 'too late';
+    });
+    h.scripts.set('Asker', async (p, ctx) => (await ctx.call(p === 'list' ? 'list_chats' : 'ask', p === 'list' ? {} : { chat: 'Worker', message: p })).text);
+    const asked = async (text: string) => {
+      await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text });
+      return (await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt === text && t.result !== null), text)).result;
+    };
+    const waiting = asked('first?');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'Worker works on it');
+    await h.cmd({ type: 'remove_project', projectId });
+    expect(h.proc('Worker').stopCalls).toBe(1);
+    expect(await waiting).toBe('The user removed "Worker" from the app with its project.');
+    hold.open();
+
+    const isGone = async () => {
+      const s = h.engine.snapshot();
+      expect([s.projects.map((p) => p.name), s.tasks, s.chats.map((c) => [c.name, c.parentId])]).toEqual([['Other'], [], [['Asker', null]]]);
+      expect(await asked('list')).not.toContain(worker);
+      expect(await asked('second?')).toBe('The user removed "Worker" from the app with its project. Use list_chats.');
+      for (const cmd of [
+        { type: 'send', chatId: worker, text: 'hi' },
+        { type: 'create_task', projectId, name: 'More' },
+        { type: 'finish_task', taskId: taskId! },
+      ] as const) {
+        await expect(h.cmd(cmd)).rejects.toThrow('Project "Demo" was removed from the app. Add its repository again to bring it back.');
+      }
+    };
+    await isGone();
+    const { dataDir, scripts, repo } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    for (const [k, v] of scripts) h.scripts.set(k, v);
+    await isGone();
+    expect(h.claude.started.map((x) => x.name)).toEqual(['Asker']);
+    expect(git(worktreePath!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branch);
+    expect(existsSync(path.join(worktreePath!, 'half-done.txt'))).toBe(true);
+
+    const back = await h.cmd({ type: 'create_project', name: 'Demo two', repoPath: repo + '/', baseBranch: 'main' });
+    expect(back).toMatchObject({ id: projectId, name: 'Demo two', setupCommand: 'npm ci' });
+    const s = h.engine.snapshot();
+    expect(s.tasks.map((t) => [t.id, t.status, t.worktreePath])).toEqual([[taskId, 'open', worktreePath]]);
+    expect(s.chats.filter((c) => c.projectId === projectId).map((c) => [c.id, c.state])).toEqual([[worker, 'stopped']]);
+    expect(s.removedChats.map((c) => c.name)).toEqual(['Alone']);
+    expect(h.claude.started.map((x) => x.name)).toEqual(['Asker']);
+  });
+
+  it('a task still setting up starts no chat once its project is removed', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: 'sleep 30', copyFiles: [] });
+    const task = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'Slow setup' });
+    await h.cmd({
+      type: 'open_chat', projectId, taskId: task.id, parentId: null, name: 'Waits', accountId: h.account('Claude Work').id,
+      model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null,
+    });
+    await h.cmd({ type: 'remove_project', projectId });
+    // The chat's start waited for the setup: look once that is over. Its end shows in the task's log when the project is back.
+    await h.cmd({ type: 'create_project', name: 'Demo', repoPath: h.repo, baseBranch: 'main' });
+    await h.waitFor(() => h.engine.snapshot().tasks[0]!.log.some((l) => l.text.startsWith('Stopped the setup command')), 'setup over');
+    await new Promise((r) => setImmediate(r));
+    expect(h.claude.started).toEqual([]);
+  });
+
+  it('a task whose worktree is still being made does not come back on its own, nor run its setup command', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const file = (name: string) => path.join(h.dataDir, name);
+    // git runs this when the worktree is there, and is held in it.
+    const hook = path.join(h.repo, '.git', 'hooks', 'post-checkout');
+    mkdirSync(path.dirname(hook), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\ntouch '${file('making')}'\nwhile [ ! -e '${file('go')}' ]; do sleep 0.02; done\n`, { mode: 0o755 });
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `touch '${file('set-up')}'`, copyFiles: [] });
+    const making = h.cmd({ type: 'create_task', projectId, name: 'Half made' }).then(() => 'made', (e: Error) => e.message);
+    await h.waitFor(() => existsSync(file('making')), 'git at work');
+    await h.cmd({ type: 'remove_project', projectId });
+    writeFileSync(file('go'), '');
+    expect(await making).toContain('Project "Demo" was removed from the app.');
+    expect(h.engine.snapshot().tasks).toEqual([]);
+
+    await h.cmd({ type: 'create_project', name: 'Demo', repoPath: h.repo, baseBranch: 'main' });
+    const [task] = h.engine.snapshot().tasks;
+    expect(task).toMatchObject({ name: 'Half made', status: 'open' });
+    expect(existsSync(task!.worktreePath!)).toBe(true);
+    expect(existsSync(file('set-up'))).toBe(false);
+    expect(task!.log.at(-1)).toMatchObject({ level: 'warning', text: expect.stringMatching(/setup command .* did not run/) });
+  });
+
+  it("continuing a removed project's chat is refused and says how to get it back", async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const other = path.join(h.dataDir, 'other');
+    git(h.dataDir, 'clone', '--quiet', h.origin, other);
+    const { id: otherId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: other, baseBranch: 'main' });
+    const accountId = h.account('Claude Work').id;
+    const session = { accountId, sessionId: 's-1', cwd: h.repo, title: 'Old work', model: 'sonnet', lastUsedAt: '2026-01-01T00:00:00Z', openElsewhere: false };
+    h.claude.existing = [session];
+    await h.cmd({ type: 'continue_chat', accountId, sessionId: 's-1', projectId, taskId: null });
+    await h.cmd({ type: 'remove_project', projectId });
+    expect(await h.cmd({ type: 'list_existing_chats', accountId })).toMatchObject([{ sessionId: 's-1', inAppChat: null, removedProject: 'Demo' }]);
+    await expect(h.cmd({ type: 'continue_chat', accountId, sessionId: 's-1', projectId: otherId, taskId: null })).rejects.toThrow('That chat is in project "Demo", which was removed from the app');
   });
 });
 

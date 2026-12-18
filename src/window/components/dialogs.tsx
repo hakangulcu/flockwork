@@ -1,9 +1,11 @@
 // The New chat dialog and the Existing chats dialog.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
-import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
+import type { Effort, ExistingChat, Id, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
-import { Model, accountBlocked, ago, effectiveRules, modelLabelOf, shortPath } from '../model';
+import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
+import { BranchPicker } from './BranchPicker';
+import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
@@ -353,7 +355,7 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
               key={x.sessionId}
               type="button"
               role="option"
-              disabled={!!x.inAppChat}
+              disabled={!!x.inAppChat || !!x.removedProject}
               aria-pressed={pick === x.sessionId}
               aria-selected={pick === x.sessionId}
               onClick={() => setPick(x.sessionId)}
@@ -365,6 +367,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
                 <i>{ago(x.lastUsedAt, model.now)}</i>
                 {x.inAppChat ? (
                   <i className="tag">In the app: {x.inAppChat}</i>
+                ) : x.removedProject ? (
+                  <i className="tag">In removed project {x.removedProject}</i>
                 ) : (
                   x.openElsewhere && <i className="tag ro2">Open elsewhere: read only</i>
                 )}
@@ -399,6 +403,7 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
             ))}
           </select>
         </label>
+        {list?.some((x) => x.removedProject) && <p className="note w">Chats in a removed project come back when you add the project again.</p>}
         {chosen?.openElsewhere && <p className="note w">It stays read only here until you close it where it is open now.</p>}
         {error && <p className="err">{error}</p>}
         <div className="end">
@@ -425,7 +430,8 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   const ref = useModal(onClose);
   const project = model.project(projectId);
   const [name, setName] = useSession('newtask:name', '');
-  const [base, setBase] = useSession('newtask:base', project?.baseBranch ?? 'main');
+  const [picked, setPicked] = useSession(`newtask:base:${projectId}`, ''); // per project: never another one's branch
+  const base = picked || (project?.baseBranch ?? 'main');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'name';
@@ -434,7 +440,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
     setBusy(true);
     setError('');
     try {
-      const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() || project?.baseBranch }));
+      const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() }));
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -458,12 +464,9 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
           What is the job?
           <input autoFocus required maxLength={60} placeholder="Fix the checkout totals" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label className="w">
-          Base branch
-          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
-        </label>
+        <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
-          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base.trim() || 'base'} in its own worktree
+          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base} in its own worktree
           {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
           {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
         </p>
@@ -481,37 +484,94 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   );
 }
 
-// A project is a repository folder the chats work in. The folder comes from the Mac's folder picker.
-export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
+// Before a project with working chats or open tasks leaves the app: what stops, and what stays where.
+export function RemoveProjectDialog({ model, project, onClose, onRemove }: { model: Model; project: Project; onClose(): void; onRemove(): void }) {
+  const ref = useModal(onClose);
+  const stops = model.chats.filter((c) => c.projectId === project.id && isRunning(c)).length;
+  const trees = model.openTasks(project.id).flatMap((t) => t.worktreePath ?? []);
+  const folders = trees.length === 1 ? trees : [...new Set(trees.map((t) => t.replace(/\/[^/]+$/, '')))];
+  return (
+    <dialog ref={ref} className="sure">
+      <h2>Remove {project.name}?</h2>
+      {stops > 0 && <p>{stops === 1 ? '1 working chat stops.' : `${stops} working chats stop.`}</p>}
+      {trees.length > 0 && (
+        <p>
+          {trees.length === 1 ? 'The worktree of its open task stays' : `The worktrees of its ${trees.length} open tasks stay`} on disk:{' '}
+          <code>{folders.map(shortPath).join(', ')}</code>
+        </p>
+      )}
+      <div className="end">
+        <button type="button" className="btn" autoFocus onClick={() => ref.current?.close()}>
+          Cancel
+        </button>
+        <button type="button" className="btn main" onClick={onRemove}>
+          Remove project
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? '';
+
+// A project is a repository folder the chats work in: one found on this Mac, or any other from the folder picker.
+export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
   bridge?: OrchestratorBridge;
   run: Run;
   onClose(): void;
   onCreated(projectId: Id): void;
+  onOpen(projectId: Id): void; // a repository that already is a project
 }) {
   const ref = useModal(onClose);
   const [name, setName] = useSession('newproject:name', '');
   const [repoPath, setRepoPath] = useSession('newproject:repo', '');
-  const [baseBranch, setBaseBranch] = useSession('newproject:base', 'main');
-  const [note, setNote] = useSession('newproject:note', '');
+  const [baseBranch, setBaseBranch] = useSession('newproject:base', '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const pick = async () => {
-    if (!bridge) return;
-    const picked = await bridge.pickFolder();
-    if (!picked) return;
-    setRepoPath(picked.path);
-    if (!name.trim()) setName(picked.path.split('/').filter(Boolean).pop() ?? '');
-    if (picked.baseBranch) setBaseBranch(picked.baseBranch);
-    setNote(picked.isGitRepo ? '' : 'This folder is not a git repository. Chats in tasks need one for their worktrees.');
+  const [repos, setRepos] = useState<RepoEntry[] | null>(null);
+  const reading = useRef<Promise<RepoEntry[]>>(undefined);
+  useEffect(() => {
+    let live = true;
+    reading.current = run({ type: 'list_repos' }).then(
+      (data) => data as RepoEntry[],
+      () => [], // run() says why; the folder picker is still there
+    );
+    void reading.current.then((list) => live && setRepos(list));
+    return () => {
+      live = false;
+    };
+  }, [run]);
+  // A folder chosen outside the list joins it on top, so the list always shows what is selected.
+  const other = repoPath && repos && !repos.some((r) => r.path === repoPath);
+  const listed = other ? [{ path: repoPath, name: folderName(repoPath), lastUsedAt: null, projectId: null, before: null }, ...repos] : (repos ?? []);
+
+  const choose = (path: string, known = repos) => {
+    const entry = (p: string) => known?.find((r) => r.path === p);
+    // A repository that was a project before gets its name and base branch back.
+    const nameOf = (p: string) => entry(p)?.before?.name ?? folderName(p);
+    const taken = entry(path)?.projectId;
+    if (taken) {
+      ref.current?.close();
+      return onOpen(taken);
+    }
+    setError('');
+    if (path === repoPath) return;
+    setRepoPath(path);
+    setBaseBranch(entry(path)?.before?.baseBranch ?? ''); // '': the repository's default is filled in
+    if (!name.trim() || name === nameOf(repoPath)) setName(nameOf(path)); // a name the user typed stays
+  };
+  const pickFolder = async () => {
+    const picked = await bridge?.pickFolder();
+    if (picked) choose(picked, await reading.current);
   };
 
   const submit = async () => {
-    if (!repoPath) return setError('Choose the repository folder.');
+    if (!repoPath || !baseBranch || !name.trim() || busy) return;
     setBusy(true);
     setError('');
     try {
-      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() || 'main' }));
+      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() }));
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -531,37 +591,59 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
           void submit();
         }}
       >
-        <label className="w">
-          Repository folder
-          <span className="pick">
-            {bridge ? (
+        <div className="repos w">
+          <FilterList
+            items={listed}
+            idOf={(r) => r.path}
+            textOf={(r) => `${r.name} ${shortPath(r.path)}`}
+            label="Repositories on this Mac"
+            placeholder="Find a repository"
+            selected={repoPath}
+            onChoose={(r, byKey) => (byKey && r.path === repoPath ? void submit() : choose(r.path))}
+            row={(r) => (
               <>
-                <input readOnly placeholder="No folder chosen" value={repoPath ? shortPath(repoPath) : ''} title={repoPath} onClick={() => void pick()} />
-                <button type="button" className="btn" onClick={() => void pick()}>
-                  Choose…
-                </button>
+                <strong>{r.name}</strong>
+                <span>
+                  <code title={r.path}>{shortPath(r.path)}</code>
+                  {r.lastUsedAt && <i>{ago(r.lastUsedAt, Date.now())}</i>}
+                  {r.projectId && <i className="tag">Already added</i>}
+                </span>
               </>
-            ) : (
-              <input placeholder="/Users/you/code/shop" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
             )}
-          </span>
-        </label>
-        {note && <p className="note w">{note}</p>}
+          >
+            {!repos && <p className="note">Looking for your repositories…</p>}
+            {repos && !listed.length && <p className="note">No git repositories were found in the usual places on this Mac. Choose the folder yourself.</p>}
+          </FilterList>
+        </div>
+        {bridge ? (
+          <button type="button" className="btn other" onClick={() => void pickFolder()}>
+            Choose another folder…
+          </button>
+        ) : (
+          <label className="w">
+            Another folder
+            <input placeholder="/Users/you/code/shop" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
+          </label>
+        )}
         <label>
           Name
-          <input required maxLength={40} placeholder="Shop API" value={name} onChange={(e) => setName(e.target.value)} />
+          <input required maxLength={40} disabled={!repoPath} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label>
-          Base branch
-          <input required maxLength={100} value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} />
-        </label>
+        {repoPath ? (
+          <BranchPicker run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
+        ) : (
+          <label>
+            Base branch
+            <input disabled />
+          </label>
+        )}
         <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
         {error && <p className="err">{error}</p>}
         <div className="end">
           <button type="button" className="btn" onClick={() => ref.current?.close()}>
             Cancel
           </button>
-          <button className="btn main" disabled={busy}>
+          <button className="btn main" disabled={busy || !repoPath || !baseBranch}>
             Add project
           </button>
         </div>

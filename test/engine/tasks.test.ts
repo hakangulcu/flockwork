@@ -107,6 +107,18 @@ describe('task worktrees', () => {
     expect(h.engine.snapshot().tasks.map((t) => t.name)).toEqual(['Same name', 'Same name']);
   });
 
+  it('starts from a branch only the remote has, also in a clone of one branch, and adds a project on it', async () => {
+    h = await startHarness();
+    await h.setup({});
+    git(h.origin, 'branch', 'release', 'main');
+    const clone = path.join(h.dataDir, 'clone');
+    git(h.dataDir, 'clone', '--quiet', '--single-branch', h.origin, clone);
+    const p = (await h.cmd({ type: 'create_project', name: 'Clone', repoPath: clone, baseBranch: 'release' })) as { id: Id };
+    const t = await create(p.id, 'On the release');
+    expect(t.log.map((l) => l.text)).toContain('Fetched origin; started from origin/release.');
+    expect(git(t.worktreePath!, 'rev-parse', 'HEAD')).toBe(git(h.origin, 'rev-parse', 'release'));
+  });
+
   it("copies the project's files and runs its setup command in a new worktree, with the output in the task's log", async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});

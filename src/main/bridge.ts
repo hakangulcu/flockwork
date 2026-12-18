@@ -11,12 +11,6 @@ export type EngineState =
   | { state: 'failed'; reason: string }
   | { state: 'stopping'; chats: number };
 
-export interface PickedFolder {
-  path: string;
-  isGitRepo: boolean;
-  baseBranch: string | null; // the repo's default branch, when git says it cheaply
-}
-
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
@@ -25,7 +19,7 @@ export interface OrchestratorBridge {
   onEngineState(listener: (state: EngineState) => void): () => void;
   retryEngine(): void; // after 'failed': try to start the engine again
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
-  pickFolder(): Promise<PickedFolder | null>; // a native folder picker; null when cancelled
+  pickFolder(): Promise<string | null>; // a native folder picker: the folder's path; null when cancelled
 }
 
 export const CHANNELS = {

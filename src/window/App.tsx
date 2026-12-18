@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
-import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog } from './components/dialogs';
+import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
-import { Model, needsYou, readNow } from './model';
+import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
+  id: number;
   text: string;
   undo?: () => void;
 }
+const TOAST_MS = 6000; // also how long Undo works
 
 export function App({ conn, demo, bridge }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge }) {
   const [client, dispatch] = useReducer(reduce, initialState);
@@ -28,16 +30,18 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task'>('dialog', '');
+  const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
-  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set());
+  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
   const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
   const transcriptsRef = useRef(client.transcripts);
   transcriptsRef.current = client.transcripts;
@@ -50,10 +54,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
 
-  const say = useCallback((text: string, undo?: () => void) => {
+  const say = useCallback((text: string) => {
     clearTimeout(toastTimer.current);
-    setToast({ text, undo });
-    toastTimer.current = setTimeout(() => setToast(null), 6000);
+    setToast({ id: ++toastId.current, text });
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
   // Every command goes through here: errors show as a toast, a success text if given.
@@ -107,7 +111,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     else delete document.documentElement.dataset.theme;
   }, [theme]);
 
-  const app = client.app;
+  // A project on its way out is not there any more for anything below.
+  const app = useMemo(
+    () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
+    [client.app, hidden],
+  );
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const model = useMemo(
@@ -168,7 +176,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => clearTimeout(t);
   }, [client.held]);
 
-  const running = app && !offline ? runningCount(app.chats) : 0;
+  const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
   // First view: the project with the most chats.
@@ -244,6 +252,68 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => removeEventListener('keydown', k);
   });
 
+  // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
+  // If the command fails, it shows again (and run() says why).
+  const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
+    const show = () =>
+      setHidden((h) => {
+        const n = new Set(h);
+        n.delete(id);
+        return n;
+      });
+    setHidden((h) => new Set([...h, id]));
+    const toastOf = ++toastId.current;
+    const close = () => setUndos((all) => all.filter((t) => t.id !== toastOf));
+    const timer = setTimeout(() => {
+      close();
+      void commit().catch(() => {}).finally(show);
+    }, TOAST_MS);
+    const undo = () => {
+      clearTimeout(timer);
+      close();
+      show();
+      undone();
+    };
+    setUndos((all) => [{ id: toastOf, text, undo }, ...all]);
+  };
+
+  const remove = (chatId: Id) => {
+    const c = model?.chat(chatId);
+    if (!c) return;
+    const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
+    if (was || sel === chatId) shutAll();
+    hideThen(
+      chatId,
+      isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
+      () => run({ type: 'remove_chat', chatId }),
+      () => {
+        if (!was) return;
+        setSel(chatId);
+        setPanel('chat');
+        setFull(was.full);
+      },
+    );
+  };
+
+  const removeProject = (projectId: Id) => {
+    const p = model?.project(projectId);
+    if (!p) return;
+    const stops = model!.chats.filter((c) => c.projectId === projectId && isRunning(c)).length;
+    go('all');
+    hideThen(
+      projectId,
+      stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
+      () => run({ type: 'remove_project', projectId }),
+      () => go(projectId),
+    );
+  };
+  // Asks first only when something is going on in it.
+  const askRemoveProject = (projectId: Id) => {
+    const busy = model?.chats.some((c) => c.projectId === projectId && isRunning(c)) || model?.openTasks(projectId).length;
+    if (busy) setDialog('remove');
+    else removeProject(projectId);
+  };
+
   // "Use an open chat instead": the new chat is hidden at once and stopped when the undo time is over.
   // Nothing is sent for the user: the master's panel opens with a drafted message they can edit and send.
   const merge = (chatId: Id, toId: Id) => {
@@ -251,37 +321,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const to = model?.chat(toId);
     const boss = model?.chat(c?.parentId);
     if (!c || !to || !boss) return;
-    setHidden((h) => new Set([...h, chatId]));
     setSel(toId);
     setFitKey((k) => k + 1);
-    let undone = false;
-    const timer = setTimeout(() => {
-      if (undone) return;
-      void run({ type: 'stop_chat', chatId: c.id })
-        .then(() => {
+    hideThen(
+      chatId,
+      `${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`,
+      () =>
+        run({ type: 'stop_chat', chatId: c.id }).then(() => {
           setDraftFor({ chatId: boss.id, text: `Use ${to.name} for ${c.name} instead of a new chat.` });
           openRef.current(boss.id);
-        })
-        .catch(() => {})
-        .finally(() =>
-          setHidden((h) => {
-            const n = new Set(h);
-            n.delete(chatId);
-            return n;
-          }),
-        );
-    }, 6000);
-    say(`${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`, () => {
-      undone = true;
-      clearTimeout(timer);
-      setHidden((h) => {
-        const n = new Set(h);
-        n.delete(chatId);
-        return n;
-      });
-      setSel(chatId);
-      setPanel('chat');
-    });
+        }),
+      () => {
+        setSel(chatId);
+        setPanel('chat');
+      },
+    );
   };
 
   const answer = (chatId: Id, requestId: string, allow: boolean) =>
@@ -356,6 +410,23 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
     </div>
   );
+  const toastBox = (toast || undos.length > 0) && (
+    <div className="toasts" onClick={(e) => e.stopPropagation()}>
+      {toast && (
+        <div key={toast.id} className="toast" role="status">
+          <span>{toast.text}</span>
+        </div>
+      )}
+      <div className="undos">
+        {undos.map((t) => (
+          <div key={t.id} className="toast" role="status">
+            <span>{t.text}</span>
+            <button onClick={t.undo}>Undo</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
   const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));
   const overlay = panelOpen && width <= 1080 ? Math.min(372, width) : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
@@ -427,16 +498,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
+            onRemove={remove}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
             toast={
               <>
                 {offbar}
-                {toast && (
-                  <div className="toast" role="status">
-                    <span>{toast.text}</span>
-                  </div>
-                )}
+                {toastBox}
               </>
             }
           />
@@ -461,11 +529,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                   </p>
                 )}
               </div>
-              {toast && (
-                <div className="toast" role="status">
-                  <span>{toast.text}</span>
-                </div>
-              )}
+              {toastBox}
             </main>
           ) : (
           <MapView
@@ -494,6 +558,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
+            onRemove={remove}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
               <>
@@ -516,21 +581,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                     {noAccount && <p style={{ pointerEvents: 'auto' }}>{noAccount} <button className="btn" onClick={openSetup}>Open Setup</button></p>}
                   </div>
                 )}
-                {toast && (
-                <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
-                  <span>{toast.text}</span>
-                  {toast.undo && (
-                    <button
-                      onClick={() => {
-                        toast.undo!();
-                        setToast(null);
-                      }}
-                    >
-                      Undo
-                    </button>
-                  )}
-                </div>
-                )}
+                {toastBox}
               </>
             }
           />
@@ -560,6 +611,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onDrafted={() => setDraftFor(null)}
           onClose={shutAll}
           onMerge={merge}
+          onRemove={remove}
+          onRemoveProject={askRemoveProject}
           onFull={openFull}
           onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
@@ -606,6 +659,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
       {dialog === 'task' && projectForNew && (
         <NewTaskDialog
+          key={projectForNew}
           model={model}
           projectId={projectForNew}
           run={run}
@@ -632,6 +686,18 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onCreated={(id) => {
             setTimeout(() => go(id), 50);
             say('Project added');
+          }}
+          onOpen={go}
+        />
+      )}
+      {dialog === 'remove' && model.project(view) && (
+        <RemoveProjectDialog
+          model={model}
+          project={model.project(view)!}
+          onClose={() => setDialog('')}
+          onRemove={() => {
+            setDialog('');
+            removeProject(view!);
           }}
         />
       )}

@@ -201,6 +201,27 @@ describe('existing chats', () => {
     expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Gem']);
   });
 
+  it('a removed chat comes back as the same chat, with its transcript, where the user puts it', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Boss: 'Gemini' }, { task: true });
+    const accountId = h.account('Gemini').id;
+    const { id } = await h.cmd<{ id: string }>({
+      type: 'open_chat', projectId, taskId, parentId: h.chat('Boss').id, name: 'Back', accountId,
+      model: 'gemini-neon', effort: null, permissionMode: 'manual', firstMessage: 'hi', coder: true,
+    });
+    const sessionId = await h.waitFor(() => h.chat('Back').state === 'idle' || h.chat('Back').unread ? h.chat('Back').sessionId : null, 'first turn');
+    h.gemini.existing = [{ accountId, sessionId, cwd: h.repo, title: 'hi', model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false }];
+    await h.cmd({ type: 'remove_chat', chatId: id });
+    expect(await h.cmd({ type: 'list_existing_chats', accountId })).toMatchObject([{ sessionId, inAppChat: null }]);
+
+    const back = await h.cmd<{ id: string }>({ type: 'continue_chat', projectId, taskId: null, accountId, sessionId });
+    expect(back).toMatchObject({ id, name: 'Back', taskId: null, parentId: null, isCoder: false, permissionMode: 'manual', state: 'idle', removedAt: null });
+    expect(h.engine.snapshot().removedChats).toEqual([]);
+    expect(await h.cmd({ type: 'get_transcript', chatId: id, afterSeq: 0 })).toMatchObject([{ item: { type: 'user_text', text: 'hi' } }, { item: { type: 'turn_end' } }]);
+    await h.cmd({ type: 'send', chatId: id, text: 'go on' });
+    await h.waitFor(() => h.gemini.started.at(-1)?.options.resumeSessionId === sessionId, 'resumed');
+  });
+
   it('two quick continues of one session make one chat', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});

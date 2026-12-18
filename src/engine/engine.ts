@@ -3,6 +3,7 @@
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import {
   PROTOCOL_VERSION,
   accountProblem,
@@ -34,6 +35,7 @@ import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
+import { findRepos, listBranches } from './repos.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -128,6 +130,7 @@ export interface EngineOptions {
   now?: () => number;
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
+  home?: string; // where repositories are looked for; default the user's home folder
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
   // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
@@ -161,10 +164,15 @@ export class Engine {
   private readonly limits = new Map<Id, AccountLimits>();
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
-  private readonly chats = new Map<Id, Chat>();
+  private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
+  // Taken out by the user: kept for their names, and to bring back. Without removedAt, a chat is out with its project.
+  private readonly removed = new Map<Id, Chat>();
+  private readonly removedProjects = new Map<Id, Project>();
+  private readonly removedTasks = new Map<Id, Task>(); // the tasks of removed projects
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
+  private readonly home: string;
   private readonly images: ImageStore | null;
   private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
   // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
@@ -189,6 +197,7 @@ export class Engine {
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
+    this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
@@ -197,16 +206,21 @@ export class Engine {
     this.elsewhereTimer.unref();
 
     for (const entry of options.accounts) this.addAccount(entry);
-    for (const p of this.store.listProjects()) this.projects.set(p.id, p);
+    for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
       const project = this.projects.get(t.projectId);
-      this.tasks.set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
+      (this.removedProjects.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId)) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
+      chat.removedAt ??= null; // chats stored before Remove lack it
+      if (chat.removedAt || this.removedProjects.has(chat.projectId)) {
+        this.removed.set(chat.id, chat);
+        continue;
+      }
       // A chat that ended its turn on a ticket waits between turns: nothing of it was cut.
       const between = chat.state === 'waiting_for_chat' && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
       if (between) {
@@ -240,10 +254,10 @@ export class Engine {
     //   on its next turn instead of being woken.
     for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
       if (m.kind !== 'ask' && m.kind !== 'tell') continue;
-      const from = m.from === 'user' || m.from === 'app' ? undefined : this.chats.get(m.from);
-      const to = m.to === 'user' ? undefined : this.chats.get(m.to);
+      const from = this.chats.get(m.from) ?? this.removed.get(m.from);
+      const to = this.chats.get(m.to) ?? this.removed.get(m.to);
       if (m.status === 'delivered' && m.kind === 'tell') continue;
-      if (m.status === 'queued' && from && to && to.state !== 'stopped') {
+      if (m.status === 'queued' && from && to && !this.removed.has(to.id) && to.state !== 'stopped') {
         const waiter: AskRec | null =
           m.kind === 'ask'
             ? { id: randomUUID(), from: from.id, to: to.id, messageId: m.id, question: false, silent: false, resumes: null, call: null, timer: null, done: false }
@@ -253,7 +267,7 @@ export class Engine {
         continue;
       }
       this.store.putMessage({ ...m, status: 'failed' });
-      if (!from) continue;
+      if (!from || this.removed.has(from.id)) continue;
       const what = m.kind === 'ask' ? `Your ask to ${to ? `"${to.name}"` : 'the user'}` : `Your message to ${to ? `"${to.name}"` : 'the user'}`;
       this.store.putMessage({
         id: randomUUID(),
@@ -420,6 +434,7 @@ export class Engine {
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
       chats: [...this.chats.values()],
+      removedChats: [...this.removed.values()],
       messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
       pairs: this.store.listPairs(),
@@ -506,12 +521,12 @@ export class Engine {
 
   private saveChat(chat: Chat): void {
     this.store.putChat(chat);
-    this.emit({ type: 'chat', chat: { ...chat } });
+    if (this.chats.has(chat.id) || chat.removedAt) this.emit({ type: 'chat', chat: { ...chat } }); // not one out with its project
   }
 
   private saveTask(task: Task): void {
     this.store.putTask(task);
-    this.emit({ type: 'task', task: { ...task } });
+    if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
   }
 
   private saveMessage(message: Message): Message {
@@ -572,8 +587,31 @@ export class Engine {
 
   private chat(id: Id): Chat {
     const c = this.chats.get(id);
-    if (!c) throw new Error(`No chat ${id}`);
-    return c;
+    if (c) return c;
+    const gone = this.removed.get(id);
+    if (gone && !gone.removedAt) this.project(gone.projectId); // throws: it is out with its project
+    throw new Error(gone ? `"${gone.name}" was removed from the app. Existing chats can bring it back.` : `No chat ${id}`);
+  }
+
+  private project(id: Id): Project {
+    const p = this.projects.get(id);
+    if (p) return p;
+    const gone = this.removedProjects.get(id);
+    throw new Error(gone ? `Project "${gone.name}" was removed from the app. Add its repository again to bring it back.` : `No project ${id}`);
+  }
+
+  private task(id: Id): Task {
+    const t = this.tasks.get(id);
+    if (t) return t;
+    const gone = this.removedTasks.get(id);
+    if (gone) this.project(gone.projectId); // throws
+    throw new Error(`No task ${id}`);
+  }
+
+  // What another chat, or a message to a removed one, is told.
+  private goneText(chat: Chat): string {
+    if (chat.removedAt) return `The user removed "${chat.name}" from the app.`;
+    return `The user removed "${chat.name}" from the app with its project.`;
   }
 
   private accountOf(chat: Chat): Account {
@@ -583,7 +621,7 @@ export class Engine {
   }
 
   private header(from: Chat): string {
-    const project = this.projects.get(from.projectId)?.name ?? 'unknown';
+    const project = (this.projects.get(from.projectId) ?? this.removedProjects.get(from.projectId))?.name ?? 'unknown';
     const account = this.accounts.get(from.accountId)?.name ?? 'unknown';
     return `[From chat "${from.name}", project ${project}, account ${account}]`;
   }
@@ -644,8 +682,9 @@ export class Engine {
     this.saveChat(chat);
     // A chat in a task whose setup command still runs starts when it is done.
     const setup = (chat.taskId && this.setups.get(chat.taskId)?.done) || Promise.resolve();
-    const started = setup.then(() =>
-      adapter.start({
+    const started = setup.then(() => {
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
+      return adapter.start({
         account,
         cwd: chat.cwd,
         model: chat.model,
@@ -661,8 +700,8 @@ export class Engine {
           headers: { Authorization: `Bearer ${r.token}` },
         },
         saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
-      }),
-    );
+      });
+    });
     r.startPromise = started.then(
       (proc) => proc,
       () => null,
@@ -1044,8 +1083,9 @@ export class Engine {
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
-  // Why a chat in a finishing or done task takes no new work; null for any other chat.
+  // Why a removed chat, or one in a finishing or done task, takes no new work; null for any other chat.
   private doneText(chat: Chat): string | null {
+    if (this.removed.has(chat.id)) return this.goneText(chat);
     const task = chat.taskId ? this.tasks.get(chat.taskId) : undefined;
     return task ? this.taskClosed(task) : null;
   }
@@ -1213,6 +1253,15 @@ export class Engine {
     this.updateWaiting(rec.from);
   }
 
+  // A removed chat's asks that still wait in another chat's queue are never run: nobody would read the answer. What it
+  // told stays.
+  private dropAsks(from: Id): void {
+    const asks = (d: Delivery) =>
+      // Without a waiter it is an ask that ended before, when the chat was stopped or crashed.
+      d.waiter ? d.waiter.from === from : d.from === from && !!d.messageId && this.store.getMessage(d.messageId)?.kind === 'ask';
+    for (const r of this.runtimes.values()) r.queue = r.queue.filter((d) => !asks(d));
+  }
+
   // Everything waiting on this chat fails: its current turn, its queue and the questions to it.
   private failPending(chatId: Id, reason: string): void {
     const r = this.runtime(chatId);
@@ -1286,6 +1335,8 @@ export class Engine {
     const pick = local.length ? local : named;
     if (pick.length === 1) return pick[0]!;
     if (pick.length > 1) throw new ToolError(`More than one chat is named "${ref}": use its id (${pick.map((c) => c.id).join(', ')}).`);
+    const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => c.name.toLowerCase() === ref.trim().toLowerCase());
+    if (gone) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
 
@@ -1301,7 +1352,7 @@ export class Engine {
     if (await this.stillOpenElsewhere(target)) {
       throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
     }
-    const done = this.doneText(target);
+    const done = this.doneText(this.removed.has(caller.id) ? caller : target); // either may have been removed while this waited
     if (done) throw new ToolError(done);
     if (target.state === 'stopped') throw new ToolError(`Refused: the user stopped "${target.name}".`);
     this.assertRunnable(this.accountOf(target), (m) => new ToolError(m));
@@ -1596,6 +1647,7 @@ export class Engine {
               'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
           };
         } catch (err) {
+          if (!this.projects.has(project.id)) throw new ToolError('The user removed your project from the app.');
           why = ` It could not start (${err instanceof Error ? err.message : String(err)}), so it waits for the user's Start on the map.`;
           const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
           this.tasks.set(task.id, task);
@@ -1658,8 +1710,7 @@ export class Engine {
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
   private startTask(task: Task): Promise<Task> {
     const run = this.worktreeQueue.then(async () => {
-      const project = this.projects.get(task.projectId);
-      if (!project) throw new Error(`No project ${task.projectId}`);
+      const project = this.project(task.projectId);
       const made = await makeWorktree({
         repoPath: project.repoPath,
         projectName: project.name,
@@ -1675,6 +1726,17 @@ export class Engine {
       this.knownNested.set(task.id, []);
       for (const n of made.notes) this.taskLog(task, n.level, n.text);
       this.taskLog(task, 'info', `Made ${made.branch} from ${made.startPoint} in ${made.path}.`);
+      if (project.removedAt) {
+        // Removed while git worked: the worktree stays on its task, which comes back with the project.
+        const skipped = [
+          project.copyFiles.length ? `its files (${project.copyFiles.join(', ')}) were not copied` : '',
+          project.setupCommand?.trim() ? `its setup command "${project.setupCommand.trim()}" did not run` : '',
+        ].filter(Boolean);
+        if (skipped.length) this.taskLog(task, 'warning', `The project was removed from the app while this worktree was made: ${skipped.join(' and ')}.`);
+        this.removedTasks.set(task.id, task);
+        this.saveTask(task);
+        this.project(project.id); // throws
+      }
       for (const n of copyIntoWorktree(project.repoPath, made.path, project.copyFiles)) this.taskLog(task, n.level, n.text);
       this.tasks.set(task.id, task);
       this.saveTask(task);
@@ -1792,7 +1854,7 @@ export class Engine {
   private createChat(
     c: Omit<
       Chat,
-      'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'limitResetsAt' | 'commands' | 'imageInput'
+      'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'removedAt' | 'limitResetsAt' | 'commands' | 'imageInput'
     > & {
       openElsewhere?: boolean;
     },
@@ -1812,6 +1874,7 @@ export class Engine {
       commands: [],
       imageInput: this.accounts.get(c.accountId)?.provider === 'claude' ? true : null,
       createdAt: this.iso(),
+      removedAt: null,
     };
     this.chats.set(chat.id, chat);
     this.runtime(chat.id);
@@ -1919,6 +1982,12 @@ export class Engine {
     return [...this.chats.values()].find((c) => c.accountId === accountId && c.sessionId === sessionId);
   }
 
+  // The removed project whose chat holds this session, if any: continuing it would make a second chat on one session.
+  private outWithProject(accountId: Id, sessionId: string): Project | undefined {
+    const chat = [...this.removed.values()].find((c) => !c.removedAt && c.accountId === accountId && c.sessionId === sessionId);
+    return chat && this.removedProjects.get(chat.projectId);
+  }
+
   // Checks the user's pasted images and keeps them as files. Throws with the reason when one cannot be sent.
   private keepImages(chat: Chat, pasted: { mimeType: string; data: string }[]): { refs: ImageRef[]; data: PromptImage[] } {
     if (!this.images) throw new Error('This engine keeps no images.');
@@ -1933,11 +2002,12 @@ export class Engine {
     return { refs, data: pasted.map((p, i) => ({ mimeType: refs[i]!.mimeType, data: p.data })) };
   }
 
-  private async stopChat(chat: Chat): Promise<void> {
+  // `why` is what the chats waiting on it are told.
+  private async stopChat(chat: Chat, why = `The user stopped "${chat.name}".`): Promise<void> {
     const r = this.runtime(chat.id);
     r.stopping = true;
     for (const rec of [...r.outgoing]) this.cancelAsk(rec);
-    this.failPending(chat.id, `The user stopped "${chat.name}".`);
+    this.failPending(chat.id, why);
     const proc = r.proc;
     r.proc = null;
     r.inTurn = false;
@@ -1958,6 +2028,101 @@ export class Engine {
         this.log(`stopping "${chat.name}" failed: ${String(err)}`);
       }
     }
+  }
+
+  // Takes a chat out of the app. Its record stays, so old messages can name it and bringBack() can return it; nothing
+  // the CLI saved is touched.
+  private async removeChat(chat: Chat): Promise<void> {
+    this.dropAsks(chat.id);
+    const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
+    // All of this before the wait for its process to end: it is gone at once.
+    chat.removedAt = this.iso();
+    chat.unread = false;
+    this.chats.delete(chat.id);
+    this.removed.set(chat.id, chat);
+    for (const child of this.chats.values()) {
+      if (child.parentId !== chat.id) continue;
+      child.parentId = chat.parentId;
+      this.saveChat(child);
+    }
+    for (const task of this.tasks.values()) {
+      if (task.coderChatId !== chat.id) continue;
+      task.coderChatId = null;
+      this.saveTask(task);
+    }
+    this.saveChat(chat);
+    await stopped;
+  }
+
+  // A removed chat returns with its transcript and settings, in the place the user picked now: on its own there, like
+  // any continued chat, and not as a task's coder.
+  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'>): Chat {
+    Object.assign(chat, { ...place, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null });
+    this.removed.delete(chat.id);
+    this.chats.set(chat.id, chat);
+    this.saveChat(chat);
+    return chat;
+  }
+
+  // Takes a project out of the app with its tasks and chats. Nothing on disk changes, and no task is finished: the
+  // worktrees, with whatever is uncommitted in them, wait for returnProject().
+  private async removeProject(project: Project): Promise<void> {
+    const tasks = [...this.tasks.values()].filter((t) => t.projectId === project.id);
+    const finishing = tasks.find((t) => this.finishing.has(t.id));
+    if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
+    project.removedAt = this.iso(); // saved first: whatever happens next, nothing in it starts again
+    this.store.putProject(project);
+    const chats = [...this.chats.values()].filter((c) => c.projectId === project.id);
+    // Gone before anything stops, so an ask that fails now wakes none of them, and before the wait for the processes.
+    this.projects.delete(project.id);
+    this.removedProjects.set(project.id, project);
+    for (const t of tasks) {
+      this.tasks.delete(t.id);
+      this.removedTasks.set(t.id, t);
+    }
+    for (const c of chats) {
+      this.chats.delete(c.id);
+      this.removed.set(c.id, c);
+    }
+    for (const c of chats) this.dropAsks(c.id);
+    const stopped: Promise<unknown>[] = chats.map((c) => this.stopChat(c, this.goneText(c)));
+    for (const t of tasks) {
+      const setup = this.setups.get(t.id);
+      if (setup) stopped.push(setup.end(`Stopped the setup command "${setup.command}": the project was removed from the app.`));
+    }
+    // A chat of another project that one of these managed moves up.
+    for (const child of this.chats.values()) {
+      if (!chats.some((c) => c.id === child.parentId)) continue;
+      while (chats.some((c) => c.id === child.parentId)) child.parentId = this.removed.get(child.parentId!)!.parentId;
+      this.saveChat(child);
+    }
+    this.emit({ type: 'snapshot', state: this.snapshot() });
+    await Promise.all(stopped);
+  }
+
+  // Brings a removed project back with its settings, rules, tasks and chats, the chats stopped. A chat the user removed
+  // on its own stays removed.
+  private returnProject(project: Project, name: string, baseBranch: string): Project {
+    Object.assign(project, { name, baseBranch, removedAt: null });
+    this.store.putProject(project);
+    this.removedProjects.delete(project.id);
+    this.projects.set(project.id, project);
+    for (const t of [...this.removedTasks.values()].filter((x) => x.projectId === project.id)) {
+      this.removedTasks.delete(t.id);
+      this.tasks.set(t.id, t);
+    }
+    const chats = [...this.removed.values()].filter((c) => c.projectId === project.id && !c.removedAt);
+    for (const c of chats) {
+      this.removed.delete(c.id);
+      this.chats.set(c.id, c);
+    }
+    for (const c of chats) {
+      if (c.parentId && !this.chats.has(c.parentId)) c.parentId = null; // its master, in another project, left meanwhile
+      Object.assign(c, { state: 'stopped', waitingFor: null });
+      this.store.putChat(c);
+    }
+    this.emit({ type: 'snapshot', state: this.snapshot() });
+    return project;
   }
 
   private handOverMaster(from: Chat, to: Chat): void {
@@ -2110,6 +2275,8 @@ export class Engine {
         const folder = real(cmd.repoPath);
         const same = [...this.projects.values()].find((p) => real(p.repoPath) === folder);
         if (same) throw new Error(`Project "${same.name}" already uses ${cmd.repoPath}: open it, or pick another folder.`);
+        const before = [...this.removedProjects.values()].find((p) => real(p.repoPath) === folder);
+        if (before) return this.returnProject(before, cmd.name.trim(), cmd.baseBranch.trim());
         const project: Project = {
           id: randomUUID(),
           name: cmd.name.trim(),
@@ -2124,8 +2291,7 @@ export class Engine {
         return project;
       }
       case 'update_project': {
-        const project = this.projects.get(cmd.projectId);
-        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const project = this.project(cmd.projectId);
         if (!cmd.baseBranch.trim()) throw new Error('A project needs a base branch.');
         const badName = await branchNameProblem(cmd.baseBranch.trim());
         if (badName) throw new Error(badName);
@@ -2134,6 +2300,7 @@ export class Engine {
           const problem = copyProblem(project.repoPath, f);
           if (problem) throw new Error(problem);
         }
+        this.project(project.id); // throws when it was removed during the wait
         project.baseBranch = cmd.baseBranch.trim();
         project.setupCommand = cmd.setupCommand?.trim() || null;
         project.copyFiles = copyFiles;
@@ -2141,14 +2308,27 @@ export class Engine {
         this.emit({ type: 'project', project: { ...project } });
         return project;
       }
+      case 'list_repos':
+        return findRepos({
+          home: this.home,
+          worktrees: this.worktreesDir,
+          chats: [...this.accounts.values()].map((a) => async () => (await this.adapters[a.provider]?.listExisting(a)) ?? []),
+          projects: [...this.projects.values(), ...this.removedProjects.values()],
+        });
+      case 'remove_project':
+        await this.removeProject(this.project(cmd.projectId));
+        return null;
+      case 'list_branches': {
+        if ('repoPath' in cmd.from) return listBranches(cmd.from.repoPath, null, cmd.remote);
+        const project = this.project(cmd.from.projectId);
+        return listBranches(project.repoPath, project.baseBranch, cmd.remote);
+      }
       case 'create_task': {
-        const project = this.projects.get(cmd.projectId);
-        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const project = this.project(cmd.projectId);
         return { ...(await this.startTask(this.taskRecord(project, cmd.name, cmd.baseBranch ?? project.baseBranch, 'open', null, null))) };
       }
       case 'start_suggested_task': {
-        const task = this.tasks.get(cmd.taskId);
-        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        const task = this.task(cmd.taskId);
         if (this.starting.has(task.id)) throw new Error(`Task "${task.name}" is already starting.`);
         if (task.status !== 'suggested') throw new Error(`Task "${task.name}" is not a suggestion waiting to start.`);
         // Marked before anything waits: a second Start, or a Dismiss, is refused while it starts.
@@ -2185,8 +2365,7 @@ export class Engine {
         }
       }
       case 'dismiss_task': {
-        const task = this.tasks.get(cmd.taskId);
-        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        const task = this.task(cmd.taskId);
         if (this.starting.has(task.id)) throw new Error(`Task "${task.name}" is starting; it cannot be dismissed now.`);
         if (task.status !== 'suggested') throw new Error(`Only a suggested task can be dismissed; "${task.name}" is ${task.status}.`);
         task.status = 'dismissed';
@@ -2199,15 +2378,13 @@ export class Engine {
         return { ...task };
       }
       case 'finish_task': {
-        const task = this.tasks.get(cmd.taskId);
-        if (!task) throw new Error(`No task ${cmd.taskId}`);
+        const task = this.task(cmd.taskId);
         return this.finishTask(task, cmd.deleteIgnored);
       }
       case 'open_chat': {
         // An empty task id is not "shared": it would open the chat in the project's main checkout, outside every task.
         if (typeof cmd.taskId === 'string' && !cmd.taskId.trim()) throw new Error('The task id is empty: name a task, or none for a shared chat.');
-        const project = this.projects.get(cmd.projectId);
-        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const project = this.project(cmd.projectId);
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         this.assertAllowed(project.id, cmd.taskId, account);
@@ -2217,7 +2394,7 @@ export class Engine {
         if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
         const closed = task && this.taskClosed(task);
         if (closed) throw new Error(closed);
-        if (cmd.parentId && !this.chats.has(cmd.parentId)) throw new Error(`No chat ${cmd.parentId}`);
+        if (cmd.parentId) this.chat(cmd.parentId); // throws when it is not in the app
         if (cmd.coder) {
           if (!task) throw new Error('Only a chat in a task can answer for the code.');
           this.assertCanCode(task);
@@ -2289,8 +2466,11 @@ export class Engine {
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
         return null;
+      case 'remove_chat':
+        await this.removeChat(this.chat(cmd.chatId));
+        return null;
       case 'stop_task': {
-        if (!this.tasks.has(cmd.taskId)) throw new Error(`No task ${cmd.taskId}`);
+        this.task(cmd.taskId); // throws when it is not in the app
         await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId).map((c) => this.stopChat(c)));
         return null;
       }
@@ -2349,6 +2529,8 @@ export class Engine {
         return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
       case 'set_rules': {
         const rules = cmd.rules;
+        if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
+        if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
         this.rules.set(scopeKey(rules.scope), rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
@@ -2360,17 +2542,22 @@ export class Engine {
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
         // A session an app chat holds is marked: continuing it again would make two chats on one session.
-        return (await adapter.listExisting(account)).map((e) => ({ ...e, inAppChat: this.holder(account.id, e.sessionId)?.name ?? null }));
+        return (await adapter.listExisting(account)).map((e) => ({
+          ...e,
+          inAppChat: this.holder(account.id, e.sessionId)?.name ?? null,
+          removedProject: this.outWithProject(account.id, e.sessionId)?.name ?? null,
+        }));
       }
       case 'continue_chat': {
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
-        const project = this.projects.get(cmd.projectId);
-        if (!project) throw new Error(`No project ${cmd.projectId}`);
+        const project = this.project(cmd.projectId);
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
         this.assertAllowed(project.id, cmd.taskId, account);
         this.assertRunnable(account);
+        const out = this.outWithProject(account.id, cmd.sessionId);
+        if (out) throw new Error(`That chat is in project "${out.name}", which was removed from the app: add its repository again to bring the chat back.`);
         const holder = this.holder(account.id, cmd.sessionId);
         if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
         if (cmd.taskId) {
@@ -2381,15 +2568,18 @@ export class Engine {
         }
         const existing = (await adapter.listExisting(account)).find((e) => e.sessionId === cmd.sessionId);
         if (!existing) throw new Error(`No chat ${cmd.sessionId} on ${account.name}`);
+        this.project(project.id); // throws when it was removed during the wait
         // Again after the wait: a second Continue of the same session may have made its chat meanwhile.
         const taken = this.holder(account.id, cmd.sessionId);
         if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
         // No process yet: it starts with the session on its first message.
         // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
-        const title = existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`;
+        const back = [...this.removed.values()].find((c) => c.accountId === account.id && c.sessionId === cmd.sessionId);
+        const title = back?.name ?? (existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`);
         const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && c.name.toLowerCase() === n.toLowerCase());
         let name = title;
         for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
+        if (back) return this.bringBack(back, { name, projectId: project.id, taskId: cmd.taskId, cwd: existing.cwd, openElsewhere: existing.openElsewhere });
         const chat = this.createChat({
           name,
           accountId: account.id,

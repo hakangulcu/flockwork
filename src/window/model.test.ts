@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview } from './model';
+import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -129,6 +129,31 @@ describe('the window', () => {
     expect(readNow(done, 'c-cli', true)).toEqual(['c-cli']);
     expect(readNow(done, 'c-cli', false)).toEqual([]);
     expect(readNow(done, 'c-fix', true)).toEqual([]);
+  });
+
+  it('without a project nothing of it is left but names, and a chat one of its chats managed elsewhere moves up', () => {
+    const coder = chats.find((c) => c.id === 'c-code')!;
+    const elsewhere = chats.find((c) => c.projectId !== coder.projectId && !c.parentId)!;
+    const under = reduce(s, { type: 'chat', chat: { ...elsewhere, parentId: 'c-code' } });
+    const m = new Model(withoutProject(under.app!, coder.projectId), {});
+    expect([...m.projects.map((p) => p.id), ...m.tasks.map((t) => t.projectId), ...m.chats.map((c) => c.projectId)]).not.toContain(coder.projectId);
+    expect(m.chat(elsewhere.id)!.parentId).toBeNull();
+    expect(m.named('c-code')?.name).toBe('Coder');
+  });
+
+  it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {
+    const under = reduce(s, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-data')!, parentId: 'c-code' } });
+    const removed = reduce(under, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: at } });
+    for (const m of [new Model(under.app!, {}, new Set(['c-code']), NOW), new Model(removed.app!, {}, new Set(), NOW)]) {
+      expect(m.chats.map((c) => c.id)).not.toContain('c-code');
+      expect(m.chat('c-code')).toBeUndefined();
+      expect(m.named('c-code')?.name).toBe('Coder');
+    }
+    expect(new Model(under.app!, {}, new Set(['c-code']), NOW).kids('c-fix').map((c) => c.id)).toContain('c-data');
+    // Brought back, it is an ordinary chat again.
+    const back = reduce(removed, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: null } });
+    expect(back.app!.removedChats).toEqual([]);
+    expect(new Model(back.app!, {}, new Set(), NOW).chat('c-code')).toBeDefined();
   });
 
   it('counts the jobs masters hand out, not every ask between chats', () => {

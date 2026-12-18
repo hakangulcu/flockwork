@@ -1,8 +1,9 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Chat, EngineEvent, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
+import { withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
 
@@ -16,6 +17,7 @@ export class DemoEngine implements Connection {
   private loop = 0;
   private olderGiven = false;
   private readonly data: DemoData;
+  private readonly removed: { project: Project; tasks: Task[]; chats: Chat[] }[] = [];
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task).
@@ -28,7 +30,7 @@ export class DemoEngine implements Connection {
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
-      this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], messages: [], messagesHidden: 0, pairs: [] } };
+      this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [] } };
     }
   }
 
@@ -90,7 +92,7 @@ export class DemoEngine implements Connection {
       if (event.type === 'message') {
         const m: Message = { ...event.message, id: `${event.message.id}-${this.loop}`, at: now };
         const task = (id: Id | 'user') => (id === 'user' ? null : this.chat(id)?.taskId);
-        const stopped = [m.from, m.to].some((id) => id !== 'user' && this.chat(id)?.state === 'stopped');
+        const stopped = [m.from, m.to].some((id) => id !== 'user' && (this.chat(id)?.state ?? 'stopped') === 'stopped'); // or removed
         if (stopped || [task(m.from), task(m.to)].some((t) => t && this.app.tasks.find((k) => k.id === t)?.status === 'done')) continue;
         this.emit({ type: 'message', message: m });
         if (m.kind === 'answer' && m.from !== 'user' && m.to !== 'user') this.countRoundTrip(m.from, m.to);
@@ -99,7 +101,7 @@ export class DemoEngine implements Connection {
         if (!c || HOLD.includes(c.state)) continue;
         this.updateChat(c.id, { state: event.chat.state, lastTurnAt: now, waitingFor: null });
       } else if (event.type === 'transcript') {
-        this.addTranscript(event.event.chatId, event.event.item);
+        if (this.chat(event.event.chatId)) this.addTranscript(event.event.chatId, event.event.item);
       } else this.emit(event);
     }
   }
@@ -145,6 +147,14 @@ export class DemoEngine implements Connection {
       case 'stop_chat':
         this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
         return null;
+      case 'remove_chat': {
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        for (const k of this.app.chats.filter((x) => x.parentId === c.id)) this.updateChat(k.id, { parentId: c.parentId });
+        for (const t of this.app.tasks.filter((x) => x.coderChatId === c.id)) this.emit({ type: 'task', task: { ...t, coderChatId: null } });
+        this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, removedAt: now });
+        return null;
+      }
       case 'restart_chat':
         this.updateChat(body.chatId, { state: 'idle', waitingFor: null });
         return this.chat(body.chatId);
@@ -233,6 +243,24 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task });
         return task;
       }
+      case 'list_repos': {
+        const { projects, chats } = this.app;
+        const last = (p: Project) => chats.flatMap((c) => (c.projectId === p.id && c.lastTurnAt) || []).sort().at(-1) ?? null;
+        const own = projects.map((p): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: last(p), projectId: p.id, before: null }));
+        const gone = this.removed.map(({ project: p, chats: c }): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: c.flatMap((x) => x.lastTurnAt ?? []).sort().at(-1) ?? null, projectId: null, before: { name: p.name, baseBranch: p.baseBranch } }));
+        const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+        const others = ([['code/invoices', 2], ['Desktop/landing-page', 30], ['code/price-watch', 200], ['code/dotfiles', 0], ['code/weather-cli', 0], ['Desktop/recipes', 0]] as const)
+          .map(([dir, hours]): RepoEntry => ({ path: `/Users/demo/${dir}`, name: dir.split('/').pop()!, lastUsedAt: hours ? ago(hours) : null, projectId: null, before: null }))
+          .filter((r) => !projects.some((p) => p.repoPath === r.path) && !gone.some((g) => g.path === r.path));
+        return [...own, ...gone, ...others].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
+      }
+      case 'list_branches': {
+        const { from } = body;
+        const base = ('projectId' in from && this.app.projects.find((p) => p.id === from.projectId)?.baseBranch) || 'main';
+        const names = [base, 'main', 'staging', 'develop', 'release/2.4', 'fix/checkout-totals', 'feature/saved-carts', 'spike/new-search', ...(body.remote ? ['release/2.3'] : [])];
+        const tasks = this.app.tasks.flatMap((t) => ('projectId' in from && t.projectId === from.projectId && t.branch) || []);
+        return { branches: [...new Set([...names, ...tasks])], base, problem: null } satisfies BranchList;
+      }
       case 'update_project': {
         const p = this.app.projects.find((x) => x.id === body.projectId);
         if (!p) throw new Error('No such project.');
@@ -277,6 +305,7 @@ export class DemoEngine implements Connection {
           commands: [],
           imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
+          removedAt: null,
         };
         this.emit({ type: 'chat', chat });
         if (body.coder && task) this.emit({ type: 'task', task: { ...task, coderChatId: chat.id } });
@@ -284,6 +313,12 @@ export class DemoEngine implements Connection {
         return chat;
       }
       case 'continue_chat': {
+        const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === body.accountId && c.sessionId === body.sessionId);
+        if (back) {
+          const chat: Chat = { ...back, projectId: body.projectId, taskId: body.taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
+          this.emit({ type: 'chat', chat });
+          return chat;
+        }
         const ex = this.data.existing[body.accountId]?.find((e) => e.sessionId === body.sessionId);
         if (!ex) throw new Error('That chat is no longer on this Mac.');
         const account = this.app.accounts.find((a) => a.id === body.accountId);
@@ -315,6 +350,7 @@ export class DemoEngine implements Connection {
           commands: [],
           imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
+          removedAt: null,
         };
         this.emit({ type: 'chat', chat });
         return chat;
@@ -337,8 +373,49 @@ export class DemoEngine implements Connection {
         return this.data.older.slice(-body.limit);
       }
       case 'list_existing_chats':
-        return this.data.existing[body.accountId] ?? [];
+        return [
+          ...this.app.removedChats
+            .filter((c) => c.accountId === body.accountId && c.sessionId)
+            .map((c): ExistingChat => ({
+              accountId: c.accountId,
+              sessionId: c.sessionId!,
+              cwd: c.cwd,
+              title: c.name,
+              model: c.model,
+              lastUsedAt: c.lastTurnAt ?? c.createdAt,
+              openElsewhere: false,
+              removedProject: c.removedAt ? null : (this.removed.find((r) => r.project.id === c.projectId)?.project.name ?? null),
+            })),
+          ...(this.data.existing[body.accountId] ?? []),
+        ];
+      case 'remove_project': {
+        const { app } = this;
+        const project = app.projects.find((p) => p.id === body.projectId);
+        if (!project) throw new Error('No such project.');
+        const own = <T extends { projectId: Id }>(list: T[]) => list.filter((x) => x.projectId === project.id);
+        this.removed.push({ project, tasks: own(app.tasks), chats: own(app.chats).map((c) => ({ ...c, state: 'stopped', waitingFor: null })) });
+        this.emit({ type: 'snapshot', state: withoutProject(app, project.id) });
+        return null;
+      }
       case 'create_project': {
+        const at = this.removed.findIndex((r) => r.project.repoPath === body.repoPath);
+        const [back] = at < 0 ? [] : this.removed.splice(at, 1);
+        if (back) {
+          const { app } = this;
+          const project = { ...back.project, name: body.name.trim(), baseBranch: body.baseBranch };
+          const ids = new Set(back.chats.map((c) => c.id));
+          this.emit({
+            type: 'snapshot',
+            state: {
+              ...app,
+              projects: [...app.projects, project],
+              tasks: [...app.tasks, ...back.tasks],
+              chats: [...app.chats, ...back.chats],
+              removedChats: app.removedChats.filter((c) => !ids.has(c.id)),
+            },
+          });
+          return project;
+        }
         const project: Project = {
           id: `p-${Date.now()}`,
           name: body.name.trim(),

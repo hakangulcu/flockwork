@@ -3,6 +3,7 @@
 // chat's slash commands. The transcript is windowed: only the rows in view are drawn.
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { RemoveButton } from '../map/MapView';
 import { Model, clock, inputText, isRunning, needsYou, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, PermissionCard, QuestionCard, Sender, type Run } from './chat';
@@ -19,6 +20,7 @@ export function ChatView(props: {
   onOpenChat(id: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   onMerge(chatId: Id, toId: Id): void;
+  onRemove(chatId: Id): void;
   draft: string; // text to put in the composer once
   onDrafted(): void;
   toast?: React.ReactNode;
@@ -132,6 +134,7 @@ export function ChatView(props: {
             Stop
           </button>
         )}
+        <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
       <ChatSettings model={model} c={c} run={run}>

@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /* ---------- basics ---------- */
 
@@ -79,6 +79,23 @@ export interface Project {
   baseBranch: string; // worktrees start from the newest origin/<baseBranch>, or the local branch if there is no remote
   setupCommand: string | null; // run in a new worktree
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
+  removedAt?: IsoTime | null; // set: the user took it out of the app, with its tasks and chats; the window never gets one
+}
+
+// A git repository on this Mac that a project can be made from.
+export interface RepoEntry {
+  path: string; // its main folder, as a real path
+  name: string; // the folder's name
+  lastUsedAt: IsoTime | null; // when a chat last ran in it or in one of its worktrees, if known
+  projectId: Id | null; // the project that already uses it
+  before: Pick<Project, 'name' | 'baseBranch'> | null; // it was a project the user removed: adding it brings that one back
+}
+
+// The branches a task can start from, the one to offer first and the likely ones on top.
+export interface BranchList {
+  branches: string[];
+  base: string | null; // to preselect: the project's base branch, or the repository's default one
+  problem: string | null; // why there is nothing to pick from
 }
 
 export type TaskStatus = 'suggested' | 'open' | 'done' | 'dismissed';
@@ -168,6 +185,9 @@ export interface Chat {
   // Whether the chat takes pasted images. Claude: always. Gemini: what agy advertised; null = not known until it ran once.
   imageInput: boolean | null;
   createdAt: IsoTime;
+  // When the user removed it from the app; null = it is in the app. Its CLI session stays, and continue_chat on that
+  // session brings the same chat back.
+  removedAt: IsoTime | null;
 }
 
 export interface SlashCommand {
@@ -288,6 +308,7 @@ export interface ExistingChat {
   lastUsedAt: IsoTime;
   openElsewhere: boolean;
   inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
+  removedProject?: string | null; // the removed project that chat is in: adding the project again brings it back
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */
@@ -299,6 +320,7 @@ export interface AppState {
   projects: Project[];
   tasks: Task[];
   chats: Chat[];
+  removedChats: Chat[]; // taken out of the app by the user, alone or with their project: only so that old messages can still name them
   messages: Message[]; // oldest first; the newest ones only
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
@@ -307,12 +329,12 @@ export interface AppState {
 }
 
 export type EngineEvent =
-  | { type: 'snapshot'; state: AppState } // sent first after connecting, and whenever the window asks with 'hello'
+  | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: Chat }
+  | { type: 'chat'; chat: Chat } // with removedAt set: it left the app
   | { type: 'message'; message: Message }
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }
@@ -327,6 +349,14 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
+  // Takes a project out of the app with its tasks and chats, and stops them; its folder, worktrees, branches and
+  // sessions stay. create_project on the same folder brings it back as it was, with the name and base branch given there.
+  | { type: 'remove_project'; projectId: Id }
+  // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
+  | { type: 'list_repos' }
+  // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.
+  // remote: also ask the remote (read only, can take seconds) for branches never fetched here.
+  | { type: 'list_branches'; from: { projectId: Id } | { repoPath: string }; remote: boolean }
   // Makes the task's worktree; the base branch defaults to the project's. Reply data: Task.
   | { type: 'create_task'; projectId: Id; name: string; baseBranch?: string }
   | { type: 'start_suggested_task'; taskId: Id } // makes its worktree, as create_task does
@@ -353,6 +383,9 @@ export type WindowCommandBody =
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
   | { type: 'stop_chat'; chatId: Id }
+  // Stops it and takes it out of the app, for the user and for other chats. The chats it managed move up to its own
+  // master; a task it wrote the code for has no coder any more. Its CLI session, worktree and branch stay.
+  | { type: 'remove_chat'; chatId: Id }
   // Starts a crashed or stopped chat's CLI again, without a message. Refused while its account cannot run chats.
   | { type: 'restart_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }

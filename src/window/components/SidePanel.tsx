@@ -1,10 +1,12 @@
 // The right panel: one chat, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
+import { RemoveButton } from '../map/MapView';
 import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
 import { AccountSetup } from './accounts';
+import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
@@ -20,6 +22,8 @@ export interface PanelProps {
   onDrafted(): void; // the draft is in the input: do not put it there again
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
+  onRemove(chatId: Id): void;
+  onRemoveProject(projectId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)
@@ -52,7 +56,7 @@ function Close({ onClose }: { onClose(): void }) {
   );
 }
 
-function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
+function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
@@ -100,6 +104,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, onFull
             Restart
           </button>
         )}
+        <RemoveButton c={c} onRemove={onRemove} />
         <Close onClose={onClose} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
@@ -209,7 +214,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
   const cs = model.chats.filter((c) => c.taskId === t.id).sort((a, b) => (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
   const mx = cs[0]?.contextTokens || 1;
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
-  const by = model.chat(t.suggestedBy);
+  const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -385,7 +390,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
 }
 
 // A project's settings for new tasks: the base branch, a setup command and files to copy into each new worktree.
-function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
+function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Project }) {
   const [base, setBase] = useState(p.baseBranch);
   const [setup, setSetup] = useState(p.setupCommand ?? '');
   const [files, setFiles] = useState(p.copyFiles.join('\n'));
@@ -409,11 +414,8 @@ function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
           );
         }}
       >
-        <label className="w">
-          Base branch
-          <input required maxLength={100} value={base} onChange={(e) => setBase(e.target.value)} />
-        </label>
-        <p className="note w">New tasks branch off the newest origin/{base.trim() || 'base'}; the New task dialog can pick another.</p>
+        <BranchPicker wide run={run} from={{ projectId: p.id }} value={base} onChange={setBase} />
+        <p className="note w">New tasks branch off the newest origin/{base}; the New task dialog can pick another.</p>
         <label className="w">
           Setup command
           <input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
@@ -428,6 +430,12 @@ function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
           <button className="btn main" disabled={!changed || !base.trim()}>
             Save
           </button>
+        </div>
+        <div className="apart w">
+          <button type="button" className="btn" onClick={() => onRemoveProject(p.id)}>
+            Remove project
+          </button>
+          <p className="note">Takes it out of the app and stops its chats. Its folder, worktrees and branches stay; add the repository again to bring it all back.</p>
         </div>
       </form>
     </>

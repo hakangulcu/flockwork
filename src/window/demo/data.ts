@@ -193,6 +193,7 @@ export function makeDemo(now = Date.now()): DemoData {
       ],
       imageInput: !gemini,
       createdAt: ago(60),
+      removedAt: null,
       ...x,
     };
   };
@@ -332,6 +333,7 @@ export function makeDemo(now = Date.now()): DemoData {
     projects,
     tasks,
     chats,
+    removedChats: [],
     messages,
     messagesHidden: older.length,
     pairs,
