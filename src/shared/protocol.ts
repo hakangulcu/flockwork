@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 /* ---------- basics ---------- */
 
@@ -233,6 +233,8 @@ export interface Chat {
   // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn,
   // or waits for a chat, the user or its account.
   quietSince: IsoTime | null;
+  // The command the user runs in its folder now (run_shell); null or missing = none. It ends with the app.
+  shell?: { id: Id; command: string; since: IsoTime } | null;
   card: ChatCard;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -267,7 +269,7 @@ export interface SlashCommand {
 
 /* ---------- messages between chats: the map and the Messages log ---------- */
 
-export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note';
+export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note' | 'shell'; // shell: what the user's own command printed, for the chat; the window never gets one
 
 export interface Message {
   id: Id;
@@ -316,6 +318,10 @@ export type TranscriptItem =
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null } // costUsd: this turn's
+  // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
+  // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
+  | { type: 'shell'; id: Id; command: string }
+  | { type: 'shell_end'; id: Id; exitCode: number | null; ended: string | null; text: string }
   | { type: 'note'; text: string } // from the app, e.g. that a turn was cut when the app quit
   | { type: 'error'; text: string };
 
@@ -364,6 +370,14 @@ export interface TranscriptEvent {
   seq: number; // per chat, starts at 1
   at: IsoTime;
   item: TranscriptItem;
+}
+
+// Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
+// transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
+export interface LiveText {
+  chatId: Id;
+  kind: 'assistant_text' | 'thinking' | 'shell';
+  text: string;
 }
 
 /* ---------- rules for the app's chats ---------- */
@@ -422,6 +436,7 @@ export type EngineEvent =
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }
   | { type: 'transcript'; event: TranscriptEvent }
+  | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'notify'; chatId: Id; title: string; body: string } // the window shows a Mac notification
   | { type: 'reply'; id: string; ok: true; data: unknown }
   | { type: 'reply'; id: string; ok: false; error: string };
@@ -479,6 +494,10 @@ export type WindowCommandBody =
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
+  // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
+  // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
+  | { type: 'run_shell'; chatId: Id; command: string }
+  | { type: 'stop_shell'; chatId: Id } // ends that command and everything it started
   | { type: 'stop_chat'; chatId: Id }
   // Stops it and takes it out of the app, for the user and for other chats. The chats it managed move up to its own
   // master; a task it wrote the code for has no coder any more. Its CLI session, worktree and branch stay.

@@ -22,6 +22,7 @@ const VERB: Record<MessageKind, string> = {
   new_task: 'suggested a task',
   user: 'wrote to',
   note: 'noted to',
+  shell: '', // never sent to the window
 };
 const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'Answered', failed: 'Failed', queued: 'Queued', sent: '' };
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
+import { runShell, type ShellRun } from './shell.js';
 import { killTree } from './adapters/common.js';
 
 // How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
@@ -17,7 +18,6 @@ export const GIT_LIMITS = { read: 60_000, fetch: 5 * 60_000, write: 15 * 60_000 
 export type GitLimits = typeof GIT_LIMITS;
 const LS_REMOTE_TIMEOUT_MS = 10_000;
 const SETUP_TIMEOUT_MS = 15 * 60_000;
-const SETUP_KILL_GRACE_MS = 3_000;
 const COPIES_FILE = 'orchestrator-copies.json'; // in the worktree's own git folder: the files copied in, with their hashes
 const LOG_TAIL = 4_000;
 const OUTPUT_GRACE_MS = 500;
@@ -492,98 +492,28 @@ export function readCopies(worktree: string): Record<string, string> {
   }
 }
 
-export interface SetupRun {
+export interface SetupRun extends Pick<ShellRun, 'end' | 'gone'> {
   done: Promise<{ ok: boolean; text: string }>;
-  stop(why: string): void; // stops it and everything it started (SIGTERM, SIGKILL after a grace); `why` heads its result
-  running(): boolean; // a process of its group still runs, also after the shell ended
-  kill(): void; // SIGKILL to its whole group now
-  // Stops it and waits until no process of its group is left: SIGTERM, the grace, then SIGKILL.
-  end(why: string): Promise<void>;
-  gone: Promise<void>; // no process of its group is left (polled once the shell has ended)
 }
-
-export const SETUP_GRACE_MS = SETUP_KILL_GRACE_MS;
 
 const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 
-// Runs the project's setup command in the worktree with the user's login shell (for their PATH), in its own
-// process group: a timeout or stop() ends the shell and everything it started, SIGTERM first, then SIGKILL.
+// Runs the project's setup command in the worktree; a timeout ends it with everything it started.
 export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT_MS): SetupRun {
-  let stop: (why: string) => void = () => {};
-  let group: number | undefined;
-  const done = new Promise<{ ok: boolean; text: string }>((resolve) => {
-    const shell = process.env.SHELL || '/bin/sh';
-    const child = spawn(shell, ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-    group = child.pid;
-    let out = '';
-    let stoppedWhy: string | null = null;
-    let killTimer: NodeJS.Timeout | null = null;
-    const take = (d: Buffer) => {
-      out = (out + d.toString()).slice(-LOG_TAIL * 2);
-    };
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
-    const signalGroup = (signal: NodeJS.Signals) => {
-      try {
-        if (child.pid) process.kill(-child.pid, signal);
-      } catch {
-        // the group is gone already
-      }
-    };
-    stop = (why: string) => {
-      if (stoppedWhy !== null || child.exitCode !== null || child.signalCode !== null) return;
-      stoppedWhy = why;
-      signalGroup('SIGTERM');
-      killTimer = setTimeout(() => signalGroup('SIGKILL'), SETUP_KILL_GRACE_MS);
-      killTimer.unref();
-    };
-    const timer = setTimeout(() => stop(`Setup command "${command}" timed out after ${duration(timeoutMs)} and was stopped.`), timeoutMs);
-    const finish = (ok: boolean, head: string) => {
-      clearTimeout(timer);
-      const tail = out.trim().slice(-LOG_TAIL);
-      resolve({ ok, text: tail ? `${head}\n${tail}` : head });
-    };
-    child.once('error', (e) => finish(false, `Setup command "${command}" could not start: ${e.message}`));
-    child.once('exit', (code, signal) => {
-      if (stoppedWhy !== null) {
-        // Children that ignored SIGTERM get SIGKILL after the grace; the shell is gone already.
-        signalGroup('SIGTERM');
-        return finish(false, stoppedWhy);
-      }
-      if (killTimer) clearTimeout(killTimer);
-      finish(code === 0, code === 0 ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`);
-    });
+  let out = '';
+  const run = runShell(command, cwd, (text) => {
+    out = (out + text).slice(-LOG_TAIL * 2);
   });
-  const signal = (sig: NodeJS.Signals | 0): boolean => {
-    try {
-      if (group) process.kill(-group, sig);
-      return !!group;
-    } catch {
-      return false; // no process of the group is left
-    }
-  };
-  const running = () => signal(0);
-  const until = async (ms: number) => {
-    const end = Date.now() + ms;
-    while (running() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-  };
-  // Children can outlive the shell (one that ignores SIGTERM waits for the SIGKILL): the group is watched until it is gone.
-  const gone = done.then(async () => {
-    while (running()) await new Promise((r) => setTimeout(r, 200).unref());
+  const timer = setTimeout(() => run.stop(`Setup command "${command}" timed out after ${duration(timeoutMs)} and was stopped.`), timeoutMs);
+  const done = run.done.then(({ code, signal, error, ended }) => {
+    clearTimeout(timer);
+    const ok = code === 0 && !ended;
+    const head =
+      ended ?? (error ? `Setup command "${command}" could not start: ${error}` : ok ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`);
+    const tail = out.trim().slice(-LOG_TAIL);
+    return { ok, text: tail ? `${head}\n${tail}` : head };
   });
-  return {
-    done,
-    gone,
-    stop: (why) => stop(why),
-    running,
-    kill: () => void signal('SIGKILL'),
-    end: async (why) => {
-      stop(why);
-      await until(SETUP_KILL_GRACE_MS);
-      signal('SIGKILL');
-      await until(1_000);
-    },
-  };
+  return { done, gone: run.gone, end: run.end };
 }
 
 /* ---------- worktrees of a repository ---------- */

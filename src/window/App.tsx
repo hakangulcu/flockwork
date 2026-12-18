@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Id, Message, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
@@ -11,9 +11,10 @@ import { preview } from './markdown';
 import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
+import { takeLive } from './state/live';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
-import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize } from './state/sizes';
+import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize, useTerminal } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
@@ -48,6 +49,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [bodyHeight, setBodyHeight] = useState(() => innerHeight);
   const [logSize, setLogSize] = usePanelSize('log');
   const [sideSize, setSideSize] = usePanelSize('side');
+  const [term, setTerm] = useTerminal();
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
@@ -70,14 +72,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
 
   // Every command goes through here: errors show as a toast, a success text if given.
   const run = useCallback(
-    (body: WindowCommandBody, done?: string) =>
+    (body: WindowCommandBody, done?: string | false) =>
       conn.send(body).then(
         (data) => {
           if (done) say(done);
           return data;
         },
         (e: unknown) => {
-          say(e instanceof Error ? e.message : String(e));
+          if (done !== false) say(e instanceof Error ? e.message : String(e));
           throw e;
         },
       ),
@@ -86,6 +88,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
 
   useEffect(() => {
     const off = conn.subscribe((e) => {
+      takeLive(e);
+      if (e.type === 'live') return;
       dispatch(e);
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });
@@ -256,6 +260,15 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const newChatIn = (taskId: Id) => {
     forget('newchat:');
     sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
+    setDialog('new');
+  };
+  // "/new" and "/resume" in a chat: the dialogs, for the place and the account of that chat.
+  const onApp = (what: 'new' | 'resume', c: Chat) => {
+    if (c.projectId !== view) go(c.projectId);
+    if (what === 'resume') return setDialog('existing');
+    forget('newchat:');
+    if (c.taskId) sessionStorage.setItem('newchat:where', JSON.stringify(`t:${c.taskId}`));
+    sessionStorage.setItem('newchat:account', JSON.stringify(c.accountId));
     setDialog('new');
   };
   const shutAll = () => {
@@ -470,7 +483,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
-  const sideWidth = clampSize(sideSize, SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width / 2) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
@@ -545,6 +558,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
             onRemove={remove}
+            term={term}
+            onTerm={setTerm}
+            onApp={onApp}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
             toast={
@@ -659,6 +675,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onMerge={merge}
           onRemove={remove}
           onRemoveProject={askRemoveProject}
+          term={term}
+          onTerm={setTerm}
+          onApp={onApp}
           onFull={openFull}
           onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}

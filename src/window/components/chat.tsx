@@ -6,7 +6,9 @@ import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type F
 import { readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, inputText, knowsParts, shortPath, wantsTo } from '../model';
-import { diffStats, fold } from '../rows';
+import { diffStats, fold, type Row, type ToolCall } from '../rows';
+import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
+import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
 import { Markdown } from './Markdown';
@@ -14,7 +16,8 @@ import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
 import { useShort } from '../state/sizes';
 
-export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+// done: what to say when it worked; false: the caller says it, also when it failed.
+export type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
 // agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
 // commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
@@ -146,7 +149,6 @@ interface Pasted {
   name: string;
 }
 
-
 // Why images cannot go to this chat, or null.
 export function imageRefusal(model: Model, c: Chat): string | null {
   if (c.imageInput === false) return 'Images are not supported for this chat: its CLI does not take them.';
@@ -179,13 +181,19 @@ export function Composer(props: {
   onDrafted?(): void;
   footer?: React.ReactNode;
   big?: boolean;
+  term?: boolean; // the prompt of the terminal
+  onApp(what: 'new' | 'resume', c: Chat): void; // "/new" and "/resume": the app's dialogs
+  onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
 }) {
-  const { model, c, run, drafted, onDrafted } = props;
+  const { model, c, run, drafted, onDrafted, term } = props;
   const [draft, setDraft] = useSession(`composer:${c.id}`, '');
   const [images, setImages] = useState<Pasted[]>([]);
-  const [note, setNote] = useState('');
+  const [{ note, good }, setSaid] = useState({ note: '', good: false });
+  const setNote = (text: string, ok = false) => setSaid({ note: text, good: ok });
   const [pick, setPick] = useState(0);
   const [menuShut, setMenuShut] = useState(false);
+  const [list, setList] = useState<{ command: string; title: string; choices: Choice[] } | null>(null); // "/model" asks which
+  const past = useRef<{ at: number; text: string } | null>(null); // the line that arrow up brought back
   const box = useRef<HTMLTextAreaElement>(null);
   // A chat that opens is ready to be written to, unless the user is typing somewhere else.
   useEffect(() => {
@@ -203,12 +211,14 @@ export function Composer(props: {
   const matches =
     typed === undefined
       ? []
-      : c.commands
+      : commandsOf(c)
           .filter((x) => x.name.toLowerCase().includes(query))
           .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)))
           .slice(0, 60);
-  const menu = typed !== undefined && !menuShut;
-  const at = Math.min(pick, Math.max(0, matches.length - 1));
+  const menu = typed !== undefined && !menuShut && !list;
+  const options = list ? list.choices.length : menu ? matches.length : 0;
+  const at = Math.min(pick, Math.max(0, options - 1));
+  const shell = draft.startsWith('!');
   useEffect(() => {
     setPick(0);
     if (typed === undefined) setMenuShut(false);
@@ -235,23 +245,97 @@ export function Composer(props: {
     }
   };
 
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const tell = (command: string, text: string, ok: boolean) => (props.onSay ? props.onSay(command, text) : setNote(text, ok));
+  const change = (command: string, { body, done }: Pick<Choice, 'body' | 'done'>) =>
+    void run(body, false).then(
+      () => tell(command, done, true),
+      (e: unknown) => tell(command, why(e), false),
+    );
+  // A "/" command of the app itself.
+  const answer = (command: string, a: Answer) => {
+    setDraft('');
+    setNote('');
+    if (a.do === 'say') tell(command, a.text, true);
+    else if (a.do === 'set') change(command, a);
+    else if (a.do === 'pick') {
+      setList({ command, ...a });
+      setPick(Math.max(0, a.choices.findIndex((x) => x.now)));
+    } else props.onApp(a.do, c);
+  };
+  const choice = (i: number) => {
+    if (!list) return;
+    setList(null);
+    change(list.command, list.choices[i]!);
+  };
+  // Enter on a command of the menu: the app's own run at once, the CLI's wait for what goes after them.
+  const take = (name: string, only = false) => {
+    const own = only ? null : appCommand(`/${name}`, c, model, model.infoOf(c));
+    if (own) answer(`/${name}`, own);
+    else choose(name);
+  };
+
   const send = () => {
     const text = draft.trim();
     if ((!text && !images.length) || c.openElsewhere) return;
+    if (shell) {
+      // The one place a shell command comes from: the user's own Enter.
+      if (text === '!') return;
+      setDraft('');
+      setNote('');
+      run({ type: 'run_shell', chatId: c.id, command: text.slice(1) }, false).catch((e: unknown) => {
+        setDraft((d) => d || text);
+        tell(text, why(e), false);
+      });
+      return;
+    }
+    const own = images.length ? null : appCommand(text, c, model, model.infoOf(c));
+    if (own) return answer(text, own);
     const sent = images;
     setDraft('');
     setImages([]);
     setNote('');
-    run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }).catch(() => {
+    run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }, props.onSay && false).catch((e: unknown) => {
+      props.onSay?.(text.split('\n')[0]!, why(e));
+      if (props.onSay && text.startsWith('/') && !sent.length) return; // a command the app does not run: its line says why
       // Refused (a command the app does not run, an image too large): the text and images come back to fix.
       setDraft((d) => d || text);
       setImages((list) => (list.length ? list : sent));
     });
   };
 
+  // The user's own lines in this chat, oldest first, as they would type them.
+  const lines = () =>
+    (model.transcripts[c.id] ?? [])
+      .flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' && item.text ? [item.text] : item.type === 'shell' ? [`!${item.command}`] : []))
+      .filter((x, i, all) => x !== all[i + 1]);
+  // True: the key brought a line back (or went past the newest one).
+  const recall = (key: string): boolean => {
+    const back = past.current?.text === draft ? past.current : null;
+    if (key === 'ArrowUp' ? draft && !back : !back) return false;
+    const all = lines();
+    const i = key === 'ArrowUp' ? (back?.at ?? all.length) - 1 : back!.at + 1;
+    if (i < 0) return true;
+    const text = all[i] ?? '';
+    past.current = text ? { at: i, text } : null;
+    setDraft(text);
+    setMenuShut(true);
+    return true;
+  };
+  // True: there was something here for Esc to close or end; else it belongs to the view around it.
+  const escape = (): boolean => {
+    if (menu) setMenuShut(true);
+    else if (list) setList(null);
+    else if (shell) setDraft('');
+    else if (c.shell) void run({ type: 'stop_shell', chatId: c.id }).catch(() => {});
+    else return false;
+    return true;
+  };
+  const branch = model.task(c.taskId)?.branch;
+
   return (
     <form
-      className={'say' + (props.big ? ' big' : '')}
+      className={'say' + (props.big ? ' big' : '') + (term ? ' term' : '') + (shell ? ' shell' : '')}
       onSubmit={(e) => {
         e.preventDefault();
         send();
@@ -275,7 +359,7 @@ export function Composer(props: {
               role="option"
               aria-selected={i === at}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(x.name)}
+              onClick={() => take(x.name)}
             >
               <b>/{x.name}</b>
               {x.hint && <span className="hint2">{x.hint}</span>}
@@ -284,9 +368,20 @@ export function Composer(props: {
           ))}
           {!matches.length && (
             <p className="note">
-              {c.commands.length ? `No command starts with "/${typed}".` : 'No commands known yet: the chat reports them once it has started.'}
+              {c.commands.length ? `No command has "${typed}" in its name.` : 'The chat reports its other commands once it has started.'}
             </p>
           )}
+        </div>
+      )}
+      {list && (
+        <div className="cmds" role="listbox" aria-label={list.title}>
+          <p className="note">{list.title}</p>
+          {list.choices.map((x, i) => (
+            <button key={x.value} type="button" role="option" aria-selected={i === at} onMouseDown={(e) => e.preventDefault()} onClick={() => choice(i)}>
+              <b>{x.label}</b>
+              {(x.now || x.note) && <span className="hint2">{[x.now && 'now', x.note].filter(Boolean).join(' · ')}</span>}
+            </button>
+          ))}
         </div>
       )}
       {images.length > 0 && (
@@ -302,6 +397,11 @@ export function Composer(props: {
         </div>
       )}
       <div className="in">
+        {term && (
+          <span className="sign" aria-hidden="true">
+            &gt;
+          </span>
+        )}
         <textarea
           ref={box}
           rows={props.big ? 2 : 1}
@@ -309,7 +409,11 @@ export function Composer(props: {
           disabled={c.openElsewhere}
           aria-label={`Message ${c.name}`}
           placeholder={props.placeholder}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setList(null);
+          }}
+          spellCheck={!term && !shell}
           onPaste={(e) => {
             const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
             if (!files.length) return;
@@ -317,22 +421,27 @@ export function Composer(props: {
             add(files);
           }}
           onKeyDown={(e) => {
-            if (menu && matches.length) {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            const arrow = e.key === 'ArrowDown' || e.key === 'ArrowUp';
+            if (options) {
+              if (arrow) {
                 e.preventDefault();
-                setPick((at + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
+                setPick((at + (e.key === 'ArrowDown' ? 1 : options - 1)) % options);
                 return;
               }
               if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing)) {
                 e.preventDefault();
-                choose(matches[at]!.name);
+                if (list) choice(at);
+                else take(matches[at]!.name, e.key === 'Tab');
                 return;
               }
             }
-            if (menu && e.key === 'Escape') {
+            if (arrow && !e.shiftKey && !e.metaKey && !e.altKey && recall(e.key)) {
               e.preventDefault();
-              e.stopPropagation(); // closes the menu only, not the view
-              setMenuShut(true);
+              return;
+            }
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing && escape()) {
+              e.preventDefault();
+              e.stopPropagation(); // this only, not the view
               return;
             }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -341,17 +450,50 @@ export function Composer(props: {
             }
           }}
         />
-        <button className="btn main" disabled={c.openElsewhere}>
-          Send
-        </button>
+        {!term && (
+          <button className="btn main" disabled={c.openElsewhere}>
+            {shell ? 'Run' : 'Send'}
+          </button>
+        )}
       </div>
       {note && (
-        <p className="warn" role="alert">
+        <p className={good ? 'told' : 'warn'} role={good ? 'status' : 'alert'}>
           {note}
         </p>
       )}
-      {props.footer}
+      {shell ? (
+        <p className="where">
+          Runs in {branch ? `the folder of ${branch}` : shortPath(c.cwd)}. {c.name} reads the output with your next message.
+        </p>
+      ) : (
+        props.footer
+      )}
     </form>
+  );
+}
+
+/* ---------- the user's shell commands ---------- */
+
+const SHELL_LINES = 16;
+
+// "! npm test" and what it printed: the last lines while it runs, the first ones when it is done.
+export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell' }> }) {
+  const live = useBeside(c.id).live.shell;
+  const runs = !row.end && c.shell?.id === row.id;
+  const { end } = row;
+  const how = runs ? 'Running. Esc ends it.' : !end ? 'It was cut off.' : end.ended ? `${end.ended}.` : end.exitCode ? `Exit code ${end.exitCode}` : end.text ? null : 'No output';
+  const text = runs ? (live ?? '').trimEnd().split('\n').slice(-SHELL_LINES).join('\n') : (end?.text ?? '');
+  return (
+    <div className="row sh">
+      <div className="cmd">
+        <span>! </span>
+        {row.command}
+      </div>
+      <div className="got">
+        {text && <Folded plus id={row.key} text={text} lines={SHELL_LINES} />}
+        {how && <p className={end && (end.exitCode || end.ended) ? 'bad' : 'note'}>{how}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -600,13 +742,14 @@ export function Img({ image, run }: { image: ImageRef; run: Run }) {
 const DIFF_LINES = 24;
 // What the user unfolded, by id: rows of a long transcript unmount when scrolled away and must come back unfolded.
 const unfolded = new Set<string>();
-function useUnfolded(id: string): [boolean, () => void] {
+export function useUnfolded(id: string): [boolean, (open: boolean) => void] {
   const [all, setAll] = useState(() => unfolded.has(id));
   return [
     all,
-    () => {
-      unfolded.add(id);
-      setAll(true);
+    (open) => {
+      if (open) unfolded.add(id);
+      else unfolded.delete(id);
+      setAll(open);
     },
   ];
 }
@@ -653,7 +796,7 @@ export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
         })}
       </div>
       {!all && total > DIFF_LINES && (
-        <button className="more" onClick={showAll}>
+        <button className="more" onClick={() => showAll(true)}>
           Show all {total} lines
         </button>
       )}
@@ -683,7 +826,7 @@ export function Long({ id, height, children }: { id: string; height: number; chi
         <div ref={inner}>{children}</div>
       </div>
       {cut && (
-        <button className="more" onClick={showAll}>
+        <button className="more" onClick={() => showAll(true)}>
           Show all
         </button>
       )}
@@ -691,16 +834,27 @@ export function Long({ id, height, children }: { id: string; height: number; chi
   );
 }
 
-// Long text, folded to its first lines with "Show all".
-export function Folded({ text, lines, className, id }: { text: string; lines: number; className?: string; id: string }) {
+// A tool call's input as the user reads it: the command, else all of it.
+export function inputOf(t: ToolCall): string {
+  const i = t.input as Record<string, unknown> | null;
+  if (i && typeof i === 'object' && typeof i.command === 'string') return i.command;
+  try {
+    return JSON.stringify(t.input, null, 2) ?? '';
+  } catch {
+    return String(t.input);
+  }
+}
+
+// Long text, folded to its first lines with "Show all"; plus: as a terminal says it, "… +12 lines".
+export function Folded({ text, lines, className, id, plus }: { text: string; lines: number; className?: string; id: string; plus?: boolean }) {
   const [all, showAll] = useUnfolded(id);
   const f = fold(text, lines);
   return (
     <>
-      <pre className={className}>{all ? text : f.shown}</pre>
+      {(all || f.shown) && <pre className={className}>{all ? text : f.shown}</pre>}
       {!all && f.hidden > 0 && (
-        <button className="more" onClick={showAll}>
-          Show all ({f.hidden} more lines)
+        <button className="more" onClick={() => showAll(true)}>
+          {plus ? `… +${f.hidden} lines` : `Show all (${f.hidden} more lines)`}
         </button>
       )}
     </>

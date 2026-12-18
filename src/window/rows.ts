@@ -1,9 +1,10 @@
 // The full-size chat view's rows, built from a chat's transcript. Pure: no React, no I/O.
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
-import type { FileDiff, Id, ImageRef, TranscriptEvent, UserQuestion } from '../shared/protocol';
+import type { FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { toolArgs } from '../shared/describe';
 import { preview } from './markdown';
+import type { Said } from './state/live';
 
 export interface ToolCall {
   key: string; // unique in the chat: agy's call ids start again in each process
@@ -32,15 +33,20 @@ export type Row =
   | { kind: 'answered'; key: string; text: string }
   | { kind: 'error'; key: string; text: string }
   | { kind: 'note'; key: string; text: string } // from the app, e.g. that the turn was cut when the app quit
+  // The user's own shell command; end: null while it runs (or the app was killed under it).
+  | { kind: 'shell'; key: string; id: string; command: string; end: Extract<TranscriptItem, { type: 'shell_end' }> | null }
+  | { kind: 'said'; key: string; command: string; text: string } // what a "/" command of the app did
   | { kind: 'turn'; key: string; at: string; costUsd: number | null; outputTokens: number | null };
 
 // Tools that only look: Claude's Read, Grep, Glob, LS, and agy's view_file, grep_search, find_by_name, list_dir and the like.
 const LOOKS = /^(Read|Grep|Glob|LS)$|^(view|read|grep|find|list|search|glob|codebase)(_|$)/i;
 const READS = /^Read$|^(view|read)(_|$)/i;
-const looks = (t: ToolCall) => LOOKS.test(t.name) && !t.subagent && !t.diffs.length && !t.images.length && !t.children.length;
+export const onlyLooks = (name: string) => LOOKS.test(name);
+const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.length && !t.images.length && !t.children.length;
 
 // live: the chat runs now (in a turn or waiting for one); in a chat that does not run, no call is running.
-export function buildRows(events: TranscriptEvent[], live = true): Row[] {
+// said: lines of the window itself, each behind the item it names.
+export function buildRows(events: TranscriptEvent[], live = true, said: readonly Said[] = []): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
@@ -48,7 +54,13 @@ export function buildRows(events: TranscriptEvent[], live = true): Row[] {
   const stopAll = () => {
     for (const t of calls.values()) if (t.status === 'running') t.status = 'stopped';
   };
+  const shells = new Map<string, Extract<Row, { kind: 'shell' }>>();
+  let saidSo = 0;
+  const say = (before: number) => {
+    for (; saidSo < said.length && said[saidSo]!.after < before; saidSo++) rows.push({ kind: 'said', key: `said:${saidSo}:${said[saidSo]!.after}`, ...said[saidSo]! });
+  };
   for (const { chatId, seq, at, item } of events) {
+    say(seq);
     // Keys carry the chat: fold state kept by key never spills into another chat.
     const key = `${chatId}/s:${seq}`;
     if (item.type === 'user_text' || item.type === 'turn_end') for (const t of calls.values()) before.add(t);
@@ -111,9 +123,24 @@ export function buildRows(events: TranscriptEvent[], live = true): Row[] {
       case 'question_answered':
         rows.push({ kind: 'answered', key, text: item.text });
         break;
-      case 'error':
+      case 'shell': {
+        const row = { kind: 'shell' as const, key, id: item.id, command: item.command, end: null };
+        shells.set(item.id, row);
+        rows.push(row);
+        break;
+      }
+      case 'shell_end': {
+        const row = shells.get(item.id);
+        if (row) row.end = item;
+        break;
+      }
+      case 'error': {
+        // The CLI sends an API error as a text of the chat first, and then as the turn's error: one line is enough.
+        const last = rows.at(-1);
+        if (last?.kind === 'text' && last.text.trim() === item.text.trim()) rows.pop();
         rows.push({ kind: 'error', key, text: item.text });
         break;
+      }
       case 'note':
         stopAll();
         rows.push({ kind: 'note', key, text: item.text });
@@ -124,6 +151,7 @@ export function buildRows(events: TranscriptEvent[], live = true): Row[] {
         break;
     }
   }
+  say(Infinity);
   // A turn that ended (or a chat that stopped) leaves no call running.
   if (!live) stopAll();
   for (const tool of calls.values()) tool.children = group(tool.children);

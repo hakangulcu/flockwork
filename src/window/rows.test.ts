@@ -108,6 +108,24 @@ describe('chat view rows', () => {
     expect(status(buildRows(events(items), false)).at(-1)).toEqual(['c', 'stopped', []]);
   });
 
+  it('shows an API error that came as text and as error once, a shell command with its end, and the terminal\'s own lines in place', () => {
+    const rows = buildRows(
+      events([
+        { type: 'assistant_text', text: 'API Error: overloaded' },
+        { type: 'error', text: 'API Error: overloaded' },
+        { type: 'shell', id: 'a', command: 'npm test' },
+        { type: 'assistant_text', text: 'Meanwhile.' },
+        { type: 'shell_end', id: 'a', exitCode: 1, ended: null, text: 'failed' },
+        { type: 'shell', id: 'b', command: 'sleep 9' },
+      ]),
+      true,
+      [{ after: 4, command: '/effort high', text: 'Effort is now high.' }],
+    );
+    expect(rows.map((r) => r.kind)).toEqual(['error', 'shell', 'text', 'said', 'shell']);
+    expect(rows[1]).toMatchObject({ command: 'npm test', end: { exitCode: 1, text: 'failed' } });
+    expect(rows[4]).toMatchObject({ command: 'sleep 9', end: null });
+  });
+
   it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {
     const heights = Array.from({ length: 5000 }, (_, i) => (i % 7 === 0 ? 120 : 28));
     const total = heights.reduce((a, b) => a + b, 0);

@@ -3,7 +3,7 @@
   --ink:light-dark(#1f1f1f,#e0e0e0);--soft:light-dark(#616161,#9d9d9d);--hover:light-dark(#eeeeee,#2a2d2e);--pick:light-dark(#e4eefa,#04395e);
   --accent:light-dark(#005fb8,#3794ff);--btn:light-dark(#005fb8,#0078d4);--dots:light-dark(#e3e3e3,#2b2b2b);
   --work:light-dark(#0b5cad,#6cb6ff);--personal:light-dark(#b04a00,#f2995a);--gemini:light-dark(#0b7a57,#56c99a);
-  --need:light-dark(#8a6100,#e7c14b);--bad:light-dark(#c4314b,#f1707b);--purple:light-dark(#7a3fb8,#b98cf2);--gray:light-dark(#5f6368,#a0a4a8);--needbg:light-dark(#fff6d8,#39321b);--ok:light-dark(#1a7f37,#4ac26b);--code:light-dark(#f6f7f8,#141414);
+  --need:light-dark(#8a6100,#e7c14b);--bad:light-dark(#c4314b,#f1707b);--purple:light-dark(#7a3fb8,#b98cf2);--gray:light-dark(#5f6368,#a0a4a8);--needbg:light-dark(#fff6d8,#39321b);--ok:light-dark(#1a7f37,#4ac26b);--shell:light-dark(#b02a6b,#ee82b0);--term:light-dark(#fcfcfc,#121212);--code:light-dark(#f6f7f8,#141414);
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:"SF Mono",Menlo,Consolas,monospace}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -199,8 +199,8 @@ label small{display:block;font-size:12px;margin-top:3px}
 /* the full-size chat view */
 .cv{flex:1;display:flex;flex-direction:column;min-width:0;position:relative;background:var(--bg)}
 .cv>.acc{border-radius:0;height:30px;padding:0 16px;font-size:13px}
-.cvh{display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid var(--line)}.cvh>div{flex:1}.cvh h2{font-size:15px;font-weight:600}
-.cvh p{color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvh .mini{flex:none}
+.cvh{display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid var(--line)}.cvh>div:not(.seg){flex:1}.cvh h2{font-size:15px;font-weight:600}
+.cvh p{color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvh :is(.mini,.seg){flex:none}
 .cv .set{grid-template-columns:repeat(4,minmax(120px,190px)) 1fr;padding:8px 16px;align-items:end}.cv .set .hintw{grid-column:auto;order:9;margin:0 0 6px}
 .cvs{padding:0}.cvw{max-width:940px;margin:0 auto;padding:14px 20px 8px}
 .row.tool,.row.err,.txt{white-space:pre-wrap}
@@ -260,3 +260,21 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 /* an opened exchange */
 .xh h2{flex-wrap:wrap}.said-by{margin-bottom:14px}.said-by.me{--c:var(--accent)}.said-by .who{display:flex;gap:6px;align-items:baseline;font-size:13px;color:var(--soft);margin-bottom:4px}.said-by time{margin-left:auto;font-size:12px}
 .xn,.xw{margin-bottom:14px;line-height:1.5}.xw b{font-weight:600}.xw b::after{content:":"}.xn .st{display:inline-block}.xo{display:flex;gap:6px;flex-wrap:wrap}
+
+/* a chat as its terminal */
+.term{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--term);font:12.5px/1.6 var(--mono)}
+.term .cvw{max-width:none;padding:12px 14px 4px}.term .cvw>div[data-key]{padding-bottom:9px}
+.term :is(.md,.txt,.sum,.permit,.permit p,.more,.note,.say,.say p,pre){font-size:12.5px;line-height:1.6}.term .md>*{margin-bottom:9px}.term .md>:last-child{margin-bottom:0}.term .md .h{font-size:12.5px;margin:12px 0 4px}
+.term .md code{font-size:12px;padding:0 3px}.cv .term .md>:is(p,ul,ol,blockquote,.h){max-width:none}
+.ln1{display:flex;gap:8px;overflow-wrap:anywhere}.ln1>div{flex:1}.ln1>.sign{flex:none;color:var(--soft)}.ln1.mine>div{white-space:pre-wrap}.ln1.mine>.sign{color:var(--accent)}
+.ln1.from>.sign{max-width:40%;color:var(--c,var(--ink))}.ln1.from>.sign button:hover{text-decoration:underline}
+.term .dim{color:var(--soft);white-space:pre-wrap}.term .bad{color:var(--bad)}.term .dim .md{white-space:normal}.term .dim.end{font-size:11.5px;text-align:right}
+.term pre{margin:0;font-family:var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.term .one{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.term .one:hover{text-decoration:underline}.ln1.tool b{font-weight:600}
+.ln1.tool.ok>.sign{color:var(--ok)}.ln1.tool.failed>.sign{color:var(--bad)}.ln1.tool.running>.sign{color:var(--personal)}.ln1.busy,.ln1.busy>.sign{color:var(--personal)}
+.got{position:relative;padding-left:26px;color:var(--soft)}.got:before{content:"⎿";position:absolute;left:6px}.got .ln1.tool b{color:var(--ink)}
+.term .more{margin:0;color:var(--soft)}.term .more:hover{color:var(--accent)}.term .diff{margin:4px 0;font-size:12px}.term .imgs{margin-left:0}.term .permit{max-width:900px}
+.row.sh{font:12px/1.55 var(--mono)}.row.sh .cmd{color:var(--shell);white-space:pre-wrap}.row.sh pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.row.sh .bad{color:var(--bad)}.term .row{margin-bottom:0}.term .row.sh{font-size:12.5px}
+.say .told{color:var(--soft)}.say.shell .in,.say.shell .in:focus-within{border-color:var(--shell)}.say.shell p.where{color:var(--shell)}
+.say.term{flex:none;display:block;padding:8px 14px 10px}.say.term .in{align-items:flex-start;gap:8px;border:0;background:none;padding:0}.say.term textarea{padding:0;font:inherit;line-height:20px;max-height:200px}.say.term .sign{color:var(--accent);line-height:20px}.say.term.shell{border-top-color:var(--shell)}.say.term.shell :is(.sign,textarea){color:var(--shell)}.say.term p{margin-top:4px;font-size:11.5px}
+.term .cmds{font-size:12px}.term .cmds .note{font-size:12px}.side .ch .seg button{height:20px;padding:0 8px}

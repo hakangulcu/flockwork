@@ -158,6 +158,7 @@ function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: str
     '--output-format', 'stream-json',
     '--verbose',
     '--replay-user-messages',
+    '--include-partial-messages',
     '--permission-prompt-tool', 'stdio',
     '--model', options.model,
     '--permission-mode', cliPermissionMode(options.permissionMode),
@@ -342,6 +343,7 @@ class ClaudeChat implements ChatProcess {
   private interrupted = false;
   private readonly untaken = new Map<string, string>(); // user messages the CLI has not echoed yet: uuid -> text
   private unseen: string[] = []; // those it took since the model's last word
+  private partial = ''; // the block of the reply that the CLI is sending now
   private lastReply: string | null = null; // id of the model's last reply: it comes in several messages, a block each
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
@@ -532,6 +534,8 @@ class ClaudeChat implements ChatProcess {
         return this.onControlRequest(m);
       case 'assistant':
         return this.onAssistant(m);
+      case 'stream_event':
+        return this.onPartial(m);
       case 'user':
         return this.onUser(m);
       case 'system':
@@ -610,6 +614,20 @@ class ClaudeChat implements ChatProcess {
         this.item({ type: 'thinking', text: block.thinking });
       }
     }
+  }
+
+  // The CLI streams only the main model's reply (2.1.352, seen with a subagent at work and with an API error). A
+  // subagent's would carry its parent.
+  private onPartial(m: Json): void {
+    const e = m.event ?? {};
+    if (m.parent_tool_use_id) return;
+    if (e.type === 'content_block_start') this.partial = '';
+    if (e.type !== 'content_block_delta') return;
+    const kind = e.delta?.type === 'text_delta' ? 'assistant_text' : e.delta?.type === 'thinking_delta' ? 'thinking' : null;
+    const more = kind && (kind === 'thinking' ? e.delta.thinking : e.delta.text);
+    if (!kind || typeof more !== 'string' || !more) return;
+    this.partial += more;
+    this.emit({ type: 'partial', kind, text: this.partial });
   }
 
   private onUser(m: Json): void {

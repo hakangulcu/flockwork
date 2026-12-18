@@ -135,6 +135,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       const seq = state.transcripts[action.chatId]?.at(-1)?.seq ?? 0;
       return { ...state, answered: { ...state.answered, [action.chatId]: [...list, { requestId: action.requestId, seq }] } };
     }
+    case 'live': // kept apart (live.ts)
     case 'notify':
     case 'reply':
       return state; // side effects only: handled by the connection and the window

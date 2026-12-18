@@ -104,6 +104,41 @@ export class DemoEngine implements Connection {
     this.emit({ type: 'transcript', event: { chatId, seq, at: new Date().toISOString(), item } });
   }
 
+  // A chat's text as it is written: a few words at a time, then the finished text.
+  private write(chatId: Id, text: string): void {
+    const words = text.split(/(?<=\s)/);
+    let n = 0;
+    const next = () => {
+      if (!this.listeners.size) return;
+      if ((n += 2) >= words.length) return this.addTranscript(chatId, { type: 'assistant_text', text });
+      this.emit({ type: 'live', live: { chatId, kind: 'assistant_text', text: words.slice(0, n).join('') } });
+      setTimeout(next, 100);
+    };
+    next();
+  }
+
+  // A shell command of the user: some output, then its end. Nothing runs.
+  private shell(c: Chat, command: string): void {
+    const id = `sh-${Date.now()}`;
+    const lines = ['This is the demo: no command runs here.', ...Array.from({ length: 30 }, (_, i) => `ok ${i + 1} - a line of output`)];
+    this.addTranscript(c.id, { type: 'shell', id, command });
+    this.updateChat(c.id, { shell: { id, command, since: new Date().toISOString() } });
+    let n = 0;
+    const next = () => {
+      if (this.chat(c.id)?.shell?.id !== id) return; // ended by the user
+      if ((n += 2) >= lines.length) return this.shellOver(c.id, lines.join('\n'), null);
+      this.emit({ type: 'live', live: { chatId: c.id, kind: 'shell', text: lines.slice(0, n).join('\n') } });
+      setTimeout(next, 200);
+    };
+    next();
+  }
+  private shellOver(chatId: Id, text: string, ended: string | null): void {
+    const id = this.chat(chatId)?.shell?.id;
+    if (!id) return;
+    this.updateChat(chatId, { shell: null });
+    this.addTranscript(chatId, { type: 'shell_end', id, exitCode: ended ? null : 0, ended, text });
+  }
+
   // One live step: messages get fresh ids and times, chats keep what the user changed.
   private play(): void {
     if (document.hidden || this.empty) return;
@@ -128,7 +163,8 @@ export class DemoEngine implements Connection {
         if (!c || HOLD.includes(c.state)) continue;
         this.updateChat(c.id, { state: event.chat.state, lastTurnAt: now, waitingFor: null });
       } else if (event.type === 'transcript') {
-        if (this.chat(event.event.chatId)) this.addTranscript(event.event.chatId, event.event.item);
+        const { chatId, item } = event.event;
+        if (this.chat(chatId)) item.type === 'assistant_text' ? this.write(chatId, item.text) : this.addTranscript(chatId, item);
       } else this.emit(event);
     }
   }
@@ -167,10 +203,20 @@ export class DemoEngine implements Connection {
         this.addTranscript(c.id, { type: 'user_text', text: body.text, from: 'user' });
         if (!HOLD.includes(c.state) || c.state === 'asked_you') this.updateChat(c.id, { state: 'working', unread: false });
         setTimeout(() => {
-          this.addTranscript(c.id, { type: 'assistant_text', text: 'Got it. I am changing course and will report back here.' });
+          this.write(c.id, 'Got it. I am changing course and will report back here.');
         }, 1700);
         return null;
       }
+      case 'run_shell': {
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        if (c.shell) throw new Error(`"${c.shell.command}" still runs here: end it with Esc first.`);
+        this.shell(c, body.command.trim());
+        return null;
+      }
+      case 'stop_shell':
+        this.shellOver(body.chatId, 'This is the demo: no command runs here.', 'You ended it');
+        return null;
       case 'stop_chat':
         this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
         return null;

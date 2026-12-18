@@ -20,6 +20,7 @@ import {
   type MergeCommits, MergeState,
   type Id,
   type ImageRef,
+  type LiveText,
   type Message,
   type Project,
   type Provider,
@@ -45,7 +46,7 @@ import {
   type PromptImage,
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
-import { killTree, processStart, slashName } from './adapters/common.js';
+import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
@@ -53,6 +54,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
+import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type TaskBranch } from './merge.js';
 import {
   baseBranchProblem,
@@ -75,6 +77,7 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const SNAPSHOT_MESSAGES = 500;
+const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
 export interface ToolResult {
@@ -130,6 +133,7 @@ interface Delivery {
   restored?: boolean; // it outlived a quit, a stop, a crash, a limit or an interrupt: goes in front of the chat's next turn and starts none
   answerTo?: AskRec; // the late answer to this ask of the chat's own
   about?: AskRec[]; // news on these asks of the chat's own: their target gives no sign
+  shell?: boolean; // what the user's own shell command printed: always restored, its transcript has it already, and it asks for nothing
 }
 
 // Asks a chat could not answer when its turn ended: an ask it made in that turn was still open. The turn which that
@@ -194,6 +198,7 @@ interface Runtime {
   calls: Map<string, NonNullable<Chat['step']>>; // the turn's own tool calls still running (not its subagents')
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
   quietTold: Set<Id>; // who knows of this quiet period: chats that wait on it, or 'user'
+  live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
 }
 
 export interface EngineOptions {
@@ -283,6 +288,8 @@ export class Engine {
   private readonly quitting = new AbortController(); // ends the git commands of tasks when the app closes
   // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
   private readonly setups = new Map<Id, Pick<SetupRun, 'end'> & { done: Promise<void>; command: string }>();
+  // The user's shell commands, by chat, until every process they started is gone and the chat's record has the output.
+  private readonly shells = new Map<Id, { run: ShellRun; done: Promise<void> }>();
   private readonly starting = new Set<Id>(); // suggested tasks whose worktree is being made
   private readonly checking = new Set<Id>(); // tasks Finish or Reopen looks at: their chats go on meanwhile
   private readonly finishing = new Set<Id>(); // tasks Finish is closing: nothing starts in them meanwhile
@@ -336,6 +343,7 @@ export class Engine {
       if (chat.removedAt || this.removedProjects.has(chat.projectId)) {
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
+        chat.shell = null;
         this.removed.set(chat.id, chat);
         continue;
       }
@@ -373,6 +381,8 @@ export class Engine {
       chat.imageInput ??= this.accounts.get(chat.accountId)?.provider === 'claude' ? true : null;
       this.store.putChat(chat);
       this.chats.set(chat.id, chat);
+      // The engine was killed while a command ran: what it printed is lost.
+      if (chat.shell) this.shellEnded(chat, { exitCode: null, ended: 'The app closed', text: '' });
       if (chat.limitResetsAt) this.holdAtLimit(chat, chat.limitResetsAt, false);
     }
     for (const left of this.store.listProcesses()) {
@@ -418,12 +428,16 @@ export class Engine {
 
   /* ---------- wiring ---------- */
 
-  // Ends a CLI that an engine which died left running, unless its pid belongs to another process by now. One whose engine
-  // still lives is that engine's: this data is a copy of its data.
+  // Ends a CLI or a shell command that an engine which died left running, unless its pid belongs to another process by now.
+  // One whose engine still lives is that engine's: this data is a copy of its data. A shell may be gone while what it started
+  // in the background runs on in its group; no new process gets that number meanwhile, but after a restart of the Mac
+  // another group may have it.
   private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<void> {
     if ((await processStart(engine.pid)) === engine.startedAt) return;
-    if ((await processStart(pid)) === startedAt) {
-      this.log(`ending the CLI of ${chatId} (pid ${pid}), left by an engine that died`);
+    const started = await processStart(pid);
+    const sinceBoot = Date.parse(`${engine.startedAt} UTC`) > Date.now() - os.uptime() * 1000;
+    if (started ? started === startedAt : !isPidAlive(pid) && isPidAlive(-pid) && sinceBoot) {
+      this.log(`ending the CLI or shell command of ${chatId} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
     if (!this.closing) this.store.dropProcess(pid);
@@ -609,7 +623,7 @@ export class Engine {
     this.closing = true;
     clearInterval(this.elsewhereTimer);
     clearInterval(this.quietTimer);
-    const setupsStopped = this.stopSetups(); // side by side with the chats' stops: both fit the app's shutdown budget
+    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed')]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -621,6 +635,7 @@ export class Engine {
           call?.resolve({ text: 'The app is closing.', isError: true });
         }
         r.outgoing = [];
+        this.dropLive(id);
         clearTimeout(r.limit?.timer); // it would write to a store that is closed by then
         r.stopping = true;
         r.startGen++;
@@ -665,12 +680,13 @@ export class Engine {
     if (proc.pid) this.store.dropProcess(proc.pid);
   }
 
-  // Kept on disk, so the next engine can end this CLI if this one dies.
-  private async rememberProcess(chatId: Id, proc: ChatProcess): Promise<void> {
-    if (!proc.pid) return;
-    const [startedAt, engineStart] = await Promise.all([processStart(proc.pid), processStart(process.pid)]);
-    if (!startedAt || !engineStart || this.closing || this.runtimes.get(chatId)?.proc !== proc) return;
-    this.store.putProcess({ chatId, pid: proc.pid, startedAt, engine: { pid: process.pid, startedAt: engineStart } });
+  // Kept on disk, so the next engine can end this CLI or shell command if this one dies.
+  private async rememberPid(chatId: Id, pid: number | null | undefined, runs: () => boolean): Promise<void> {
+    if (!pid) return;
+    const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
+    if (!engineStart || this.closing || !runs()) return;
+    // No start: a shell that is gone already, with what it started still running in its group.
+    this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
   }
 
   /* ---------- records ---------- */
@@ -691,7 +707,7 @@ export class Engine {
 
   private saveMessage(message: Message): Message {
     this.store.putMessage(message);
-    this.emit({ type: 'message', message: { ...message } });
+    if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     return message;
   }
 
@@ -760,6 +776,7 @@ export class Engine {
         calls: new Map(),
         lastSign: this.now(),
         quietTold: new Set(),
+        live: new Map(),
       };
       this.runtimes.set(chatId, r);
     }
@@ -905,8 +922,12 @@ export class Engine {
         r.starting = false;
         r.startPromise = null;
         r.proc = proc;
-        void this.rememberProcess(chat.id, proc);
+        void this.rememberPid(chat.id, proc.pid, () => r.proc === proc);
         r.unsubscribe = proc.on((event) => {
+          if (event.type === 'partial') {
+            if (r.proc === proc) this.showLive(chat.id, event.kind, event.text); // nothing else: it is no sign of work done, and not stored
+            return;
+          }
           try {
             this.store.atomic(() => this.onProcessEvent(chat.id, proc, event));
           } catch (err) {
@@ -954,6 +975,8 @@ export class Engine {
       case 'item':
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
+        if (event.item.type === 'assistant_text' || event.item.type === 'thinking') this.dropLive(chatId, event.item.type);
+        else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
         this.transcript(chatId, event.item);
         this.followStep(chat, r, event.item);
         if (event.item.type === 'tool_call') {
@@ -1005,6 +1028,7 @@ export class Engine {
           return;
         }
         if (chat.sessionId && event.usage.sessionCostUsd != null) this.store.putSessionCost(chat.sessionId, event.usage.sessionCostUsd);
+        this.dropLive(chatId);
         // The turn's end is written before anything that follows it.
         this.transcript(chatId, {
           type: 'turn_end',
@@ -1055,6 +1079,7 @@ export class Engine {
         r.inTurn = false;
         r.lastStep = null;
         r.toolNames.clear();
+        this.dropLive(chatId);
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
@@ -1505,8 +1530,8 @@ export class Engine {
     // Sent during the turn and not read: the user's message is the next turn, a chat's goes in front of the next one.
     const again = (unread: Delivery[]) => {
       for (const d of unread) this.setMessageStatus(d.messageId, 'queued');
-      r.queue.unshift(...unread.filter((d) => d.from === 'user'));
-      r.queue.push(...unread.filter((d) => d.from !== 'user').map((d) => ({ ...d, restored: true })));
+      r.queue.unshift(...unread.filter((d) => d.from === 'user' && !d.shell));
+      r.queue.push(...unread.filter((d) => d.from !== 'user' || d.shell).map((d) => ({ ...d, restored: true })));
       this.restore(target); // also what its calls held, or what it had not begun to work on
     };
     if (inTime && r.proc === proc) {
@@ -1594,7 +1619,7 @@ export class Engine {
     const r = this.runtime(chat.id);
     if (!r.limit || this.closing) return;
     if (!r.limit.resetsAt) {
-      const last = r.queue.at(-1);
+      const last = r.queue.findLast((d) => !d.shell);
       if (chat.state !== 'account_limit' || !last) return;
       this.clearLimit(chat, r);
       last.restored = false;
@@ -1606,7 +1631,7 @@ export class Engine {
     for (const c of this.chats.values()) {
       const limit = this.runtimes.get(c.id)?.limit;
       if (c.accountId !== chat.accountId || !limit?.resetsAt || limit.until > this.now()) continue;
-      const n = this.runtime(c.id).queue.length;
+      const n = this.runtime(c.id).queue.filter((d) => !d.shell).length;
       if (c.state === 'account_limit' && (n || limit.cut)) waits.push({ chat: c, what: `${c.name} (${n ? `${n} message${n > 1 ? 's' : ''}` : 'cut off in its turn'})` });
       this.clearLimit(c, this.runtime(c.id));
     }
@@ -1652,7 +1677,7 @@ export class Engine {
     let i = r.queue.findIndex((d) => !d.restored);
     if (i < 0) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
-    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !slashName(d.text) && !r.failed.has(d.messageId));
+    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
     if (i < 0) i = command;
     const [next] = r.queue.splice(i, 1);
     this.startTurn(this.chat(chatId), r, next!);
@@ -1672,7 +1697,7 @@ export class Engine {
         : m.text;
       const images = m.images && this.storedImages(m.images);
       const answerTo = needs.find((a) => a.answer === m.id); // a job goes on once it is read
-      return [{ text, from: m.from, waiter: null, messageId: m.id, restored: true, ...(answerTo ? { answerTo } : {}), ...(m.byApp ? { byApp: true } : {}), ...(images ? { images } : {}) }];
+      return [{ text, from: m.from, waiter: null, messageId: m.id, restored: true, ...(answerTo ? { answerTo } : {}), ...(m.byApp ? { byApp: true } : {}), ...(m.kind === 'shell' ? { shell: true } : {}), ...(images ? { images } : {}) }];
     });
   }
 
@@ -1704,7 +1729,7 @@ export class Engine {
     const before = r.queue.findIndex((q) => q.restored && slashName(q.text) && !r.failed.has(q.messageId));
     const restored = command ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
-    r.turnFor = restored.some((q) => q.from === 'user') ? 'user' : turnFor(d);
+    r.turnFor = restored.some((q) => q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
     r.commandTurn = command;
     r.lastStep = null;
@@ -1739,7 +1764,7 @@ export class Engine {
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
     }
-    for (const q of [...restored, d]) if (!shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
+    for (const q of [...restored, d]) if (!q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
@@ -2827,6 +2852,86 @@ export class Engine {
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
   }
 
+  /* ---------- the user's shell commands, and text that is being written ---------- */
+
+  // "!command" in a chat's prompt. Only the window's run_shell comes here: no tool does, and no text of a message is ever
+  // looked at for a "!".
+  private runCommand(chat: Chat, text: string): void {
+    const command = typeof text === 'string' ? text.trim() : '';
+    if (!command) throw new Error('Write a command after the "!".');
+    const gone = this.closing ? 'The app is closing.' : this.doneText(chat);
+    if (gone) throw new Error(gone);
+    if (this.shells.has(chat.id)) throw new Error(`"${chat.shell?.command ?? 'A command'}" still runs here: end it with Esc first.`);
+    if (!existsSync(chat.cwd)) throw new Error(`The folder of "${chat.name}" is gone: ${chat.cwd}`);
+    const out = new ShellOutput();
+    const run = runShell(command, chat.cwd, (more) => {
+      out.push(more);
+      this.showLive(chat.id, 'shell', () => out.live);
+    });
+    chat.shell = { id: randomUUID(), command, since: this.iso() };
+    this.transcript(chat.id, { type: 'shell', id: chat.shell.id, command });
+    this.saveChat(chat);
+    void this.rememberPid(chat.id, run.pid, () => this.shells.get(chat.id)?.run === run);
+    const done = Promise.all([run.done, run.gone])
+      .then(([end]) => {
+        this.shells.delete(chat.id);
+        if (run.pid) this.store.dropProcess(run.pid);
+        this.dropLive(chat.id, 'shell');
+        const failed = end.error ? `It could not start: ${end.error}` : '';
+        this.shellEnded(chat, { exitCode: end.ended || end.signal ? null : end.code, ended: end.ended ?? (end.signal ? `Ended by ${end.signal}` : null), text: failed || out.text });
+      })
+      .catch((err: unknown) => this.log(`a shell command of "${chat.name}" failed: ${String(err)}`));
+    this.shells.set(chat.id, { run, done });
+  }
+
+  // Keeps how the command ended, and leaves it for the chat's next turn by the one rule for messages.
+  private shellEnded(chat: Chat, { exitCode, ended, text }: Pick<Extract<TranscriptItem, { type: 'shell_end' }>, 'exitCode' | 'ended' | 'text'>): void {
+    const { id, command } = chat.shell!;
+    this.store.atomic(() => {
+      this.transcript(chat.id, { type: 'shell_end', id, exitCode, ended, text });
+      chat.shell = null;
+      this.saveChat(chat);
+      if (!this.chats.has(chat.id)) return; // it left the app, with its project or alone
+      const how = ended ? `${ended} before it was done.` : exitCode ? `Exit code ${exitCode}.` : null;
+      const m = this.newMessage({ from: 'user', to: chat.id, kind: 'shell', text: shellLetter(command, text, how), status: 'queued' });
+      this.keep(chat, { text: m.text, from: 'user', waiter: null, messageId: m.id, shell: true });
+    });
+  }
+
+  private async endShells(of: (chatId: Id) => boolean, why: string): Promise<void> {
+    await Promise.all([...this.shells].filter(([id]) => of(id)).map(([, s]) => Promise.all([s.run.end(why), this.within(s.done)])));
+  }
+
+  // Shows the window what is being written, at most every LIVE_MS.
+  private showLive(chatId: Id, kind: LiveText['kind'], text: string | (() => string)): void {
+    const { live } = this.runtime(chatId);
+    const l = live.get(kind) ?? { text: '', sent: '', timer: null };
+    live.set(kind, l);
+    l.text = text;
+    const send = () => {
+      l.timer = null;
+      const now = typeof l.text === 'string' ? l.text : l.text();
+      if (now === l.sent) return;
+      l.sent = now;
+      this.emit({ type: 'live', live: { chatId, kind, text: now } });
+      l.timer = setTimeout(send, LIVE_MS);
+      l.timer.unref();
+    };
+    if (!l.timer) send();
+  }
+
+  // Over. `by`: the item that comes now, which takes its place in the window; what no item follows is taken back.
+  private dropLive(chatId: Id, by?: LiveText['kind']): void {
+    const live = this.runtimes.get(chatId)?.live;
+    for (const kind of by === 'shell' ? (['shell'] as const) : (['assistant_text', 'thinking'] as const)) {
+      const l = live?.get(kind);
+      if (!l) continue;
+      clearTimeout(l.timer ?? undefined);
+      live!.delete(kind);
+      if (kind !== by && l.sent) this.emit({ type: 'live', live: { chatId, kind, text: '' } });
+    }
+  }
+
   /* ---------- tasks and their worktrees ---------- */
 
   // On quit: SIGTERM to every running setup's process group, a grace to end, then SIGKILL to what is left,
@@ -3001,6 +3106,7 @@ export class Engine {
         await setup.end(`Stopped the setup command "${setup.command}": the task was finished.`);
         await setup.done;
       }
+      await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The task was finished');
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
       if (this.closing) throw new Error('The app is closing.');
       // Checked again: a chat may have written something until it stopped.
@@ -3313,7 +3419,7 @@ export class Engine {
     this.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !slashName(q.text)))) || r.interrupting);
+    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
     const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
     if (chat.parentId && this.chats.has(chat.parentId)) {
       // Its master reads this on its next turn, without being woken.
@@ -3330,8 +3436,13 @@ export class Engine {
       this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
       r.turnFor = 'user';
       this.userSpoke(chat, r);
-      r.sentNow.push(d);
-      r.proc.sendNow(text, images?.data);
+      // What the user ran before they wrote this, it reads before this.
+      const ran = r.queue.filter((q) => q.shell);
+      r.queue = r.queue.filter((q) => !q.shell);
+      for (const q of [...ran, d]) {
+        r.sentNow.push(q);
+        r.proc.sendNow(q.text, q.images?.data);
+      }
       // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
       for (const rec of [...r.outgoing]) this.ticket(rec);
       for (const p of r.pairs.values()) for (const answer of p.waiting) answer('later');
@@ -3395,6 +3506,7 @@ export class Engine {
     const start = r.startPromise;
     r.proc = null;
     r.inTurn = false;
+    this.dropLive(chat.id);
     this.clearPermissions(r, 'The user stopped you');
     this.clearStep(chat, r);
     r.turnEnded?.();
@@ -3430,7 +3542,7 @@ export class Engine {
     chat.unread = false;
     this.chats.delete(chat.id);
     this.removed.set(chat.id, chat);
-    const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
+    const stopped = [this.stopChat(chat, `The user removed "${chat.name}" from the app.`), this.endShells((id) => id === chat.id, 'The chat was removed')];
     for (const child of this.chats.values()) {
       if (child.parentId !== chat.id) continue;
       child.parentId = chat.parentId;
@@ -3442,7 +3554,7 @@ export class Engine {
       this.saveTask(task);
     }
     this.saveChat(chat);
-    await stopped;
+    await Promise.all(stopped);
   }
 
   // A removed chat returns with its transcript and settings, in the place the user picked now: on its own there, like
@@ -3483,6 +3595,7 @@ export class Engine {
       const setup = this.setups.get(t.id);
       if (setup) stopped.push(setup.end(`Stopped the setup command "${setup.command}": the project was removed from the app.`));
     }
+    stopped.push(this.endShells((id) => chats.some((c) => c.id === id), 'The project was removed from the app'));
     // A chat of another project that one of these managed moves up.
     for (const child of this.chats.values()) {
       if (!chats.some((c) => c.id === child.parentId)) continue;
@@ -3926,6 +4039,12 @@ export class Engine {
         return this.rescanAccounts();
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
+        return null;
+      case 'run_shell':
+        this.runCommand(this.chat(cmd.chatId), cmd.command);
+        return null;
+      case 'stop_shell':
+        await this.endShells((id) => id === cmd.chatId, 'You ended it');
         return null;
       case 'remove_chat':
         await this.removeChat(this.chat(cmd.chatId));

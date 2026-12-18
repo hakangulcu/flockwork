@@ -5,11 +5,12 @@ import type { SlashCommand } from '../shared/protocol.js';
 import { slashName } from './adapters/common.js';
 
 const TERMINAL = 'It needs the interactive terminal; run it there.';
-const SETTINGS = "The CLI's settings are changed in a terminal; this chat's settings are above.";
+const SETTINGS = "The CLI's settings are changed in a terminal; this chat's settings are /model, /effort and /permissions.";
 const NEW_SESSION = 'It would start a conversation the app does not know about; open a new chat instead.';
 const ON_ITS_OWN = 'It keeps the chat working on its own; in the app a chat works one turn per message.';
 const MODEL = "Use this chat's Model menu.";
 const PERMISSIONS = "Use this chat's Permissions menu.";
+const PLAN = 'The app has no plan mode: ask the chat for a plan first, and say that it waits for your word.';
 const ACCOUNT = 'The app never handles logins or billing; do that in a terminal.';
 
 // By every name the CLI takes for them (aliases too). Checked against Claude Code 2.1.352's command list and the one
@@ -52,12 +53,12 @@ const REFUSED: Record<string, string> = {
   effort: "Use this chat's Effort menu.",
   permissions: PERMISSIONS,
   'allowed-tools': PERMISSIONS,
-  plan: PERMISSIONS,
+  plan: PLAN,
   'add-dir': PERMISSIONS,
   sandbox: PERMISSIONS,
   'workflow-launch-exec': 'It runs only in sessions a server starts.',
   'auto-mode-setup': TERMINAL,
-  agents: TERMINAL,
+  agents: 'The app\'s window lists a chat\'s subagents: type it there.',
   mcp: TERMINAL,
   hooks: TERMINAL,
   ide: TERMINAL,
