@@ -387,14 +387,16 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
               </div>
             ))}
             {t.status === 'done' && t.worktreePath && (
-              <div style={{ display: 'flex', gap: 6, marginTop: 16, alignItems: 'center' }}>
-                <button className="btn" disabled={busy} onClick={reopen}>
-                  Reopen task
-                </button>
-                <button className="btn" disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
-                  {busy ? 'Checking…' : 'Finish again'}
-                </button>
-                <span className="note">Finish again removes the kept worktree once nothing in it would be lost.</span>
+              <div style={{ marginTop: 16 }}>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <button className="btn" disabled={busy} onClick={reopen}>
+                    Reopen task
+                  </button>
+                  <button className="btn" disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
+                    {busy ? 'Checking…' : 'Finish again'}
+                  </button>
+                </div>
+                <p className="note">Finish again removes the kept worktree once nothing in it would be lost.</p>
               </div>
             )}
             {t.status === 'open' && kept && (
