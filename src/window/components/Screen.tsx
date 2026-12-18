@@ -161,7 +161,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
   // A text the app prepared goes into the CLI's line; the user sends it.
   useEffect(() => {
     if (!draft) return;
-    type.current(`\x1b[200~${draft}\x1b[201~`);
+    type.current(`\x1b[200~${draft.replaceAll('\x1b', '')}\x1b[201~`); // no text can end its own paste
     onDrafted();
   }, [draft, onDrafted]);
   return <div className="screen" ref={box} />;
