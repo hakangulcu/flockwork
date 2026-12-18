@@ -3,7 +3,7 @@
 // chat's slash commands. The transcript is windowed: only the rows in view are drawn.
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
-import { Model, clock, inputText, shortPath } from '../model';
+import { Model, clock, inputText, isRunning, needsYou, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, PermissionCard, QuestionCard, Sender, type Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -27,7 +27,9 @@ export function ChatView(props: {
   const a = model.account(c.accountId);
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
-  const rows = useMemo(() => buildRows(events ?? []), [events]);
+  // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
+  const live = isRunning(c) || needsYou(c);
+  const rows = useMemo(() => buildRows(events ?? [], live), [events, live]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(
     (key: string) =>
@@ -94,6 +96,8 @@ export function ChatView(props: {
         return <div className="row tool">You answered: {row.text}</div>;
       case 'error':
         return <div className="row err">{row.text}</div>;
+      case 'note':
+        return <div className="row tool">{row.text}</div>;
       case 'turn':
         return (
           <div className="turn">
@@ -166,11 +170,12 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
   if (item.kind === 'group') {
     const running = item.tools.some((t) => t.status === 'running');
     const failed = item.tools.filter((t) => t.status === 'failed').length;
+    const stopped = item.tools.some((t) => t.status === 'stopped');
     return (
       <div className="tool-row">
         <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
           <Chevron open={isOpen} />
-          <Status status={running ? 'running' : failed ? 'failed' : 'ok'} />
+          <Status status={running ? 'running' : failed ? 'failed' : stopped ? 'stopped' : 'ok'} />
           <span className="arg">{groupLabel(item.tools)}</span>
           <span className="n">{item.tools.length}</span>
         </button>
@@ -197,7 +202,7 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
           {t.subagent?.description || arg}
         </span>
         {t.subagent && <span className="n">{calls === 1 ? '1 tool call' : `${calls} tool calls`}</span>}
-        <span className="dur">{t.status === 'running' ? 'running' : duration(t.at, t.endAt)}</span>
+        <span className="dur">{t.status === 'running' ? 'running' : t.status === 'stopped' ? 'stopped' : duration(t.at, t.endAt)}</span>
       </button>
       {t.diffs.map((d, i) => (
         <DiffView key={d.path + i} id={`${item.key}:d${i}`} diff={d} />
@@ -248,6 +253,7 @@ function inputOf(t: ToolCall): string {
 
 function Status({ status }: { status: ToolCall['status'] }) {
   if (status === 'running') return <i className="st working" title="Running" />;
+  if (status === 'stopped') return <i className="st" title="Stopped before it finished" />;
   return status === 'ok' ? (
     <span className="ok" title="Done">
       ✓

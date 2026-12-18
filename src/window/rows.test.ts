@@ -74,6 +74,33 @@ describe('chat view rows', () => {
     expect(other.some((r) => rows.some((x) => x.key === r.key))).toBe(false);
   });
 
+  it('shows the app\'s notes, and a call whose turn ended without its result as stopped, never running', () => {
+    const items: TranscriptItem[] = [
+      { type: 'user_text', text: 'go', from: 'user' },
+      call('a', 'Bash', { command: 'sleep 400' }),
+      call('s', 'Agent', { description: 'Look around' }),
+      call('s1', 'Read', { file_path: '/r/a.ts' }, 's'),
+      { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' },
+      { type: 'user_text', text: 'go on', from: 'user' },
+      call('b', 'Bash', { command: 'make' }),
+      { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null },
+      { type: 'user_text', text: 'again', from: 'user' },
+      call('c', 'Bash', { command: 'make test' }),
+    ];
+    const status = (rows: Row[]) => rows.flatMap((r) => (r.kind === 'tool' ? [[r.tool.callId, r.tool.status, r.tool.children.map((k) => k.kind === 'tool' && k.tool.status)]] : []));
+    const rows = buildRows(events(items));
+    expect(rows.map((r) => r.kind)).toEqual(['user', 'tool', 'tool', 'note', 'user', 'tool', 'turn', 'user', 'tool']);
+    expect(rows[3]).toMatchObject({ kind: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
+    expect(status(rows)).toEqual([
+      ['a', 'stopped', []],
+      ['s', 'stopped', ['stopped']],
+      ['b', 'stopped', []],
+      ['c', 'running', []],
+    ]);
+    // A chat that does not run (stopped, crashed, quit) has no call running either.
+    expect(status(buildRows(events(items), false)).at(-1)).toEqual(['c', 'stopped', []]);
+  });
+
   it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {
     const heights = Array.from({ length: 5000 }, (_, i) => (i % 7 === 0 ? 120 : 28));
     const total = heights.reduce((a, b) => a + b, 0);

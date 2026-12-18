@@ -79,12 +79,14 @@ describe('task worktrees', () => {
     await expect(openChat(projectId, t.id, 'Second coder', true)).rejects.toThrow('Refused: "Coder" already answers for the code in task "Fix the import!"');
     await openChat(projectId, t.id, 'Reader');
     await openChat(projectId, null, 'Shared');
+    // An empty task id is a mistake, not a shared chat: it would open in the project's main checkout.
+    for (const blank of ['', '  ']) await expect(openChat(projectId, blank, 'Blank')).rejects.toThrow('The task id is empty: name a task, or none for a shared chat.');
     await h.waitFor(() => startedWith('Coder') && startedWith('Reader') && startedWith('Shared'), 'chats started');
     expect(startedWith('Coder')).toMatchObject({ cwd: t.worktreePath, readOnly: false });
     expect(startedWith('Reader')).toMatchObject({ cwd: t.worktreePath, readOnly: true });
     expect(startedWith('Shared')).toMatchObject({ cwd: h.repo, readOnly: true });
     expect(task(t.id).coderChatId).toBe(h.chat('Coder').id);
-    expect(h.engine.snapshot().chats.filter((c) => c.name === 'Second coder')).toEqual([]);
+    expect(h.engine.snapshot().chats.filter((c) => c.name === 'Second coder' || c.name === 'Blank')).toEqual([]);
   });
 
   it('works offline from the last fetched base, suffixes taken names, and makes nothing for a missing base', async () => {

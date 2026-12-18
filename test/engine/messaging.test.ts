@@ -345,7 +345,9 @@ describe('hand over master', () => {
     expect(h.proc('Old').sentNow.join()).toContain('You no longer manage "Kid"');
     expect(await h.waitFor(resultOf('Old'), 'Old call ended')).toContain('the answer of "Kid" goes to "Heir"');
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
-    expect(notes.find((m) => m.to === h.chat('Kid').id)?.text).toContain('"Heir" manages you now');
+    // Kid is mid-turn too: it reads its new master at once, so its report goes to the heir, not the old master.
+    expect(notes.find((m) => m.to === h.chat('Kid').id)).toMatchObject({ status: 'delivered', text: expect.stringContaining('"Heir" manages you now') });
+    expect(h.proc('Kid').sentNow.join()).toContain('"Heir" manages you now');
 
     hold.open();
     const wake = await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir'), 'Heir woken by the answer');

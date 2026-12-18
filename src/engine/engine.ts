@@ -2069,30 +2069,28 @@ export class Engine {
         ].join('\n'),
       });
     }
-    if (team.length) {
-      for (const c of team) {
-        this.newMessage({
-          from: 'app',
-          to: c.id,
-          kind: 'note',
-          status: 'queued',
-          text: `The user handed the master role of "${from.name}" to "${to.name}". "${to.name}" manages you now: send your reports and answers to it, not to "${from.name}".`,
-        });
+    // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
+    const note = (c: Chat, text: string): boolean => {
+      const r = this.runtime(c.id);
+      if (!r.proc || !r.inTurn) {
+        this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text });
+        return false;
       }
+      const now = `[Note from the app] ${text}`;
+      this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'delivered', text });
+      this.transcript(c.id, { type: 'user_text', text: now, from: 'user' });
+      r.proc.sendNow(now);
+      return true;
+    };
+    // A child mid-turn learns now, so its report goes to the heir and not to the old master.
+    for (const c of team) {
+      note(c, `The user handed the master role of "${from.name}" to "${to.name}". "${to.name}" manages you now: send your reports and answers to it, not to "${from.name}".`);
     }
     const old =
       `The user handed your master role to "${to.name}". ` +
       (team.length ? `You no longer manage ${names}: do not ask or tell them anything about their work; "${to.name}" directs them now.` : `"${to.name}" takes your open questions.`);
-    if (fr.proc && fr.inTurn) {
-      // In a turn it reads this at once, like a message from the user: the asks it waits on become tickets.
-      const text = `[Note from the app] ${old}`;
-      this.newMessage({ from: 'app', to: from.id, kind: 'note', status: 'delivered', text: old });
-      this.transcript(from.id, { type: 'user_text', text, from: 'user' });
-      fr.proc.sendNow(text);
-      for (const rec of [...fr.outgoing]) this.ticket(rec);
-    } else {
-      this.newMessage({ from: 'app', to: from.id, kind: 'note', status: 'queued', text: old });
-    }
+    // The old master in a turn: the asks it waits on become tickets.
+    if (note(from, old)) for (const rec of [...fr.outgoing]) this.ticket(rec);
   }
 
   /* ---------- window commands ---------- */
@@ -2204,6 +2202,8 @@ export class Engine {
         return this.finishTask(task, cmd.deleteIgnored);
       }
       case 'open_chat': {
+        // An empty task id is not "shared": it would open the chat in the project's main checkout, outside every task.
+        if (typeof cmd.taskId === 'string' && !cmd.taskId.trim()) throw new Error('The task id is empty: name a task, or none for a shared chat.');
         const project = this.projects.get(cmd.projectId);
         if (!project) throw new Error(`No project ${cmd.projectId}`);
         const account = this.accounts.get(cmd.accountId);
