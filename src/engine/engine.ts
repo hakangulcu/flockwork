@@ -59,6 +59,7 @@ import {
   makeWorktree,
   nestedWorktrees,
   real,
+  repoProblem,
   runSetup,
   worktreesRoot,
   type SetupRun,
@@ -543,6 +544,7 @@ export class Engine {
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
+      apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
     };
   }
 
@@ -3107,8 +3109,10 @@ export class Engine {
       case 'create_project': {
         const badName = await branchNameProblem(cmd.baseBranch.trim());
         if (badName) throw new Error(badName);
-        const noBase = await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim());
-        if (noBase) throw new Error(noBase);
+        // A project that was here before comes back as it was.
+        const known = [...this.removedProjects.values()].some((p) => real(p.repoPath) === real(cmd.repoPath));
+        const problem = (known ? null : await repoProblem(cmd.repoPath)) ?? (await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim()));
+        if (problem) throw new Error(problem);
         // Checked after the last wait, so two calls for one folder at the same time cannot both pass.
         const folder = real(cmd.repoPath);
         const same = [...this.projects.values()].find((p) => real(p.repoPath) === folder);

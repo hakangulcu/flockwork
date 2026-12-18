@@ -71,7 +71,25 @@ export async function branchNameProblem(name: string): Promise<string | null> {
   const bad = `"${name}" is not a valid branch name.`;
   if (!name || name.startsWith('-')) return bad;
   const r = await git(os.tmpdir(), ['check-ref-format', '--branch', name]);
-  return r.ok && r.out === name ? null : bad;
+  return r.ok && r.out === name ? null : ((await gitProblem()) ?? bad);
+}
+
+// Why git does not run here, or null. A new Mac has a stand-in that only says the developer tools are missing.
+async function gitProblem(): Promise<string | null> {
+  const r = await git(os.tmpdir(), ['--version']);
+  if (r.ok) return null;
+  return `git does not run on this Mac (${r.err.split('\n')[0]}). Run xcode-select --install in a terminal, then try again.`;
+}
+
+// Why this folder can hold no project, or null.
+export async function repoProblem(repo: string): Promise<string | null> {
+  if (!existsSync(repo)) return `There is no folder ${repo}.`;
+  const below = await git(repo, ['rev-parse', '--show-prefix']);
+  if (!below.ok) return (await gitProblem()) ?? `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  if (!below.out) return null;
+  // Chats, the setup command and the files to copy all run in the worktree's root, so it would not be this folder.
+  const root = (await git(repo, ['rev-parse', '--show-toplevel'])).out;
+  return `${repo} is a folder inside the repository ${root}. Add that folder instead: tasks work in the whole repository.`;
 }
 
 // The branches git knows here, newest commit first: local ones (remote null) and fetched remote ones.
@@ -100,8 +118,8 @@ export async function remoteBranches(repo: string, remote: string, timeoutMs = L
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
 }
 
-// Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: then
-// tasks say so when they start); otherwise why not, with the branches it has.
+// Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: repoProblem says
+// so); otherwise why not, with the branches it has.
 export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {
   if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) return null;
   const names = new Set((await branchesOf(repo)).map((b) => b.name));

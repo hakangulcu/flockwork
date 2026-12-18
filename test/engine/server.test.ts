@@ -155,13 +155,13 @@ describe('stopping chats', () => {
 
   it('a chat stopped while it starts runs again on the next message, and a failing stop does not hurt the engine', async () => {
     h = await startHarness();
-    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const { projectId } = await h.setup({});
     const starting = gate();
     h.claude.startGate = starting.promise;
     h.claude.stopBehaviour = 'reject';
     const chat = await h.cmd<{ id: string }>({
       type: 'open_chat',
-      projectId: project.id,
+      projectId,
       taskId: null,
       parentId: null,
       name: 'A',
@@ -560,13 +560,22 @@ describe('removing a project', () => {
 });
 
 describe('window commands', () => {
+  it('says that an API key is set in the environment, never the key', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'made-up-key');
+    h = await startHarness();
+    const state = h.engine.snapshot();
+    vi.unstubAllEnvs();
+    expect(state.apiKeySet).toBe(true);
+    expect(JSON.stringify(state)).not.toContain('made-up-key');
+  });
+
   it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
     h = await startHarness();
-    const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
+    const { projectId } = await h.setup({});
     vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
     const chat = await h.cmd<{ id: string; name: string }>({
       type: 'open_chat',
-      projectId: project.id,
+      projectId,
       taskId: null,
       parentId: null,
       name: 'A',

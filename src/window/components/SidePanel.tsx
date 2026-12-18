@@ -499,6 +499,12 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         {model.accounts.map((a) => (
           <AccountSetup key={a.id + a.name + a.look.color + a.look.icon} a={a} run={run} />
         ))}
+        {model.app.apiKeySet && (
+          <p className="note">
+            <code>ANTHROPIC_API_KEY</code> is set where this app was started: Claude chats may bill that key and not your plan. To use the plan, quit the app
+            and start it without the key.
+          </p>
+        )}
         <p className="note" style={{ margin: '10px 0' }}>
           The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
           Antigravity CLI (<code>agy</code>) on your PATH or in <code>~/.local/bin</code>. Accounts are listed in{' '}

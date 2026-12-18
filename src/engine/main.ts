@@ -99,6 +99,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  log(`failed to start: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  // The window shows the last line.
+  if (err instanceof Error && err.stack) log(`failed to start: ${err.stack}`);
+  log(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });
