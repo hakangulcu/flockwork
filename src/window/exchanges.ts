@@ -26,6 +26,7 @@ export function exchanges(messages: Message[]): Exchange[] {
   const answers = new Map<Id, Message>();
   const rest: Message[] = [];
   for (const m of messages) {
+    if (m.status === 'replaced') continue;
     if (m.kind === 'answer' && m.replyTo && asks.has(m.replyTo) && !answers.has(m.replyTo)) answers.set(m.replyTo, m);
     else rest.push(m);
   }

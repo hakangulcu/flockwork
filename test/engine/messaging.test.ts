@@ -821,6 +821,7 @@ describe('a turn that ends while an ask of its own is still open', () => {
     ['it is removed', /^The user removed "Lead" from the app\.\nBefore that, "Lead" had replied:\nstill waiting for Worker$/],
     ['it crashes', /^"Lead" crashed before it answered\.\nBefore that, "Lead" had replied:\nstill waiting for Worker$/],
     ['its role is handed over', /still waiting for Worker\n\n.*\nHeir read 42 rows$/],
+    ['its role is handed over to the chat it awaits', /42 rows/],
   ])('its asker gets exactly one result when %s', async (what, expected) => {
     const { work } = await carried();
     const lead = h.chat('Lead').id;
@@ -829,10 +830,10 @@ describe('a turn that ends while an ask of its own is still open', () => {
     if (what === 'it is removed') await h.cmd({ type: 'remove_chat', chatId: lead });
     if (what === 'it crashes') h.proc('Lead').emit({ type: 'exit', code: 1, error: 'boom' });
     if (what === 'its role is handed over') {
-      h.engine.snapshot().chats.find((c) => c.name === 'Worker')!.parentId = lead;
       h.scripts.set('Heir', (p) => `Heir read ${p.split('\n').at(-1)}`);
       await h.cmd({ type: 'hand_over_master', fromChatId: lead, toChatId: h.chat('Heir').id });
     }
+    if (what === 'its role is handed over to the chat it awaits') await h.cmd({ type: 'hand_over_master', fromChatId: lead, toChatId: h.chat('Worker').id });
     work.open();
     expect(await h.waitFor(resultOf('Top'), 'Top result')).toMatch(expected);
     await settled();
@@ -1295,6 +1296,52 @@ describe('hand over master', () => {
     work.open();
     expect((await h.waitFor(() => turnsOf('Heir')[1], 'the answer')).prompt).toContain('RESULT-W');
     expect([h.chat('Lead').state, turnsOf('Lead').length]).toEqual(['stopped', 1]);
+  });
+
+  // Old asks Slow, which the user opened, and ends on a ticket, or works on.
+  const oldAsksSlow = async (worksOn: boolean) => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Slow: 'Claude Personal' });
+    const [slow, old] = [gate(), gate()];
+    h.scripts.set('Slow', () => slow.promise.then(() => 'RESULT-S'));
+    h.scripts.set('Old', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      const { text } = await ctx.call('ask', { chat: 'Slow', message: 'the slow job' });
+      ticket = text;
+      if (worksOn) await old.promise;
+      return 'waiting';
+    });
+    let ticket = '';
+    const turnsOf = (n: string) => h.turns.filter((t) => t.chat === n);
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: 'go' });
+    await h.waitFor(() => ticket && (worksOn || turnsOf('Old')[0]!.result), 'a ticket');
+    return { slow, old, turnsOf, handOver: () => h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id }) };
+  };
+
+  it.each(['stopped', 'idle on a ticket'])('of a master that is %s: its asks to chats of the user go to the heir too', async (how) => {
+    const { slow, turnsOf, handOver } = await oldAsksSlow(false);
+    if (how === 'stopped') await h.cmd({ type: 'stop_chat', chatId: h.chat('Old').id });
+    await handOver();
+    await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'take over' });
+    const { prompt } = await h.waitFor(() => turnsOf('Heir')[0], 'Heir works');
+    expect(prompt).toMatch(/- "Slow" .*open ask "the slow job" \(ticket \w+: its answer comes to you\)/);
+    await h.waitFor(() => turnsOf('Heir')[0]!.result, 'Heir done');
+    expect(h.chat('Old').waitingFor).toBeNull();
+    slow.open();
+    expect((await h.waitFor(() => turnsOf('Heir')[1], 'the answer')).prompt).toContain('RESULT-S');
+    expect(turnsOf('Old')).toHaveLength(1);
+  });
+
+  it('of a master in a turn: its asks to chats of the user stay with it, and the heir is told', async () => {
+    const { slow, old, turnsOf, handOver } = await oldAsksSlow(true);
+    await handOver();
+    await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'take over' });
+    expect((await h.waitFor(() => turnsOf('Heir')[0], 'Heir works')).prompt).toMatch(/- "Slow" .*open ask "the slow job" \(still runs for "Old": its answer goes there, so do not ask it again\)/);
+    old.open();
+    await h.waitFor(() => turnsOf('Old')[0]!.result, 'Old ends its turn');
+    slow.open();
+    expect((await h.waitFor(() => turnsOf('Old')[1], 'the answer')).prompt).toContain('RESULT-S');
+    expect(turnsOf('Heir')).toHaveLength(1);
   });
 
   it('tells the new master its team, the old master to stop directing it, and the child its new master; answers follow', async () => {

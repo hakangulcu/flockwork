@@ -1847,7 +1847,7 @@ export class Engine {
   }
 
   private dropNotes(ask: Pick<Message, 'id' | 'from'>): void {
-    for (const n of this.notesOn(ask)) this.setMessageStatus(n.id, 'failed', 'What came of the ask was there before it was read.');
+    for (const n of this.notesOn(ask)) this.setMessageStatus(n.id, 'replaced');
   }
 
   // Drops an ask everywhere without an answer.
@@ -3070,17 +3070,25 @@ export class Engine {
     // Open questions move too: messages from other chats still waiting in the old master's queue,
     // questions it read during its turn and has not answered, and the notes it has not read.
     const fr = this.runtime(from.id);
+    // Its own running asks: all of them move when it is in no turn, as nobody else would go on with them. In a turn it may
+    // still use those to chats outside its team. An ask to the heir itself ends: it is the heir's own job now.
+    const own = [...fr.outgoing, ...fr.left];
+    const toHeir = (a: AskRec) => !fr.inTurn && own.includes(a) && a.to === to.id;
+    const moves = (a: AskRec) => own.includes(a) && a.to !== to.id && (!fr.inTurn || (!a.question && team.some((c) => c.id === a.to)));
     // A notice on an ask that stays with the old master stays too: it wakes the jobs which wait for that ask.
-    const toTeam = (a: AskRec) => a.from === from.id && !a.done && !a.question && team.some((c) => c.id === a.to);
-    const moving = fr.queue.filter((d) => d.from !== 'user' && (!d.about || d.about.some(toTeam)));
+    const moving = fr.queue.filter((d) => d.from !== 'user' && (!d.about || d.about.some(moves)));
     fr.queue = fr.queue.filter((d) => !moving.includes(d));
     const questions = [...fr.questions, ...fr.during.map((x) => x.rec)].filter((q) => !q.done);
     fr.questions = [];
     fr.during = [];
     // Askers that wait for an answer which goes to the heir now get theirs from it, with what the old master replied.
-    const goes = (a: AskRec) => moving.some((d) => d.answerTo === a) || toTeam(a);
-    for (const job of fr.jobs.filter((j) => !j.active && j.needs.some(goes))) {
+    const goes = (a: AskRec) => moving.some((d) => d.answerTo === a) || moves(a);
+    for (const job of fr.jobs.filter((j) => !j.active && j.needs.some((a) => goes(a) || toHeir(a)))) {
       fr.jobs = fr.jobs.filter((j) => j !== job);
+      if (!job.needs.some(goes)) {
+        questions.push(...job.askers); // they waited only for the heir: it answers them itself
+        continue;
+      }
       const heirs = job.askers.filter((q) => q.from === to.id);
       for (const q of heirs) this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
       const askers = job.askers.filter((q) => !heirs.includes(q));
@@ -3119,15 +3127,16 @@ export class Engine {
       this.deliver(to, { text: this.letter(asker, m.text, m.summary), from: asker.id, waiter: q, messageId: m.id });
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
-    const own = [...fr.outgoing, ...fr.left];
-    for (const a of own.filter(toTeam)) this.dropNotes({ id: a.messageId, from: from.id });
+    for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) if (!own.some((a) => a.messageId === n.replyTo)) this.saveMessage({ ...n, to: to.id });
 
-    // The old master's open asks to its chats: the answers go to the new master, and a call still waiting ends now.
+    for (const a of own.filter(toHeir)) this.cancelAsk(a, `The user handed the master role of "${from.name}" to "${to.name}": this is its own job now.`);
+    // The asks that move: the answers go to the new master, and a call still waiting ends now.
     const tr = this.runtime(to.id);
     const openAsks = new Map<Id, AskRec[]>();
-    for (const rec of own) {
-      if (!toTeam(rec)) continue;
+    for (const rec of own.filter((a) => !a.done && a.to !== to.id)) {
+      openAsks.set(rec.to, [...(openAsks.get(rec.to) ?? []), rec]);
+      if (!moves(rec)) continue;
       const child = this.chats.get(rec.to)!;
       if (rec.timer) clearTimeout(rec.timer);
       rec.timer = null;
@@ -3139,25 +3148,25 @@ export class Engine {
       rec.late = false; // the heir was not stopped
       rec.from = to.id;
       tr.outgoing.push(rec);
-      openAsks.set(child.id, [...(openAsks.get(child.id) ?? []), rec]);
     }
     this.updateWaiting(from.id);
 
     const names = team.map((c) => `"${c.name}"`).join(', ');
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
     const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
-    const lines = team.map((c) => {
+    const line = (c: Chat) => {
       const last = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
       const open = (openAsks.get(c.id) ?? []).map((rec) => {
         const m = this.store.getMessage(rec.messageId);
-        return `open ask ${quote(m?.text ?? '')} (ticket ${short(rec.id)}: its answer comes to you)`;
+        return `open ask ${quote(m?.text ?? '')} (${rec.from === to.id ? `ticket ${short(rec.id)}: its answer comes to you` : `still runs for "${from.name}": its answer goes there, so do not ask it again`})`;
       });
       return [
         `- "${c.name}" (${this.accountOf(c).name}, ${where(c)}${c.isCoder ? ', writes the code' : ''}, ${c.state})`,
         last ? `last asked: ${quote(last.text)}` : 'not asked anything yet',
         ...open,
       ].join('; ');
-    });
+    };
+    const others = [...openAsks.keys()].flatMap((id) => (team.some((c) => c.id === id) ? [] : (this.chats.get(id) ?? [])));
     // The job goes with the role: what the user asked the old master from the message whose turn formed this team (its
     // last message before the first child), and everything after (else its last few messages); and its last report.
     const teamSince = team.map((c) => c.createdAt).sort()[0];
@@ -3167,7 +3176,7 @@ export class Engine {
     const sinceTeam = teamSince ? asked.slice(Math.max(formed, 0)) : [];
     const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
     const report = this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
-    if (team.length || job.length) {
+    if (team.length || job.length || others.length) {
       this.newMessage({
         from: 'app',
         to: to.id,
@@ -3177,10 +3186,11 @@ export class Engine {
           `The user handed you the master role of "${from.name}".`,
           ...(team.length
             ? [
-                `You now manage these chats; they report to you, and "${from.name}" no longer directs them:\n${lines.join('\n')}`,
+                `You now manage these chats; they report to you, and "${from.name}" no longer directs them:\n${team.map(line).join('\n')}`,
                 `Give them work with ask; questions other chats had for "${from.name}" come to you.`,
               ]
             : []),
+          ...(others.length ? [`"${from.name}" also asked chats that it does not manage:\n${others.map(line).join('\n')}`] : []),
           ...(job.length ? [`The user asked "${from.name}":\n${job.join('\n')}`] : []),
           ...(report ? [`Its last report: ${quote(report, 1000)}`] : []),
           `Texts cut with … are whole in "${from.name}"'s chat. Continue the job from here.`,
