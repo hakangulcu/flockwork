@@ -61,7 +61,7 @@ it.each([30, 100, 250, 400])('a question that opens %i ms after the start gets n
 });
 
 it('what the user types after the trust question is kept, and is no part of what the app types', async () => {
-  await begin(['A'], { trust: true, trustLag: 400, staleMs: 3_000 });
+  await begin(['A'], { trust: true, trustLag: 400 });
   await waitsFor('trust this folder');
   await keys('\r');
   await sleep(100);
@@ -70,7 +70,17 @@ it('what the user types after the trust question is kept, and is no part of what
   await keys('\r');
   await answered('done: my words');
   expect(prompts()).toEqual(['my words']);
-  await sleep(3_000); // agy names the right model and mode by then
+});
+
+it.each([false, true])('what agy names while it starts is not saved as the user\'s choice, whatever key came before (the trust question: %s)', async (trust) => {
+  await begin(['A'], { trust, staleMs: 5_000 });
+  if (trust) {
+    await waitsFor('trust this folder');
+    await keys('\r');
+    await ready(1);
+    await send('hello');
+  } else await keys('hello\r');
+  await answered('done: hello');
   expect(h.chat('A')).toMatchObject({ permissionMode: 'auto', model: 'sonnet', effort: null });
 });
 
