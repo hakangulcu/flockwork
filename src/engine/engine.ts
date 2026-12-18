@@ -1589,10 +1589,11 @@ export class Engine {
     });
   }
 
-  // Puts what the chat has not read, and no queue holds, in front of its next turn.
-  private restore(chat: Chat): void {
+  // Puts what the chat has not read in front of its next turn: all of it, or of what a call of a cut turn held (asks).
+  private restore(chat: Chat, asks?: (AskRec | undefined)[]): void {
     const r = this.runtime(chat.id);
-    r.queue.unshift(...this.waiting(chat.id).filter((d) => !r.queue.some((q) => q.messageId === d.messageId)));
+    const held = new Set([...r.queue.map((q) => q.messageId), ...(r.given ?? [])]);
+    r.queue.unshift(...this.waiting(chat.id).filter((d) => !held.has(d.messageId) && (!asks || asks.some((a) => a?.answer === d.messageId))));
   }
 
   private storedImages(refs: ImageRef[]): Delivery['images'] {
@@ -2018,8 +2019,6 @@ export class Engine {
     const c = this.chats.get(chatId);
     if (!c) throw new ToolError('Unknown chat.');
     if (c.state === 'stopped') throw new ToolError(this.doneText(c) ?? STOPPED_YOU);
-    const r = this.runtimes.get(chatId);
-    if (r) this.tookUp(r); // it calls a tool
     return c;
   }
 
@@ -2258,6 +2257,7 @@ export class Engine {
     if (cut() || caller.state === 'crashed') {
       // What was refused has no message that waits for it.
       if (!this.closing) for (const x of replies) if (x.held && !x.rec) this.newMessage({ from: 'app', to: caller.id, kind: 'note', text: x.text, status: 'queued' });
+      if (!this.closing) this.restore(caller, replies.map((x) => x.rec));
       return plain;
     }
     if (!signal?.aborted) return { text: this.join(caller, replies), isError };
@@ -2416,6 +2416,7 @@ export class Engine {
     const got = parts.flatMap(({ a, kept, result }) => (result ? [{ a, kept, result }] : []));
     // Its turn was cut meanwhile, or the app closes: it reads them in its next turn.
     const gone = cut() || caller.state === 'crashed';
+    if (gone && !this.closing) this.restore(caller, mine);
     for (const { a, kept, result } of got) {
       if (!a.done || gone) continue;
       // The caller gave up on this call: what it would have returned comes as a message, as a ticket's answer does.

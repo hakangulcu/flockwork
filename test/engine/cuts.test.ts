@@ -21,7 +21,7 @@ async function run(seed: number): Promise<string[]> {
   // What each chat was given, and whether its CLI worked on it: what it did not work on must come again.
   const seen: { chat: string; text: string; read: boolean }[] = [];
   const engines: Harness[] = [];
-  let killed: Harness | null = null; // its processes run on here: what happens there does not count
+  const killed = new Set<Harness>(); // their processes run on here: what happens there does not count
   let mark = 0;
   let calm = false;
 
@@ -31,18 +31,18 @@ async function run(seed: number): Promise<string[]> {
     for (const n of NAMES) {
       h.scripts.set(n, async (prompt, ctx) => {
         const idle = (n === 'D' ? h.gemini : h.claude).silent;
-        const entry = { chat: n, text: prompt, read: !idle && h !== killed };
+        const entry = { chat: n, text: prompt, read: !idle && !killed.has(h) };
         seen.push(entry);
         const turn = h.turns.filter((t) => t.chat === n).at(-1)!;
         const proc = h.proc(n);
         const from = proc.sentNow.length;
         const interrupts = proc.interruptCalls;
         // A cut turn's script runs on here, unlike a real CLI: what it reads then does not count.
-        const live = () => h !== killed && engines.at(-1) === h && proc.listeners.size > 0 && proc.interruptCalls === interrupts && h.turns.filter((t) => t.chat === n).at(-1) === turn;
+        const live = () => !killed.has(h) && engines.at(-1) === h && proc.listeners.size > 0 && proc.interruptCalls === interrupts && h.turns.filter((t) => t.chat === n).at(-1) === turn;
         const call = async (tool: string, args: Record<string, unknown>) => {
           if (!live()) return new Promise<never>(() => {});
           const { text } = await ctx.call(tool, args);
-          seen.push({ chat: n, text, read: h !== killed }); // the app cannot know whether a turn cut right now still reads it
+          seen.push({ chat: n, text, read: !killed.has(h) }); // the app cannot know whether a turn cut right now still reads it
         };
         const others = NAMES.filter((x) => x !== n);
         const ask = (chat: string) => ({ chat, message: `<${++mark}>`, reason: 'x', summary: 'x' });
@@ -91,7 +91,7 @@ async function run(seed: number): Promise<string[]> {
     },
     kill: async () => {
       const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
-      killed = h;
+      killed.add(h);
       cpSync(h.dataDir, copy, { recursive: true });
       await restarted(copy);
     },
