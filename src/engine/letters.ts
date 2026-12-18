@@ -27,7 +27,10 @@ function looksLikeMarker(line: string): boolean {
   const word = plain.search(/\p{L}/u);
   const open = plain.lastIndexOf('[', word);
   if (word < 0 || open < 0 || plain.slice(open, word).includes(']')) return false;
-  return MARKER.test(plain.slice(word).replace(/[^\p{L}\p{N}\s"',]+/gu, '').replace(/\s+/g, ' ').toLowerCase());
+  // Marks can stand inside a word ("No**te") or between two ("app](x)"): those that only style text go first.
+  const words = plain.slice(word).toLowerCase();
+  const styled = words.replace(/[*_~`\\]+/g, '');
+  return [words.replace(/[^\p{L}\p{N}\s"',]+/gu, ''), styled.replace(/[^\p{L}\p{N}\s"',]+/gu, ' ')].some((w) => MARKER.test(w.replace(/\s+/g, ' ')));
 }
 
 // A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is.
