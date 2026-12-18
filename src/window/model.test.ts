@@ -60,7 +60,7 @@ describe('one-line previews', () => {
   };
 
   it('show the first meaningful line, not the text up to the first "."', () => {
-    expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. `number()` callers: three.');
+    expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. number() callers: three.');
     expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Finished: The loop ends early.');
     expect(said('## Summary\n\n**Verdict: OK**')).toBe('Finished: Summary');
   });

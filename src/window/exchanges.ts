@@ -1,0 +1,76 @@
+// What chats say to each other, as the Messages panel and the map show it: an ask and its answer are one exchange.
+// Pure: no React, no I/O.
+import { USER_LINE, type Id, type Message } from '../shared/protocol';
+import { firstSentence, preview } from './markdown';
+
+export type ExchangeState = 'waiting' | 'answered' | 'failed' | 'queued' | 'sent';
+
+export interface Exchange {
+  id: Id; // its first message's
+  ask: Message | null; // the question, or the only message when it needs no answer; null: the question is not loaded
+  answer: Message | null;
+  at: string; // when something last happened in it
+  state: ExchangeState;
+}
+
+const stateOf = (ask: Message, answer: Message | null): ExchangeState => {
+  if (ask.status === 'failed') return 'failed';
+  if (ask.kind !== 'ask') return ask.status === 'queued' ? 'queued' : 'sent';
+  return answer || ask.status === 'answered' ? 'answered' : 'waiting';
+};
+
+// Newest first. An answer whose question is not among the messages (it is older than the loaded ones) is an exchange
+// of its own, and joins its question once that is loaded.
+export function exchanges(messages: Message[]): Exchange[] {
+  const asks = new Set(messages.filter((m) => m.kind === 'ask').map((m) => m.id));
+  const answers = new Map<Id, Message>();
+  const rest: Message[] = [];
+  for (const m of messages) {
+    if (m.kind === 'answer' && m.replyTo && asks.has(m.replyTo) && !answers.has(m.replyTo)) answers.set(m.replyTo, m);
+    else rest.push(m);
+  }
+  return rest
+    .map((m, i): Exchange & { i: number } => {
+      if (m.kind === 'answer') return { id: m.id, ask: null, answer: m, at: m.at, state: 'answered', i };
+      const answer = answers.get(m.id) ?? null;
+      return { id: m.id, ask: m, answer, at: answer && answer.at > m.at ? answer.at : m.at, state: stateOf(m, answer), i };
+    })
+    .sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i)
+    .map(({ i: _, ...e }) => e);
+}
+
+// One line for a message: what its sender wrote for the user, else the start of its text.
+export const gist = (m: Message): string => preview(m.summary ?? '') || (m.kind === 'answer' ? firstSentence(m.text) : preview(m.text));
+
+// A message as the engine hands it to a chat: "[From chat …]", the line for the user, then the text. The notes the
+// app puts before it stay apart. Today every message and note is an item of its own; older transcripts hold them joined.
+export interface Incoming {
+  how: 'message' | 'answer';
+  notes: string; // '' when there are none
+  summary: string | null;
+  text: string;
+}
+
+const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|Answer to your ask, ticket [^\]\n]*\] From chat "[^\n]*)\n/;
+
+// sender: the name of the chat it is from. A first header with another name belongs to a message of another chat that an
+// older version joined in front: then all of it shows as it was written.
+export function readIncoming(text: string, sender?: string): Incoming {
+  const head = HEAD.exec(text);
+  // Only at the start, or after the app's own notes: the words may also stand in a message.
+  const others = !!head && sender !== undefined && !head[0].includes(`From chat "${sender}"`);
+  if (!head || others || (head.index > 0 && !text.startsWith('[Note from the app]'))) return { how: 'message', notes: '', summary: null, text };
+  let rest = text.slice(head.index + head[0].length);
+  let summary: string | null = null;
+  if (rest.startsWith(USER_LINE)) {
+    const end = rest.indexOf('\n');
+    summary = rest.slice(USER_LINE.length, end < 0 ? undefined : end).trim();
+    rest = end < 0 ? '' : rest.slice(end + 1);
+  }
+  return {
+    how: head[0].includes('[Answer to your ask') ? 'answer' : 'message',
+    notes: text.slice(0, head.index).replaceAll('[Note from the app] ', '').trim(),
+    summary,
+    text: rest.trim(),
+  };
+}

@@ -6,8 +6,9 @@ import type { Chat, Id } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
 import { Model, clock, inputText, isRunning, needsYou, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, PermissionCard, QuestionCard, Sender, type Run } from './chat';
+import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, FromChat, PermissionCard, QuestionCard, type Run } from './chat';
 import { Icon, accColor } from './icons';
+import { Markdown } from './Markdown';
 
 const ROW_GUESS = 34; // height of a row not measured yet
 const OVERSCAN = 900;
@@ -52,9 +53,12 @@ export function ChatView(props: {
   const draw = (row: Row): React.ReactNode => {
     switch (row.kind) {
       case 'user':
+        if (row.from !== 'user') return <FromChat id={row.key} model={model} c={c} from={row.from} text={row.text} onOpen={props.onOpenChat} />;
         return (
-          <div className={row.from === 'user' ? 'row you' : 'row in'}>
-            {row.from !== 'user' && <Sender model={model} c={c} from={row.from} onOpen={props.onOpenChat} />}
+          <div className="row you">
+            <div className="who">
+              <b>You</b>
+            </div>
             {row.text && <div className="txt">{row.text}</div>}
             {row.images.length > 0 && (
               <div className="imgs">
@@ -66,7 +70,11 @@ export function ChatView(props: {
           </div>
         );
       case 'text':
-        return <div className="row txt">{row.text}</div>;
+        return (
+          <div className="row said">
+            <Markdown text={row.text} />
+          </div>
+        );
       case 'thinking':
         return (
           <div className="row think">

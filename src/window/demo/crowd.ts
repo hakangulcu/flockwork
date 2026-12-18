@@ -96,7 +96,7 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
   const chats = inTask ? all.map((c) => (c.projectId === P ? { ...c, taskId: release.id, cwd: release.worktreePath! } : c)) : all;
 
   let n = 0;
-  const msg = (from: Id, to: Id, kind: MessageKind, text: string, min: number, reason: string | null = null): Message => ({
+  const msg = (from: Id, to: Id, kind: MessageKind, text: string, min: number, reason: string | null = null, x: Partial<Message> = {}): Message => ({
     id: `mm${++n}`,
     from,
     to,
@@ -106,13 +106,14 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
     status: kind === 'ask' ? 'answered' : 'delivered',
     reason,
     at: ago(min),
+    ...x,
   });
   const messages: Message[] = [
     ...helpers.map(([id, name], i) => msg('m-master', id, 'open_chat', `Own the ${name.toLowerCase()} part of the release.`, 48 - i, `No open chat knows ${name.toLowerCase()}.`)),
-    msg('m-master', 'm-build', 'ask', 'Does the release build sign with the new key?', 30, 'It set up the build.'),
-    msg('m-build', 'm-master', 'answer', 'Yes. The key is read from the keychain at build time.', 29),
-    msg('m-master', 'm-crash', 'ask', 'Which crash grew most this week?', 20, 'It reads the crash reports.'),
-    msg('m-crash', 'm-master', 'answer', '1. A null session on resume, 41 reports.\n2. A timeout in sync, 12 reports.', 18),
+    msg('m-master', 'm-build', 'ask', 'Does the release build sign with the new key?', 30, 'It set up the build.', { id: 'ask-key' }),
+    msg('m-build', 'm-master', 'answer', 'Yes. The key is read from the keychain at build time.', 29, null, { replyTo: 'ask-key' }),
+    msg('m-master', 'm-crash', 'ask', 'Which crash grew most this week?', 20, 'It reads the crash reports.', { id: 'ask-crash' }),
+    msg('m-crash', 'm-master', 'answer', '1. A null session on resume, 41 reports.\n2. A timeout in sync, 12 reports.', 18, null, { replyTo: 'ask-crash' }),
     msg('m-master', 'm-signin', 'tell', 'Look at the null session on resume next.', 12, 'It wrote the sign-in flow.'),
     msg('m-asker', 'm-expert', 'ask', 'What is the build label for this week?', 9),
     msg('m-expert', 'm-scout', 'ask', 'Which channel is the build on?', 8),

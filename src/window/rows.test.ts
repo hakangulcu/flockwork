@@ -53,6 +53,7 @@ describe('chat view rows', () => {
     expect(rows[1]!.kind === 'group' && groupLabel(rows[1]!.tools)).toBe('Read 2 files, searched 1 time');
     expect(mainArg('Grep', { pattern: 'foo', path: 'src' })).toBe('foo in src');
     expect(mainArg('Bash', { command: 'npm test\nmore' })).toBe('npm test');
+    expect(mainArg('mcp__orchestrator__ask', { chat: 'Skeptic', message: 'q', summary: 'Check **the** `plan`' })).toBe('Skeptic: Check the plan');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
   });
 

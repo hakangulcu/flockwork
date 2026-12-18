@@ -18,6 +18,8 @@ import type {
   UserQuestion,
 } from '../shared/protocol';
 import { accountProblem } from '../shared/protocol';
+import { exchanges, type Exchange } from './exchanges';
+import { preview } from './markdown';
 
 const MIN = 60_000;
 
@@ -74,48 +76,13 @@ export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
   return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
+// How long something took, in words: "40 seconds", "4 min".
+export const span = (ms: number) => {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+};
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
-
-// Markdown that says nothing on its own line: rules, table borders, lone bullets.
-const BARE = /^[\s\-*_=|:#>`~]*$/;
-const clean = (line: string) =>
-  line
-    .replace(/^\s{0,3}(#{1,6}\s+|>\s*|[-*+]\s+)/, '')
-    .replace(/\*\*|__/g, '')
-    .trim();
-
-// Where the first meaningful line of a text is: not blank, not bare markdown, not inside a code block
-// unless the text has nothing else.
-function firstLineAt(text: string): { line: string; at: number } {
-  const lines = text.split('\n');
-  let code = false;
-  let firstCode: { line: string; at: number } | null = null;
-  for (const [i, raw] of lines.entries()) {
-    if (/^\s*(```|~~~)/.test(raw)) {
-      code = !code;
-      continue;
-    }
-    if (code) {
-      if (!firstCode && raw.trim()) firstCode = { line: raw.trim(), at: i };
-      continue;
-    }
-    if (BARE.test(raw)) continue;
-    const line = clean(raw);
-    if (line) return { line, at: i };
-  }
-  return firstCode ?? { line: '', at: -1 };
-}
-
-// A one-line preview of a reply or message: its first meaningful line ("1. Add a test", not "1").
-export const preview = (text: string) => firstLineAt(text).line;
-// The rest after the preview line, for the log's detail line; the whole text when the preview is not its start.
-export const restAfterFirst = (text: string) => {
-  const { at } = firstLineAt(text);
-  const lines = text.split('\n');
-  if (at < 0 || lines.slice(0, at).some((l) => l.trim())) return text.trim();
-  return lines.slice(at + 1).join('\n').trim();
-};
 
 function basename(p: unknown): string {
   return typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file';
@@ -130,9 +97,12 @@ export function describeTool(name: string, input: unknown): string {
   if (name === 'Edit' || name === 'Write' || name === 'MultiEdit') return `Editing ${basename(i.file_path)}`;
   if (name === 'Grep' || name === 'Glob') return 'Searching the code';
   if (name === 'Task' || name === 'Agent') return 'Running a subagent';
-  if (name.endsWith('__ask')) return 'Asking another chat';
-  if (name.endsWith('__tell')) return 'Writing to another chat';
-  if (name.endsWith('__open_chat')) return 'Opening a chat';
+  const wants = typeof i.summary === 'string' ? preview(i.summary) : '';
+  const about = wants && `: ${wants}`;
+  const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/^[0-9a-f-]{36}$/.test(known) ? known : other) + about;
+  if (name.endsWith('__ask')) return `Asking ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__tell')) return `Writing to ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__open_chat')) return `Opening ${who(i.name, 'a chat')}`;
   if (name.startsWith('mcp__')) return `Using ${name.split('__')[1] ?? name}`;
   return `Using ${name}`;
 }
@@ -393,6 +363,14 @@ export class Model {
   get messages() {
     return this.app.messages;
   }
+  private paired: Exchange[] | null = null;
+  get exchanges(): Exchange[] {
+    return (this.paired ??= exchanges(this.app.messages));
+  }
+  // The exchange a message belongs to, by the question's or the answer's id.
+  exchange(messageId: Id): Exchange | undefined {
+    return this.exchanges.find((e) => e.ask?.id === messageId || e.answer?.id === messageId);
+  }
 
   chat(id: Id | null | undefined): Chat | undefined {
     return id ? this.chatById.get(id) : undefined;
@@ -512,7 +490,7 @@ export class Model {
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
     if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
-    if (ask?.questions[0]) return `Asked you: ${ask.questions[0].question}`;
+    if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
     const lastSaid = [...items].reverse().find((i) => i.type === 'assistant_text');
     switch (c.state) {
       case 'needs_permission':
@@ -520,7 +498,7 @@ export class Model {
       case 'asked_you': {
         const text = lastSaid?.type === 'assistant_text' ? lastSaid.text : '';
         const q = text.split(/(?<=[.?!])\s+/).reverse().find((s) => s.endsWith('?'));
-        return 'Asked you: ' + (q ?? (text ? preview(text) : 'open the chat to answer'));
+        return 'Asked you: ' + (preview(q ?? text) || 'open the chat to answer');
       }
       case 'waiting_for_chat': {
         const w = this.chat(c.waitingFor);
@@ -585,13 +563,6 @@ export class Model {
       }
     }
     return { same, fresh };
-  }
-
-  // How a job reached a chat, from its message: the reuse judgement the log explains.
-  static how(m: Message): { k: 'same' | 'new'; why: string } | null {
-    if (m.kind === 'open_chat') return { k: 'new', why: m.reason ?? '' };
-    if ((m.kind === 'ask' || m.kind === 'tell') && m.reason) return { k: 'same', why: m.reason };
-    return null;
   }
 }
 

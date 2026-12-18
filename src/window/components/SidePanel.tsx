@@ -1,15 +1,19 @@
-// The right panel: one chat, one task, the setup, or the rules.
+// The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
+import { Model, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
-import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
+import type { Limits } from '../state/sizes';
+import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
+import { ExchangePanel } from './messages';
+import { Markdown } from './Markdown';
 import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
+import { Splitter } from './Splitter';
 
-export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
+export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 export interface PanelProps {
@@ -17,6 +21,9 @@ export interface PanelProps {
   panel: Panel;
   sel: string | null;
   view: string;
+  width: number;
+  limits: Limits;
+  onWidth(width: number | null): void;
   run: Run;
   draft: string; // text to put in the chat's input when its panel opens
   onDrafted(): void; // the draft is in the input: do not put it there again
@@ -38,11 +45,14 @@ export function SidePanel(props: PanelProps) {
   if (panel === 'chat' && model.chat(sel)) body = <ChatPanel key={sel!} {...props} c={model.chat(sel)!} />;
   else if (panel === 'task' && sel?.startsWith('t:') && model.task(sel.slice(2)))
     body = <TaskPanel {...props} t={model.task(sel.slice(2))!} />;
+  else if (panel === 'message' && sel?.startsWith('m#') && model.exchange(sel.slice(2)))
+    body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'setup') body = <SetupPanel {...props} />;
   else if (panel === 'rules') body = <RulesPanel {...props} />;
   else if (panel === 'project' && model.project(props.view)) body = <ProjectPanel key={props.view} {...props} p={model.project(props.view)!} />;
   return (
-    <aside className="side" aria-label="Details" hidden={!body}>
+    <aside className="side" style={{ width: props.width }} aria-label="Details" hidden={!body}>
+      <Splitter edge="left" label="Width of the details panel" size={props.width} limits={props.limits} onSize={props.onWidth} />
       {body}
     </aside>
   );
@@ -56,6 +66,13 @@ function Close({ onClose }: { onClose(): void }) {
   );
 }
 
+const ITEMS = 150;
+
+// A request of the chat that still waits for the user.
+const isOpen = (info: ChatInfo, item: TranscriptItem): boolean =>
+  (item.type === 'permission_request' && info.open.some((o) => o.requestId === item.requestId)) ||
+  (item.type === 'question' && info.asks.some((q) => q.requestId === item.requestId));
+
 function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
@@ -65,10 +82,25 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
   const scroll = useRef<HTMLDivElement>(null);
   const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
 
+  // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
+  const [count, setCount] = useState(ITEMS);
+  const waiting = info.open.length + info.asks.length > 0 ? items.findIndex(({ item }) => isOpen(info, item)) : -1;
+  const first = Math.max(0, Math.min(items.length - count, waiting < 0 ? Infinity : waiting));
+  const below = useRef<number | null>(null); // how far the view was from the end when older items were asked for
   useLayoutEffect(() => {
     const b = scroll.current;
-    if (b) b.scrollTop = b.scrollHeight;
-  }, [items.length]);
+    if (!b) return;
+    b.scrollTop = b.scrollHeight - (below.current ?? 0);
+    // Still near the top: most of the items drew nothing. More of them, from the same place.
+    if (first > 0 && b.scrollTop < b.clientHeight) setCount((items.length - first) * 2);
+    else below.current = null;
+  }, [items.length, first]);
+  const older = () => {
+    const b = scroll.current!;
+    if (first === 0 || below.current !== null || b.scrollTop > b.clientHeight) return;
+    below.current = b.scrollHeight - b.scrollTop;
+    setCount(items.length - first + ITEMS);
+  };
 
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
@@ -82,55 +114,55 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         {a.name}
         <span className="m">{a.plan ?? ''}</span>
       </div>
-      <header>
+      <header className="ch">
+        <h2>{c.name}</h2>
         <div>
-          <h2>{c.name}</h2>
-          <p>
-            {model.label(c)}
-            {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-            {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
-          </p>
+          <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
+            Full size
+          </button>
+          {stoppable && (
+            <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+              Stop
+            </button>
+          )}
+          {c.state === 'crashed' && (
+            <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
+              Restart
+            </button>
+          )}
+          <RemoveButton c={c} onRemove={onRemove} />
+          <Close onClose={onClose} />
         </div>
-        <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
-          Full size
-        </button>
-        {stoppable && (
-          <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
-            Stop
-          </button>
-        )}
-        {c.state === 'crashed' && (
-          <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
-            Restart
-          </button>
-        )}
-        <RemoveButton c={c} onRemove={onRemove} />
-        <Close onClose={onClose} />
+        <p>
+          {model.label(c)}
+          {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
+          {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
+        </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
       <ChatSettings model={model} c={c} run={run}>
         <HandOver model={model} c={c} run={run} />
       </ChatSettings>
       <ChatMemory model={model} c={c} onMerge={onMerge} />
-      <div className="scroll" tabIndex={0} ref={scroll}>
-        {items.map(({ seq, item }) => {
+      <div className="scroll" tabIndex={0} ref={scroll} onScroll={older}>
+        {items.slice(first).map(({ seq, item }) => {
           switch (item.type) {
             case 'user_text':
               return item.from === 'user' ? (
                 <div key={seq} className="row you">
-                  {item.text}
+                  <div className="who">
+                    <b>You</b>
+                  </div>
+                  {item.text && <div className="txt">{item.text}</div>}
                   {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
                 </div>
               ) : (
-                <div key={seq} className="row in">
-                  <Sender model={model} c={c} from={item.from} onOpen={onOpenChat} />
-                  {item.text}
-                </div>
+                <FromChat key={seq} id={`${c.id}/s:${seq}`} model={model} c={c} from={item.from} text={item.text} onOpen={onOpenChat} />
               );
             case 'assistant_text':
               return (
-                <div key={seq} className="row">
-                  {item.text}
+                <div key={seq} className="row said">
+                  <Markdown text={item.text} />
                 </div>
               );
             case 'tool_call':

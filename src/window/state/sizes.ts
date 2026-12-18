@@ -1,0 +1,58 @@
+// The sizes of the panels the user can drag. The chosen size is kept as it was chosen, also across restarts; what
+// shows is that size clamped to the window as it is now, so a small window never loses it.
+import { useCallback, useState } from 'react';
+
+export interface Limits {
+  min: number;
+  max: number;
+}
+
+export const LOG_HEIGHT = 196;
+export const SIDE_WIDTH = 372;
+export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
+const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
+const TREE = 246;
+const MAP_HEIGHT = 170; // the map always keeps at least this much
+const MAP_WIDTH = 320; // beside the side panel
+const MAP_STRIP = 160; // next to the floating side panel: enough to see and click the map
+
+export const logLimits = (bodyHeight: number): Limits => ({ min: 96, max: Math.max(96, bodyHeight - MAP_HEIGHT) });
+
+export const sideLimits = (windowWidth: number): Limits => {
+  const min = Math.min(300, windowWidth);
+  const beside = (windowWidth > NO_TREE ? TREE : 0) + (windowWidth > NARROW ? MAP_WIDTH : MAP_STRIP);
+  return { min, max: Math.max(min, windowWidth - beside) };
+};
+
+// `wanted` can be anything a broken or old store holds.
+export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {
+  const n = typeof wanted === 'number' && Number.isFinite(wanted) ? wanted : fallback;
+  return Math.round(Math.min(max, Math.max(min, n)));
+}
+
+const read = (key: string): unknown => {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+
+// The size the user chose, or null for the usual one.
+export function usePanelSize(name: string): [unknown, (size: number | null) => void] {
+  const key = `size:${name}`;
+  const [size, setSize] = useState<unknown>(() => read(key));
+  const set = useCallback(
+    (next: number | null) => {
+      setSize(next);
+      try {
+        if (next === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // storage blocked: the size holds until the window closes
+      }
+    },
+    [key],
+  );
+  return [size, set];
+}

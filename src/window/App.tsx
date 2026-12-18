@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
-import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
+import { Log } from './components/messages';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
+import { preview } from './markdown';
 import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
+import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
@@ -40,6 +43,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
+  const [bodyHeight, setBodyHeight] = useState(() => innerHeight);
+  const [logSize, setLogSize] = usePanelSize('log');
+  const [sideSize, setSideSize] = usePanelSize('side');
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
@@ -80,7 +86,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const off = conn.subscribe((e) => {
       dispatch(e);
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
-        bridge?.notify({ chatId: e.chatId, title: e.title, body: e.body });
+        bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });
       }
       if (e.type === 'snapshot') loaded.current.clear();
     });
@@ -104,6 +110,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       clearInterval(t);
       removeEventListener('resize', r);
     };
+  }, []);
+
+  // The room between the top bar and the status bar: what the Messages panel shares with the map.
+  const bodyRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBodyHeight(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -232,6 +246,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const shutAll = () => {
     setSel(null);
     setPanel('');
+  };
+  // A message from the log or its line on the map: the exchange it belongs to opens in the side panel. Again closes it.
+  const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
+  const pickMessage = (id: Id) => {
+    const e = model?.exchange(id);
+    if (!e || e.id === exchange?.id) return shutAll();
+    setSel('m#' + e.id);
+    setPanel('message');
   };
   const openFull = (id: Id) => {
     open(id);
@@ -430,8 +452,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       </div>
     </div>
   );
-  const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));
-  const overlay = panelOpen && width <= 1080 ? Math.min(372, width) : 0;
+  const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel)) && (panel !== 'message' || !!exchange);
+  const logRoom = logLimits(bodyHeight);
+  const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
+  const sideRoom = sideLimits(width);
+  const sideWidth = clampSize(sideSize, SIDE_WIDTH, sideRoom);
+  const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
   // A project with no chats and no tasks yet: the map says what to do next.
@@ -476,7 +502,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           setDialog('new');
         }}
       />
-      <div className="body">
+      <div className="body" ref={bodyRef}>
         <Tree
           model={model}
           view={view}
@@ -545,11 +571,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
             onFullChat={openFull}
-            onPickMsg={(id) => {
-              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
-              setPanel('');
-              setShut(false);
-            }}
+            onPickMsg={pickMessage}
             onPickTask={(id) => {
               setSel('t:' + id);
               setPanel('task');
@@ -592,14 +614,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           <Log
             model={model}
             view={view}
-            sel={sel}
+            picked={exchange?.id ?? null}
             shut={shut}
+            height={logHeight}
+            limits={logRoom}
+            onHeight={setLogSize}
             loadingOlder={olderBusy}
-            onPick={(id) => {
-              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
-              setPanel('');
-              setShut(false);
-            }}
+            onPick={pickMessage}
             onToggle={() => setShut((s) => !s)}
             onOlder={older}
           />
@@ -609,6 +630,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           panel={fullChat ? '' : panel}
           sel={sel}
           view={view}
+          width={sideWidth}
+          limits={sideRoom}
+          onWidth={setSideSize}
           run={run}
           draft={draftFor && draftFor.chatId === sel ? draftFor.text : ''}
           onDrafted={() => setDraftFor(null)}

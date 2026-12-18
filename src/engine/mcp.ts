@@ -10,6 +10,12 @@ import { CHAT_TOOLS, type ChatTool } from '../shared/protocol.js';
 import { MCP_SERVER_NAME, ToolError, type Engine, type ToolResult } from './engine.js';
 
 const MAX_BODY = 4 * 1024 * 1024;
+const SUMMARY_MAX = 300;
+// Required like the reason, so chats fill it in; one that does not is never refused (see lenient).
+const summary = z
+  .string()
+  .min(1)
+  .describe('One short line for the user, who follows along: what you want from this chat, in plain words and in the language the user writes in');
 const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 
 const TOOLS = {
@@ -32,6 +38,7 @@ const TOOLS = {
         .string()
         .min(1)
         .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
+      summary,
     }),
   },
   tell: {
@@ -40,6 +47,7 @@ const TOOLS = {
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The message'),
       reason: z.string().min(1).describe('Why this chat, e.g. "it owns the parser" or "it asked to hear when the tests pass"'),
+      summary,
     }),
   },
   open_chat: {
@@ -56,6 +64,7 @@ const TOOLS = {
       sendMe: z.string().optional().describe('What a message to it should contain'),
       asksUserFirst: z.string().optional().describe('What it never does without the user'),
       reason: z.string().min(1).describe('Why a new chat and not an open one, e.g. "fresh eyes for the review" or "no open chat knows the logs"'),
+      summary,
       coder: z.boolean().optional().describe('This chat answers for the code in the task'),
       taskId: z.string().min(1).optional().describe('A task of your project, by id or name from list_chats; your own task when left out'),
     }),
@@ -75,6 +84,14 @@ const TOOLS = {
   },
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
 
+// The schema a call is checked with: a summary that is missing or odd becomes null, and the window falls back to the
+// message's first line.
+function lenient(schema: z.ZodObject): z.ZodObject {
+  if (!('summary' in schema.shape)) return schema;
+  const line = z.unknown().transform((v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)) || null);
+  return schema.extend({ summary: line.optional() });
+}
+
 function inputSchema(schema: z.ZodObject): Record<string, unknown> {
   const { $schema: _drop, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
   return rest;
@@ -83,7 +100,7 @@ function inputSchema(schema: z.ZodObject): Record<string, unknown> {
 async function runTool(engine: Engine, chatId: string, name: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult> {
   if (!(CHAT_TOOLS as readonly string[]).includes(name)) return { text: `Unknown tool ${name}.`, isError: true };
   const tool = TOOLS[name as ChatTool];
-  const parsed = tool.schema.safeParse(rawArgs ?? {});
+  const parsed = lenient(tool.schema).safeParse(rawArgs ?? {});
   if (!parsed.success) return { text: `Invalid arguments: ${z.prettifyError(parsed.error)}`, isError: true };
   const args = parsed.data as never;
   try {

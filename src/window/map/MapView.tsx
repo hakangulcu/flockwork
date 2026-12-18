@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
-import { Model, inputText, jobsText, needsYou, preview, shortPath, taskRun, tok } from '../model';
+import { gist } from '../exchanges';
+import { Model, inputText, jobsText, needsYou, shortPath, taskRun, tok } from '../model';
 import { LABEL_W, ends, fitTransform, key, pairs, placeMap, round, routeMap, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -62,7 +63,7 @@ export function labelWidth(model: Model, msg: Message, withText = true): number 
   const b = model.chat(msg.to);
   const icons = a && b && a.accountId !== b.accountId ? 50 : 14;
   const trips = a && b ? model.roundTrips(a.id, b.id) : 0;
-  return Math.min(LABEL_W, Math.ceil(22 + icons + (withText ? preview(msg.text).length * 6.3 : 0) + (trips ? 26 : 0)));
+  return Math.min(LABEL_W, Math.ceil(22 + icons + (withText ? gist(msg).length * 6.3 : 0) + (trips ? 26 : 0)));
 }
 
 export function mapMessages(model: Model): MM[] {
@@ -400,7 +401,7 @@ export function MapView(props: MapProps) {
         key={'p:' + r.p.k}
         className={'pill' + (hot(r.p) ? ' hot' : '')}
         style={{ left: r.px, top: r.py, maxWidth: r.lw, zIndex: 3 }}
-        title={r.p.m.msg.text}
+        title={`${gist(r.p.m.msg)}\nClick to read it`}
         onClick={guard(() => props.onPickMsg(r.p.m.id))}
       >
         {a.id !== b.id ? (
@@ -416,7 +417,7 @@ export function MapView(props: MapProps) {
         ) : (
           r.ar
         )}{' '}
-        {r.lw - labelWidth(model, r.p.m.msg, false) >= 28 && <span>{preview(r.p.m.msg.text)}</span>}
+        {r.lw - labelWidth(model, r.p.m.msg, false) >= 28 && <span>{gist(r.p.m.msg)}</span>}
         {trips > 0 && (
           <span className="rt" title={`${trips} round ${trips === 1 ? 'trip' : 'trips'} between these chats`}>
             ×{trips}

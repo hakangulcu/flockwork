@@ -2,6 +2,7 @@
 // Every name here is made up. Times are relative to `now` so the demo always looks current.
 import {
   PROTOCOL_VERSION,
+  USER_LINE,
   type Account,
   type AccountLimits,
   type AppState,
@@ -20,6 +21,7 @@ import {
   type Task,
   type TranscriptItem,
 } from '../../shared/protocol';
+import { SKEPTIC_ANSWER, SKEPTIC_ASK, SKEPTIC_SUMMARY } from './exchange';
 
 const MIN = 60_000;
 const HOME = '/Users/demo';
@@ -255,11 +257,12 @@ export function makeDemo(now = Date.now()): DemoData {
 
   const older: Message[] = [
     msg('c-fix', 'c-data', 'ask', 'Are coupon totals stored per line? I need to know before changing the rounding.', 120, {
+      id: 'ask-coupon',
       reason: 'The only chat with the payments tools.',
     }),
-    msg('c-data', 'c-fix', 'answer', 'Per line. The order total is a sum of the lines.', 116),
-    msg('c-schema', 'c-data', 'ask', 'How many orders have no currency? Only a rough count.', 100, { reason: 'It knows the order fields.' }),
-    msg('c-data', 'c-schema', 'answer', 'About one in fifty. All of them are test orders.', 97),
+    msg('c-data', 'c-fix', 'answer', 'Per line. The order total is a sum of the lines.', 116, { replyTo: 'ask-coupon' }),
+    msg('c-schema', 'c-data', 'ask', 'How many orders have no currency? Only a rough count.', 100, { id: 'ask-currency', reason: 'It knows the order fields.' }),
+    msg('c-data', 'c-schema', 'answer', 'About one in fifty. All of them are test orders.', 97, { replyTo: 'ask-currency' }),
     msg('c-lead', 'c-index', 'tell', 'Look at the deploy script too. The index is built there.', 90, { reason: 'It already read the build code.' }),
     msg('c-blead', 'c-bcode', 'tell', 'Start with the retry queue. Leave the reader for later.', 80, { reason: 'It wrote the queue.' }),
   ];
@@ -268,13 +271,23 @@ export function makeDemo(now = Date.now()): DemoData {
   const messages: Message[] = [
     msg('c-lead', 'c-ui', 'open_chat', 'Build the search page. A reader should find any page in two keystrokes.', 47, { reason: 'First work on the search page.' }),
     msg('c-lead', 'c-index', 'open_chat', 'Find out how the index is built today.', 46, { reason: 'First work on the index.' }),
-    msg('c-lead', 'c-skep', 'open_chat', 'Attack this plan. What breaks first in the search page?', 30, { reason: 'Another model sees other problems.' }),
-    msg('c-skep', 'c-lead', 'answer', 'Deleted pages can show up. The index keeps pages for an hour after they are removed.', 26),
+    msg('c-lead', 'c-skep', 'open_chat', 'Attacks plans: says what breaks first, and why.', 31, { reason: 'Another model sees other problems.' }),
+    msg('c-lead', 'c-skep', 'ask', SKEPTIC_ASK, 30, {
+      id: 'ask-skep',
+      summary: SKEPTIC_SUMMARY,
+      reason: 'It knows the first version of the plan and runs on another model.',
+    }),
+    msg('c-skep', 'c-lead', 'answer', SKEPTIC_ANSWER, 26, { replyTo: 'ask-skep' }),
     msg('c-lead', 'c-deploy', 'open_chat', 'Write the deploy notes. Short enough to read before a release.', 20, {
       reason: 'A different kind of work. Deploy notes share nothing with the search code.',
     }),
     msg('c-lead', 'c-index', 'tell', 'Check the page-by-page update. Use the same shape as the full build.', 12, { reason: 'It read the index code an hour ago.' }),
-    msg('c-ui', 'c-index', 'ask', 'What is in an index entry? I need the title and the path to show results.', 6, { status: 'delivered' }),
+    msg('c-ui', 'c-index', 'ask', 'What is in an index entry? I need the title and the path to show results.', 6, {
+      id: 'ask-entry',
+      status: 'delivered',
+      summary: 'What does the index keep for each page? The results need the title and the path.',
+      reason: 'It read how the index is built.',
+    }),
     msg('c-fix', 'c-code', 'open_chat', 'Keep the coupon discount per line. Write a failing test first.', 38, { reason: 'First work on the checkout code.' }),
     msg('c-fix', 'c-code', 'tell', 'Also round per line, not per order. Same place in the code.', 14, { reason: 'Same files, already read.' }),
     msg('c-fix', 'c-review', 'open_chat', 'Review the fix. Look for totals we still get wrong.', 9, {
@@ -283,15 +296,22 @@ export function makeDemo(now = Date.now()): DemoData {
     msg('c-fix', 'user', 'new_task', 'Refund rounding. Refunds use the same per-order rounding as checkout.', 3, {
       reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
     }),
-    msg('c-schema', 'c-research', 'open_chat', 'Read the old schema. List every field that other services read.', 33, { reason: 'First look at the old schema.' }),
-    msg('c-research', 'c-schema', 'answer', '12 fields are read. Three of them only by the billing worker.', 21),
+    msg('c-schema', 'c-research', 'open_chat', 'Reads the old schema.', 34, { reason: 'First look at the old schema.' }),
+    msg('c-schema', 'c-research', 'ask', 'Read the old schema. List every field that other services read.', 33, {
+      id: 'ask-old',
+      summary: 'Which fields of the old schema do other services still use?',
+      reason: 'It has the old schema open.',
+    }),
+    msg('c-research', 'c-schema', 'answer', '12 fields are read. Three of them only by the billing worker.', 21, { replyTo: 'ask-old' }),
     msg('c-schema', 'c-data', 'ask', 'Which fields are always filled? Check the live orders with the payments tools.', 11, {
+      id: 'ask-filled',
       reason: 'It has the payments tools and knows the order fields.',
     }),
-    msg('c-data', 'c-schema', 'answer', 'Four fields, always set. Total, currency, customer and created time.', 8),
+    msg('c-data', 'c-schema', 'answer', 'Four fields, always set. Total, currency, customer and created time.', 8, { replyTo: 'ask-filled' }),
     msg('c-blead', 'c-bcode', 'tell', 'Guard missing fields. Do not fail when a field is empty.', 19, { reason: 'It wrote the invoice reader.' }),
-    msg('c-bcode', 'c-brev', 'ask', 'Check my change. Only the invoice reader changed.', 7, { status: 'delivered' }),
+    msg('c-bcode', 'c-brev', 'ask', 'Check my change. Only the invoice reader changed.', 7, { id: 'ask-check', status: 'delivered' }),
     msg('c-blead', 'c-schema', 'ask', 'Which fields are safe? Invoices fail on empty fields. Which ones will the new schema always fill in?', 4, {
+      id: 'ask-safe',
       status: 'delivered',
     }),
     msg('user', 'c-cli', 'user', 'Why does the CLI skip empty config files?', 15),
@@ -378,8 +398,8 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-index', 46, from('c-lead', 'Find out how the index is built today.'), me('It is rebuilt in full on every deploy.'), end());
   say('c-index', 12, from('c-lead', 'Check the page-by-page update. Use the same shape as the full build.'), sub('s2', 'done', 'Explore'));
   say('c-index', 1, tool('g1', 'Grep', { pattern: 'buildIndex' }));
-  say('c-skep', 30, from('c-lead', 'Attack this plan. What breaks first in the search page?'));
-  say('c-skep', 26, me('Deleted pages can show up. The index keeps pages for an hour after they are removed.'), end());
+  say('c-skep', 30, from('c-lead', `[From chat "Docs lead", project Docs site, account Claude Personal]\n${USER_LINE}${SKEPTIC_SUMMARY}\n${SKEPTIC_ASK}`));
+  say('c-skep', 26, me(SKEPTIC_ANSWER), end());
   say('c-deploy', 20, from('c-lead', 'Write the deploy notes. Short enough to read before a release.'));
   say('c-deploy', 18, { type: 'error', text: 'The CLI stopped unexpectedly (exit code 1).' });
   say('c-style', 40, you('The error pages read too harsh.'));
@@ -430,30 +450,30 @@ export function makeDemo(now = Date.now()): DemoData {
   // Live steps. Chats and messages here are rebased by the demo engine when played.
   const base = (id: Id) => chats.find((c) => c.id === id)!;
   const as = (id: Id, state: ChatState): EngineEvent => ({ type: 'chat', chat: { ...base(id), state, lastTurnAt: ago(0) } });
-  const m = (from: Id, to: Id, kind: MessageKind, text: string, reason: string | null = null): EngineEvent => ({
+  const m = (from: Id, to: Id, kind: MessageKind, text: string, reason: string | null = null, x: Partial<Message> = {}): EngineEvent => ({
     type: 'message',
-    message: { id: `live${++mid}`, from, to, kind, text, replyTo: null, status: kind === 'ask' ? 'delivered' : 'delivered', reason, at: ago(0) },
+    message: { id: `live${++mid}`, from, to, kind, text, replyTo: null, status: 'delivered', reason, at: ago(0), ...x },
   });
   const t = (chatId: Id, item: TranscriptItem): EngineEvent => ({ type: 'transcript', event: { chatId, seq: 0, at: ago(0), item } });
 
   const live: EngineEvent[][] = [
     [
-      m('c-schema', 'c-data', 'ask', 'Is the currency always set? Check it with the payments tools, please.', 'It has the payments tools and knows the order fields.'),
+      m('c-schema', 'c-data', 'ask', 'Is the currency always set? Check it with the payments tools, please.', 'It has the payments tools and knows the order fields.', { id: 'live-currency' }),
       as('c-data', 'working'),
       t('c-data', tool('live-q', 'mcp__payments__query', { table: 'orders' })),
     ],
-    [m('c-data', 'c-schema', 'answer', 'Currency can be empty. About one order in fifty has none.'), as('c-data', 'idle'), t('c-data', me('Currency can be empty in about one order in fifty.'))],
+    [m('c-data', 'c-schema', 'answer', 'Currency can be empty. About one order in fifty has none.', null, { replyTo: 'live-currency' }), as('c-data', 'idle'), t('c-data', me('Currency can be empty in about one order in fifty.'))],
     [m('c-lead', 'c-ui', 'tell', 'Make the results calmer. Fewer colours until something is selected.', 'It built the search UI and knows the code.'), as('c-ui', 'working')],
-    [m('c-index', 'c-ui', 'answer', 'Title, path and a short summary. All three are in every entry.')],
+    [m('c-index', 'c-ui', 'answer', 'Title, path and a short summary. All three are in every entry.', null, { replyTo: 'ask-entry' })],
     [
       m('c-schema', 'c-scode', 'tell', 'Start with four fields. Total, currency, customer and created time.', 'It already opened the schema files.'),
       as('c-scode', 'working'),
       t('c-scode', me('Adding the required fields.')),
     ],
-    [m('c-lead', 'c-skep', 'ask', 'Check the index plan. Same question as before: what breaks first?', 'It attacked the first plan and remembers it.'), as('c-skep', 'working'), t('c-skep', me('Reading the index plan.'))],
-    [m('c-skep', 'c-lead', 'answer', 'One gap. Nobody rebuilds the index when a page is renamed.'), as('c-skep', 'idle'), t('c-skep', me('One gap: nobody rebuilds the index when a page is renamed.'))],
-    [m('c-brev', 'c-bcode', 'answer', 'Looks good. One small note on an unused check.')],
-    [m('c-schema', 'c-blead', 'answer', 'Four fields are safe. Total, currency, customer and created time are always filled in.'), as('c-blead', 'working'), t('c-blead', me('Passing the safe fields to the Coder.'))],
+    [m('c-lead', 'c-skep', 'ask', 'Check the index plan. Same question as before: what breaks first?', 'It attacked the first plan and remembers it.', { id: 'live-index' }), as('c-skep', 'working'), t('c-skep', me('Reading the index plan.'))],
+    [m('c-skep', 'c-lead', 'answer', 'One gap. Nobody rebuilds the index when a page is renamed.', null, { replyTo: 'live-index' }), as('c-skep', 'idle'), t('c-skep', me('One gap: nobody rebuilds the index when a page is renamed.'))],
+    [m('c-brev', 'c-bcode', 'answer', 'Looks good. One small note on an unused check.', null, { replyTo: 'ask-check' })],
+    [m('c-schema', 'c-blead', 'answer', 'Four fields are safe. Total, currency, customer and created time are always filled in.', null, { replyTo: 'ask-safe' }), as('c-blead', 'working'), t('c-blead', me('Passing the safe fields to the Coder.'))],
     [m('c-bcode', 'c-blead', 'tell', 'Invoice reader is done. It no longer fails on empty fields.'), as('c-scode', 'idle')],
   ];
 
