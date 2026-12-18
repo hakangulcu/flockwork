@@ -2535,8 +2535,11 @@ export class Engine {
         this.project(project.id); // throws
       }
       this.tasks.set(task.id, task);
+      const setup = project.setupCommand?.trim();
+      // Nothing would end it any more once the app closes.
+      if (setup && this.closing) this.taskLog(task, 'warning', `The app closed while this worktree was made: the setup command "${setup}" did not run. Run it in ${made.path} if it is needed.`);
       this.saveTask(task);
-      if (project.setupCommand?.trim()) this.startSetup(task, project.setupCommand.trim(), made.path);
+      if (setup && !this.closing) this.startSetup(task, setup, made.path);
       return task;
     });
     this.worktreeQueues.set(

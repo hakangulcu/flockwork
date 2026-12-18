@@ -412,6 +412,24 @@ describe('task worktrees', () => {
     expect(git(h.repo, 'branch', '--list', 'task/*')).toBe('');
   });
 
+  it('quitting while files are copied starts no setup command, and the log says so', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    mkdirSync(path.join(h.repo, 'data'));
+    for (let i = 0; i < 4_000; i++) writeFileSync(path.join(h.repo, 'data', `${i}`), 'x');
+    const ran = path.join(h.dataDir, 'setup-ran');
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `touch '${ran}'; sleep 30`, copyFiles: ['data'] });
+    const made = create(projectId, 'Copy');
+    await h.waitFor(() => existsSync(path.join(h.worktrees, 'demo', 'copy', 'data')), 'copying');
+    await h.engine.shutdown();
+    const t = await made;
+    expect(t.log.slice(-2).map((l) => [l.level, l.text])).toEqual([
+      ['warning', 'Could not copy data: The app is closing.'],
+      ['warning', `The app closed while this worktree was made: the setup command "touch '${ran}'; sleep 30" did not run. Run it in ${t.worktreePath} if it is needed.`],
+    ]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it('while Finish runs, nothing starts in the task and a second Finish is refused', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});

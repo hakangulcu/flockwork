@@ -750,13 +750,23 @@ export async function unsavedFiles(wt: string, skip: string[], copies: Record<st
   return out;
 }
 
+// Undefined when nothing is there, also when a file stands where one of its folders was.
+function onDisk(p: string): Stats | undefined {
+  try {
+    return lstatSync(p, { throwIfNoEntry: false });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
+    throw err;
+  }
+}
+
 // The files git takes as unchanged whatever is in them (tag S: skip-worktree, a small letter: assume-unchanged), and that
 // are changed all the same. One that is not on disk is left out: a sparse checkout, or nothing to lose.
 async function hiddenEdits(wt: string, files: { tag: string; mode: string; hash: string; file: string }[], limitMs: number): Promise<string[]> {
   const flagged: typeof files = [];
   const edited: string[] = [];
   for (const f of files) {
-    const st = /[Sa-z]/.test(f.tag) && f.mode !== '160000' ? lstatSync(path.join(wt, f.file), { throwIfNoEntry: false }) : undefined;
+    const st = /[Sa-z]/.test(f.tag) && f.mode !== '160000' ? onDisk(path.join(wt, f.file)) : undefined;
     if (!st) continue;
     if (st.isFile() && f.mode !== '120000') flagged.push(f);
     else if (!st.isSymbolicLink() || f.mode !== '120000' || blobHash(readlinkSync(path.join(wt, f.file), 'buffer'), f.hash.length) !== f.hash) edited.push(f.file);

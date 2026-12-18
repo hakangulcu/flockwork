@@ -197,6 +197,15 @@ describe('what Finish also finds', () => {
     writeFileSync(path.join(t.path, 'README.md', 'work.txt'), 'work\n');
     const hidden = (await finish(t.path)).blockers.find((b) => b.text.includes('hidden from git'));
     expect(hidden?.items).toEqual(['README.md', 'link']);
+
+    commit(repo, 'conf/a');
+    git(repo, 'push', '-q');
+    const u = await make('y');
+    git(u.path, 'update-index', '--skip-worktree', 'conf/a');
+    rmSync(path.join(u.path, 'conf'), { recursive: true });
+    writeFileSync(path.join(u.path, 'conf'), 'my notes\n'); // a file where its folder was
+    expect((await finish(u.path)).blockers.flatMap((b) => b.items)).toEqual(['conf']);
+    expect(readFileSync(path.join(u.path, 'conf'), 'utf8')).toBe('my notes\n');
   });
 
   it("the task's own branch, while another one is checked out", async () => {
