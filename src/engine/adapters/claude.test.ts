@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeEnv, createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
-import { FAKE_CLAUDE, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
+import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
 
 const SID = '6f1c2a0e-1111-4222-8333-944455556666';
@@ -18,6 +18,7 @@ afterEach(async () => {
 function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeAdapterOptions = {}) {
   const sc = scenario(home, body);
   const adapter = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE_CLAUDE, sc.file], home, ...options });
+  const images = imageSaver();
   const start = async (options: Partial<StartOptions> = {}) => {
     const chat = await adapter.start({
       account: account('claude'),
@@ -29,12 +30,13 @@ function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeA
       resumeSessionId: SID,
       instructions: 'You are a chat in Orchestrator.',
       mcp: MCP,
+      saveImage: images.saveImage,
       ...options,
     });
     started.push(chat);
     return chat;
   };
-  return { adapter, start, records: sc.records, home };
+  return { adapter, start, records: sc.records, home, images };
 }
 
 const assistant = (content: unknown[], parent: string | null = null, usage?: object) => ({
@@ -331,10 +333,97 @@ describe('claude adapter', () => {
       .filter((r) => r.kind === 'stdin' && r.message.type === 'control_request')
       .map((r) => r.message.request);
     expect(requests).toEqual([
+      { subtype: 'initialize' }, // sent at start, for the slash commands
       { subtype: 'set_model', model: 'sonnet' },
       { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } },
       { subtype: 'set_permission_mode', mode: 'auto' },
     ]);
+  });
+
+  it('reports slash commands, sends pasted images, and shows edit diffs and tool images', async () => {
+    const png = Buffer.from('fake png bytes').toString('base64');
+    const huge = 'A'.repeat(2 * 1024 * 1024); // 1.5 MB decoded: over the stand-in store's 1 MB
+    const { start, records, images } = setup({
+      init: {
+        commands: [
+          { name: 'compact', description: 'Free up context', argumentHint: '<instructions>' },
+          { name: 'notes', description: 'Write notes (user)', argumentHint: '', descriptionEnding: ' (user)' },
+        ],
+      },
+      turns: [
+        [
+          { echo: true },
+          { out: { type: 'system', subtype: 'init', session_id: SID, slash_commands: ['compact', 'notes', 'review'] } },
+          assistant([{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: '/r/new.txt', content: 'one\ntwo\n' } }]),
+          { out: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'File created' }] }, tool_use_result: { type: 'create', filePath: '/r/new.txt', content: 'one\ntwo\n', structuredPatch: [] } } },
+          assistant([{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/r/a.txt', old_string: 'alpha', new_string: 'beta' } }]),
+          {
+            out: {
+              type: 'user',
+              message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e1', content: 'updated' }] },
+              tool_use_result: { filePath: '/r/a.txt', structuredPatch: [{ oldStart: 4, oldLines: 3, newStart: 4, newLines: 3, lines: [' x', '-alpha', '+beta', ' y'] }] },
+            },
+          },
+          // No tool_use_result: the diff comes from the tool's input.
+          assistant([{ type: 'tool_use', id: 'e2', name: 'Edit', input: { file_path: '/r/b.txt', old_string: 'a\nb', new_string: 'a\nc' } }]),
+          toolResult('e2', 'updated'),
+          assistant([{ type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: '/r/pic.png' } }]),
+          {
+            out: {
+              type: 'user',
+              message: {
+                role: 'user',
+                content: [
+                  {
+                    type: 'tool_result',
+                    tool_use_id: 'r1',
+                    content: [
+                      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+                      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: huge } },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          { out: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'compact', description: 'Free up context', argumentHint: '' }] } },
+          result(),
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    await waitFor((e) => e.type === 'commands');
+    chat.prompt('What is in this picture?', [{ mimeType: 'image/png', data: png }]);
+    await waitFor((e) => e.type === 'turn_end');
+
+    const commands = events.filter((e) => e.type === 'commands').map((e) => e.type === 'commands' && e.commands);
+    expect(commands).toEqual([
+      [
+        { name: 'compact', description: 'Free up context', hint: '<instructions>' },
+        { name: 'notes', description: 'Write notes', hint: '' },
+      ],
+      [
+        { name: 'compact', description: 'Free up context', hint: '<instructions>' },
+        { name: 'notes', description: 'Write notes', hint: '' },
+        { name: 'review', description: '', hint: '' },
+      ],
+      [{ name: 'compact', description: 'Free up context', hint: '' }],
+    ]);
+    const user = records().find((r) => r.kind === 'stdin' && r.message.type === 'user').message;
+    expect(user.message.content).toEqual([
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+      { type: 'text', text: 'What is in this picture?' },
+    ]);
+    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [e.item] : []));
+    expect(results.map((r) => r.diffs)).toEqual([
+      [{ path: '/r/new.txt', created: true, truncated: false, hunks: [{ oldStart: 0, newStart: 1, lines: ['+one', '+two'] }] }],
+      [{ path: '/r/a.txt', created: false, truncated: false, hunks: [{ oldStart: 4, newStart: 4, lines: [' x', '-alpha', '+beta', ' y'] }] }],
+      [{ path: '/r/b.txt', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: [' a', '-b', '+c'] }] }],
+      undefined,
+    ]);
+    expect(results[3]).toMatchObject({ images: [{ id: 'img-1', mimeType: 'image/png' }], text: expect.stringMatching(/image of 1\.5 MB was not kept/) });
+    expect(images.saved.map((s) => s.data)).toEqual([png]);
   });
 
   it('reports a crash with an error and a stop without one', async () => {

@@ -16,6 +16,9 @@
 //   edits, deletes or moves files; the rest is allowed in auto mode as usual. Checked with the fake agent only:
 //   whether agy 1.6.0 asks for every edit in "default" mode is not confirmed.
 // - ACP has no questions to the user: Gemini chats never reach 'asked_you'.
+// - Slash commands come as available_commands_update ({ name, description, input: { hint } }) and run when sent
+//   as prompt text ("/name args"). Image prompts only when initialize advertises promptCapabilities.image;
+//   tool calls carry { type: 'diff', path, oldText, newText } and image content. Checked with the fake agent only.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -24,9 +27,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
-import type { Account, Effort, ExistingChat, ModelInfo, PermissionMode, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, parseVersion, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
-import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, StartOptions, TurnUsage } from './types.js';
+import type { Account, Effort, ExistingChat, FileDiff, ImageRef, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import { EventHub, StderrTail, chatEnv, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { lineDiff } from './diff.js';
+import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
 export const TESTED_AGY_VERSIONS = ['1.6.0'];
 
@@ -221,13 +225,15 @@ class GeminiChat implements ChatProcess {
   private readonly permissions = new Map<string, PendingPermission>();
   private readonly toolCalls = new Set<string>();
   private readonly toolResults = new Set<string>();
+  private readonly toolExtras = new Map<string, { diffs: FileDiff[]; images: ImageRef[]; notes: string[] }>(); // until the result
+  private imageInput = false;
   private sessionId = '';
   private configOptions: acp.SessionConfigOption[] = [];
   private permissionMode: PermissionMode;
   private instructionsPending: boolean;
   private replaying = false;
   private inTurn = false;
-  private queued: string[] = [];
+  private queued: { text: string; images: PromptImage[] }[] = [];
   private text = { kind: '' as '' | 'assistant_text' | 'thinking', id: '', value: '' };
   private turnLastText = '';
   private context: { used: number | null; size: number | null } = { used: null, size: null };
@@ -263,6 +269,7 @@ class GeminiChat implements ChatProcess {
   async open(): Promise<void> {
     const agent = this.connection.agent;
     const init = await agent.request('initialize', initializeParams());
+    this.imageInput = init.agentCapabilities?.promptCapabilities?.image === true;
     const mcpServers: acp.McpServer[] = [
       {
         type: 'http',
@@ -290,6 +297,7 @@ class GeminiChat implements ChatProcess {
     if (typeof tier === 'string') lastPlan = tier;
     this.configOptions = opened.configOptions ?? [];
     this.hub.emit({ type: 'session', sessionId: this.sessionId });
+    this.hub.emit({ type: 'image_input', supported: this.imageInput });
 
     await this.setOption('model', this.options.model);
     if (this.options.effort) await this.setOption('thought_level', this.thoughtLevel(this.options.effort));
@@ -319,17 +327,17 @@ class GeminiChat implements ChatProcess {
     return this.stderr.value;
   }
 
-  prompt(text: string): void {
+  prompt(text: string, images: PromptImage[] = []): void {
     if (this.inTurn) {
-      this.queued.push(text);
+      this.queued.push({ text, images });
       return;
     }
-    void this.runTurn(text);
+    void this.runTurn({ text, images });
   }
 
-  sendNow(text: string): void {
+  sendNow(text: string, images: PromptImage[] = []): void {
     // ACP has no input during a turn: it runs as a follow-up prompt inside the same turn.
-    this.prompt(text);
+    this.prompt(text, images);
   }
 
   answerQuestion(): void {
@@ -379,22 +387,28 @@ class GeminiChat implements ChatProcess {
 
   // One prompt() is one turn: text given with sendNow meanwhile runs as follow-up prompts, one at a
   // time, and the turn ends (one turn_end) when none is left.
-  private async runTurn(text: string): Promise<void> {
+  private async runTurn(first: { text: string; images: PromptImage[] }): Promise<void> {
     this.inTurn = true;
     this.turnLastText = '';
     this.setState('working');
     const sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
     const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
     let limitHit = false;
-    let next: string | null = text;
+    let next: { text: string; images: PromptImage[] } | null = first;
     while (next !== null) {
-      let body = next;
+      let body = next.text;
       const withInstructions = this.instructionsPending;
-      if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next}`;
+      if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
+      const prompt: acp.ContentBlock[] = [{ type: 'text', text: body }];
+      if (next.images.length && this.imageInput) {
+        prompt.unshift(...next.images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
+      } else if (next.images.length) {
+        this.item({ type: 'error', text: 'agy does not take images in this chat: the message went without them.' });
+      }
       try {
         const response = (await this.connection.agent.request('session/prompt', {
           sessionId: this.sessionId,
-          prompt: [{ type: 'text', text: body }],
+          prompt,
         })) as acp.PromptResponse & { usage?: Json };
         if (withInstructions) this.instructionsPending = false; // only once agy has taken them
         this.flushText();
@@ -409,7 +423,10 @@ class GeminiChat implements ChatProcess {
         this.queued = [];
       }
       const queued = this.queued.splice(0);
-      next = queued.length && !this.stopping && !this.exited ? queued.join('\n\n') : null;
+      next =
+        queued.length && !this.stopping && !this.exited
+          ? { text: queued.map((q) => q.text).join('\n\n'), images: queued.flatMap((q) => q.images) }
+          : null;
     }
     this.inTurn = false;
     if (this.exited) return;
@@ -474,8 +491,10 @@ class GeminiChat implements ChatProcess {
   }
 
   private onUpdate(params: acp.SessionNotification): void {
-    if (this.replaying || params.sessionId !== this.sessionId) return;
+    if (params.sessionId !== this.sessionId) return;
     const u = params.update as Json;
+    if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
+    if (this.replaying) return;
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -484,11 +503,13 @@ class GeminiChat implements ChatProcess {
       case 'tool_call':
         this.flushText();
         this.toolCall(u);
+        this.toolContent(u);
         if (u.status === 'completed' || u.status === 'failed') this.toolResult(u);
         return;
       case 'tool_call_update':
         this.flushText();
         if (!this.toolCalls.has(u.toolCallId) && (u.name || u.title)) this.toolCall(u);
+        this.toolContent(u);
         if (u.status === 'completed' || u.status === 'failed') this.toolResult(u);
         return;
       case 'usage_update':
@@ -520,11 +541,52 @@ class GeminiChat implements ChatProcess {
     this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });
   }
 
+  private onCommands(list: unknown): void {
+    if (!Array.isArray(list)) return;
+    const commands: SlashCommand[] = list
+      .filter((c): c is Json => !!c && typeof c === 'object' && typeof c.name === 'string' && c.name !== '')
+      .map((c) => ({
+        name: c.name.replace(/^\//, ''),
+        description: typeof c.description === 'string' ? c.description : '',
+        hint: typeof c.input?.hint === 'string' ? c.input.hint : '',
+      }));
+    this.hub.emit({ type: 'commands', commands });
+  }
+
+  // Diffs and images a tool call carries; an update may repeat them, so the last ones per file count.
+  private toolContent(u: Json): void {
+    if (!Array.isArray(u.content) || this.toolResults.has(u.toolCallId)) return;
+    const extras = this.toolExtras.get(u.toolCallId) ?? { diffs: [], images: [], notes: [] };
+    for (const c of u.content as Json[]) {
+      if (c?.type === 'diff' && typeof c.path === 'string' && typeof c.newText === 'string') {
+        const diff = lineDiff(c.path, typeof c.oldText === 'string' ? c.oldText : null, c.newText);
+        extras.diffs = [...extras.diffs.filter((d) => d.path !== c.path), diff];
+      } else if (c?.type === 'content' && c.content?.type === 'image' && typeof c.content.data === 'string') {
+        if (extras.images.length + extras.notes.length >= 8) continue; // the same image again in a later update
+        const ref = this.options.saveImage(String(c.content.mimeType ?? ''), c.content.data);
+        if (ref) extras.images.push(ref);
+        else extras.notes.push(imageNote(c.content.data));
+      }
+    }
+    this.toolExtras.set(u.toolCallId, extras);
+  }
+
   private toolResult(u: Json): void {
     if (this.toolResults.has(u.toolCallId)) return;
     this.toolResults.add(u.toolCallId);
-    const text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
-    this.item({ type: 'tool_result', callId: u.toolCallId, ok: u.status === 'completed' && !exitedNonzero(u, text), text });
+    const extras = this.toolExtras.get(u.toolCallId);
+    this.toolExtras.delete(u.toolCallId);
+    let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
+    const ok = u.status === 'completed' && !exitedNonzero(u, text);
+    if (extras?.notes.length) text = [text, ...extras.notes].filter(Boolean).join('\n');
+    this.item({
+      type: 'tool_result',
+      callId: u.toolCallId,
+      ok,
+      text,
+      ...(extras?.images.length ? { images: extras.images } : {}),
+      ...(extras?.diffs.length ? { diffs: extras.diffs } : {}),
+    });
   }
 
   private item(item: TranscriptItem): void {

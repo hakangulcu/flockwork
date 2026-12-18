@@ -145,3 +145,9 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
+
+// What a tool result says in place of an image the app did not keep.
+export function imageNote(base64: string): string {
+  const mb = ((base64.length * 3) / 4 / 1024 / 1024).toFixed(1);
+  return `[An image of ${mb} MB was not kept: the app keeps PNG, JPEG, GIF and WebP images up to 5 MB.]`;
+}

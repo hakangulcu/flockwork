@@ -39,7 +39,7 @@ async function main(): Promise<void> {
     log(`no providers: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const engine = new Engine({ store, adapters, accounts, log });
+  const engine = new Engine({ store, adapters, accounts, log, imagesDir: path.join(dataDir, 'images') });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({
     engine,

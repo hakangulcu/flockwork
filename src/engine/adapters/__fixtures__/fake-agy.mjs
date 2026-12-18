@@ -1,7 +1,9 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, turns: [[step, ...], ...] }
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, promptCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// promptCapabilities goes into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
+// answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
 // and records it), { fail: <message> } (the prompt fails), or { respond: <prompt response> }.
 // crash: print this to stderr and exit at once. Two prompts open at the same time are recorded.
@@ -32,9 +34,15 @@ let openPrompts = 0;
 let configOptions = scenario.configOptions;
 const app = acp
   .agent()
-  .onRequest('initialize', () => ({ protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } }))
-  .onRequest('session/new', ({ params }) => {
+  .onRequest('initialize', () => ({
+    protocolVersion: acp.PROTOCOL_VERSION,
+    agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} }, promptCapabilities: scenario.promptCapabilities ?? {} },
+  }))
+  .onRequest('session/new', ({ params, client }) => {
     record({ kind: 'request', method: 'session/new', params });
+    setTimeout(async () => {
+      for (const update of scenario.afterOpen ?? []) await client.notify('session/update', { sessionId: scenario.sessionId, update });
+    }, 0);
     return { sessionId: scenario.sessionId, configOptions };
   })
   .onRequest('session/load', async ({ params, client }) => {

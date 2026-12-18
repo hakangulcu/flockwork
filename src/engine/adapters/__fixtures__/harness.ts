@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Account } from '../../../shared/protocol.js';
+import type { Account, ImageRef } from '../../../shared/protocol.js';
 import type { ChatProcess, ChatProcessEvent } from '../types.js';
 
 export const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.mjs');
@@ -50,4 +50,17 @@ export function recorder(chat: ChatProcess) {
     }
   };
   return { events, waitFor };
+}
+
+// A stand-in for the engine's image store: keeps what it was given, refuses images over `maxBytes`.
+export function imageSaver(maxBytes = 1024 * 1024) {
+  const saved: { ref: ImageRef; data: string }[] = [];
+  const saveImage = (mimeType: string, data: string): ImageRef | null => {
+    const bytes = Math.floor((data.length * 3) / 4);
+    if (bytes > maxBytes) return null;
+    const ref = { id: `img-${saved.length + 1}`, mimeType, bytes };
+    saved.push({ ref, data });
+    return ref;
+  };
+  return { saveImage, saved };
 }

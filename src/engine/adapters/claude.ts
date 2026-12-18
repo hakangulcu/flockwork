@@ -14,20 +14,30 @@
 //   with allow and updatedInput { questions, answers: { <question text>: <label(s), comma separated> } };
 //   the CLI's own schema for the tool's input describes `answers` that way. Checked with the fake CLI only.
 // - --disallowedTools takes a comma separated list; those tools are not offered to the model at all.
+// - The `initialize` control request (as the SDK sends first) answers with the slash commands and their descriptions;
+//   it keeps --append-system-prompt. `system/commands_changed` and the init's `slash_commands` update the list.
+//   A command runs when its text ("/compact") is sent as a user message; a local one (/cost) answers with a
+//   "<synthetic>" assistant message.
+// - A user message may carry image blocks ({ type: 'image', source: { type: 'base64', media_type, data } }).
+//   Tool results carry image blocks the same way (Read of a PNG), and the user message around an edit's result has
+//   tool_use_result: Edit { filePath, structuredPatch: [{ oldStart, newStart, lines }] }, Write { type: 'create',
+//   filePath, content } for a new file.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import readline from 'node:readline';
-import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
+import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
   type AccountProbe,
   type Adapter,
   type ChatProcess,
   type ChatProcessEvent,
+  type PromptImage,
   type StartOptions,
   type TurnUsage,
 } from './types.js';
@@ -90,7 +100,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000);
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage);
     },
 
     listExisting(account) {
@@ -232,6 +242,40 @@ function blockText(content: unknown): string {
   return '';
 }
 
+// The command list of initialize or commands_changed: [{ name, description, argumentHint, descriptionEnding? }].
+function toCommands(list: unknown): SlashCommand[] | null {
+  if (!Array.isArray(list)) return null;
+  return list
+    .filter((c): c is Json => !!c && typeof c === 'object' && typeof c.name === 'string' && c.name !== '')
+    .map((c) => {
+      let description = typeof c.description === 'string' ? c.description : '';
+      if (typeof c.descriptionEnding === 'string' && c.descriptionEnding && description.endsWith(c.descriptionEnding)) {
+        description = description.slice(0, -c.descriptionEnding.length);
+      }
+      return { name: c.name, description, hint: typeof c.argumentHint === 'string' ? c.argumentHint : '' };
+    });
+}
+
+// The diff an edit tool made, from the CLI's own tool_use_result, else from the tool's input.
+function editDiff(name: string, input: Json | undefined, result: Json | undefined): FileDiff | null {
+  const path = String(result?.filePath ?? input?.file_path ?? '');
+  if (!path) return null;
+  if (result?.type === 'create' && typeof result.content === 'string') return lineDiff(path, null, result.content);
+  const patched = fromStructuredPatch(path, result?.structuredPatch, false);
+  if (patched) return patched;
+  if (!input) return null;
+  if (name === 'Write' && typeof input.content === 'string') return lineDiff(path, null, input.content);
+  if (name === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+    return lineDiff(path, input.old_string, input.new_string);
+  }
+  if (name === 'MultiEdit' && Array.isArray(input.edits)) {
+    const edits = (input.edits as Json[]).filter((e) => typeof e?.old_string === 'string' && typeof e?.new_string === 'string');
+    const parts = edits.map((e) => lineDiff(path, e.old_string, e.new_string));
+    return parts.length ? { path, created: false, truncated: parts.some((p) => p.truncated), hunks: parts.flatMap((p) => p.hunks) } : null;
+  }
+  return null;
+}
+
 function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -249,6 +293,8 @@ class ClaudeChat implements ChatProcess {
   private readonly controls = new Map<string, PendingControl>();
   private readonly permissions = new Map<string, unknown>(); // request id -> tool input
   private readonly subagentTasks = new Set<string>();
+  private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
+  private commands: SlashCommand[] = [];
   private reportedSessionId: string | null = null;
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private lastModel: string | null = null;
@@ -268,6 +314,7 @@ class ClaudeChat implements ChatProcess {
     private readonly child: ChildProcessWithoutNullStreams,
     sessionId: string,
     private readonly stopGraceMs: number,
+    private readonly saveImage: (mimeType: string, base64: string) => ImageRef | null,
   ) {
     if (child.pid) ownPids.add(child.pid);
     this.reportSession(sessionId);
@@ -283,25 +330,30 @@ class ClaudeChat implements ChatProcess {
       }
     });
     child.once('exit', (code, signal) => this.onExit(code, signal));
+    // As the SDK does first: the answer lists the slash commands, with descriptions, before the first turn.
+    this.control({ subtype: 'initialize' }).then(
+      (response) => this.setCommands(toCommands(response.commands)),
+      () => {}, // an older CLI without initialize still reports its commands in each turn's init
+    );
   }
 
   on(listener: (event: ChatProcessEvent) => void): () => void {
     return this.hub.on(listener);
   }
 
-  prompt(text: string): void {
+  prompt(text: string, images: PromptImage[] = []): void {
     this.turnOpen = true;
     this.interrupted = false;
     this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
     this.limitResetsAt = undefined;
-    this.promptUuid = this.writeUser(text);
+    this.promptUuid = this.writeUser(text, images);
     this.setState('working');
   }
 
-  sendNow(text: string): void {
-    if (!this.turnOpen) return this.prompt(text);
+  sendNow(text: string, images: PromptImage[] = []): void {
+    if (!this.turnOpen) return this.prompt(text, images);
     // Part of the running turn: the CLI takes it at the next tool boundary, or runs it right after.
-    this.writeUser(text);
+    this.writeUser(text, images);
   }
 
   answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {
@@ -353,11 +405,25 @@ class ClaudeChat implements ChatProcess {
     this.child.stdin.write(JSON.stringify(message) + '\n');
   }
 
-  private writeUser(text: string): string {
+  private writeUser(text: string, images: PromptImage[] = []): string {
     const uuid = randomUUID();
     this.untaken.add(uuid);
-    this.write({ type: 'user', uuid, message: { role: 'user', content: text } });
+    const content = images.length
+      ? [
+          ...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mimeType, data: i.data } })),
+          ...(text ? [{ type: 'text', text }] : []),
+        ]
+      : text;
+    this.write({ type: 'user', uuid, message: { role: 'user', content } });
     return uuid;
+  }
+
+  private setCommands(commands: SlashCommand[] | null): void {
+    if (!commands) return;
+    const same = commands.length === this.commands.length && commands.every((c, i) => JSON.stringify(c) === JSON.stringify(this.commands[i]));
+    if (same) return;
+    this.commands = commands;
+    this.emit({ type: 'commands', commands });
   }
 
   private control(request: Json): Promise<Json> {
@@ -461,6 +527,9 @@ class ClaudeChat implements ChatProcess {
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (!block || typeof block !== 'object') continue;
       if (block.type === 'tool_use') {
+        if (EDIT_TOOLS.includes(String(block.name)) && block.input && typeof block.input === 'object') {
+          this.edits.set(String(block.id), { name: String(block.name), input: block.input });
+        }
         this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
       } else if (parent) {
         continue; // a subagent's own words stay inside the subagent; its tool calls are shown
@@ -479,13 +548,40 @@ class ClaudeChat implements ChatProcess {
     }
     const content = m.message?.content;
     if (!Array.isArray(content)) return;
-    for (const block of content) {
-      if (block?.type !== 'tool_result') continue;
-      this.item({ type: 'tool_result', callId: String(block.tool_use_id), ok: !block.is_error, text: blockText(block.content) });
+    const results = content.filter((b) => b?.type === 'tool_result');
+    for (const block of results) {
+      const callId = String(block.tool_use_id);
+      let text = blockText(block.content);
+      const images: ImageRef[] = [];
+      for (const b of Array.isArray(block.content) ? block.content : []) {
+        if (b?.type !== 'image' || b.source?.type !== 'base64' || typeof b.source.data !== 'string') continue;
+        const ref = this.saveImage(String(b.source.media_type ?? ''), b.source.data);
+        if (ref) images.push(ref);
+        else text = [text, imageNote(b.source.data)].filter(Boolean).join('\n');
+      }
+      const edit = this.edits.get(callId);
+      this.edits.delete(callId);
+      // tool_use_result describes the message's one result.
+      const diff = edit && !block.is_error ? editDiff(edit.name, edit.input, results.length === 1 ? m.tool_use_result : undefined) : null;
+      this.item({
+        type: 'tool_result',
+        callId,
+        ok: !block.is_error,
+        text,
+        ...(images.length ? { images } : {}),
+        ...(diff ? { diffs: [diff] } : {}),
+      });
     }
   }
 
   private onSystem(m: Json): void {
+    if (m.subtype === 'commands_changed') return this.setCommands(toCommands(m.commands));
+    if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
+      // Names only: keep the descriptions already known.
+      const known = new Map(this.commands.map((c) => [c.name, c]));
+      const names = (m.slash_commands as unknown[]).filter((n): n is string => typeof n === 'string' && n !== '');
+      return this.setCommands(names.map((name) => known.get(name) ?? { name, description: '', hint: '' }));
+    }
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);
     if (m.subtype === 'task_started' && isSubagent) {

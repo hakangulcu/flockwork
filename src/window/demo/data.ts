@@ -178,6 +178,11 @@ export function makeDemo(now = Date.now()): DemoData {
       limitResetsAt: null,
       unread: false,
       openReason: null,
+      commands: [
+        { name: 'compact', description: 'Free up context by summarizing the conversation so far', hint: '<optional instructions>' },
+        { name: 'review', description: 'Review the changes on this branch', hint: '' },
+      ],
+      imageInput: !gemini,
       createdAt: ago(60),
       ...x,
     };

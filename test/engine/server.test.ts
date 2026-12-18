@@ -1,4 +1,6 @@
+import { readdirSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent } from '../../src/shared/protocol.js';
@@ -180,6 +182,46 @@ describe('window commands', () => {
     expect(chat.name).toBe('A');
     const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
     expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
+  });
+});
+
+describe('the full-size chat view', () => {
+  it('keeps pasted images as files and sends them with the text; refuses large ones and chats without image input', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', G: 'Gemini' });
+    const png = Buffer.from('a small png').toString('base64');
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'What is this?', images: [{ mimeType: 'image/png', data: png }] });
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result !== null));
+    expect(turn.images).toEqual([{ mimeType: 'image/png', data: png }]);
+    const items = await h.cmd<{ item: { type: string; images?: { id: string }[] } }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 });
+    const said = items.find((e) => e.item.type === 'user_text')!.item;
+    expect(said.images).toEqual([{ id: expect.any(String), mimeType: 'image/png', bytes: 11 }]);
+    // A file in the data folder, not a row: the window loads it by id.
+    expect(readdirSync(path.join(h.dataDir, 'images'))).toEqual([`${said.images![0]!.id}.png`]);
+    expect(await h.cmd({ type: 'get_image', id: said.images![0]!.id })).toEqual({ mimeType: 'image/png', data: png });
+    await expect(h.cmd({ type: 'get_image', id: '../orchestrator.db' })).rejects.toThrow('No such image.');
+
+    const big = Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64');
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType: 'image/png', data: big }] })).rejects.toThrow(
+      'The image is 5.0 MB; images up to 5.0 MB can be sent.',
+    );
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType: 'image/tiff', data: png }] })).rejects.toThrow(/PNG, JPEG, GIF or WebP/);
+    h.proc('G').emit({ type: 'image_input', supported: false });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('G').id, text: 'x', images: [{ mimeType: 'image/png', data: png }] })).rejects.toThrow(/does not take images/);
+    expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
+  });
+
+  it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
+    h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
+    expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
+
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' });
+    expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A'))).toMatchObject({ prompt: '/compact keep the plan' });
   });
 });
 
