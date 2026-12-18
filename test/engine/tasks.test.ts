@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
-import type { FinishResult, Id, Task } from '../../src/shared/protocol.js';
+import type { FinishResult, Id, MergeState, Task } from '../../src/shared/protocol.js';
 import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
+
+vi.setConfig({ testTimeout: 30_000 }); // many git commands, slow ones on a busy machine
 
 let h: Harness;
 afterEach(async () => {
@@ -527,6 +529,88 @@ describe('task worktrees', () => {
   });
 });
 
+describe("a task's branch on its way into the base", () => {
+  it('waits for the coder, starts a stopped one on the click, holds its next turn during the merge, and Finish then sees the branch as landed', { timeout: 60_000 }, async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    git(h.repo, 'remote', 'remove', 'origin');
+    git(h.repo, 'config', 'user.name', 'Test'); // the app's own merge uses the repository's identity
+    git(h.repo, 'config', 'user.email', 'test@example.com');
+    const t = await create(projectId, 'Local');
+    await openChat(projectId, t.id, 'Coder', true);
+    const look = () => h.cmd<MergeState>({ type: 'get_merge', taskId: t.id });
+
+    const work = gate();
+    const writing = turn('Coder', async () => {
+      writeFileSync(path.join(t.worktreePath!, 'README.md'), 'task\n');
+      await work.promise;
+      return 'written';
+    });
+    await h.waitFor(() => h.chat('Coder').state === 'working', 'coder at work');
+    expect(await look()).toMatchObject({ step: 'blocked', blocker: { text: '"Coder" is still at work', ask: null } });
+    await expect(h.cmd({ type: 'ask_coder', taskId: t.id, job: 'commit' })).rejects.toThrow('"Coder" is still at work');
+    work.open();
+    await writing;
+    expect(await look()).toMatchObject({ step: 'blocked', blocker: { items: ['README.md'], ask: 'commit' } });
+
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id });
+    const prompts: string[] = [];
+    h.scripts.set('Coder', (p) => {
+      prompts.push(p);
+      git(t.worktreePath!, 'commit', '-qam', 'done');
+      return 'committed';
+    });
+    await h.cmd({ type: 'ask_coder', taskId: t.id, job: 'commit' });
+    await h.waitFor(() => prompts.length && ['idle', 'finished_unread'].includes(h.chat('Coder').state), 'the stopped coder committed');
+    expect(prompts[0]).toContain(`Commit everything that belongs to it on branch task/local in ${t.worktreePath}`);
+    commitIn(h.repo, 'base.txt');
+    expect(await look()).toMatchObject({ way: 'merge', step: 'ready', behind: true });
+
+    // A hook keeps the merge going while another chat writes to the coder.
+    const marker = path.join(h.dataDir, 'hook-runs');
+    const go = path.join(h.dataDir, 'go');
+    writeFileSync(path.join(h.repo, '.git', 'hooks', 'pre-merge-commit'), `#!/bin/sh\ntouch '${marker}'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 });
+    await openChat(projectId, null, 'Lead');
+    const merging = h.cmd<MergeState>({ type: 'merge_task', taskId: t.id });
+    await h.waitFor(() => existsSync(marker), 'the merge runs');
+    const before = h.turns.filter((x) => x.chat === 'Coder').length;
+    h.scripts.set('Coder', () => `base is ${git(h.repo, 'log', '-1', '--format=%s', 'main')}`);
+    await turn('Lead', async (_p, ctx) => (await ctx.call('tell', { chat: 'Coder', message: 'news', reason: 'r', summary: 's' })).text);
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'hi' })).rejects.toThrow('is being merged');
+    await expect(h.cmd({ type: 'finish_task', taskId: t.id })).rejects.toThrow('is being merged');
+    expect(h.turns.filter((x) => x.chat === 'Coder')).toHaveLength(before);
+    writeFileSync(go, '');
+    expect((await merging).running).toBeNull();
+    const held = await h.waitFor(() => h.turns.filter((x) => x.chat === 'Coder')[before]?.result, 'the coder got the message after the merge');
+    expect(held).toBe("base is Merge branch 'main' into task/local");
+    expect(readFileSync(path.join(h.repo, 'README.md'), 'utf8')).toBe('task\n');
+    expect((await look()).step).toBe('landed');
+    expect(await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id })).toMatchObject({ removed: true, blockers: [] });
+  });
+
+  it('a push can be cancelled and done again, and the chats go on', { timeout: 60_000 }, async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const t = await create(projectId, 'Remote');
+    await openChat(projectId, t.id, 'Coder', true);
+    await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
+    commitIn(t.worktreePath!, 'a.txt');
+    const marker = path.join(h.dataDir, 'hook-runs');
+    const hook = path.join(h.repo, '.git', 'hooks', 'pre-push');
+    writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nsleep 30\n`, { mode: 0o755 });
+    const pushing = h.cmd<MergeState>({ type: 'push_task', taskId: t.id });
+    await h.waitFor(() => existsSync(marker), 'the push runs');
+    expect((await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id })).running).toBe('push');
+    expect(await h.cmd({ type: 'cancel_merge', taskId: t.id })).toMatchObject({ step: 'ready', running: null });
+    expect((await pushing).step).toBe('ready');
+    expect(task(t.id).log.at(-1)).toMatchObject({ level: 'info', text: expect.stringContaining('The push was cancelled.') });
+    writeFileSync(hook, '#!/bin/sh\n', { mode: 0o755 });
+    expect(await h.cmd({ type: 'push_task', taskId: t.id })).toMatchObject({ step: 'pushed', commits: 0 });
+    expect(git(h.origin, 'rev-parse', 'task/remote')).toBe(git(t.worktreePath!, 'rev-parse', 'HEAD'));
+    expect(h.chat('Coder').state).toBe('idle');
+  });
+});
+
 describe('suggested tasks', () => {
   it('a new_task call becomes a suggested task that starts with its worktree in one step, or is dismissed', async () => {
     h = await startHarness();
@@ -645,7 +729,7 @@ describe('suggested tasks', () => {
 });
 
 describe('a shared master staffs a task', () => {
-  it('open_chat opens only in an open task of the caller\'s project, under that task\'s rules', { timeout: 30_000 }, async () => {
+  it('open_chat opens only in an open task of the caller\'s project, under that task\'s rules', async () => {
     h = await startHarness({ stopTimeoutMs: 1_000 });
     const { projectId } = await h.setup({ Master: 'Claude Work' });
     const master = h.chat('Master').id;

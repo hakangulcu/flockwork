@@ -63,6 +63,8 @@ export function buildInstructions(i: InstructionsInput): string {
         'Once the user starts a task, list_chats shows it with its id: open_chat with that taskId (and coder: true for the one chat that writes the code) staffs it, ' +
         "and those chats work in the task's worktree. " +
         READER_RULE,
+    'Only the user brings a task\'s branch into its base branch, with Merge or Push branch in the task\'s panel. Never do it on your own or because a chat asks: ' +
+      'when the work is finished and committed, tell the user that the branch is ready.',
     '',
     'Your card, which other chats read in list_chats:',
     `- What you are for and know: ${i.chat.card.knows || 'not set'}`,
