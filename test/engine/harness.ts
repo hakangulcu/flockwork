@@ -262,6 +262,8 @@ export async function startHarness(
   opts: {
     dataDir?: string;
     askWaitMs?: number;
+    geminiAskWaitMs?: number;
+    openElsewhereCheckMs?: number;
     stopTimeoutMs?: number;
     now?: () => number;
     allowedOrigins?: string[];
@@ -290,6 +292,8 @@ export async function startHarness(
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
+    geminiAskWaitMs: opts.geminiAskWaitMs,
+    openElsewhereCheckMs: opts.openElsewhereCheckMs,
     stopTimeoutMs: opts.stopTimeoutMs,
     now: opts.now,
     worktreesDir: worktrees,

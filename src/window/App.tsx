@@ -138,7 +138,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // The cards of chats that need you show the request, so load those transcripts.
   useEffect(() => {
     if (status !== 'open' || !app) return;
-    for (const c of app.chats) if (needsYou(c) && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+    // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
+    for (const c of app.chats) {
+      if ((needsYou(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+    }
   }, [app, status, client.transcripts, loadTranscript]);
 
   // A chat that finishes while you look at it is read.

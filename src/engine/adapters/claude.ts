@@ -108,7 +108,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage);
+      const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage, costSoFar);
     },
 
     listExisting(account) {
@@ -308,7 +309,6 @@ class ClaudeChat implements ChatProcess {
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private lastModel: string | null = null;
   private lastContextTokens: number | null = null;
-  private costSoFar = 0; // the last total_cost_usd of this process
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
   private turnOpen = false; // between prompt() and its one turn_end
   private interrupted = false;
@@ -324,6 +324,7 @@ class ClaudeChat implements ChatProcess {
     sessionId: string,
     private readonly stopGraceMs: number,
     private readonly saveImage: (mimeType: string, base64: string) => ImageRef | null,
+    private costSoFar: number, // the last total_cost_usd reported for this session
   ) {
     if (child.pid) ownPids.add(child.pid);
     this.reportSession(sessionId);
@@ -624,10 +625,11 @@ class ClaudeChat implements ChatProcess {
     this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
     this.turn.output = add(this.turn.output, u.output_tokens);
     this.turn.cacheRead = add(this.turn.cacheRead, u.cache_read_input_tokens);
-    // total_cost_usd is the process's running total, not this result's cost.
+    // total_cost_usd is a running total, not this result's cost: the session's, also across a --resume.
+    // A total below the last one means the CLI counted from zero again: then all of it is this turn's.
     const total = num(m.total_cost_usd);
     if (total !== null) {
-      this.turn.cost = (this.turn.cost ?? 0) + Math.max(0, total - this.costSoFar);
+      this.turn.cost = (this.turn.cost ?? 0) + (total >= this.costSoFar ? total - this.costSoFar : total);
       this.costSoFar = total;
     }
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
@@ -653,6 +655,7 @@ class ClaudeChat implements ChatProcess {
       outputTokens: this.turn.output,
       cacheReadTokens: this.turn.cacheRead,
       costUsd: this.turn.cost,
+      sessionCostUsd: this.costSoFar,
       contextTokens: this.lastContextTokens,
       contextWindow: num(mainModel?.contextWindow),
     };

@@ -191,6 +191,23 @@ describe('asks between chats', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
   });
+  it("a Gemini chat's ask returns its ticket before agy's 3-minute tool limit; a Claude chat's ask waits on", async () => {
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 50 });
+    await h.setup({ Gem: 'Gemini', Work: 'Claude Work', Slow: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Slow', async (p) => {
+      await hold.promise;
+      return `answer to ${p.split('\n').at(-1)}`;
+    });
+    for (const name of ['Gem', 'Work']) {
+      h.scripts.set(name, async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Slow', message: name })).text : 'read it'));
+      await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
+    }
+    expect(await h.waitFor(resultOf('Gem'), 'Gemini ticket')).toMatch(/Ticket \w+/);
+    expect(h.chat('Work').waitingFor).toBe(h.chat('Slow').id);
+    hold.open();
+    expect(await h.waitFor(resultOf('Work'), 'Work answered')).toBe('answer to Work');
+  });
 });
 
 describe('permission requests', () => {
@@ -356,7 +373,7 @@ describe('what the user hears', () => {
     expect(await h.waitFor(resultOf('Asker'), 'Asker result')).toBe('Quiet ended its turn without a reply (last step: edit_file was refused).');
   });
 
-  it('only turns the user started mark a chat unread and notify, also for a chat another chat manages', async () => {
+  it('only turns for the user or a top-level chat\'s own job mark a chat unread and notify, never answers to a chat', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
     h.scripts.set('Lead', async (_p, ctx) => {
@@ -372,9 +389,17 @@ describe('what the user hears', () => {
     expect(notifies('Lead finished')).toHaveLength(1);
     // The user writes to the managed chat: its end notifies.
     await h.waitFor(() => h.chat('Kid')?.state === 'idle', 'Kid started');
+    h.scripts.set('Kid', async (_p, ctx) => {
+      await ctx.call('tell', { chat: 'Lead', message: 'all done' });
+      return 'reported';
+    });
+    h.scripts.set('Lead', () => 'the job is done');
     await h.cmd({ type: 'send', chatId: h.chat('Kid').id, text: 'hello' });
     await h.waitFor(() => h.chat('Kid').state === 'finished_unread', 'Kid finished');
     expect(notifies('Kid finished')).toHaveLength(1);
+    // A worker's tell (its report) wakes the top-level master: the end of that turn is news for the user.
+    await h.waitFor(() => notifies('Lead finished').length === 2, 'Lead finished again');
+    expect(notifies('Lead finished')[1]).toMatchObject({ body: 'the job is done' });
   });
 
   it('the user writing into a turn that answers a chat makes it a turn for the user', async () => {
@@ -474,7 +499,7 @@ describe('after a restart', () => {
     expect(limits.find((l) => l.accountId === h.account('Gemini').id)).toMatchObject({ fiveHour: null, weekly: null, reported: false });
   });
 
-  it('a turn cut by quitting leaves a note and shows as finished; a lost ask is noted by the app', async () => {
+  it('a turn cut by quitting leaves a note and shows as finished', async () => {
     h = await startHarness();
     await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
     const never = gate();
@@ -492,8 +517,6 @@ describe('after a restart', () => {
     expect(h.chat('Busy')).toMatchObject({ state: 'finished_unread', unread: true });
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
     expect(items.at(-1)).toEqual({ type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
-    const lost = h.engine.snapshot().messages.find((m) => m.kind === 'note' && m.to === h.chat('Asker').id);
-    expect(lost?.from).toBe('app');
   });
 
   it('a chat that was only starting when the app quit gets no note', async () => {

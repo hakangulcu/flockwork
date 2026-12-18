@@ -447,6 +447,7 @@ describe('suggested tasks', () => {
       await ctx.call('new_task', { name: 'Rename helpers', reason: 'Not now' });
       return 'suggested two';
     });
+    h.scripts.set('Master', () => 'staffing it');
     const [split, rename] = h.engine.snapshot().tasks;
     expect(split).toMatchObject({ status: 'suggested', suggestedBy: h.chat('Master').id, reason: 'A separate coding job', worktreePath: null });
     expect(h.engine.snapshot().messages.filter((m) => m.kind === 'new_task').map((m) => [m.from, m.to, m.text])).toEqual([
@@ -472,6 +473,9 @@ describe('suggested tasks', () => {
     ]);
     expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['rename-helpers', 'split-the-parser']);
     expect(task(rename!.id).status).toBe('open');
+    // Each Start gives the master a turn to staff its task.
+    const told = () => h.turns.filter((t) => t.chat === 'Master' && t.prompt.includes('The user started the task you suggested') && t.result);
+    await h.waitFor(() => told().length === 2, 'Master told of both starts');
 
     await turn('Master', async (_p, ctx) => {
       await ctx.call('new_task', { name: 'Not wanted', reason: 'Not now' });
@@ -530,7 +534,7 @@ describe('a shared master staffs a task', () => {
     const { projectId } = await h.setup({ Master: 'Claude Work' });
     const replies: Record<string, { text: string; isError: boolean }> = {};
     const master: Script = async (p, ctx) => {
-      if (!p.includes('[Note from the app]')) {
+      if (!p.includes('started the task you suggested')) {
         await ctx.call('new_task', { name: 'Small fix', reason: 'A coding job' });
         return 'suggested; waiting for the user to start it';
       }
@@ -544,12 +548,12 @@ describe('a shared master staffs a task', () => {
     };
     await turn('Master', master);
     const suggested = h.engine.snapshot().tasks[0]!;
+    // The user's Start alone gives the master its turn: no "Go on" needed.
     const started = await h.cmd<Task>({ type: 'start_suggested_task', taskId: suggested.id });
-    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I started the task. Go on.' });
     await h.waitFor(() => h.turns.filter((t) => t.chat === 'Master')[1]?.result, 'Master staffed it');
 
     expect(h.turns.filter((t) => t.chat === 'Master')[1]!.prompt).toContain(
-      `[Note from the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
+      `[From the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
     );
     expect(JSON.parse(replies.listed!.text)).toEqual([{ id: started.id, name: 'Small fix', status: 'open', branch: 'task/small-fix', coder: null }]);
     expect(replies.coder!.isError).toBe(false);

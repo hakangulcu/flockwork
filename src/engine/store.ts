@@ -49,6 +49,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE limits (account_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
+  // The last running cost total each Claude session reported, so a resumed chat's first turn costs only what it adds.
+  `
+  CREATE TABLE session_costs (session_id TEXT PRIMARY KEY, total REAL NOT NULL);
+  `,
 ];
 
 export function scopeKey(scope: RuleScope): string {
@@ -176,6 +180,15 @@ export class Store {
     return (
       this.db.prepare(`SELECT data FROM messages WHERE status IN (${marks}) ORDER BY seq`).all(...statuses) as Row[]
     ).map((r) => parse<Message>(r)!);
+  }
+
+  sessionCost(sessionId: string): number | undefined {
+    const row = this.db.prepare('SELECT total FROM session_costs WHERE session_id = ?').get(sessionId) as Row | undefined;
+    return row ? Number(row.total) : undefined;
+  }
+
+  putSessionCost(sessionId: string, total: number): void {
+    this.db.prepare('INSERT INTO session_costs (session_id, total) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET total = excluded.total').run(sessionId, total);
   }
 
   /* pairs */

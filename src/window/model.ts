@@ -510,8 +510,11 @@ export class Model {
         return 'Stopped';
       case 'starting':
         return 'Starting';
-      case 'finished_unread':
+      case 'finished_unread': {
+        const last = items.at(-1);
+        if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return 'Cut off when the app quit: your last message may not have been handled';
         return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
+      }
     }
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;

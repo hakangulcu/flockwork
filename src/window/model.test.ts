@@ -66,6 +66,13 @@ describe('one-line previews', () => {
   });
 });
 
+describe('a chat card after a restart', () => {
+  it('says a turn the quit cut off was cut off, not finished', () => {
+    const cut = setState(add(start(), { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' }), 'finished_unread');
+    expect(info(cut).doing).toBe('Cut off when the app quit: your last message may not have been handled');
+  });
+});
+
 describe('rules for a new chat', () => {
   const app = start().app!;
   const set = (scope: RuleSet['scope'], x: Partial<RuleSet>): RuleSet => ({

@@ -110,8 +110,16 @@ describe('the chats MCP server', () => {
     expect(await init.json()).toMatchObject({ id: 2, result: { serverInfo: { name: 'orchestrator' } } });
 
     const list = await rpc(url, headers, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
-    const tools = ((await list.json()) as { result: { tools: { name: string; _meta: Record<string, unknown> }[] } }).result.tools;
+    type Listed = { name: string; _meta: Record<string, unknown>; inputSchema: { properties?: Record<string, unknown>; required?: string[] } };
+    const tools = ((await list.json()) as { result: { tools: Listed[] } }).result.tools;
     expect(tools.map((t) => t.name)).toEqual([...CHAT_TOOLS]);
+    // Gemini is told every tool's arguments, as the tools take them, so it calls them without reading schema files.
+    const signature = (t: Listed) => {
+      const all = Object.keys(t.inputSchema.properties ?? {});
+      const required = t.inputSchema.required ?? [];
+      return `${t.name} {${[...required, ...all.filter((a) => !required.includes(a)).map((a) => a + '?')].join(', ')}}`;
+    };
+    expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
   });
 
@@ -236,7 +244,7 @@ describe('the full-size chat view', () => {
 
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
     h = await startHarness();
-    await h.setup({ A: 'Claude Work' });
+    await h.setup({ A: 'Claude Work', G: 'Gemini' });
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
@@ -247,6 +255,10 @@ describe('the full-size chat view', () => {
     for (const text of ['/goal tests pass', '/loop 5m /compact', '/proactive', '/fast', '/advisor', '/output-style', '/usage-credits', '/plan', '/allowed-tools', '/__remote-workflow']) {
       await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text }), text).rejects.toThrow('does not run in the app.');
     }
+    // agy's own list: what would run the chat on its own, change its mode or agy's settings is refused.
+    const agy = ['goal', 'compact', 'schedule', 'browser', 'plan', 'grill-me', 'teamwork', 'learn', 'boost', 'agy-customizations', 'antigravity-guide', 'run-workflow', 'swarm', 'usage'];
+    h.proc('G').emit({ type: 'commands', commands: agy.map(command) });
+    expect(h.chat('G').commands.map((c) => c.name)).toEqual(agy.filter((n) => !['goal', 'schedule', 'plan', 'agy-customizations'].includes(n)));
     // A command the CLI lists under a new name with a refused alias is refused by its new name too.
     h.proc('A').emit({ type: 'commands', commands: [...['compact', 'review'].map(command), { ...command('fresh-start'), aliases: ['clear'] }] });
     expect(h.chat('A').commands.map((c) => c.name)).toEqual(['compact', 'review']);
@@ -374,6 +386,7 @@ describe('restart', () => {
   it('lists every chat without starting a process, and continues a chat with its session on its first message', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Gemini' });
+    h.claude.turnUsage = { sessionCostUsd: 0.3 };
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'remember 7' });
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
     const before = h.engine.snapshot().chats;
@@ -389,32 +402,54 @@ describe('restart', () => {
     await h.cmd({ type: 'send', chatId: a.id, text: 'what was it?' });
     await h.waitFor(() => h.claude.started[0], 'A started');
     expect(h.claude.started[0]!.options.resumeSessionId).toBe(a.sessionId);
+    expect(h.claude.started[0]!.options.sessionCostUsd).toBe(0.3); // its first turn costs only what it adds
     expect(a.sessionId).not.toBeNull();
     expect(h.gemini.started).toHaveLength(0);
   });
 
-  it('an ask still queued when the app closed fails, and its asker reads a note on its next turn instead of a wake', async () => {
+  it('after a restart a delivered tell stays done, queued messages go in with their chat\'s next turn, and only a cut ask is lost', async () => {
     h = await startHarness();
-    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
+    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal', Teller: 'Claude Work', Slow: 'Gemini' });
     const hold = gate();
-    h.scripts.set('Busy', async () => {
-      await hold.promise;
-      return 'done';
+    h.scripts.set('Busy', async (p) => {
+      if (p === 'long job') await hold.promise;
+      return `busy did: ${p.split('\n').at(-1)}`;
     });
-    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text);
+    h.scripts.set('Slow', async () => {
+      await hold.promise;
+      return 'slow done';
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text : `asker read: ${p}`));
+    h.scripts.set('Teller', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      await ctx.call('tell', { chat: 'Asker', message: 'fyi, done earlier' }); // delivered: Asker is free
+      await ctx.call('ask', { chat: 'Slow', message: 'cut me' }).catch(() => null); // delivered, then cut by the quit
+      return 'told';
+    });
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'cut me'), 'Teller asked Slow');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.result), 'Asker took the tell');
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
-    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'status?'), 'ask queued');
     const dataDir = h.dataDir;
     await h.close(true);
 
     h = await startHarness({ dataDir });
-    const state = h.engine.snapshot();
-    expect(state.messages.find((m) => m.kind === 'ask')!.status).toBe('failed');
-    expect(h.claude.started).toHaveLength(0);
-    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'next' });
-    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker'), 'Asker turn');
-    expect(turn.prompt).toContain('was lost when the app closed');
-    expect(turn.prompt).toContain('"Busy"');
+    const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
+    expect([status('fyi, done earlier'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'failed']);
+    const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
+    expect(notes.map((n) => h.engine.snapshot().chats.find((c) => c.id === n.to)!.name)).toEqual(['Teller']);
+    expect(notes[0]!.text).toMatch(/^Your ask to "Slow" was lost when the app closed/);
+    expect(h.claude.started.length + h.gemini.started.length).toBe(0);
+
+    // Busy runs again when the user writes: their message first, then the ask that waited; its answer wakes the asker.
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'next' });
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Busy' && t.result).length === 2, 'Busy took the ask');
+    expect(h.turns.filter((t) => t.chat === 'Busy').map((t) => t.prompt.split('\n').at(-1))).toEqual(['next', 'status?']);
+    const woken = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('[Answer to your ask')), 'Asker woken');
+    expect(woken.prompt).toContain('From chat "Busy"'); // a fresh harness: Busy answers "done: <its prompt>"
+    expect(woken.prompt).toContain('status?');
+    expect(status('status?')).toBe('answered');
   });
 });

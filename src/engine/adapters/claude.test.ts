@@ -125,6 +125,7 @@ describe('claude adapter', () => {
           outputTokens: 50,
           cacheReadTokens: 2000,
           costUsd: 0.01,
+          sessionCostUsd: 0.01,
           contextTokens: 1115,
           contextWindow: 1_000_000,
         },
@@ -295,7 +296,7 @@ describe('claude adapter', () => {
       {
         type: 'turn_end',
         resultText: 'two',
-        usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
+        usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, sessionCostUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
       },
     ]);
     expect(events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state)).toEqual(['working', 'idle']);
@@ -450,6 +451,20 @@ describe('claude adapter', () => {
     await waitFor((e) => e.type === 'turn_end' && events.filter((x) => x.type === 'turn_end').length === 2);
     const costs = events.filter((e) => e.type === 'turn_end').map((e) => (e as { usage: { costUsd: number } }).usage.costUsd);
     expect(costs.map((c) => Math.round(c * 1000) / 1000)).toEqual([0.01, 0.02]);
+  });
+
+  it("costs a resumed session's first turn from the total its last process reported", async () => {
+    const turnCost = async (base: number | undefined, total: number) => {
+      const { start } = setup({ turns: [[result({ total_cost_usd: total })]] });
+      const chat = await start({ sessionCostUsd: base });
+      const { events, waitFor } = recorder(chat);
+      chat.prompt('Again');
+      await waitFor((e) => e.type === 'turn_end');
+      const usage = (events.find((e) => e.type === 'turn_end') as { usage: { costUsd: number; sessionCostUsd: number } }).usage;
+      return [Math.round(usage.costUsd * 1000) / 1000, usage.sessionCostUsd];
+    };
+    expect(await turnCost(0.3, 0.32)).toEqual([0.02, 0.32]); // the CLI's total holds the earlier turns
+    expect(await turnCost(0.3, 0.02)).toEqual([0.02, 0.02]); // a CLI that counts from zero again
   });
 
   it('probes the account without a model call', async () => {

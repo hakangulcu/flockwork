@@ -12,7 +12,9 @@ const MODEL = "Use this chat's Model menu.";
 const PERMISSIONS = "Use this chat's Permissions menu.";
 const ACCOUNT = 'The app never handles logins or billing; do that in a terminal.';
 
-// By every name the CLI takes for them (aliases too). Checked against Claude Code 2.1.352's command list.
+// By every name the CLI takes for them (aliases too). Checked against Claude Code 2.1.352's command list and the one
+// agy 1.6.0 reports (goal, compact, schedule, browser, plan, grill-me, teamwork, learn, boost, agy-customizations,
+// antigravity-guide, run-workflow, swarm, usage).
 const REFUSED: Record<string, string> = {
   exit: 'The app runs this chat; use Stop instead.',
   quit: 'The app runs this chat; use Stop instead.',
@@ -33,6 +35,7 @@ const REFUSED: Record<string, string> = {
   goal: ON_ITS_OWN,
   loop: ON_ITS_OWN,
   proactive: ON_ITS_OWN,
+  schedule: ON_ITS_OWN, // runs the chat again later, outside any turn the app gives it
   config: SETTINGS,
   settings: SETTINGS,
   autocompact: SETTINGS,
@@ -42,6 +45,7 @@ const REFUSED: Record<string, string> = {
   plugins: SETTINGS,
   'update-config': SETTINGS, // a skill that writes hooks and permissions into settings.json
   'fewer-permission-prompts': SETTINGS, // a skill that writes a permission allowlist
+  'agy-customizations': SETTINGS, // edits agy's own rules, workflows and settings
   model: MODEL,
   fast: MODEL,
   advisor: MODEL,
