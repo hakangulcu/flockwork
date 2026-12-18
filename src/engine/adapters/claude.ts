@@ -322,7 +322,8 @@ class ClaudeChat implements ChatProcess {
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
   private turnOpen = false; // between prompt() and its one turn_end
   private interrupted = false;
-  private readonly untaken = new Set<string>(); // uuids of user messages the CLI has not echoed yet
+  private readonly untaken = new Map<string, string>(); // user messages the CLI has not echoed yet: uuid -> text
+  private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
   private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
   private stopping = false;
@@ -364,6 +365,7 @@ class ClaudeChat implements ChatProcess {
   prompt(text: string, images: PromptImage[] = []): void {
     this.turnOpen = true;
     this.interrupted = false;
+    this.earlier = [];
     this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
     this.limitResetsAt = undefined;
     this.promptUuid = this.writeUser(text, images);
@@ -409,9 +411,19 @@ class ClaudeChat implements ChatProcess {
     await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
   }
 
-  async interrupt(): Promise<void> {
-    this.interrupted = true; // the next result ends the turn, whatever the CLI does with queued messages
+  async interrupt(): Promise<string[]> {
+    this.interrupted = true; // the next result ends the turn
+    this.permissions.clear(); // the CLI withdraws its open requests
+    // The CLI would run a message it has not taken yet as a turn of its own right after the interrupt: withdraw it.
+    const unread = [...this.untaken].filter(([uuid]) => uuid !== this.promptUuid);
+    const withdrawn = unread.map(([uuid, text]) =>
+      this.control({ subtype: 'cancel_async_message', message_uuid: uuid }).then(
+        (r) => (r.cancelled ? [text] : []),
+        () => [],
+      ),
+    );
     await this.control({ subtype: 'interrupt' });
+    return (await Promise.all(withdrawn)).flat();
   }
 
   async stop(): Promise<void> {
@@ -432,7 +444,7 @@ class ClaudeChat implements ChatProcess {
 
   private writeUser(text: string, images: PromptImage[] = []): string {
     const uuid = randomUUID();
-    this.untaken.add(uuid);
+    this.untaken.set(uuid, text);
     const content = images.length
       ? [
           ...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mimeType, data: i.data } })),
@@ -485,6 +497,7 @@ class ClaudeChat implements ChatProcess {
   }
 
   private handle(m: Json): void {
+    this.emit({ type: 'alive' });
     if (typeof m.session_id === 'string') this.reportSession(m.session_id);
     switch (m.type) {
       case 'control_response':
@@ -649,7 +662,7 @@ class ClaudeChat implements ChatProcess {
     }
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const resultText = typeof m.result === 'string' ? m.result : '';
-    if (m.is_error) {
+    if (m.is_error && !this.interrupted) {
       const errors = Array.isArray(m.errors) ? m.errors.join('\n') : '';
       this.item({ type: 'error', text: resultText || errors || `The turn ended with ${m.subtype ?? 'an error'}.` });
     }
@@ -657,7 +670,10 @@ class ClaudeChat implements ChatProcess {
     // it belongs to this prompt, so its result ends it.
     // If even the prompt itself was never echoed, this CLI does not replay messages: do not wait.
     const replays = !this.untaken.has(this.promptUuid);
-    if (this.untaken.size > 0 && replays && !this.interrupted) return;
+    if (this.untaken.size > 0 && replays && !this.interrupted) {
+      if (!m.is_error && resultText) this.earlier.push(resultText);
+      return;
+    }
     this.untaken.clear();
     if (!this.turnOpen) {
       this.setState('idle'); // work nobody prompted for (a message the CLI ran after an interrupt)
@@ -680,7 +696,7 @@ class ClaudeChat implements ChatProcess {
       this.emit({ type: 'account_limit', resetsAt: this.limitResetsAt ?? null });
     }
     this.limitResetsAt = undefined;
-    this.emit({ type: 'turn_end', resultText, usage });
+    this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), usage });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
   }
 

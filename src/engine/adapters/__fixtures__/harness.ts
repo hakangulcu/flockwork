@@ -42,7 +42,9 @@ export function account(provider: 'claude' | 'gemini', configDir: string | null 
 
 export function recorder(chat: ChatProcess) {
   const events: ChatProcessEvent[] = [];
-  chat.on((e) => events.push(e));
+  chat.on((e) => {
+    if (e.type !== 'alive') events.push(e); // one per line of the CLI: noise here
+  });
   const waitFor = async (match: (e: ChatProcessEvent) => boolean, timeoutMs = 10_000): Promise<ChatProcessEvent> => {
     const started = Date.now();
     for (;;) {

@@ -1,0 +1,33 @@
+// What a tool call does, in a few words: on the cards, and in what chats are told about a chat that gives no sign.
+
+const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+// `line` shortens a message's summary to one line (the window also drops its Markdown signs).
+export function describeTool(name: string, input: unknown, line: (text: string) => string = oneLine): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  // Claude's names, then agy's.
+  if (name === 'Bash' || name === 'run_command') {
+    const command = i.command ?? i.CommandLine;
+    return typeof command === 'string' ? `Running ${command}` : 'Running a command';
+  }
+  if (name === 'Read' || name === 'view_file') return `Reading ${basename(i.file_path ?? i.AbsolutePath)}`;
+  if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(i.file_path ?? i.TargetFile)}`;
+  if (['Grep', 'Glob', 'grep_search', 'find_by_name', 'codebase_search'].includes(name)) return 'Searching the code';
+  if (name === 'Task' || name === 'Agent') return 'Running a subagent';
+  const wants = typeof i.summary === 'string' ? line(i.summary) : '';
+  const about = wants && `: ${wants}`;
+  const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/^[0-9a-f-]{36}$/.test(known) ? known : other) + about;
+  if (name.endsWith('__ask')) return `Asking ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__tell')) return `Writing to ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__open_chat')) return `Opening ${who(i.name, 'a chat')}`;
+  if (name.endsWith('__interrupt')) return `Interrupting ${who(i.chat, 'another chat')}`;
+  if (name.startsWith('mcp__')) return `Using ${name.split('__')[1] ?? name}`;
+  return `Using ${name}`;
+}
+
+// How long something took, in words: "40 seconds", "4 min".
+export const span = (ms: number): string => {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+};

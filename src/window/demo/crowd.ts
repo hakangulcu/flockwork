@@ -51,6 +51,8 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
     sessionId: `demo-${id}`,
     state,
     waitingFor: null,
+    step: null,
+    quietSince: null,
     card: { knows: name.toLowerCase(), sendMe: 'One question per message.', asksUserFirst: 'Pushing.' },
     contextTokens: 12_000,
     contextWindow: a === 'G' ? 1_000_000 : 200_000,

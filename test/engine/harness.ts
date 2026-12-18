@@ -45,8 +45,10 @@ export class FakeProcess implements ChatProcess {
   private sessionSent = false;
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
+  private turnNo = 0; // an interrupted turn's script may still run: what it returns is dropped
   stopCalls = 0;
   killCalls = 0;
+  interruptCalls = 0;
 
   constructor(
     readonly provider: Provider,
@@ -73,6 +75,7 @@ export class FakeProcess implements ChatProcess {
   prompt(text: string, images?: PromptImage[]): void {
     if (this.inTurn) throw new Error(`${this.name}: prompt() during a turn`);
     this.inTurn = true;
+    const no = ++this.turnNo;
     if (!this.sessionSent) {
       this.sessionSent = true;
       this.emit({ type: 'session', sessionId: this.options.resumeSessionId ?? randomUUID() });
@@ -99,18 +102,23 @@ export class FakeProcess implements ChatProcess {
     void Promise.resolve()
       .then(() => script(text, ctx))
       .then((result) => {
+        if (no !== this.turnNo) return;
         turn.result = result;
-        this.emit({
-          type: 'turn_end',
-          resultText: result,
-          usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000, ...this.fake.turnUsage },
-        });
-        this.inTurn = false;
+        this.endTurn(result);
       })
       .catch((err: unknown) => {
         // A failed expectation or a closed engine: the turn never ends, and the test waiting on it fails.
         turn.error = String(err);
       });
+  }
+
+  private endTurn(resultText: string): void {
+    this.emit({
+      type: 'turn_end',
+      resultText,
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000, ...this.fake.turnUsage },
+    });
+    this.inTurn = false;
   }
 
   sendNow(text: string): void {
@@ -124,7 +132,16 @@ export class FakeProcess implements ChatProcess {
   async setModel(): Promise<void> {}
   async setEffort(): Promise<void> {}
   async setPermissionMode(): Promise<void> {}
-  async interrupt(): Promise<void> {}
+  async interrupt(): Promise<string[]> {
+    this.interruptCalls++;
+    if (this.fake.interruptBehaviour === 'hang') return new Promise(() => {});
+    if (this.inTurn) {
+      this.turnNo++;
+      this.endTurn('');
+    }
+    if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
+    return this.fake.untaken;
+  }
   async stop(): Promise<void> {
     this.stopCalls++;
     if (this.fake.stopBehaviour === 'hang') return new Promise(() => {});
@@ -147,6 +164,9 @@ export class FakeAdapter implements Adapter {
   startGate: Promise<void> | null = null; // start() waits for it
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
+  // hang: the CLI does not end its turn; silent: it does, but never says what it had not read
+  interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
+  untaken: string[] = []; // what interrupt() says the CLI had not taken yet
   existing: ExistingChat[] = []; // what listExisting returns
   turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports
   // Model labels and context windows as the account's CLI reports them (Claude Personal's CLI adds versions).
@@ -263,6 +283,8 @@ export interface Harness {
   proc(name: string): FakeProcess;
   // A project, plus a top-level chat per name: { name: account }.
   setup(chats: Record<string, string>, opts?: { task?: boolean }): Promise<{ projectId: string; taskId: string | null }>;
+  // Waits for the chat's turn and leaves it at a permission request: what comes for it then waits for the turn's end.
+  holdForUser(name: string): Promise<void>;
   waitFor<T>(fn: () => T | undefined | null | false, what?: string): Promise<T>;
   close(keepData?: boolean): Promise<void>;
 }
@@ -275,6 +297,9 @@ export async function startHarness(
     askProgressMs?: number;
     openElsewhereCheckMs?: number;
     stopTimeoutMs?: number;
+    quietMs?: number;
+    quietCheckMs?: number;
+    interruptMs?: number;
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
@@ -306,6 +331,9 @@ export async function startHarness(
     askProgressMs: opts.askProgressMs,
     openElsewhereCheckMs: opts.openElsewhereCheckMs,
     stopTimeoutMs: opts.stopTimeoutMs,
+    quietMs: opts.quietMs,
+    quietCheckMs: opts.quietCheckMs,
+    interruptMs: opts.interruptMs,
     now: opts.now,
     worktreesDir: worktrees,
     home: dataDir,
@@ -356,6 +384,10 @@ export async function startHarness(
       }
       await h.waitFor(() => Object.keys(chats).every((n) => h.chat(n).state === 'idle'), 'chats started');
       return { projectId: project.id, taskId: task?.id ?? null };
+    },
+    async holdForUser(name) {
+      await h.waitFor(() => h.turns.find((t) => t.chat === name && t.result === null), `${name} in a turn`);
+      h.proc(name).emit({ type: 'item', item: { type: 'permission_request', requestId: 'hold', tool: 'Bash', input: {} } });
     },
     async waitFor(fn, what = 'condition') {
       const until = Date.now() + 5_000;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
+import type { Chat, ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -50,6 +50,28 @@ describe('open questions to the user', () => {
     expect(asks(s)).toEqual(['q1']);
     s = add(s, { type: 'question_answered', requestId: 'q1', text: 'meanwhile' });
     expect(asks(s)).toEqual([]);
+  });
+});
+
+describe('what a working chat does', () => {
+  const min = (n: number) => new Date(NOW - n * 60_000).toISOString();
+  const working = (chat: Partial<Chat>, ...items: TranscriptItem[]) => {
+    const s = add(setState(start(), 'working'), ...items);
+    const c = { ...s.app!.chats.find((x) => x.id === 'c-code')!, ...chat };
+    return info(reduce(s, { type: 'chat', chat: c })).doing;
+  };
+  const call: TranscriptItem = { type: 'tool_call', callId: 'n1', name: 'run_command', input: { CommandLine: 'node --test' }, subagentOf: null };
+
+  it('says for how long once it passes a minute, and that a chat gives no sign', () => {
+    expect(working({ step: { text: 'Running node --test', since: at } }, call)).toBe('Running node --test');
+    expect(working({ step: { text: 'Running node --test', since: min(3) } }, call)).toBe('Running node --test · 3 min');
+    expect(working({ step: { text: 'Running node --test test/engine/messaging.test.ts', since: min(3) } }, call)).toBe('Running node --test test/engine… · 3 min');
+    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('No sign for 6 min: Running node --test · 9 min');
+  });
+
+  it('thinks after a tool result, and no longer uses that tool', () => {
+    const done: TranscriptItem = { type: 'tool_result', callId: 'n1', ok: true, text: '' };
+    expect(working({ step: { text: 'Thinking', since: at } }, call, done)).toBe('Thinking');
   });
 });
 

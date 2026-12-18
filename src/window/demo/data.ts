@@ -180,6 +180,8 @@ export function makeDemo(now = Date.now()): DemoData {
       sessionId: `demo-${id}`,
       state,
       waitingFor: null,
+      step: null,
+      quietSince: null,
       card: { knows, sendMe: 'One clear question or job per message.', asksUserFirst: 'Pushing or deleting files.' },
       contextTokens: window ? Math.round((window * ctxPct) / 100) : null,
       contextWindow: window,
@@ -206,7 +208,10 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-ui', 'Search UI', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'sonnet-5.5', 'high', 'working', 57, 'search components, keyboard shortcuts', {
       isCoder: true,
     }),
-    chat('c-index', 'Index research', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'opus-5.5', 'high', 'working', 46, 'how the index is built, deploy scripts'),
+    chat('c-index', 'Index research', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'opus-5.5', 'high', 'working', 46, 'how the index is built, deploy scripts', {
+      step: { text: 'Running node --test test/index', since: ago(8) },
+      quietSince: ago(6),
+    }),
     chat('c-skep', 'Skeptic', 'acc-gemini', 'p-docs', 't-search', 'c-lead', 'gemini-4-neon', 'xhigh', 'idle', 22, 'the first search plan'),
     chat('c-deploy', 'Deploy notes', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'haiku-5.5', 'medium', 'crashed', 14, 'release steps', {
       openReason: 'A different kind of work. Deploy notes share nothing with the search code.',
@@ -232,6 +237,7 @@ export function makeDemo(now = Date.now()): DemoData {
     }),
     chat('c-bcode', 'Coder', 'acc-personal', 'p-billing', 't-retry', 'c-blead', 'sonnet-5.5', 'high', 'working', 49, 'invoice reader', {
       isCoder: true,
+      step: { text: 'Running pytest billing/tests', since: ago(3) },
     }),
     chat('c-brev', 'Reviewer', 'acc-gemini', 'p-billing', 't-retry', 'c-blead', 'gemini-4-neon', 'high', 'idle', 16, 'last diff'),
     // CLI tools

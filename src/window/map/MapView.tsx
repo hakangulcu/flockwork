@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, inputText, jobsText, needsYou, shortPath, taskRun, tok } from '../model';
+import { Model, inputText, isQuiet, jobsText, needsYou, shortPath, taskRun, tok } from '../model';
 import { LABEL_W, ends, fitTransform, key, pairs, placeMap, round, routeMap, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -500,7 +500,7 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
-  const cls = 'node' + (needsYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  const cls = 'node' + (needsYou(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}

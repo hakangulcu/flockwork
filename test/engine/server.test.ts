@@ -110,7 +110,7 @@ describe('the chats MCP server', () => {
     expect(await init.json()).toMatchObject({ id: 2, result: { serverInfo: { name: 'orchestrator' } } });
 
     const list = await rpc(url, headers, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
-    type Listed = { name: string; _meta: Record<string, unknown>; inputSchema: { properties?: Record<string, unknown>; required?: string[] } };
+    type Listed = { name: string; annotations?: { readOnlyHint?: boolean }; _meta: Record<string, unknown>; inputSchema: { properties?: Record<string, unknown>; required?: string[] } };
     const tools = ((await list.json()) as { result: { tools: Listed[] } }).result.tools;
     expect(tools.map((t) => t.name)).toEqual([...CHAT_TOOLS]);
     // Gemini is told every tool's arguments, as the tools take them, so it calls them without reading schema files.
@@ -121,6 +121,8 @@ describe('the chats MCP server', () => {
     };
     expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
+    // Claude's CLI runs only the marked calls of one step side by side: two asks must start together.
+    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'tell']);
   });
 
   it("a chat's token cannot act as another chat", async () => {
@@ -136,6 +138,18 @@ describe('the chats MCP server', () => {
 });
 
 describe('stopping chats', () => {
+  it('an app that closed does not act on a limit that resets later', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    h.proc('A').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 20).toISOString() });
+    const a = h.chat('A');
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    await new Promise((r) => setTimeout(r, 1_100)); // the app looks one second after the reset
+    expect(a.state).toBe('account_limit');
+  });
+
   it('a chat stopped while it starts runs again on the next message, and a failing stop does not hurt the engine', async () => {
     h = await startHarness();
     const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: h.dataDir, baseBranch: 'main' });
@@ -254,6 +268,7 @@ describe('removing chats', () => {
     });
     h.scripts.set('Teller', async (_p, ctx) => (await ctx.call('tell', { chat: 'Busy', message: 'for later' })).text);
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.holdForUser('Busy');
     await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
     const queued = () => h.engine.snapshot().messages.find((m) => m.text === 'for later');
     await h.waitFor(() => queued()?.status === 'queued', 'tell queued');
@@ -279,6 +294,7 @@ describe('removing chats', () => {
       return 'ok';
     });
     await h.cmd({ type: 'send', chatId: busy, text: 'long job' });
+    await h.holdForUser('Busy');
     const sent = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
     for (const name of ['Gone', 'Stopped', 'With its project']) {
       h.scripts.set(name, async (_p, ctx) => {
@@ -700,11 +716,12 @@ describe('restart', () => {
     h.scripts.set('Teller', async (p, ctx) => {
       if (p !== 'go') return 'ok';
       await ctx.call('tell', { chat: 'Asker', message: 'fyi, done earlier' }); // delivered: Asker is free
-      await ctx.call('tell', { chat: 'Busy', message: 'ready when you are' }); // queued: Busy is in its long job
+      await ctx.call('tell', { chat: 'Busy', message: 'ready when you are' }); // queued: Busy waits for the user in its long job
       await ctx.call('ask', { chat: 'Slow', message: 'cut me' }).catch(() => null); // delivered, then cut by the quit
       return 'told';
     });
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.holdForUser('Busy');
     await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
     await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'cut me'), 'Teller asked Slow');
     await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.result), 'Asker took the tell');

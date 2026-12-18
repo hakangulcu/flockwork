@@ -6,8 +6,12 @@
 // promptCapabilities goes into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
-// and records it), { fail: <message> } (the prompt fails), or { respond: <prompt response> }.
-// crash: print this to stderr and exit at once. Two prompts open at the same time are recorded.
+// and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
+// that runs until the next prompt or a cancel comes).
+// crash: print this to stderr and exit at once.
+// Like agy 1.6.0: a prompt sent while another is open ends that one's request at once (end_turn), and the turn goes on
+// under the new one: the steps left of the earlier turn run first, then its own. session/cancel ends the open prompt
+// (stopReason cancelled) and drops its steps. Two prompts open at the same time are recorded.
 import fs from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
@@ -35,7 +39,8 @@ if (scenario.crash) {
 }
 
 let turn = 0;
-let openPrompts = 0;
+let open = null; // the open prompt: { answer(response), steps (a promise), cancelled }
+let nudge = () => {}; // ends a { hold: true }
 let configOptions = scenario.configOptions;
 const app = acp
   .agent()
@@ -61,31 +66,52 @@ const app = acp
     configOptions = configOptions.map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
     return { configOptions };
   })
-  .onRequest('session/prompt', async ({ params, client }) => {
+  .onRequest('session/prompt', ({ params, client }) => {
     record({ kind: 'request', method: 'session/prompt', params });
-    if (++openPrompts > 1) record({ kind: 'overlap' });
-    try {
-      let response = { stopReason: 'end_turn' };
-      for (const step of scenario.turns?.[turn++] ?? []) {
-        if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
-        if (step.permission) {
-          const answer = await client.request('session/request_permission', {
-            sessionId: params.sessionId,
-            toolCall: step.permission,
-            options: [
-              { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
-              { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
-            ],
-          });
-          record({ kind: 'answer', answer });
+    const steps = scenario.turns?.[turn++] ?? [];
+    const before = open;
+    if (before) record({ kind: 'overlap' });
+    before?.answer({ stopReason: 'end_turn' });
+    nudge();
+    return new Promise((resolve, reject) => {
+      const me = { answer: resolve, cancelled: false };
+      open = me;
+      me.steps = (async () => {
+        await before?.steps;
+        let response = { stopReason: 'end_turn' };
+        for (const step of steps) {
+          if (me.cancelled) return;
+          if (step.hold && open === me) await new Promise((r) => (nudge = r));
+          if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
+          if (step.permission) {
+            const answer = await client.request('session/request_permission', {
+              sessionId: params.sessionId,
+              toolCall: step.permission,
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+              ],
+            });
+            record({ kind: 'answer', answer });
+          }
+          if (step.fail) {
+            open = null;
+            return reject(new acp.RequestError(-32603, step.fail));
+          }
+          if (step.respond) response = step.respond;
         }
-        if (step.fail) throw new acp.RequestError(-32603, step.fail);
-        if (step.respond) response = step.respond;
-      }
-      return response;
-    } finally {
-      openPrompts--;
-    }
+        if (open !== me) return; // the turn goes on under a newer prompt
+        open = null;
+        resolve(response);
+      })();
+    });
   })
-  .onNotification('session/cancel', () => record({ kind: 'cancel' }));
+  .onNotification('session/cancel', () => {
+    record({ kind: 'cancel' });
+    if (!open) return;
+    open.cancelled = true;
+    open.answer({ stopReason: 'cancelled' });
+    open = null;
+    nudge();
+  });
 app.connect(acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

@@ -17,6 +17,7 @@ const VERB: Record<MessageKind, string> = {
   ask: 'asked',
   answer: 'answered',
   tell: 'told',
+  interrupt: 'interrupted',
   open_chat: 'opened',
   new_task: 'suggested a task',
   user: 'wrote to',
