@@ -191,20 +191,21 @@ export class Store {
     return parse<Message>(this.db.prepare('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
   }
 
-  // The newest `limit` messages before `beforeId` (or the newest overall), oldest first.
+  // The newest `limit` messages before `beforeId` (or the newest overall), oldest first. Not a shell command's output: the
+  // window shows that in its chat only.
   messagesBefore(beforeId: Id | null, limit: number): Message[] {
     const rows = (
       beforeId
         ? this.db
-            .prepare('SELECT data FROM messages WHERE seq < (SELECT seq FROM messages WHERE id = ?) ORDER BY seq DESC LIMIT ?')
+            .prepare("SELECT data FROM messages WHERE seq < (SELECT seq FROM messages WHERE id = ?) AND kind <> 'shell' ORDER BY seq DESC LIMIT ?")
             .all(beforeId, limit)
-        : this.db.prepare('SELECT data FROM messages ORDER BY seq DESC LIMIT ?').all(limit)
+        : this.db.prepare("SELECT data FROM messages WHERE kind <> 'shell' ORDER BY seq DESC LIMIT ?").all(limit)
     ) as Row[];
     return rows.map((r) => parse<Message>(r)!).reverse();
   }
 
   countMessages(): number {
-    return Number((this.db.prepare('SELECT COUNT(*) AS n FROM messages').get() as Row).n);
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind <> 'shell'").get() as Row).n);
   }
 
   messagesTo(toId: Id, kind: Message['kind'], status: Message['status']): Message[] {
@@ -311,14 +312,16 @@ export class Store {
     return { chatId, seq, at, item };
   }
 
-  // The chat's newest transcript item, or its newest of one type.
+  // The chat's newest transcript item, or its newest of one type. The user's shell commands are no part of its turns.
   lastTranscriptItem<T extends TranscriptItem['type']>(chatId: Id, type?: T): Extract<TranscriptItem, { type: T }> | undefined {
     const row = (
       type
         ? this.db
             .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = ? ORDER BY seq DESC LIMIT 1")
             .get(chatId, type)
-        : this.db.prepare('SELECT item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT 1').get(chatId)
+        : this.db
+            .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') NOT IN ('shell', 'shell_end') ORDER BY seq DESC LIMIT 1")
+            .get(chatId)
     ) as Row | undefined;
     return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }

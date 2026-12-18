@@ -57,6 +57,25 @@ const read = (key: string): unknown => {
   }
 };
 
+const write = (key: string, value: unknown): void => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // storage blocked: it holds until the window closes
+  }
+};
+
+// How chats show, all of them: as their terminal, or as messages. Kept across restarts.
+export function useTerminal(): [boolean, (term: boolean) => void] {
+  const [view, setView] = useState<unknown>(() => read('chat:view'));
+  const set = useCallback((term: boolean) => {
+    setView(term ? null : 'chat');
+    write('chat:view', term ? null : 'chat');
+  }, []);
+  return [view !== 'chat', set];
+}
+
 // The size the user chose, or null for the usual one.
 export function usePanelSize(name: string): [unknown, (size: number | null) => void] {
   const key = `size:${name}`;
@@ -64,12 +83,7 @@ export function usePanelSize(name: string): [unknown, (size: number | null) => v
   const set = useCallback(
     (next: number | null) => {
       setSize(next);
-      try {
-        if (next === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // storage blocked: the size holds until the window closes
-      }
+      write(key, next);
     },
     [key],
   );

@@ -42,6 +42,11 @@ function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeA
 const assistant = (content: unknown[], parent: string | null = null, usage?: object) => ({
   out: { type: 'assistant', parent_tool_use_id: parent, session_id: SID, message: { model: 'claude-haiku-5-5', content, usage } },
 });
+// What --include-partial-messages adds: each block of the reply as it is written, before its 'assistant' message.
+const streamed = (kind: 'text' | 'thinking', parts: string[], parent: string | null = null) =>
+  [{ type: 'content_block_start', index: 0, content_block: { type: kind } }, ...parts.map((p) => ({ type: 'content_block_delta', index: 0, delta: { type: `${kind}_delta`, [kind]: p } }))].map(
+    (event) => ({ out: { type: 'stream_event', parent_tool_use_id: parent, session_id: SID, event } }),
+  );
 const toolResult = (id: string, text: string, parent: string | null = null) => ({
   out: { type: 'user', parent_tool_use_id: parent, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } },
 });
@@ -65,7 +70,12 @@ describe('claude adapter', () => {
       turns: [
         [
           { out: { type: 'system', subtype: 'init', session_id: SID } },
-          assistant([{ type: 'thinking', thinking: 'pondering' }, { type: 'text', text: 'Hello' }], null, {
+          ...streamed('thinking', ['ponder', 'ing']),
+          assistant([{ type: 'thinking', thinking: 'pondering' }]),
+          ...streamed('text', ['Hel']),
+          ...streamed('text', ['a subagent writes'], 'toolu_A').slice(1),
+          ...streamed('text', ['lo']).slice(1),
+          assistant([{ type: 'text', text: 'Hello' }], null, {
             input_tokens: 10,
             cache_creation_input_tokens: 100,
             cache_read_input_tokens: 1000,
@@ -103,7 +113,11 @@ describe('claude adapter', () => {
     expect(events).toEqual([
       { type: 'session', sessionId: SID },
       { type: 'state', state: 'working' },
+      { type: 'partial', kind: 'thinking', text: 'ponder' },
+      { type: 'partial', kind: 'thinking', text: 'pondering' },
       { type: 'item', item: { type: 'thinking', text: 'pondering' } },
+      { type: 'partial', kind: 'assistant_text', text: 'Hel' },
+      { type: 'partial', kind: 'assistant_text', text: 'Hello' },
       { type: 'item', item: { type: 'assistant_text', text: 'Hello' } },
       { type: 'item', item: { type: 'tool_call', callId: 'toolu_A', name: 'Agent', input: { description: 'Look around' }, subagentOf: null } },
       { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'started', description: 'Look around' } },
@@ -281,6 +295,7 @@ describe('claude adapter', () => {
     const { start } = setup({
       turns: [
         [
+          ...streamed('text', ['I will']), // broken off: no 'assistant' message holds it
           { out: { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1797555000 } } },
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'You have hit your limit' }] } } },
           { out: { type: 'assistant', parent_tool_use_id: 'agent-1', message: { model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'the subagent goes on' }] } } },

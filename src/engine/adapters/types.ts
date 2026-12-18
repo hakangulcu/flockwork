@@ -83,6 +83,9 @@ export interface TurnUsage {
 export type ChatProcessEvent =
   | { type: 'session'; sessionId: string } // as soon as the CLI reports it
   | { type: 'item'; item: TranscriptItem }
+  // What the main model is writing, all of this piece so far; its 'item' follows. Only to look at: an error can still take
+  // its place, so it is no sign that the chat took up what it was given ('works' is).
+  | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it

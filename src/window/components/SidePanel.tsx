@@ -5,7 +5,7 @@ import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
-import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, PermissionCard, QuestionCard, writeTo } from './chat';
+import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
 import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
@@ -13,9 +13,9 @@ import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
+import { Terminal, ViewSwitch } from './Terminal';
 
 export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
-type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 export interface PanelProps {
   model: Model;
@@ -33,6 +33,9 @@ export interface PanelProps {
   onRemove(chatId: Id): void;
   onRemoveProject(projectId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
+  term: boolean; // a chat shows as its terminal
+  onTerm(term: boolean): void;
+  onApp(what: 'new' | 'resume', c: Chat): void;
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
@@ -74,7 +77,8 @@ const isOpen = (info: ChatInfo, item: TranscriptItem): boolean =>
   (item.type === 'permission_request' && info.open.some((o) => o.requestId === item.requestId)) ||
   (item.type === 'question' && info.asks.some((q) => q.requestId === item.requestId));
 
-function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
+function ChatPanel(props: PanelProps & { c: Chat }) {
+  const { model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c, term, onApp } = props;
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
@@ -95,7 +99,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
     // Still near the top: most of the items drew nothing. More of them, from the same place.
     if (first > 0 && b.scrollTop < b.clientHeight) setCount((items.length - first) * 2);
     else below.current = null;
-  }, [items.length, first]);
+  }, [items.length, first, term]);
   const older = () => {
     const b = scroll.current!;
     if (first === 0 || below.current !== null || b.scrollTop > b.clientHeight) return;
@@ -118,6 +122,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
       <header className="ch">
         <h2>{c.name}</h2>
         <div>
+          <ViewSwitch term={term} onTerm={props.onTerm} />
           <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
             Full size
           </button>
@@ -141,101 +146,112 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <ChatAbout model={model} c={c} run={run} onMerge={onMerge} />
-      <div className="scroll" tabIndex={0} ref={scroll} onScroll={older}>
-        {items.slice(first).map(({ seq, item }) => {
-          switch (item.type) {
-            case 'user_text':
-              return item.from === 'user' ? (
-                <div key={seq} className="row you">
-                  <div className="who">
-                    <b>You</b>
-                  </div>
-                  {item.text && <div className="txt">{item.text}</div>}
-                  {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
-                </div>
-              ) : (
-                <FromChat key={seq} id={`${c.id}/s:${seq}`} model={model} c={c} from={item.from} text={item.text} onOpen={onOpenChat} />
-              );
-            case 'assistant_text':
-              return (
-                <div key={seq} className="row said">
-                  <Markdown text={item.text} />
-                </div>
-              );
-            case 'tool_call':
-              return (
-                <div key={seq} className="row tool" title={inputText(item.input)}>
-                  {describeTool(item.name, item.input)}
-                </div>
-              );
-            case 'tool_result':
-              return item.ok ? null : (
-                <div key={seq} className="row tool err">
-                  Failed: {item.text}
-                </div>
-              );
-            case 'subagent': {
-              if (item.status !== 'started') return null;
-              const s = info.subs.find((x) => x.callId === item.callId);
-              return (
-                <div key={seq} className="row">
-                  <span className="sub" style={{ display: 'inline-flex' }}>
-                    <i className={'st ' + (s?.on ? 'working' : '')} />
-                    {item.description}, {s?.on ? 'working' : 'finished'}
-                  </span>
-                </div>
-              );
-            }
-            case 'permission_request':
-              return info.open.some((o) => o.requestId === item.requestId) ? (
-                <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
-              ) : (
-                <div key={seq} className="row tool">
-                  {askedTo(item.tool, item.input)}
-                </div>
-              );
-            case 'question':
-              return info.asks.some((q) => q.requestId === item.requestId) ? (
-                <QuestionCard key={seq} id={`${c.id}:${item.requestId}`} questions={item.questions} raw={item.raw ?? null} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
-              ) : (
-                <div key={seq} className="row tool">
-                  Asked you: {item.questions.length ? item.questions.map((q) => q.question).join(' ') : 'a question it could not show'}
-                </div>
-              );
-            case 'question_answered':
-              return (
-                <div key={seq} className="row tool">
-                  You answered: {item.text}
-                </div>
-              );
-            case 'note':
-              return (
-                <div key={seq} className="row tool">
-                  {item.text}
-                </div>
-              );
-            case 'error':
-              return (
-                <div key={seq} className="row err">
-                  {item.text}
-                </div>
-              );
-            default:
-              return null;
-          }
-        })}
-        {!items.length && <FirstMessage model={model} c={c} />}
-      </div>
-      <Composer
-        model={model}
-        c={c}
-        run={run}
-        drafted={drafted}
-        onDrafted={onDrafted}
-        placeholder={writeTo(c, info.asks.length)}
-        footer={<ComposerFooter model={model} c={c} />}
-      />
+      {term ? (
+        <Terminal model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={onOpenChat} onApp={onApp} />
+      ) : (
+        <>
+          <ChatAbout model={model} c={c} run={run} onMerge={onMerge} />
+          <div className="scroll" tabIndex={0} ref={scroll} onScroll={older}>
+            {items.slice(first).map(({ seq, item }) => {
+              switch (item.type) {
+                case 'user_text':
+                  return item.from === 'user' ? (
+                    <div key={seq} className="row you">
+                      <div className="who">
+                        <b>You</b>
+                      </div>
+                      {item.text && <div className="txt">{item.text}</div>}
+                      {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
+                    </div>
+                  ) : (
+                    <FromChat key={seq} id={`${c.id}/s:${seq}`} model={model} c={c} from={item.from} text={item.text} onOpen={onOpenChat} />
+                  );
+                case 'assistant_text':
+                  return (
+                    <div key={seq} className="row said">
+                      <Markdown text={item.text} />
+                    </div>
+                  );
+                case 'tool_call':
+                  return (
+                    <div key={seq} className="row tool" title={inputText(item.input)}>
+                      {describeTool(item.name, item.input)}
+                    </div>
+                  );
+                case 'tool_result':
+                  return item.ok ? null : (
+                    <div key={seq} className="row tool err">
+                      Failed: {item.text}
+                    </div>
+                  );
+                case 'subagent': {
+                  if (item.status !== 'started') return null;
+                  const s = info.subs.find((x) => x.callId === item.callId);
+                  return (
+                    <div key={seq} className="row">
+                      <span className="sub" style={{ display: 'inline-flex' }}>
+                        <i className={'st ' + (s?.on ? 'working' : '')} />
+                        {item.description}, {s?.on ? 'working' : 'finished'}
+                      </span>
+                    </div>
+                  );
+                }
+                case 'permission_request':
+                  return info.open.some((o) => o.requestId === item.requestId) ? (
+                    <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
+                  ) : (
+                    <div key={seq} className="row tool">
+                      {askedTo(item.tool, item.input)}
+                    </div>
+                  );
+                case 'question':
+                  return info.asks.some((q) => q.requestId === item.requestId) ? (
+                    <QuestionCard key={seq} id={`${c.id}:${item.requestId}`} questions={item.questions} raw={item.raw ?? null} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
+                  ) : (
+                    <div key={seq} className="row tool">
+                      Asked you: {item.questions.length ? item.questions.map((q) => q.question).join(' ') : 'a question it could not show'}
+                    </div>
+                  );
+                case 'question_answered':
+                  return (
+                    <div key={seq} className="row tool">
+                      You answered: {item.text}
+                    </div>
+                  );
+                case 'shell': {
+                  const end = items.find((e) => e.item.type === 'shell_end' && e.item.id === item.id)?.item;
+                  return <ShellRow key={seq} c={c} row={{ kind: 'shell', key: `${c.id}/s:${seq}`, id: item.id, command: item.command, end: end?.type === 'shell_end' ? end : null }} />;
+                }
+                case 'note':
+                  return (
+                    <div key={seq} className="row tool">
+                      {item.text}
+                    </div>
+                  );
+                case 'error':
+                  return (
+                    <div key={seq} className="row err">
+                      {item.text}
+                    </div>
+                  );
+                default:
+                  return null;
+              }
+            })}
+            {!items.length && <FirstMessage model={model} c={c} />}
+          </div>
+          <Composer
+            model={model}
+            c={c}
+            run={run}
+            drafted={drafted}
+            onDrafted={onDrafted}
+            onApp={onApp}
+            placeholder={writeTo(c, info.asks.length)}
+            footer={<ComposerFooter model={model} c={c} />}
+          />
+        </>
+      )}
     </>
   );
 }

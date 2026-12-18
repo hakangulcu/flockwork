@@ -666,6 +666,7 @@ class GeminiChat implements ChatProcess {
     if (content?.type !== 'text' || typeof content.text !== 'string') return;
     if (this.text.kind !== kind || this.text.id !== id) this.flushText();
     this.text = { kind, id, value: this.text.value + content.text };
+    this.hub.emit({ type: 'partial', kind, text: this.text.value });
   }
 
   private flushText(): void {

@@ -1,17 +1,16 @@
 // The full-size chat view: one chat over the whole middle of the window, to work in it as in the CLI.
 // Tool calls are one line each (expandable), edits show as diffs, images inline, and the composer has the
 // chat's slash commands. The transcript is windowed: only the rows in view are drawn.
-import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, askedTo, awaitsAnswer, clock, inputText, isRunning, shortPath } from '../model';
-import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, PermissionCard, QuestionCard, writeTo, type Run } from './chat';
+import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
+import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
+import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
-
-const ROW_GUESS = 34; // height of a row not measured yet
-const OVERSCAN = 900;
+import { Terminal, ViewSwitch } from './Terminal';
+import { Transcript } from './Transcript';
 
 export function ChatView(props: {
   model: Model;
@@ -22,6 +21,9 @@ export function ChatView(props: {
   onAnswered(chatId: Id, requestId: string): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
+  term: boolean; // shows as its terminal
+  onTerm(term: boolean): void;
+  onApp(what: 'new' | 'resume', c: Chat): void;
   draft: string; // text to put in the composer once
   onDrafted(): void;
   toast?: React.ReactNode;
@@ -102,6 +104,10 @@ export function ChatView(props: {
         );
       case 'answered':
         return <div className="row tool">You answered: {row.text}</div>;
+      case 'shell':
+        return <ShellRow c={c} row={row} />;
+      case 'said':
+        return null; // the terminal's own lines
       case 'error':
         return <div className="row err">{row.text}</div>;
       case 'note':
@@ -135,6 +141,7 @@ export function ChatView(props: {
           <h2>{c.name}</h2>
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
+        <ViewSwitch term={props.term} onTerm={props.onTerm} />
         {stoppable && (
           <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop
@@ -143,18 +150,25 @@ export function ChatView(props: {
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
-      <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} />
-      <Composer
-        big
-        model={model}
-        c={c}
-        run={run}
-        drafted={props.draft}
-        onDrafted={props.onDrafted}
-        footer={<ComposerFooter model={model} c={c} />}
-        placeholder={writeTo(c, info.asks.length, '. "/" for its commands; paste or drop images.')}
-      />
+      {props.term ? (
+        <Terminal model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />
+      ) : (
+        <>
+          <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
+          <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} />
+          <Composer
+            big
+            model={model}
+            c={c}
+            run={run}
+            drafted={props.draft}
+            onDrafted={props.onDrafted}
+            onApp={props.onApp}
+            footer={<ComposerFooter model={model} c={c} />}
+            placeholder={writeTo(c, info.asks.length, '. "/" for its commands; paste or drop images.')}
+          />
+        </>
+      )}
       {props.toast}
     </section>
   );
@@ -241,16 +255,6 @@ function countCalls(items: ToolItem[]): number {
   return items.reduce((n, k) => n + (k.kind === 'group' ? k.tools.length : 1 + countCalls(k.tool.children)), 0);
 }
 
-function inputOf(t: ToolCall): string {
-  const i = t.input as Record<string, unknown> | null;
-  if (i && typeof i === 'object' && typeof i.command === 'string') return i.command;
-  try {
-    return JSON.stringify(t.input, null, 2) ?? '';
-  } catch {
-    return String(t.input);
-  }
-}
-
 function Status({ status }: { status: ToolCall['status'] }) {
   if (status === 'running') return <i className="st working" title="Running" />;
   if (status === 'stopped') return <i className="st" title="Stopped before it finished" />;
@@ -262,129 +266,5 @@ function Status({ status }: { status: ToolCall['status'] }) {
     <span className="bad" title="Failed">
       ✕
     </span>
-  );
-}
-
-// The rows of a long transcript, drawn only where they can be seen. Heights are measured as rows appear (each
-// row wrapper contains its children's margins); the browser's scroll anchoring keeps the view still when a row
-// above it changes height. At the bottom, new rows keep the view there; but when the user opens or unfolds
-// something, the line they clicked stays where it was.
-function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: React.ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const heights = useRef(new Map<string, number>());
-  const [view, setView] = useState({ top: 0, height: 800 });
-  const [, measured] = useReducer((n: number) => n + 1, 0);
-  const stick = useRef(true); // at the bottom: new rows keep it there
-  // Only the user's own scrolling leaves the bottom: a row that grows later (an image that loads) or the browser's
-  // scroll anchoring also scroll the box, and must not unstick it.
-  const user = useRef({ at: 0, dragging: false });
-  const touched = () => (user.current.at = performance.now());
-  const frame = useRef(0);
-  const anchor = useRef<{ el: Element; top: number; until: number } | null>(null);
-  // Puts the line the user clicked back where it was, for a moment after the click (heights settle late).
-  const hold = () => {
-    const a = anchor.current;
-    const b = box.current;
-    if (!a || !b) return;
-    if (!a.el.isConnected || performance.now() > a.until) {
-      anchor.current = null;
-      return;
-    }
-    const delta = a.el.getBoundingClientRect().top - a.top;
-    if (Math.abs(delta) >= 1) b.scrollTop += delta;
-  };
-  const observer = useMemo(
-    () =>
-      new ResizeObserver((entries) => {
-        let changed = false;
-        for (const e of entries) {
-          const el = e.target as HTMLElement;
-          const key = el.dataset.key;
-          if (!key || !el.isConnected) continue;
-          const h = e.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height; // not rounded: no drift
-          if (heights.current.get(key) !== h) {
-            heights.current.set(key, h);
-            changed = true;
-          }
-        }
-        if (changed) measured();
-        hold();
-      }),
-    [],
-  );
-  const sizes = rows.map((r) => heights.current.get(r.key) ?? ROW_GUESS);
-  const { start, end, before, after } = windowRange(sizes, view.top, view.height, OVERSCAN);
-
-  useLayoutEffect(() => {
-    const b = box.current;
-    if (anchor.current) hold();
-    else if (b && stick.current) b.scrollTop = b.scrollHeight;
-  });
-  useLayoutEffect(() => {
-    const b = box.current;
-    if (!b) return;
-    setView({ top: b.scrollTop, height: b.clientHeight });
-    const ro = new ResizeObserver(() => setView({ top: b.scrollTop, height: b.clientHeight }));
-    ro.observe(b);
-    return () => ro.disconnect();
-  }, []);
-
-  return (
-    <div
-      className="scroll cvs"
-      tabIndex={0}
-      ref={box}
-      onClickCapture={(e) => {
-        // Opening a line or "show all": the view follows the clicked line, not the bottom.
-        const el = (e.target as Element).closest('[aria-expanded], .more');
-        if (!el) return;
-        stick.current = false;
-        anchor.current = { el, top: el.getBoundingClientRect().top, until: performance.now() + 1000 };
-      }}
-      onWheel={() => {
-        anchor.current = null;
-        touched();
-      }}
-      onKeyDown={() => {
-        anchor.current = null;
-        touched();
-      }}
-      onTouchMove={touched}
-      onPointerDown={() => (user.current.dragging = true)}
-      onPointerUp={() => (user.current.dragging = false)}
-      onPointerCancel={() => (user.current.dragging = false)}
-      onLoadCapture={(e) => {
-        // An image that loads after the bottom was reached keeps the view at the bottom.
-        const b = box.current;
-        if (b && stick.current && !anchor.current && (e.target as Element).tagName === 'IMG') b.scrollTop = b.scrollHeight;
-      }}
-      onScroll={(e) => {
-        const b = e.currentTarget;
-        const atBottom = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
-        if (atBottom) stick.current = true;
-        else if (user.current.dragging || performance.now() - user.current.at < 600) stick.current = false;
-        cancelAnimationFrame(frame.current);
-        frame.current = requestAnimationFrame(() => setView({ top: b.scrollTop, height: b.clientHeight }));
-      }}
-    >
-      <div className="cvw">
-        <div style={{ height: before }} aria-hidden="true" />
-        {rows.slice(start, end).map((row) => (
-          <div
-            key={row.key}
-            data-key={row.key}
-            ref={(el) => {
-              if (!el) return;
-              observer.observe(el);
-              return () => observer.unobserve(el);
-            }}
-          >
-            {draw(row)}
-          </div>
-        ))}
-        <div style={{ height: after }} aria-hidden="true" />
-        {!rows.length && empty}
-      </div>
-    </div>
   );
 }
