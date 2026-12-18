@@ -41,6 +41,17 @@ describe('open permission requests', () => {
   });
 });
 
+describe('messages that wait for the next turn', () => {
+  it('show on the card of a chat that does not run; the app\'s own notes do not count', () => {
+    const wait = (id: string, from: string) => (s: ClientState) =>
+      reduce(s, { type: 'message', message: { id, from, to: 'c-code', kind: from === 'app' ? 'note' : 'tell', text: 'x', replyTo: null, status: 'queued', reason: null, at } });
+    const one = wait('w1', 'user')(wait('w0', 'app')(start()));
+    expect(info(setState(one, 'stopped')).doing).toBe('1 message waits · Stopped');
+    expect(info(setState(wait('w2', 'user')(one), 'account_limit')).doing).toMatch(/^2 messages wait · Account limit/);
+    expect(info(setState(one, 'working')).doing).not.toContain('wait');
+  });
+});
+
 describe('open questions to the user', () => {
   const question = (requestId: string): TranscriptItem => ({ type: 'question', requestId, questions: [{ question: `Pick ${requestId}?`, header: '', options: [], multiSelect: false }] });
   const asks = (s: ClientState) => info(s).asks.map((q) => q.requestId);

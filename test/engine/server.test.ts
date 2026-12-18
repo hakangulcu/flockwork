@@ -827,8 +827,10 @@ describe('restart', () => {
     const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
     expect([status('fyi, done earlier'), status('ready when you are'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'queued', 'failed']);
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
-    expect(notes.map((n) => h.engine.snapshot().chats.find((c) => c.id === n.to)!.name)).toEqual(['Teller']);
-    expect(notes[0]!.text).toMatch(/^Your ask to "Slow" was lost when the app closed/);
+    const noteTo = (name: string) => notes.filter((n) => n.to === h.chat(name).id).map((n) => n.text);
+    expect(notes).toHaveLength(2);
+    expect(noteTo('Asker')[0]).toMatch(/^Your ask to "Busy" still waits/);
+    expect(noteTo('Teller')[0]).toMatch(/^Your ask to "Slow" was lost when the app closed/);
     expect(h.claude.started.length + h.gemini.started.length).toBe(0);
 
     // Busy runs again when the user writes: the tell and the ask that waited go in front of their message, in one

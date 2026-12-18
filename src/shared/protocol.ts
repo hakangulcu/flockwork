@@ -225,6 +225,8 @@ export interface Message {
   statusReason?: string | null;
   // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
   summary?: string | null;
+  images?: ImageRef[]; // from the user: pasted with it
+  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click)
   at: IsoTime;
 }
 

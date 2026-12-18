@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { Store } from '../../src/engine/store.js';
 import type { TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type TurnContext } from './harness.js';
@@ -1310,7 +1313,7 @@ describe('hand over master', () => {
     expect(await h.waitFor(resultOf('Old', 2), 'Old call ended')).toContain('the answer of "Kid" goes to "Heir"');
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
     // Kid is mid-turn too: it reads its new master at once, so its report goes to the heir, not the old master.
-    expect(notes.find((m) => m.to === h.chat('Kid').id)).toMatchObject({ status: 'delivered', text: expect.stringContaining('"Heir" manages you now') });
+    expect(notes.find((m) => m.to === h.chat('Kid').id)).toMatchObject({ status: 'queued', text: expect.stringContaining('"Heir" manages you now') }); // until that turn ends
     expect(h.proc('Kid').sentNow.join()).toContain('"Heir" manages you now');
 
     hold.open();
@@ -1423,7 +1426,8 @@ describe('account limits', () => {
     expect(h.turns.filter((t) => t.chat === 'Limited')).toHaveLength(1);
 
     await h.cmd({ type: 'send', chatId: h.chat('Limited').id, text: 'try again' });
-    expect(await h.waitFor(resultOf('Limited', 1), 'Limited second turn')).toBe('did try again');
+    // Its first turn did nothing before the limit: that message goes along.
+    expect(await h.waitFor(resultOf('Limited', 1), 'Limited second turn')).toBe('did work\n\ntry again');
     expect(h.chat('Limited').state).toBe('finished_unread');
   });
 
@@ -1620,6 +1624,234 @@ describe('what the user hears', () => {
     expect(replies.slice(0, 4).map((r) => r.text)).toEqual([`${head}For the user: Ayrıştırıcıyı kontrol et\nq1`, ...Array(3).fill(`${head}q2`)]);
     const sent = h.engine.snapshot().messages.filter((m) => m.kind === 'ask' || m.kind === 'open_chat');
     expect(sent.map((m) => m.summary ?? null)).toEqual(['Ayrıştırıcıyı kontrol et', null, null, null, 'Günlükleri oku']);
+  });
+});
+
+describe('a message that waits', () => {
+  const extra: Harness[] = [];
+  afterEach(async () => {
+    for (const x of extra.splice(0)) await x.close();
+  });
+  const send = (name: string, text = 'go') => h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+  const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+  const row = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
+  const status = (...texts: string[]) => texts.map((t) => row(t)?.status);
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const never = () => new Promise<string>(() => {});
+  const notesTo = (name: string) => h.engine.snapshot().messages.filter((m) => m.kind === 'note' && m.to === h.chat(name).id);
+  const once = (text: string, part: string) => text.split(part).length === 2;
+
+  // What ends a chat's turn, or the whole app, in the middle. An engine crash writes nothing more: the next engine gets
+  // the data folder as it was.
+  type End = 'a quit' | 'an engine crash' | 'a stop' | 'a crash of the chat';
+  async function end(how: End, name: string): Promise<void> {
+    const { dataDir } = h;
+    if (how === 'a stop') return void (await h.cmd({ type: 'stop_chat', chatId: h.chat(name).id }));
+    if (how === 'a crash of the chat') return h.proc(name).emit({ type: 'exit', code: 1, error: 'boom' });
+    if (how === 'a quit') {
+      await h.close(true);
+      h = await startHarness({ dataDir });
+    } else {
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      cpSync(dataDir, copy, { recursive: true });
+      extra.push(h);
+      h = await startHarness({ dataDir: copy });
+    }
+  }
+
+  it.each<End>(['a quit', 'an engine crash', 'a stop', 'a crash of the chat'])(
+    'stays queued over %s, whatever its kind, and goes in front of the next turn, in order and once; nothing starts by itself',
+    async (how) => {
+      h = await startHarness({ askWaitMs: 30 });
+      await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal', Teller: 'Gemini' });
+      const work = gate();
+      h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
+      h.scripts.set('Teller', async (_p, ctx) => (await ctx.call('tell', { chat: 'Lead', message: 'the port moved' })).text);
+      h.scripts.set('Lead', async (p, ctx) => {
+        if (p !== 'go') return 'went on';
+        await ctx.call('ask', { chat: 'Worker', message: 'long job' });
+        return never(); // it goes on with other work, as the ticket told it
+      });
+      await send('Lead');
+      await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'Lead goes on with a ticket');
+      work.open();
+      await h.waitFor(() => row('RESULT-42'), 'the answer');
+      await send('Lead', 'also check the logs');
+      await send('Lead', '/compact keep the plan');
+      await send('Teller');
+      await h.waitFor(() => turnsOf('Teller')[0]?.result, 'Teller told');
+      const all = ['RESULT-42', 'also check the logs', '/compact keep the plan', 'the port moved'];
+      expect(status(...all)).toEqual(all.map(() => 'queued'));
+
+      const before = () => turnsOf('Lead').length;
+      await end(how, 'Lead');
+      h.scripts.set('Lead', () => 'went on');
+      const n = before();
+      await settle();
+      expect(before()).toBe(n);
+      expect(status(...all)).toEqual(all.map(() => 'queued'));
+
+      await send('Lead', 'go on');
+      const last = await h.waitFor(() => turnsOf('Lead').find((t) => t.prompt.endsWith('go on') && t.result), 'the user has the last word');
+      const prompts = turnsOf('Lead').slice(n).map((t) => t.prompt);
+      // The command is a turn of its own, after what was written before it.
+      expect(prompts).toHaveLength(3);
+      expect(prompts[0]).toMatch(/RESULT-42[^]*also check the logs$/);
+      expect(prompts[1]).toBe('/compact keep the plan');
+      expect(last.prompt).toContain('the port moved');
+      expect(prompts.join('\n')).toSatisfy((t: string) => all.every((x) => once(t, x)));
+      expect(status(...all)).toEqual(all.map(() => 'delivered'));
+    },
+  );
+
+  it.each<End>(['a quit', 'an engine crash', 'a stop'])('the first message of a chat that still starts outlives %s, with its image', async (how) => {
+    h = await startHarness({ stopTimeoutMs: 50 });
+    await h.setup({ A: 'Claude Work' });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+    const starting = gate();
+    h.claude.startGate = starting.promise;
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'please do X', images: [{ mimeType: 'image/png', data: png }] });
+    expect(status('please do X')).toEqual(['queued']);
+    const ended = end(how, 'A');
+    if (how === 'a stop') starting.open();
+    await ended;
+    await send('A', 'next');
+    const turn = await h.waitFor(() => turnsOf('A')[0], 'its turn');
+    expect(turn.prompt).toBe('please do X\n\nnext');
+    expect(turn.images).toEqual([{ mimeType: 'image/png', data: png }]);
+    expect(status('please do X')).toEqual(['delivered']);
+    starting.open();
+  });
+
+  it.each<End>(['a quit', 'an engine crash', 'a stop', 'a crash of the chat'])('an answer that a running ask_many already held outlives %s', async (how) => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Fast: 'Claude Personal', Slow: 'Claude Personal' });
+    h.scripts.set('Fast', () => 'FAST-1');
+    h.scripts.set('Slow', never);
+    const ask = (chat: string) => ({ chat, message: `job for ${chat}`, reason: 'x', summary: 'x' });
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask_many', { asks: [ask('Fast'), ask('Slow')] })).text);
+    await send('Lead');
+    await h.waitFor(() => row('FAST-1') && turnsOf('Slow')[0], 'one answer is in');
+    expect(status('FAST-1')).toEqual(['queued']);
+    await end(how, 'Lead');
+    h.scripts.set('Lead', () => 'went on');
+    const n = turnsOf('Lead').length;
+    await send('Lead', 'go on');
+    const turn = await h.waitFor(() => turnsOf('Lead')[n], 'Lead goes on');
+    expect(once(turn.prompt, 'FAST-1')).toBe(true);
+    expect(status('FAST-1')).toEqual(['delivered']);
+  });
+
+  it('a tell that can never arrive any more is reported to its sender as a note, without a wake', async () => {
+    h = await startHarness();
+    await h.setup({ Busy: 'Claude Work', Teller: 'Claude Personal' });
+    h.scripts.set('Busy', never);
+    h.scripts.set('Teller', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Busy', message: 'the port moved' })).text : 'ok'));
+    await send('Busy');
+    await h.holdForUser('Busy');
+    await send('Teller');
+    await h.waitFor(() => turnsOf('Teller')[0]?.result, 'Teller told');
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Busy').id });
+    expect(row('the port moved')).toMatchObject({ status: 'failed', statusReason: 'The user removed "Busy" from the app.' });
+    await settle();
+    expect(turnsOf('Teller')).toHaveLength(1);
+    await send('Teller', 'anything new?');
+    expect((await h.waitFor(() => turnsOf('Teller')[1], 'next turn')).prompt).toMatch(
+      /Your message to "Busy" was not delivered: The user removed "Busy" from the app\. It said: the port moved[^]*anything new\?$/,
+    );
+  });
+
+  it('an ask that waits in a chat nobody has started since the restart keeps no one waiting; its asker is told', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });
+    h.scripts.set('Worker', never);
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Worker', message: 'status?' })).text);
+    await send('Worker');
+    await h.holdForUser('Worker');
+    await send('Lead');
+    await h.waitFor(() => row('status?'), 'asked');
+    await end('a quit', 'Lead');
+    h.scripts.set('Lead', () => 'here is your report');
+    await send('Lead', 'give me the report');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result, 'the report');
+    const { prompt } = turnsOf('Lead')[0]!;
+    expect(prompt).toMatch(/Your ask to "Worker" still waits[^]*status\?[^]*give me the report$/);
+    expect(h.chat('Lead')).toMatchObject({ state: 'finished_unread', waitingFor: null });
+    expect(h.events.some((e) => e.type === 'notify' && e.title === 'Lead finished')).toBe(true);
+    expect(turnsOf('Worker')).toEqual([]);
+    // Once Worker works on it, its asker waits again, and gets the answer.
+    const working = gate();
+    h.scripts.set('Worker', () => working.promise.then(() => 'all fine'));
+    await send('Worker', 'hello again');
+    await h.waitFor(() => h.chat('Lead').waitingFor === h.chat('Worker').id, 'Lead waits');
+    working.open();
+    expect((await h.waitFor(() => turnsOf('Lead')[1], 'Lead woken')).prompt).toContain('all fine');
+  });
+
+  it('at a limit with a reset time waits for the user: the reset starts nothing, and one notification names who has work', async () => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Lead: 'Claude Work', Idle: 'Claude Work', Worker: 'Claude Personal' });
+    const [work, hit] = [gate(), gate()];
+    h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
+    const resetsAt = new Date(Date.now() + 300).toISOString();
+    h.scripts.set('Lead', async (p, ctx) => {
+      if (p !== 'go') return 'went on';
+      await ctx.call('ask', { chat: 'Worker', message: 'long job' });
+      await hit.promise;
+      ctx.emit({ type: 'account_limit', resetsAt });
+      return '';
+    });
+    await send('Lead');
+    await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'ticket');
+    h.proc('Idle').emit({ type: 'account_limit', resetsAt });
+    hit.open();
+    await h.waitFor(resultOf('Lead') && (() => h.chat('Lead').state === 'account_limit'), 'Lead at its limit');
+    work.open();
+    await h.waitFor(() => row('RESULT-42'), 'the answer');
+    expect(status('RESULT-42')).toEqual(['queued']);
+    h.events.length = 0;
+    await h.waitFor(() => h.chat('Lead').state !== 'account_limit' && h.chat('Idle').state !== 'account_limit', 'the limit is over');
+    await settle();
+    expect(turnsOf('Lead')).toHaveLength(1);
+    expect(h.events.filter((e) => e.type === 'notify')).toEqual([
+      { type: 'notify', chatId: h.chat('Lead').id, title: 'Claude Work can work again', body: 'Work waits in Lead (1 message). Write to it to go on.' },
+    ]);
+    await send('Lead', 'go on');
+    expect((await h.waitFor(() => turnsOf('Lead')[1], 'Lead goes on')).prompt).toMatch(/RESULT-42\n\ngo on$/);
+  });
+
+  it('at a limit without a reset time gets a try every few minutes, and stays queued when the try hits the limit too', async () => {
+    h = await startHarness({ askWaitMs: 30, limitRetryMs: 60 });
+    await h.setup({ Lead: 'Gemini', Idle: 'Gemini', Worker: 'Claude Personal' });
+    const [work, hit] = [gate(), gate()];
+    h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
+    let left = 2;
+    h.scripts.set('Lead', async (p, ctx) => {
+      if (p.endsWith('go')) {
+        await ctx.call('ask', { chat: 'Worker', message: 'long job' });
+        await hit.promise;
+      } else if (--left < 0) return 'went on';
+      ctx.emit({ type: 'account_limit', resetsAt: null });
+      return '';
+    });
+    await send('Lead');
+    await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'ticket');
+    h.proc('Idle').emit({ type: 'account_limit', resetsAt: null });
+    hit.open();
+    work.open();
+    await h.waitFor(() => turnsOf('Lead')[2]?.result === '', 'two tries hit the limit');
+    expect(status('RESULT-42')).toEqual(['queued']);
+    await h.waitFor(() => turnsOf('Lead')[3]?.result, 'the third goes through');
+    expect(turnsOf('Lead')[3]!.prompt).toContain('RESULT-42');
+    expect(status('RESULT-42')).toEqual(['delivered']);
+    expect(h.events.filter((e) => e.type === 'notify' && e.title === 'Lead hit the account limit')).toHaveLength(1);
+    // Nothing waits in Idle: it is not tried, but another chat's ask is one try.
+    expect(turnsOf('Idle')).toEqual([]);
+    expect(h.chat('Idle').state).toBe('account_limit');
+    h.scripts.set('Worker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Idle', message: 'are you back?' })).text);
+    await send('Worker');
+    expect(await h.waitFor(resultOf('Worker', 1), 'Idle answers')).toContain('done: ');
   });
 });
 

@@ -193,6 +193,11 @@ export class Store {
     ).map((r) => parse<Message>(r)!);
   }
 
+  // Everything a chat has not read yet, in the order it was sent.
+  queuedTo(toId: Id): Message[] {
+    return (this.db.prepare("SELECT data FROM messages WHERE to_id = ? AND status = 'queued' ORDER BY seq").all(toId) as Row[]).map((r) => parse<Message>(r)!);
+  }
+
   // The newest message of one of these kinds to a chat.
   lastMessageTo(toId: Id, kinds: Message['kind'][]): Message | undefined {
     const marks = kinds.map(() => '?').join(', ');

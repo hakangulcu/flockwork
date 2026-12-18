@@ -97,18 +97,22 @@ interface AskRec {
   said?: string[]; // what the receiver replied in turns that ended before it could answer: in front of the answer
   missing?: string[]; // notes on chats that give no sign, whose answers the receiver's reply lacks
   held?: { text: string; messageId: Id }[]; // tells to the asker held back because this ask's answer would carry them
-  // Its asker was stopped or crashed: the answer wakes nobody and takes the place of this note, which its next turn reads.
-  late?: { note: Id };
+  late?: boolean; // its asker was stopped or crashed: the answer wakes nobody, its next turn reads it
+  parked?: boolean; // waits since before a restart in a chat that nobody started since: its asker does not count as waiting
+  joined?: boolean; // its call returns several answers at once: until then this one is not in the asker's hands
+  answer?: Id; // the message that holds its answer, while the asker has not read it
 }
 
+// A message on its way to a chat. Its stored message is 'queued' until a turn hands it to the CLI, or the turn it was sent
+// into ends: what the CLI may not have read when the turn, the chat or the engine dies is read again from there (waiting()).
 interface Delivery {
   text: string;
   from: Id | 'user';
   waiter: AskRec | null; // answered by the turn this delivery starts
-  messageId: Id | null;
+  messageId: Id | null; // null: news on an ask that gives no sign (about), worth nothing later
   images?: { refs: ImageRef[]; data: PromptImage[] }; // pasted by the user: kept in the data folder, sent with the text
   byApp?: boolean; // from 'user' but written by the app on the user's behalf (a Start click): not the user's own words
-  restored?: boolean; // queued before the app quit or left by an interrupt: goes in front of the chat's next turn, never as a turn of its own
+  restored?: boolean; // it outlived a quit, a stop, a crash, a limit or an interrupt: goes in front of the chat's next turn and starts none
   answerTo?: AskRec; // the late answer to this ask of the chat's own
   about?: AskRec[]; // news on these asks of the chat's own: their target gives no sign
 }
@@ -139,7 +143,10 @@ interface Runtime {
   permissionRequests: Set<string>; // open requests; the chat needs permission until the last is answered
   userQuestions: Map<string, UserQuestion[]>; // questions to the user (AskUserQuestion) not answered yet, oldest first
   edited: string[]; // files its edit tools touched since its last turn_end: where the task's code is
-  limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
+  // Its account hit its limit. `until`: when it resets, or when the next try may go out if the CLI does not say. `cut`: in the
+  // middle of a turn.
+  limit: { resetsAt: string | null; until: number; cut: boolean; timer: NodeJS.Timeout } | null;
+  limitTold: boolean; // the user knows of a limit without a reset time: the tries that hit it again are no news
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
@@ -156,7 +163,8 @@ interface Runtime {
   arriving: Promise<unknown>; // its last tool call still being checked: calls of one step go out in their order
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
   during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
-  sentNow: Delivery[]; // tells and user messages given to the CLI during this turn
+  sentNow: Delivery[]; // what was given to the CLI during this turn
+  read: Id[]; // the messages this turn's prompt carried, without the asks
   stopping: boolean; // set by a stop or the shutdown until the chat starts again
   interrupting: boolean; // between the interrupt tool and the end of the turn
   turnEnded: (() => void) | null; // what an interrupt waits for
@@ -177,6 +185,7 @@ export interface EngineOptions {
   quietMs?: number; // a chat in a turn without a sign for this long counts as quiet
   quietCheckMs?: number; // how often that is checked
   interruptMs?: number; // how long an interrupted turn may take to end before its CLI is killed
+  limitRetryMs?: number; // how often a chat at a limit without a reset time may try again
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
@@ -220,6 +229,7 @@ export class Engine {
   private readonly quietMs: number;
   private readonly quietCheckMs: number;
   private readonly interruptMs: number;
+  private readonly limitRetryMs: number;
   private readonly quietTimer: NodeJS.Timeout;
   private quietChecked: number;
   private closing = false;
@@ -274,6 +284,7 @@ export class Engine {
     this.elsewhereTimer.unref();
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
+    this.limitRetryMs = options.limitRetryMs ?? 5 * 60_000;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
     this.quietChecked = this.now();
     this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
@@ -330,43 +341,33 @@ export class Engine {
       const r = this.runtime(left.chatId);
       r.killed = Promise.all([r.killed, this.endLeftover(left)]);
     }
-    // Messages between chats that were on their way when the engine stopped. A restart spends no tokens, so nothing
-    // is started now:
-    // - a delivered tell is done;
-    // - a queued ask or tell never reached its chat: it waits in that chat's queue and goes in front of its next turn,
-    //   like the app's notes (an ask's answer then wakes the asker, as a ticket's does);
-    // - a delivered ask whose answer never came was cut with its target's turn: it failed, and the asker reads a note
-    //   on its next turn instead of being woken.
-    for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
-      if (m.kind !== 'ask' && m.kind !== 'tell') continue;
-      const from = this.chats.get(m.from) ?? this.removed.get(m.from);
-      const to = this.chats.get(m.to) ?? this.removed.get(m.to);
-      if (m.status === 'delivered' && m.kind === 'tell') continue;
-      if (m.status === 'queued' && from && to && !this.removed.has(to.id) && to.state !== 'stopped') {
-        const waiter: AskRec | null =
-          m.kind === 'ask'
-            ? { id: randomUUID(), from: from.id, to: to.id, messageId: m.id, question: false, silent: false, resumes: [], call: null, timer: null, done: false }
-            : null;
-        // A stopped or crashed asker is not woken by the answer: it reads it as a note.
-        if (waiter && (from.state === 'stopped' || from.state === 'crashed')) waiter.late = { note: '' };
-        else if (waiter) this.runtime(from.id).outgoing.push(waiter);
-        this.runtime(to.id).queue.push({ text: this.letter(from, m.text, m.summary), from: from.id, waiter, messageId: m.id, restored: true });
-        continue;
+    // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
+    // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
+    // failed, and the asker reads a note on its next turn instead of being woken.
+    const note = (m: Message, text: string) =>
+      this.store.putMessage({ id: randomUUID(), from: 'app', to: m.from, kind: 'note', text, replyTo: m.id, status: 'queued', reason: null, at: new Date(this.now()).toISOString() });
+    for (const chat of this.chats.values()) {
+      const queue = this.waiting(chat.id);
+      if (queue.length) this.runtime(chat.id).queue = queue;
+      for (const d of queue) {
+        const m = this.store.getMessage(d.messageId!)!;
+        const from = this.chats.get(m.from) ?? this.removed.get(m.from);
+        if (m.kind !== 'ask' || !from) continue;
+        // Its answer wakes the asker, as a ticket's does; not one that was stopped or crashed.
+        d.waiter = { id: m.id, from: from.id, to: chat.id, messageId: m.id, question: false, silent: false, resumes: [], call: null, timer: null, done: false, parked: true };
+        if (from.state === 'stopped' || from.state === 'crashed') d.waiter.late = true;
+        else this.runtime(from.id).outgoing.push(d.waiter);
+        if (d.waiter.late || this.removed.has(from.id) || this.notesOn(d.waiter).length) continue;
+        note(m, `Your ask to "${chat.name}" still waits: it reads it with its next turn, and the answer then comes to you as a new message. You asked: ${m.text.slice(0, 300)}`);
       }
+    }
+    for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
+      if (m.kind !== 'ask' && (m.kind !== 'tell' || m.status === 'delivered')) continue;
+      if (m.status === 'queued' && this.chats.has(m.to)) continue;
       this.store.putMessage({ ...m, status: 'failed', statusReason: 'It was lost when the app closed.' });
-      if (!from || this.removed.has(from.id)) continue;
-      const what = m.kind === 'ask' ? `Your ask to ${to ? `"${to.name}"` : 'the user'}` : `Your message to ${to ? `"${to.name}"` : 'the user'}`;
-      this.store.putMessage({
-        id: randomUUID(),
-        from: 'app',
-        to: m.from,
-        kind: 'note',
-        text: `${what} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`,
-        replyTo: m.id,
-        status: 'queued',
-        reason: null,
-        at: new Date(this.now()).toISOString(),
-      });
+      if (!this.chats.has(m.from)) continue;
+      const to = this.chats.get(m.to) ?? this.removed.get(m.to);
+      note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`);
     }
   }
 
@@ -574,7 +575,7 @@ export class Engine {
           call?.resolve({ text: 'The app is closing.', isError: true });
         }
         r.outgoing = [];
-        if (r.limit?.timer) clearTimeout(r.limit.timer); // it would write to a store that is closed by then
+        clearTimeout(r.limit?.timer); // it would write to a store that is closed by then
         r.stopping = true;
         r.startGen++;
         r.unsubscribe?.();
@@ -685,6 +686,7 @@ export class Engine {
         inTurn: false,
         turnFor: 'chat',
         userSpokeLast: false,
+        limitTold: false,
         commandTurn: false,
         lastStep: null,
         toolNames: new Map(),
@@ -698,6 +700,7 @@ export class Engine {
         jobs: [],
         during: [],
         sentNow: [],
+        read: [],
         stopping: false,
         interrupting: false,
         turnEnded: null,
@@ -986,7 +989,10 @@ export class Engine {
       }
       case 'account_limit': {
         // Comes before the turn's turn_end. Everything waiting on this chat is answered now, not when the limit resets.
-        this.setLimit(chat, r, event.resetsAt);
+        // What a turn read that then did nothing waits again: nobody has worked on it.
+        const idle = r.inTurn && !r.lastStep && !r.opened.length;
+        if (idle) for (const id of r.read.splice(0)) this.setMessageStatus(id, 'queued');
+        this.setLimit(chat, r, event.resetsAt, r.inTurn && !idle);
         this.failPending(chatId, this.limitText(chat)!);
         return;
       }
@@ -999,7 +1005,6 @@ export class Engine {
         r.toolNames.clear();
         this.clearPermissions(r);
         this.clearStep(chat, r);
-        this.tellsRead(r);
         r.turnEnded?.();
         if (proc.pid) this.store.dropProcess(proc.pid);
         if (r.stopping) return;
@@ -1032,8 +1037,9 @@ export class Engine {
     // Only a turn for the user (or a top-level chat going on with its own job) is news for the user.
     const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && !chat.parentId);
     const limited = this.limitText(chat) !== null;
+    if (!limited) r.limitTold = false;
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
-    const waiting = r.outgoing.filter((a) => !a.done).at(-1)?.to ?? null;
+    const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
     chat.state = limited ? 'account_limit' : waiting ? 'waiting_for_chat' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
     if (forUser && !waiting) chat.unread = true;
@@ -1143,7 +1149,7 @@ export class Engine {
     }
   }
 
-  // Tells that went into a turn count as delivered once it ended: an app that quits before sends them again.
+  // What went into a turn counts as delivered once it ended: a turn that dies before may not have read it.
   private tellsRead(r: Runtime): void {
     for (const d of r.sentNow.splice(0)) this.setMessageStatus(d.messageId, 'delivered');
   }
@@ -1420,20 +1426,19 @@ export class Engine {
 
   /* ---------- account limits ---------- */
 
-  private setLimit(chat: Chat, r: Runtime, resetsAt: string | null): void {
-    if (r.limit?.timer) clearTimeout(r.limit.timer);
-    r.limit = { resetsAt, timer: null };
-    const wait = resetsAt ? Date.parse(resetsAt) - this.now() : NaN;
-    if (Number.isFinite(wait) && wait > 0) {
-      // Clears the state on the map when the reset time passes; limitText() also checks it on use.
-      r.limit.timer = setTimeout(() => this.limitText(chat), Math.min(wait + 1_000, 2 ** 31 - 1));
-      r.limit.timer.unref();
-    }
+  private setLimit(chat: Chat, r: Runtime, resetsAt: string | null, cut: boolean): void {
+    clearTimeout(r.limit?.timer);
+    const until = resetsAt ? Date.parse(resetsAt) : this.now() + this.limitRetryMs;
+    const timer = setTimeout(() => this.limitOver(chat), Math.min(Math.max(until - this.now(), 0) + (resetsAt ? 1_000 : 0), 2 ** 31 - 1));
+    timer.unref();
+    r.limit = { resetsAt, until, cut, timer };
     this.clearPermissions(r);
     chat.state = 'account_limit';
     chat.waitingFor = null;
     chat.limitResetsAt = resetsAt;
     this.saveChat(chat);
+    if (r.limitTold) return;
+    r.limitTold = !resetsAt;
     const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
     const when = resetsAt ? new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null;
     this.notify(chat, `${chat.name} hit the account limit`, `${account} is at its limit${when ? ` until ${when}` : ''}.`);
@@ -1441,7 +1446,7 @@ export class Engine {
 
   private clearLimit(chat: Chat, r: Runtime): void {
     if (!r.limit) return;
-    if (r.limit.timer) clearTimeout(r.limit.timer);
+    clearTimeout(r.limit.timer);
     r.limit = null;
     chat.limitResetsAt = null;
     if (chat.state === 'account_limit') {
@@ -1450,18 +1455,45 @@ export class Engine {
     }
   }
 
-  // Why nothing can be delivered to this chat now, or null. Clears a limit whose reset time has passed.
+  // The limit's time has passed. One that has reset starts nothing: the user hears which chats of the account have work
+  // waiting. Without a reset time nobody knows: a chat with work waiting tries again; one without waits for new work.
+  private limitOver(chat: Chat): void {
+    const r = this.runtime(chat.id);
+    if (!r.limit || this.closing) return;
+    if (!r.limit.resetsAt) {
+      const last = r.queue.at(-1);
+      if (chat.state !== 'account_limit' || !last) return;
+      this.clearLimit(chat, r);
+      last.restored = false;
+      if (r.proc) this.drain(chat.id);
+      else this.ensureProcess(chat);
+      return;
+    }
+    const waits: { chat: Chat; what: string }[] = [];
+    for (const c of this.chats.values()) {
+      const limit = this.runtimes.get(c.id)?.limit;
+      if (c.accountId !== chat.accountId || !limit?.resetsAt || limit.until > this.now()) continue;
+      const n = this.runtime(c.id).queue.length;
+      if (c.state === 'account_limit' && (n || limit.cut)) waits.push({ chat: c, what: `${c.name} (${n ? `${n} message${n > 1 ? 's' : ''}` : 'cut off in its turn'})` });
+      this.clearLimit(c, this.runtime(c.id));
+    }
+    if (!waits.length) return;
+    const account = this.accounts.get(chat.accountId)?.name ?? 'The account';
+    this.notify(waits[0]!.chat, `${account} can work again`, `Work waits in ${waits.map((w) => w.what).join(', ')}. Write to ${waits.length > 1 ? 'them' : 'it'} to go on.`);
+  }
+
+  // Why nothing can be delivered to this chat now, or null. Clears a limit whose time has passed.
   private limitText(chat: Chat): string | null {
     const r = this.runtimes.get(chat.id);
     if (!r?.limit) return null;
-    const { resetsAt } = r.limit;
-    if (resetsAt && Date.parse(resetsAt) <= this.now()) {
-      this.clearLimit(chat, r);
-      if (!r.inTurn) this.drain(chat.id);
+    const { resetsAt, until } = r.limit;
+    if (until <= this.now()) {
+      if (resetsAt) this.limitOver(chat);
+      this.clearLimit(chat, r); // what asks now is the try
       return null;
     }
     const account = this.accounts.get(chat.accountId)?.name ?? 'unknown';
-    return `${chat.name}'s account (${account}) is at its limit until ${resetsAt ?? 'unknown'}. Ask another chat.`;
+    return `${chat.name}'s account (${account}) is at its limit${resetsAt ? ` until ${resetsAt}` : '; when it resets is not known'}. Ask another chat.`;
   }
 
   // Starts the next queued delivery soon, outside the adapter's event listener: an adapter may still be
@@ -1482,18 +1514,53 @@ export class Engine {
     if (chat && this.limitText(chat)) return;
     const r = this.runtime(chatId);
     if (!r.proc || r.inTurn || r.starting || r.interrupting) return;
-    // A message restored after a restart, or left by an interrupt, goes in with the next one, never as a turn of its own.
-    const i = r.queue.findIndex((d) => !d.restored);
+    // What is restored goes in with the next message and starts no turn. A slash command must be a whole prompt: it gets its
+    // own turn first, after the user's messages from before it.
+    let i = r.queue.findIndex((d) => !d.restored);
     if (i < 0) return;
+    const command = r.queue.findIndex((d) => d.restored && slashName(d.text));
+    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user');
+    if (i < 0) i = command;
     const [next] = r.queue.splice(i, 1);
     this.startTurn(this.chat(chatId), r, next!);
   }
 
+  // What a chat has not read yet, from the stored messages, to go in front of its next turn. The app's own notes are read
+  // there by themselves (startTurn).
+  private waiting(chatId: Id): Delivery[] {
+    return this.store.queuedTo(chatId).flatMap((m): Delivery[] => {
+      const from = this.chats.get(m.from) ?? this.removed.get(m.from);
+      if (m.from !== 'user' && !from) return [];
+      const text =
+        m.kind === 'answer' ? this.answerLetter(from!, m.replyTo ?? m.id, m.text)
+        : m.kind === 'ask' || m.kind === 'tell' ? this.letter(from!, m.text, m.summary)
+        : m.byApp ? `[From the app] ${m.text}`
+        : m.text;
+      const images = m.images && this.storedImages(m.images);
+      return [{ text, from: m.from, waiter: null, messageId: m.id, restored: true, ...(m.byApp ? { byApp: true } : {}), ...(images ? { images } : {}) }];
+    });
+  }
+
+  private storedImages(refs: ImageRef[]): Delivery['images'] {
+    try {
+      return { refs, data: refs.map((i) => this.images!.read(i.id)) };
+    } catch (err) {
+      this.log(`reading the images of a message failed: ${String(err)}`); // the text still goes
+      return undefined;
+    }
+  }
+
   private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
     r.inTurn = true;
-    r.turnFor = turnFor(d);
+    // A slash command is the whole prompt: what waits stays for the turn after it. What came after a command that waits too
+    // goes after that one.
+    const command = !!slashName(d.text);
+    const before = r.queue.findIndex((q) => q.restored && slashName(q.text));
+    const restored = command ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored);
+    r.queue = r.queue.filter((q) => !restored.includes(q));
+    r.turnFor = restored.some((q) => q.from === 'user') ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
-    r.commandTurn = !!slashName(d.text);
+    r.commandTurn = command;
     r.lastStep = null;
     r.toolNames.clear();
     r.sentNow = [];
@@ -1501,42 +1568,37 @@ export class Engine {
     r.lastSign = this.now();
     r.calls.clear();
     chat.step = { text: 'Thinking', since: this.iso() };
-    r.turnWaiters = d.waiter ? [d.waiter] : [];
-    this.setMessageStatus(d.messageId, 'delivered');
-    let text = d.text;
-    // Notes about the user's messages to this chat's managed chats, and messages that waited through a restart, are
-    // read in front of its next turn; never in front of a slash command, which must be the whole prompt: they wait for
-    // the turn after it.
-    const command = !!slashName(d.text);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
-    const restored = command ? [] : r.queue.filter((q) => q.restored);
-    if (restored.length) {
-      r.queue = r.queue.filter((q) => !q.restored);
-      text = `${restored.map((q) => q.text).join('\n\n')}\n\n${text}`;
-      for (const q of restored) {
-        this.setMessageStatus(q.messageId, 'delivered');
-        if (q.waiter) r.turnWaiters.push(q.waiter);
-      }
+    let text = [...restored, d].map((q) => q.text).join('\n\n');
+    const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
+    r.turnWaiters = [d, ...restored].flatMap((q) => q.waiter ?? []);
+    r.read = [...restored, d].flatMap((q) => (q.waiter || !q.messageId ? [] : [q.messageId]));
+    for (const q of [...restored, d]) this.setMessageStatus(q.messageId, 'delivered');
+    for (const rec of r.turnWaiters.filter((a) => a.parked)) {
+      rec.parked = false;
+      this.updateWaiting(rec.from);
     }
     for (const q of [d, ...restored]) for (const a of [...(q.answerTo ? [q.answerTo] : []), ...(q.about ?? [])]) this.goesOn(chat.id, a);
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
-    const notes = command ? [] : this.store.messagesTo(chat.id, 'note', 'queued');
+    // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
+    // still waits in the queue.
+    const notes = command ? [] : this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.queue.some((q) => q.messageId === n.id));
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
       for (const n of notes) {
         this.saveMessage({ ...n, status: 'delivered' });
+        r.read.push(n.id);
         // From a chat: an answer that was kept for this turn.
         this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
     }
-    for (const q of restored) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from });
-    this.transcript(chat.id, { type: 'user_text', text: d.text, from: d.from, ...(d.images ? { images: d.images.refs } : {}) });
+    for (const q of [...restored, d]) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
-      r.proc!.prompt(text, d.images?.data);
+      r.proc!.prompt(text, images.length ? images : undefined);
     } catch (err) {
       // An adapter that refuses the prompt must not take the engine down: the turn fails instead.
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
@@ -1544,7 +1606,9 @@ export class Engine {
       chat.step = null;
       this.transcript(chat.id, { type: 'error', text: reason });
       for (const rec of this.takeWaiting(r, false)) this.failAsk(rec, reason);
+      for (const id of r.read.splice(0)) this.setMessageStatus(id, 'queued');
       this.setMessageStatus(d.messageId, 'failed');
+      for (const q of restored) if (!q.waiter) this.keep(chat, q);
       chat.state = 'idle';
       this.saveChat(chat);
     }
@@ -1566,12 +1630,13 @@ export class Engine {
   // 'starting': the chat's process did not run; it starts now and takes the message as its first turn.
   private deliver(chat: Chat, d: Delivery): 'delivered' | 'starting' | 'queued' | 'refused' {
     const r = this.runtime(chat.id);
-    const limit = this.doneText(chat) ?? (chat.state === 'stopped' ? `The user stopped "${chat.name}".` : this.limitText(chat));
+    const gone = this.doneText(chat);
+    if (!d.messageId && !d.about && !gone) d = { ...d, messageId: this.newMessage({ from: d.from, to: chat.id, kind: 'note', text: d.text, status: 'queued' }).id };
+    const limit = gone ?? (chat.state === 'stopped' ? `The user stopped "${chat.name}".` : this.limitText(chat));
     if (limit) {
       if (d.waiter) this.failAsk(d.waiter, limit);
-      else if (d.messageId) this.setMessageStatus(d.messageId, 'failed', limit);
-      // An answer to one of its own tickets is kept for its next turn, without a wake.
-      else this.newMessage({ from: d.from, to: chat.id, kind: 'note', text: d.text, status: 'queued' });
+      else if (gone) this.undelivered(chat, d.messageId, gone);
+      else if (d.messageId) this.keep(chat, d);
       // No turn goes on with the jobs that waited for it.
       const news = [...(d.answerTo ? [d.answerTo] : []), ...(d.about ?? [])];
       const stuck = r.jobs.filter((j) => j.needs.some((a) => news.includes(a)));
@@ -1581,10 +1646,25 @@ export class Engine {
     }
     const free = !r.inTurn && !r.starting && r.queue.every((q) => q.restored);
     r.queue.push(d);
-    if (!free || !r.proc) this.setMessageStatus(d.messageId, 'queued');
+    this.setMessageStatus(d.messageId, 'queued');
     if (r.proc) this.drain(chat.id);
     else this.ensureProcess(chat);
     return !free ? 'queued' : r.proc ? 'delivered' : 'starting';
+  }
+
+  // Leaves a message for the chat's next turn, without starting one.
+  private keep(chat: Chat, d: Delivery): void {
+    this.setMessageStatus(d.messageId, 'queued');
+    this.runtime(chat.id).queue.push({ ...d, restored: true });
+  }
+
+  // A message its chat will never read. Who sent a tell was told that it would: it reads this on its next turn.
+  private undelivered(chat: Chat, id: Id | null, why: string): void {
+    const m = id && this.store.getMessage(id);
+    if (!m) return;
+    this.setMessageStatus(id, 'failed', why);
+    if (m.kind !== 'tell' || !this.chats.has(m.from)) return;
+    this.newMessage({ from: 'app', to: m.from, kind: 'note', replyTo: m.id, status: 'queued', text: `Your message to "${chat.name}" was not delivered: ${why} It said: ${m.text.slice(0, 300)}` });
   }
 
   /* ---------- asks ---------- */
@@ -1594,7 +1674,7 @@ export class Engine {
     const r = this.runtimes.get(chatId);
     if (!chat || !r || chat.state === 'stopped') return;
     // In a turn it waits on its live calls; after a turn that ended on tickets, on the answers they bring later.
-    const open = r.outgoing.filter((a) => !a.done);
+    const open = r.outgoing.filter((a) => !a.done && !a.parked);
     const between = !r.inTurn && ['idle', 'finished_unread', 'waiting_for_chat'].includes(chat.state);
     const target = (open.filter((a) => a.call).at(-1) ?? (between ? open.at(-1) : undefined))?.to ?? null;
     if (target === chat.waitingFor) return;
@@ -1633,7 +1713,7 @@ export class Engine {
     opts: { question?: boolean; silent?: boolean; signal: AbortSignal | undefined },
   ): { rec: AskRec; result: Promise<ToolResult> } {
     const rec: AskRec = {
-      id: randomUUID(),
+      id: messageId, // so the ticket still names it after a restart
       from: from.id,
       to: to.id,
       messageId,
@@ -1673,13 +1753,22 @@ export class Engine {
   private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null } = {}): void {
     if (rec.done) return;
     this.finishAsk(rec);
+    this.dropNotes(rec);
+    const letter = this.answerLetter(by, rec.id, text);
+    // In the asker's hands: as the result of its call, or of another call that ends with the same text.
+    const read = opts.wake === false || (!!rec.call && !rec.joined);
     if (!rec.silent) {
       this.setMessageStatus(rec.messageId, 'answered');
-      this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'delivered', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}) });
+      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: read ? 'delivered' : 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}) });
+      if (!read) rec.answer = m.id;
       this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+    } else if (!read) {
+      rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued' }).id;
     }
+    const d: Delivery = { text: letter, from: by.id, waiter: null, messageId: rec.answer ?? null, answerTo: rec };
     if (rec.late) {
-      if (opts.wake !== false) this.lateNews(rec, by.id, `[Answer to your ask, ticket ${short(rec.id)}] ${this.header(by).slice(1, -1)}\n${text}`);
+      const asker = this.chats.get(rec.from);
+      if (!read && asker) this.keep(asker, d);
       return;
     }
     if (rec.call || opts.wake === false) this.goesOn(rec.from, rec);
@@ -1689,15 +1778,11 @@ export class Engine {
     }
     this.updateWaiting(rec.from);
     const asker = this.chats.get(rec.from);
-    if (opts.wake !== false && asker) {
-      this.deliver(asker, {
-        text: `[Answer to your ask, ticket ${short(rec.id)}] ${this.header(by).slice(1, -1)}\n${text}`,
-        from: by.id,
-        waiter: null,
-        messageId: null,
-        answerTo: rec,
-      });
-    }
+    if (opts.wake !== false && asker) this.deliver(asker, d);
+  }
+
+  private answerLetter(by: Chat, ticket: string, text: string): string {
+    return `[Answer to your ask, ticket ${short(ticket)}] ${this.header(by).slice(1, -1)}\n${text}`;
   }
 
   private withSaid(rec: AskRec, reason: string): string {
@@ -1707,16 +1792,18 @@ export class Engine {
   private failAsk(rec: AskRec, reason: string): void {
     if (rec.done) return;
     this.finishAsk(rec);
+    this.dropNotes(rec);
     if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
     const live = !!rec.call;
     const text = this.withSaid(rec, reason);
-    if (rec.late) return this.lateNews(rec, rec.to, `[Your ask, ticket ${short(rec.id)}, failed] ${text}`);
+    const news = `[Your ask, ticket ${short(rec.id)}, failed] ${text}`;
+    if (rec.late) return void this.newMessage({ from: rec.to, to: rec.from, kind: 'note', text: news, status: 'queued' });
     if (live) this.goesOn(rec.from, rec);
     if (live) this.resolveCall(rec, { text, isError: true });
     else this.updateWaiting(rec.from);
     const asker = this.chats.get(rec.from);
     if (!asker) return;
-    if (!live) this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${text}`, from: rec.to, waiter: null, messageId: null, answerTo: rec });
+    if (!live) this.deliver(asker, { text: news, from: rec.to, waiter: null, messageId: null, answerTo: rec });
     // The tells held back for the answer that never came.
     for (const t of rec.held ?? []) {
       this.setMessageStatus(t.messageId, 'queued', 'Held back while its sender answered an ask, then sent: no answer came.');
@@ -1724,32 +1811,35 @@ export class Engine {
     }
   }
 
-  // The asker was stopped or crashed. Its calls end, and the chats it asked go on: their answers come as notes it reads in
-  // its next turn, and wake nobody. Until then the note says which ask still runs. A question that a chat read in the middle
+  // The asker was stopped or crashed. Its calls end, and the chats it asked go on: it reads their answers in its next turn,
+  // and they wake nobody. Until then the note says which ask still runs. A question that a chat read in the middle
   // of its turn is dropped: it could not answer it there any more, and it is no job of its own.
   private leaveAsks(asker: Chat, r: Runtime, how: 'stopped' | 'crashed'): void {
     for (const rec of [...r.outgoing]) {
       const to = this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to;
       const asked = JSON.stringify((this.store.getMessage(rec.messageId)?.text ?? '').slice(0, 200));
       const why = how === 'stopped' ? `The user stopped "${asker.name}".` : `"${asker.name}" crashed.`;
-      const note = (text: string) => this.newMessage({ from: 'app', to: asker.id, kind: 'note', status: 'queued', text }).id;
+      const note = (text: string) => this.newMessage({ from: 'app', to: asker.id, kind: 'note', replyTo: rec.messageId, status: 'queued', text });
       const you = how === 'stopped' ? 'The user stopped you' : 'You crashed';
       if (this.runtimes.get(rec.to)?.during.some((x) => x.rec === rec)) {
         this.cancelAsk(rec, why);
         note(`${you} before "${to}" had answered your ask ${asked}: it was cancelled.`);
         continue;
       }
-      rec.late = { note: note(`${you} while "${to}" still worked on your ask ${asked}. Its answer comes to you as a note like this one.`) };
+      rec.late = true;
+      note(`${you} while "${to}" still worked on your ask ${asked}. You read its answer in a later turn.`);
       r.outgoing = r.outgoing.filter((a) => a !== rec);
       this.resolveCall(rec, { text: why, isError: true });
     }
   }
 
-  // What became of an ask whose asker was stopped or crashed: in place of the note that it still runs, if it has not read it.
-  private lateNews(rec: AskRec, from: Id, text: string): void {
-    const [note] = this.store.messagesTo(rec.from, 'note', 'queued').filter((n) => n.id === rec.late?.note);
-    if (note) this.saveMessage({ ...note, from, text, at: this.iso() });
-    else this.newMessage({ from, to: rec.from, kind: 'note', text, status: 'queued' });
+  // The notes its asker has not read yet which say that this ask still waits or runs.
+  private notesOn(rec: AskRec): Message[] {
+    return this.store.messagesTo(rec.from, 'note', 'queued').filter((n) => n.from === 'app' && n.replyTo === rec.messageId);
+  }
+
+  private dropNotes(rec: AskRec): void {
+    for (const n of this.notesOn(rec)) this.setMessageStatus(n.id, 'failed', 'What came of the ask was there before it was read.');
   }
 
   // Drops an ask everywhere without an answer.
@@ -1796,19 +1886,19 @@ export class Engine {
     return recs;
   }
 
-  // Everything waiting on this chat fails: its current turn, its queue and the questions to it.
+  // Everything that waits on this chat fails: its current turn, the asks in its queue and the questions to it. What else it
+  // has not read, also in the turn that died, waits for its next turn; a chat that gets no turn any more never reads it.
   private failPending(chatId: Id, reason: string): void {
     const r = this.runtime(chatId);
     const recs = this.takeWaiting(r);
-    const queued = r.queue;
+    recs.push(...r.queue.flatMap((d) => d.waiter ?? []));
     r.queue = [];
+    r.sentNow = [];
     for (const rec of recs) this.failAsk(rec, reason);
-    for (const d of queued) {
-      // An answer it has not read yet is kept for its next turn, as one that comes later is (see deliver).
-      if (d.answerTo) this.newMessage({ from: d.from, to: chatId, kind: 'note', text: d.text, status: 'queued' });
-      if (d.waiter) this.failAsk(d.waiter, reason);
-      else this.setMessageStatus(d.messageId, 'failed', reason);
-    }
+    const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
+    const left = this.waiting(chatId);
+    if (!chat || !this.doneText(chat)) r.queue = left;
+    else for (const d of left) this.undelivered(chat, d.messageId, reason);
   }
 
   // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
@@ -1984,7 +2074,7 @@ export class Engine {
         kind: 'answer',
         text: args.message,
         replyTo: question.messageId,
-        status: 'delivered',
+        status: live ? 'delivered' : 'queued',
         reason: args.reason,
         summary: args.summary,
       });
@@ -1995,7 +2085,7 @@ export class Engine {
       // The caller's own asks that the question turned into tickets wait in this call again, also those to other chats:
       // the caller gets their answers, and each gets exactly one.
       const mine = question.resumes.filter((a) => a.from === caller.id && !a.call && (!a.done || self.queue.some((d) => d.answerTo === a)));
-      const letter: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: null, answerTo: question };
+      const letter: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: answer.id, answerTo: question };
       // The target is still in the turn that asked: its call returns the answer, and the end of that turn answers the caller.
       if (live) this.resolveCall(question, { text: args.message });
       if (mine.length) {
@@ -2074,7 +2164,10 @@ export class Engine {
           to = this.findChat(caller, ask.chat);
           if (asked.has(to.id)) throw new ToolError(`Not sent: this call already asks "${to.name}". Put all you want from it in one message.`);
           asked.add(to.id);
-          result = await this.toolAsk(chatId, ask, signal, (r) => (rec = r));
+          result = await this.toolAsk(chatId, ask, signal, (r) => {
+            rec = r;
+            r.joined = true;
+          });
         } catch (err) {
           result = { text: err instanceof ToolError ? err.message : `The app failed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
         }
@@ -2085,26 +2178,22 @@ export class Engine {
     );
     const isError = replies.every((x) => x.isError);
     const plain = { text: replies.map((x) => x.text).join('\n\n'), isError };
-    if (r.startGen !== run || r.stopping || caller.state === 'crashed') {
-      // The caller was stopped or crashed, or the app closes: it reads the answers this call held in its next turn.
-      for (const { to, text, held, isError: failed } of replies) {
-        if (to && held && !failed) this.newMessage({ from: to.id, to: caller.id, kind: 'note', text, status: 'queued' });
-      }
-      return plain;
-    }
+    // The caller was stopped or crashed, or the app closes: it reads the answers this call held in its next turn.
+    if (r.startGen !== run || r.stopping || caller.state === 'crashed') return plain;
     if (!signal?.aborted) return { text: this.join(caller, replies), isError };
     // The caller gave up on the call while others still worked: what it already held comes as messages, as the answers
     // of the tickets do.
     for (const { to, rec, text, held } of replies) {
-      if (to && held) this.deliver(caller, { text, from: to.id, waiter: null, messageId: null, answerTo: rec });
+      if (to && held) this.deliver(caller, { text, from: to.id, waiter: null, messageId: rec?.answer ?? null, answerTo: rec });
     }
     return plain;
   }
 
   // The answers of several chats in one result. What does not fit in a Gemini chat's result goes into its turn as a
-  // message, which its CLI does not cut; the result says so.
+  // message, which its CLI does not cut; the result says so. The answers in the result count as read.
   private join(caller: Chat, parts: { to?: Chat; rec?: AskRec; text: string }[]): string {
-    if (this.accountOf(caller).provider !== 'gemini') return parts.map((p) => p.text).join('\n\n');
+    const read = ({ rec, text }: { rec?: AskRec; text: string }) => (this.setMessageStatus(rec?.answer ?? null, 'delivered'), text);
+    if (this.accountOf(caller).provider !== 'gemini') return parts.map(read).join('\n\n');
     const size = (text: string) => Buffer.byteLength(text) + 2;
     const all = parts.map((p) => ({ ...p, note: `The reply from "${p.to?.name}" is too long for this result: it comes to you next, as a message of its own.` }));
     let room = GEMINI_RESULT_BYTES - all.reduce((sum, p) => sum + size(p.note), 0);
@@ -2113,9 +2202,9 @@ export class Engine {
       const more = size(text) - size(note);
       if (!to || more <= room) {
         room -= more;
-        return text;
+        return read({ rec, text });
       }
-      const d: Delivery = { text, from: to.id, waiter: null, messageId: null, answerTo: rec };
+      const d: Delivery = { text, from: to.id, waiter: null, messageId: rec?.answer ?? null, answerTo: rec };
       if (this.goesIn(r)) {
         this.transcript(caller.id, { type: 'user_text', text, from: to.id });
         r.sentNow.push(d);
@@ -2213,6 +2302,7 @@ export class Engine {
   // `plain`: a single answer comes as it is.
   private async waitAgain(caller: Chat, asks: AskRec[], sent: string, plain: boolean, signal?: AbortSignal): Promise<ToolResult> {
     const r = this.runtime(caller.id);
+    const run = r.startGen;
     const mine = [...new Set(asks)];
     const next = r.during[0]?.rec ?? r.questions.find((q) => !q.done && !q.late);
     if (next) {
@@ -2230,26 +2320,32 @@ export class Engine {
       mine.map(async (a) => {
         // Answered while the caller read the question: the answer waits in its queue and is read here instead.
         const kept = r.queue.find((d) => d.answerTo === a);
+        a.joined = true;
         if (kept) r.queue = r.queue.filter((d) => d !== kept);
         const result = kept ? { text: kept.text } : a.done ? null : await this.attachCall(a, signal);
         return { a, kept, result };
       }),
     );
     const got = parts.flatMap(({ a, kept, result }) => (result ? [{ a, kept, result }] : []));
+    // Stopped or crashed meanwhile, or the app closes: it reads them in its next turn.
+    const gone = r.startGen !== run || r.stopping || caller.state === 'crashed';
     for (const { a, kept, result } of got) {
-      if (!a.done) continue;
+      if (!a.done || gone) continue;
       // The caller gave up on this call: what it would have returned comes as a message, as a ticket's answer does.
-      if (signal?.aborted) this.deliver(caller, kept ?? { text: result.text, from: a.to, waiter: null, messageId: null, answerTo: a });
+      if (signal?.aborted) this.deliver(caller, kept ?? { text: result.text, from: a.to, waiter: null, messageId: a.answer ?? null, answerTo: a });
       else {
         this.goesOn(caller.id, a);
         // The answer to a circle question can wait for this turn's result itself.
         if (kept?.waiter) r.turnWaiters.push(kept.waiter);
       }
     }
-    if (plain && got.length === 1) return got[0]!.result;
+    const read = !gone && !signal?.aborted;
+    if (plain && got.length === 1) {
+      if (read) this.setMessageStatus(got[0]!.a.answer ?? null, 'delivered');
+      return got[0]!.result;
+    }
     const name = (a: AskRec) => this.chats.get(a.to)?.name ?? a.to;
     const answers = got.map(({ a, result }) => ({ to: this.chats.get(a.to), rec: a, text: `Your ask to "${name(a)}" returned:\n${result.text}` }));
-    const read = !signal?.aborted && !r.stopping && caller.state !== 'crashed';
     return { text: [sent, read ? this.join(caller, answers) : answers.map((x) => x.text).join('\n\n')].join('\n\n') };
   }
 
@@ -2741,7 +2837,7 @@ export class Engine {
     this.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below).
     const waits = !!r.proc && ((r.inTurn && !!command) || r.interrupting);
-    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: waits ? 'queued' : 'delivered' });
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
     if (chat.parentId && this.chats.has(chat.parentId)) {
       // Its master reads this on its next turn, without being woken.
       this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
@@ -2762,7 +2858,8 @@ export class Engine {
       // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
       for (const rec of [...r.outgoing]) this.ticket(rec);
     } else {
-      this.startTurn(chat, r, d);
+      this.queueUser(r, d);
+      this.drainNow(chat.id);
     }
   }
 
@@ -2773,9 +2870,9 @@ export class Engine {
     this.saveChat(chat);
   }
 
-  // In front of the other chats' messages, after what the user wrote before.
+  // In front of the other chats' messages, after what the user wrote before and what is restored.
   private queueUser(r: Runtime, d: Delivery): void {
-    const i = r.queue.findIndex((q) => q.from !== 'user');
+    const i = r.queue.findIndex((q) => q.from !== 'user' && !q.restored);
     r.queue.splice(i < 0 ? r.queue.length : i, 0, d);
   }
 
@@ -2820,7 +2917,6 @@ export class Engine {
     r.inTurn = false;
     this.clearPermissions(r);
     this.clearStep(chat, r);
-    this.tellsRead(r);
     r.turnEnded?.();
     // A start still in flight is not used; the next message starts a fresh one.
     r.startGen++;
@@ -2849,12 +2945,12 @@ export class Engine {
   // the CLI saved is touched.
   private async removeChat(chat: Chat): Promise<void> {
     this.dropAsks(chat.id);
-    const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
     // All of this before the wait for its process to end: it is gone at once.
     chat.removedAt = this.iso();
     chat.unread = false;
     this.chats.delete(chat.id);
     this.removed.set(chat.id, chat);
+    const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
     for (const child of this.chats.values()) {
       if (child.parentId !== chat.id) continue;
       child.parentId = chat.parentId;
@@ -3082,8 +3178,9 @@ export class Engine {
         return false;
       }
       const now = `[Note from the app] ${text}`;
-      this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'delivered', text });
+      const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text });
       this.transcript(c.id, { type: 'user_text', text: now, from: 'user' });
+      r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
       r.proc.sendNow(now);
       return true;
     };
@@ -3193,7 +3290,7 @@ export class Engine {
             if (blocked) {
               this.newMessage({ from: 'app', to: by.id, kind: 'note', text, status: 'queued' });
             } else {
-              const message = this.newMessage({ from: 'user', to: by.id, kind: 'user', text, status: 'queued' });
+              const message = this.newMessage({ from: 'user', to: by.id, kind: 'user', text, status: 'queued', byApp: true });
               this.deliver(by, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id, byApp: true });
             }
           }
