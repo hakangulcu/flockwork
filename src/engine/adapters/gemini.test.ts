@@ -317,6 +317,7 @@ describe('gemini adapter', () => {
           { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', name: 'write_to_file', title: 'Write', kind: 'edit', status: 'pending', rawInput: {} } },
           { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'edit', rawInput: {} } },
           say('m2', 'It is not saved.'),
+          { hold: true }, // until the app's sentence comes
         ],
         [say('m3', 'See the report above.')],
       ],
