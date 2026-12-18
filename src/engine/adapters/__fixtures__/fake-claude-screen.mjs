@@ -2,9 +2,11 @@
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
 // Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true, slowHook?: ms before a prompt's hook,
-// losesEnter?: true (the first one after a paste) }. It records each start, the keys it got and each prompt it took.
-// What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, ASK wants permission for a
-// command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
+// losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
+// answer to the question on the screen; the app hears of it as much later }. It records each start, the keys it got, each
+// prompt it took, each tool that was let go and each command that runs.
+// What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
+// needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
@@ -112,8 +114,10 @@ async function screen() {
     turn.spoke = true;
     if (word === 'LIMIT' && !limited) return (limited = 'limit');
     if (word === 'ERR') return 'error';
-    if (word === 'HOLD') {
+    if (word === 'HOLD' || word === 'RUN') {
       says({ type: 'text', text: 'working' });
+      if (word === 'RUN') await hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: prompt }, tool_use_id: randomUUID() });
+      if (word === 'RUN') record({ kind: 'runs' });
       return new Promise(() => {});
     }
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
@@ -129,8 +133,12 @@ async function screen() {
       word !== 'QUESTION' ? ['Bash', { command: prompt.slice(word.length + 1) }] : ['AskUserQuestion', { questions: [{ question: 'Tea?', header: 'Drink', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] }];
     says({ type: 'tool_use', id, name: tool, input });
     await hook('PreToolUse', { tool_name: tool, tool_input: input, tool_use_id: id });
+    record({ kind: 'tool' });
+    const moment = () => new Promise((resolve) => setTimeout(resolve, scenario.asksAfter ?? 0));
+    await moment();
     const here = new AbortController();
     const onScreen = new Promise((resolve) => (dialog = (key) => (record({ kind: 'answer', key }), resolve(key))));
+    await moment();
     status('waiting');
     const answer = await Promise.race([onScreen, hook('PermissionRequest', { tool_name: tool, tool_input: input, signal: here.signal })]).catch(() => '');
     dialog = null;
@@ -213,7 +221,7 @@ async function screen() {
     if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
     const all = pending;
     pending = '';
-    for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void key(k);
+    for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
   });
   await trusted;
   dialog = null;

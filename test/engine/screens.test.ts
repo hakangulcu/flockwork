@@ -392,6 +392,71 @@ it('a permission that opens while the app types an image is not answered by that
   expect(prompts()).toEqual(['SOON rm x', '[Image #1] look']);
 });
 
+it('a permission that opens around the Enter of the app is not answered by it, and the message goes in once', async () => {
+  await begin(['A'], { slowKeys: 300, asksAfter: 100 });
+  await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
+  await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'started again');
+  const tools = () => records().filter((r) => r.kind === 'tool').length;
+  const refuses = async () => {
+    await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+    await new Promise((r) => setTimeout(r, 800));
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    expect(h.chat('A').state).toBe('needs_permission');
+    const { requestId } = (await items()).flatMap(({ item }) => (item.type === 'permission_request' ? [item] : [])).at(-1)!;
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('A').id, requestId, allow: false });
+  };
+  // The tool was let go just before the message.
+  await send('SOON rm x');
+  await h.waitFor(() => tools() === 1, 'the tool');
+  await send('after the tool');
+  await refuses();
+  await answered('done: after the tool');
+  // The tool comes while the message is on its way.
+  await send('SOON rm y');
+  await h.waitFor(() => prompts().includes('SOON rm y'), 'the turn');
+  await new Promise((r) => setTimeout(r, 450));
+  await send('before the tool');
+  await refuses();
+  await answered('done: before the tool');
+  expect(prompts()).toEqual(['SOON rm x', 'after the tool', 'SOON rm y', 'before the tool']);
+});
+
+it('a message goes into a chat whose command runs at once, and a tool held meanwhile is let go, whatever happens', async () => {
+  await begin(['Boss', 'A'], { slowKeys: 1_500 });
+  h.chat('A').parentId = h.chat('Boss').id;
+  await send('RUN tests');
+  await h.waitFor(() => records().some((r) => r.kind === 'runs'), 'the command');
+  await new Promise((r) => setTimeout(r, 400));
+  const typed = (text: string) => records().some((r) => r.kind === 'keys' && r.data.includes(text));
+  const cli = starts().find((r) => r.args.includes(h.chat('A').sessionId))!;
+  const { url, headers } = cli.settings.hooks.Stop[0].hooks[0];
+  // Sends a message and, while the CLI has not taken it, the call of a subagent's tool: resolves once that one is held.
+  const tool = async (text: string) => {
+    await send(text);
+    const sent = Date.now();
+    await h.waitFor(() => typed(text), 'typed');
+    expect(Date.now() - sent).toBeLessThan(250);
+    let held = true;
+    const call = fetch(url, { method: 'POST', headers, body: JSON.stringify({ session_id: h.chat('A').sessionId, hook_event_name: 'PreToolUse', agent_id: 'a', tool_name: 'Bash', tool_use_id: text }) }).then(() => (held = false));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(held).toBe(true);
+    return { call };
+  };
+  await (await tool('one')).call;
+  expect(prompts()).toEqual(['RUN tests']); // the limit: the CLI has not looked at the Enter yet
+  await h.waitFor(() => prompts().length === 2, 'taken');
+  const second = await tool('two');
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await second.call;
+  await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
+  await send('RUN more');
+  await h.waitFor(() => records().filter((r) => r.kind === 'runs').length === 2, 'the command');
+  await new Promise((r) => setTimeout(r, 400));
+  const third = await tool('three');
+  process.kill(cli.pid, 'SIGKILL');
+  await third.call;
+});
+
 it('a late message of a chat is never the user\'s word, also after an Enter of the user on a command', async () => {
   await begin(['Boss', 'A'], { slowHook: 1_600 });
   h.chat('A').parentId = h.chat('Boss').id;

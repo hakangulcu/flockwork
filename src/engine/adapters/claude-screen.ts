@@ -14,6 +14,9 @@
 // - A paste of four lines or more, or of some 800 signs, reaches the model in a <pasted_content> tag; line by line it
 //   does not. A line that ends in "\" makes Enter a new line. Control signs, zero-width signs and the like are dropped.
 // - Ctrl+S puts a draft away, and the CLI brings it back after the next message; not one that starts with "/" or "!".
+// - It asks for a permission only once every PreToolUse hook has answered, the user's own too: PermissionRequest comes
+//   10-80 ms after the last answer (2.1.353), and the dialog is drawn 5-13 ms after that. Until they have answered it still
+//   takes a message, within some 15 ms.
 // - An MCP call that takes over two minutes goes to the background unless CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS says later.
 // - Its list of background agents moves the session into a process that outlives it: CLAUDE_CODE_DISABLE_AGENT_VIEW.
 
@@ -37,6 +40,8 @@ const START_MS = 8_000; // a CLI that has not started by then asks something fir
 const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
+const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
+const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
@@ -95,6 +100,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
   private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
+  private readonly tools = new Set<HookCall>(); // PreToolUse calls held while the app types, so that no permission can open
+  private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly subagents = new Map<string, string>(); // agent id -> the call that started it
   private agentCalls: { callId: string; type: string; description: string }[] = []; // whose subagent has not started yet
@@ -174,7 +181,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.interrupting = true;
     // What the app has just typed is the CLI's a moment later: only then can Esc end it, and is it known who said it.
     const typing = this.command ? undefined : this.outbox.find((o) => o.typed);
-    const waiting = () => !!typing && this.outbox.includes(typing) && !this.exited;
+    const waiting = () => !!typing?.typed && this.outbox.includes(typing) && !this.exited;
     for (const until = Date.now() + 1_000; waiting() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 20));
     const lost = waiting();
     if (lost) this.late.push({ text: typing!.text, at: Date.now() });
@@ -237,15 +244,40 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return this.requests.size > 0 || this.status() === 'waiting';
   }
 
+  // With the user's keys: the next tool, which could ask for a permission.
+  protected override releaseKeys(): void {
+    super.releaseKeys();
+    for (const call of this.tools) this.letGo(call);
+  }
+
+  private letGo(call: HookCall): void {
+    if (!this.tools.delete(call)) return;
+    this.toolAt = Date.now();
+    call.reply();
+  }
+
+  private mayAsk(): boolean {
+    return Date.now() - this.toolAt < ASK_MS;
+  }
+
+  // From here until the CLI has the message no permission may open: the Enter would allow it. So a tool that has just been
+  // let go gets the time to ask, and the next ones are held (onHook).
   protected async type(out: Out): Promise<void> {
     out.typed = true;
     this.held = '';
     this.touched = false;
     const gone = () => this.exited || !this.outbox.includes(out);
+    while (!gone() && !this.asks() && this.mayAsk()) await new Promise((r) => setTimeout(r, 20));
+    if (!gone() && this.asks()) {
+      out.typed = false; // nothing is written yet
+      this.releaseKeys();
+      return this.pump();
+    }
     // A question that opens meanwhile would take the text and its Enter for the answer. What is in the line stays, under it.
     const answered = async () => {
-      while (!gone() && this.asks()) {
-        this.releaseKeys(); // the user answers it
+      while (!gone() && (this.asks() || this.mayAsk())) {
+        if (this.asks()) this.releaseKeys(); // the user answers it
+        else this.held ??= '';
         await new Promise((r) => setTimeout(r, 50));
       }
       return !gone() && !this.touched;
@@ -271,8 +303,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.pty.write(keys + typed(out.text));
     if (slashName(out.text)) this.command = { at: Date.now() };
     this.after(1_000, () => {
-      if (this.outbox[0] === out && !this.command) this.line.appText = true;
-      this.releaseKeys();
+      const next = this.outbox[0];
+      if (next === out && !this.command) this.line.appText = true;
+      if (next === out || !next?.typed) this.releaseKeys(); // else the app types the next one
     });
     this.confirm(out, CONFIRM_MS, NOT_TAKEN);
   }
@@ -334,7 +367,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   onHook(call: HookCall): void {
     const { event, body } = call;
-    if (event !== 'PermissionRequest') call.reply();
+    if (event === 'PreToolUse' && !this.exited) {
+      this.tools.add(call);
+      if (this.held === null) this.letGo(call);
+      else this.after(HOLD_MS, () => this.letGo(call));
+    } else if (event !== 'PermissionRequest') call.reply();
     if (this.exited) return;
     this.alive();
     if (event === 'StatusLine') return this.onStatus(body);
@@ -776,7 +813,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     clearInterval(this.lookTimer);
     this.tail?.close();
     ownPids.delete(this.pty.pid);
-    for (const r of this.requests.values()) r.call.reply();
+    for (const call of [...this.tools, ...[...this.requests.values()].map((r) => r.call)]) call.reply();
     this.requests.clear();
     this.options.onExit();
   }
