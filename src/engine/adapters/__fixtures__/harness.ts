@@ -20,7 +20,7 @@ export function scenario(dir: string, body: Record<string, unknown>) {
   return {
     file,
     records: (): any[] =>
-      fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
+      fs.existsSync(record) ? fs.readFileSync(record, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [], // whole lines only: the fake may be writing one
   };
 }
 

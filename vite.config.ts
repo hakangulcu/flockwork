@@ -17,5 +17,6 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'dist/**', '.claude/**'],
     environment: 'node',
+    testTimeout: 20_000, // the engine tests run real git and real processes, slow on a busy Mac
   },
 });

@@ -394,7 +394,7 @@ export async function startHarness(
       h.proc(name).emit({ type: 'item', item: { type: 'permission_request', requestId: 'hold', tool: 'Bash', input: {} } });
     },
     async waitFor(fn, what = 'condition') {
-      const until = Date.now() + 5_000;
+      const until = Date.now() + 15_000; // below the tests' time limit, so that a wait that fails says for what
       for (;;) {
         const v = fn();
         if (v) return v;

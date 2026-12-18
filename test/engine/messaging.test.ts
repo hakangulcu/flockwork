@@ -647,7 +647,11 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
     await h.waitFor(() => ['W1', 'W2'].every((n) => h.turns.some((t) => t.chat === n)), 'both at work');
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
-    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(/^Your answer went to "Asker"\.[^]*W1 done[^]*W2 done$/);
+    // The answers come in the order in which the asks went out: that of the calls as they reached the app.
+    const asked = h.events.flatMap((e) => (e.type === 'message' && e.message.kind === 'ask' && e.message.status === 'queued' ? [e.message.text] : []));
+    const answers = asked.flatMap((t) => (t === 'one' ? ['W1 done'] : t === 'two' ? ['W2 done'] : []));
+    expect(answers.toSorted()).toEqual(['W1 done', 'W2 done']);
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(new RegExp(`^Your answer went to "Asker"\\.[^]*${answers.join('[^]*')}$`));
     expect(resultOf('Asker')()).toBe('8080');
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Lead')).toHaveLength(1);
@@ -1081,20 +1085,22 @@ describe('questions and interrupts, the corner cases', () => {
     const [arrives, goes, work] = [gate(), gate(), gate()];
     for (const n of ['W1', 'W2']) h.scripts.set(n, () => work.promise.then(() => `${n} done`));
     h.scripts.set('C', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'port?' })).text);
-    // The check before W2 gets its ask is slow.
+    // The check before the second ask goes out is slow. The calls reach the app in either order, and go out in that one.
+    const order: string[] = [];
     const engine = h.engine as unknown as { stillOpenElsewhere(c: { name: string }): Promise<boolean> };
     const check = engine.stillOpenElsewhere.bind(h.engine);
     engine.stillOpenElsewhere = async (c) => {
-      if (c.name === 'W2') {
+      if (c.name.startsWith('W') && order.push(c.name) === 2) {
         arrives.open();
         await goes.promise;
       }
       return check(c);
     };
     h.scripts.set('Lead', async (_p, ctx) => {
-      const [one, two] = await Promise.all([ctx.call('ask', { chat: 'W1', message: 'a' }), ctx.call('ask', { chat: 'W2', message: 'b' })]);
-      expect(one.text).toContain('port?');
-      expect(two.text).toContain('Ticket');
+      const ended = await Promise.all(['W1', 'W2'].map(async (chat) => ({ chat, text: (await ctx.call('ask', { chat, message: 'job' })).text })));
+      const text = (n: number) => ended.find((e) => e.chat === order[n])!.text;
+      expect(text(0)).toContain('port?');
+      expect(text(1)).toContain('Ticket');
       const back = ctx.call('tell', { chat: 'C', message: '8080' });
       await h.waitFor(resultOf('C'), 'C answered');
       work.open();
@@ -1102,11 +1108,11 @@ describe('questions and interrupts, the corner cases', () => {
     });
     await user('Lead');
     await arrives.promise;
-    await h.waitFor(() => h.turns.find((t) => t.chat === 'W1'), 'W1 works');
+    await h.waitFor(() => h.turns.find((t) => t.chat === order[0]), 'the first works');
     await user('C');
     await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.text === 'port?'), 'the question');
     goes.open();
-    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(/W1 done[^]*W2 done/);
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(new RegExp(`${order[0]} done[^]*${order[1]} done`));
   });
 
   it('an answer to its own circle question that comes while it reads another question returns through the tell', async () => {
