@@ -1,7 +1,8 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
+import { DiffView } from './chat';
 import { useCopy } from './Markdown';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -123,6 +124,7 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
           note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           filesTitle={`It conflicts with ${m.base} in:`}
           after={push && (m.step === 'pushed' || m.link) ? <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} /> : null}
+          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} stale={look} />}
         >
           {m.step === 'ready' && (
             <button className="btn main" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
@@ -136,13 +138,111 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
   }
 }
 
-function Box({ title, text, files = [], filesTitle, note, after, kept, children }: {
+const FILES = 8; // shown before "Show all"
+const counted = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`;
+
+// What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
+function Changes({ t, m, run, stale }: { t: Task; m: MergeState; run: Run; stale: () => void }) {
+  const [c, setC] = useState<MergeChanges | null>(null);
+  const [error, setError] = useState('');
+  const [all, setAll] = useState(false);
+  const at = useRef(m.at).current; // the key: other commits are another list
+  useEffect(() => {
+    let gone = false;
+    run({ type: 'get_merge_changes', taskId: t.id, at })
+      .then((r) => !gone && (r ? setC(r as MergeChanges) : stale()))
+      .catch((e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)));
+    return () => void (gone = true);
+  }, [run, t.id, at, stale]);
+  const diff = (path: string) =>
+    run({ type: 'get_merge_diff', taskId: t.id, at, path }).then((r) => {
+      if (!r) stale();
+      return r as FileDiff | null;
+    });
+
+  if (!c) return <p className="note">{error || 'Reading what it changes…'}</p>;
+  const fold = c.files.length > FILES + 2;
+  const files = fold && !all ? c.files.slice(0, FILES) : c.files;
+  const more = c.commitCount - c.commits.length;
+  return (
+    <div className="brings">
+      <p>{m.way === 'merge' ? `Comes into ${m.base}:` : m.conflicts.length ? `${counted(c.commitCount, 'commit')} since it left ${m.base}:` : `${counted(c.commitCount, 'commit')} that ${m.base}, as last fetched, does not have:`}</p>
+      <ul className="cs">
+        {c.commits.map((s, i) => (
+          <li key={i} title={s}>
+            {s}
+          </li>
+        ))}
+        {more > 0 && <li>and {more.toLocaleString('en')} more</li>}
+      </ul>
+      <p>
+        {c.fileCount ? counted(c.fileCount, 'file') : 'No file changes.'}
+        {c.fileCount > 0 && (
+          <>
+            {' '}
+            <span className="add">+{c.added}</span> <span className="del">−{c.removed}</span>
+          </>
+        )}
+      </p>
+      <ul>
+        {files.map((f) => (
+          <File key={f.path} f={f} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
+        ))}
+      </ul>
+      {fold && (
+        <button className="more" onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `Show all ${counted(c.files.length, 'file')}`}
+        </button>
+      )}
+      {c.fileCount > c.files.length && (all || !fold) && <p className="note">And {counted(c.fileCount - c.files.length, 'more file')}, too many to list here.</p>}
+    </div>
+  );
+}
+
+function File({ f, id, diff }: { f: MergeFile; id: string; diff: (path: string) => Promise<FileDiff | null> }) {
+  const [open, setOpen] = useState(false);
+  const [d, setD] = useState<FileDiff | null>(null);
+  const [error, setError] = useState('');
+  const none = !f.lines ? 'A binary file: there are no lines to show.' : f.lines.added + f.lines.removed ? '' : `No line of it ${f.kind === 'changed' ? 'changed, only its mode' : f.kind === 'renamed' ? 'changed, only its name' : 'to show: it is empty'}.`;
+  const click = () => {
+    setOpen(!open);
+    setError('');
+    if (!open && !d && !none) diff(f.path).then(setD, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+  const cut = f.path.lastIndexOf('/') + 1;
+  return (
+    <li>
+      <button className="mf" aria-expanded={open} title={f.from ? `${f.from} → ${f.path}` : f.path} onClick={click}>
+        <span className="p">
+          <span>
+            <bdi dir="ltr">{f.path.slice(0, cut)}</bdi>
+          </span>
+          <b>{f.path.slice(cut)}</b>
+        </span>
+        {f.kind !== 'changed' && <em>{f.kind}</em>}
+        {f.lines ? (
+          <>
+            <span className="add">+{f.lines.added}</span>
+            <span className="del">−{f.lines.removed}</span>
+          </>
+        ) : (
+          <em>binary</em>
+        )}
+      </button>
+      {open && f.from && <p className="note">Was {f.from}</p>}
+      {open && (d ? <DiffView diff={d} id={id} /> : <p className="note">{error || none || 'Reading…'}</p>)}
+    </li>
+  );
+}
+
+function Box({ title, text, files = [], filesTitle, note, after, below, kept, children }: {
   title: string;
   text?: string;
   files?: string[];
   filesTitle?: string;
   note?: string;
   after?: ReactNode;
+  below?: ReactNode;
   kept?: boolean;
   children?: ReactNode;
 }) {
@@ -165,6 +265,7 @@ function Box({ title, text, files = [], filesTitle, note, after, kept, children 
       {note && <p className="note">{note}</p>}
       {after}
       {children && <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>{children}</div>}
+      {below}
     </div>
   );
 }

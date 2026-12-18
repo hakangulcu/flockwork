@@ -116,7 +116,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   another, so a Gemini chat needs it to work in parallel. Its CLI may cut a result above 10 KB: answers that do not fit
   come as messages in the same turn, and the result says so.
 - **From a task's branch to its base.** When the coder is idle and everything is committed, the task's panel offers the
-  next step; only you can press it, no chat can. In a project without a remote, **Merge into main** moves the base to
+  next step; only you can press it, no chat can. It lists the commits and files that would come in, and a click on a file
+  shows its diff. In a project without a remote, **Merge into main** moves the base to
   the task's branch by fast-forward. If the base went on since, it moves to a merge commit of both, which the app makes
   without touching any file: the task's worktree stays as it is, and the hooks `pre-merge-commit`, `prepare-commit-msg`
   and `commit-msg` do not run. A conflict is resolved in the task's worktree, by the coder if you ask it. Your own

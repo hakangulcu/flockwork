@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 /* ---------- basics ---------- */
 
@@ -165,6 +165,24 @@ export interface MergeState {
   blocker: (FinishBlocker & { ask: CoderJob | null }) | null; // for 'blocked'; ask: what the coder can do about it
   link: string | null; // GitHub's page to compare the pushed branch with its base
   running: 'merge' | 'push' | null; // the app is at it now
+}
+
+// What the merge of exactly these two commits brings into the base, read before the user presses the button. When both
+// changed the same lines (only a push can go on then) it is what the branch changed since it left the base.
+export interface MergeChanges {
+  commits: string[]; // the subjects of the newest ones, newest first
+  commitCount: number; // all that the base does not have; with a remote, as last fetched
+  files: MergeFile[]; // by path, the first ones
+  fileCount: number;
+  added: number; // lines, in all files
+  removed: number;
+}
+
+export interface MergeFile {
+  path: string; // from the repository's root
+  kind: 'changed' | 'new' | 'deleted' | 'renamed';
+  from: string | null; // its old path, when renamed
+  lines: { added: number; removed: number } | null; // null: binary
 }
 
 // What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
@@ -433,8 +451,12 @@ export type WindowCommandBody =
   | { type: 'finish_task'; taskId: Id; deleteIgnored?: { entries: string[]; listedAt: IsoTime }; anyway?: boolean }
   // Opens a done task again, while its worktree and branch are still there. Its chats stay stopped. Reply data: Task.
   | { type: 'reopen_task'; taskId: Id }
-  // An open task's branch. These five reply with a MergeState; only the user can send them, no chat can.
+  // An open task's branch. All but the two that say otherwise reply with a MergeState; only the user can send them, no chat can.
   | { type: 'get_merge'; taskId: Id }
+  // What the button would bring in, and the diff of one of its files. Both read only, and reply null when the branch or
+  // the base is not at these commits any more: get_merge again. Reply data: MergeChanges, FileDiff.
+  | { type: 'get_merge_changes'; taskId: Id; at: MergeCommits }
+  | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree

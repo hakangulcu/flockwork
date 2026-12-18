@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
-import type { FinishResult, Id, MergeState, Task } from '../../src/shared/protocol.js';
+import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
 import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
 vi.setConfig({ testTimeout: 30_000 }); // many git commands, slow ones on a busy machine
@@ -600,9 +600,13 @@ describe("a task's branch on its way into the base", () => {
     commitIn(h.repo, 'base.txt');
     const shown = await look();
     expect(shown).toMatchObject({ way: 'merge', step: 'ready', behind: true });
+    const changes = () => h.cmd<MergeChanges | null>({ type: 'get_merge_changes', taskId: t.id, at: shown.at });
+    expect(await changes()).toMatchObject({ commits: ['done'], files: [{ path: 'README.md' }] });
+    expect(await h.cmd({ type: 'get_merge_diff', taskId: t.id, at: shown.at, path: 'README.md' })).toMatchObject({ hunks: [{ lines: ['-demo', '+task'] }] });
 
     // Only what the panel showed is merged.
     commitIn(t.worktreePath!, 'unseen.txt');
+    expect(await changes()).toBeNull();
     const fresh = await h.cmd<MergeState>({ type: 'merge_task', taskId: t.id, at: shown.at });
     expect(fresh).toMatchObject({ step: 'ready', commits: 2, at: { head: git(t.worktreePath!, 'rev-parse', 'HEAD'), base: shown.at.base } });
     expect(git(h.repo, 'rev-parse', 'main')).toBe(shown.at.base);

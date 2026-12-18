@@ -4,9 +4,11 @@
 // stands is read from git each time, so it is right after a crash too.
 // In the user's checkout only git's own fast-forward writes files. The app never deletes, restores or resets any there.
 
-import { existsSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { CoderJob, MergeCommits, MergeState } from '../shared/protocol.js';
+import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
+import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
 import { blobHash, GIT_LIMITS, git, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 
 export interface TaskBranch {
@@ -36,9 +38,9 @@ const holds = async (repo: string, ref: string, commit: string) => (await git(re
 
 // What a merge of two commits gives, without touching anything: its tree when it is clean, the files in conflict, or why
 // git could not say (one before 2.38 cannot).
-async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
+async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
   // The attributes (merge=union and the like) of `ours`, as in a merge on it, whatever is checked out in `repo`.
-  const env = { GIT_ATTR_SOURCE: ours };
+  const env = { ...where, GIT_ATTR_SOURCE: ours };
   const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs], { limitMs, signal, env });
   const [tree, ...conflicts] = names(r.raw);
   if (!tree || !/^[0-9a-f]{40,}$/.test(tree)) return { tree: null, conflicts: [], error: r.err || 'it did not say why' };
@@ -142,12 +144,17 @@ async function hasLanded(repo: string, { head, base }: MergeCommits): Promise<bo
   return landedBefore.get(key)!;
 }
 
+// The base as it counts here: with a remote it is the remote's, as last fetched.
+async function baseOf(t: TaskBranch): Promise<{ remote: string | null; base: string; baseRef: string }> {
+  const remote = await remoteOf(t.repoPath, t.baseBranch);
+  const base = remote ? `${remote}/${t.baseBranch}` : t.baseBranch;
+  return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };
+}
+
 // Where the branch stands. Reads only, and asks no remote.
 export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const repo = t.repoPath;
-  const remote = await remoteOf(repo, t.baseBranch);
-  const base = remote ? `${remote}/${t.baseBranch}` : t.baseBranch;
-  const baseRef = remote ? `refs/remotes/${base}` : `refs/heads/${base}`;
+  const { remote, base, baseRef } = await baseOf(t);
   const state: MergeState = { way: remote ? 'push' : 'merge', branch: t.branch, base, at: { head: '', base: '' }, step: 'ready', commits: 0, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
   const blocked = (text: string, items: string[], fix: string, ask: CoderJob | null = null): MergeState => ({ ...state, step: 'blocked', blocker: { text, items: some(items), fix, ask } });
   const all = await listWorktrees(repo);
@@ -207,6 +214,120 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     if (way.length) return blocked(`files in your checkout of ${base} are in the way`, way, `Commit or move them in ${checkout.path}. Nothing was changed.`);
   }
   return state;
+}
+
+const SHOWN_COMMITS = 5;
+const SENT_FILES = 1000;
+const MAX_DIFF_BYTES = 10 * 1024 * 1024; // of both sides of a file; git is not asked to compare more
+const MAX_LINE = 2000; // characters
+
+// Has `read` compare the base with what the merge of these commits makes of it; null when the branch or the base is
+// somewhere else by now.
+async function brought<T>(t: TaskBranch, at: MergeCommits, read: (from: string, to: string, env: NodeJS.ProcessEnv) => Promise<T>): Promise<T | null> {
+  const repo = t.repoPath;
+  const { baseRef } = await baseOf(t);
+  if (!at.head || !at.base || (await commitOf(repo, `refs/heads/${t.branch}`)) !== at.head || (await commitOf(repo, baseRef)) !== at.base) return null;
+  if (await holds(repo, at.head, at.base)) return read(at.base, at.head, {});
+  // The base went on: git writes the merged files to a folder of their own, and nothing to the repository.
+  const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
+  try {
+    const own = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'objects'])).out);
+    const env = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(own) }; // quoted: it may hold a colon
+    const { tree } = await foresee(repo, at.base, at.head, GIT_LIMITS.write, undefined, env);
+    if (tree) return await read(at.base, tree, env);
+    return await read((await git(repo, ['merge-base', at.base, at.head])).out, at.head, env);
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
+  }
+}
+
+const KINDS: Record<string, MergeFile['kind']> = { A: 'new', D: 'deleted', R: 'renamed' };
+const PLAIN = ['--no-ext-diff', '--no-textconv']; // starts no program that the user's git is set up with
+
+// The files that differ, each side as "<mode> <hash>".
+async function filesBetween(repo: string, from: string, to: string, env: NodeJS.ProcessEnv): Promise<(MergeFile & { was: string; is: string })[]> {
+  const r = await git(repo, ['diff-tree', '-r', '-M', '--raw', '--numstat', '-z', '--no-abbrev', '--ignore-submodules=none', ...PLAIN, from, to], { limitMs: GIT_LIMITS.write, env });
+  if (!r.ok) throw new Error(`git could not list the changes:\n${tail(r.err)}`);
+  const parts = r.raw.split('\0');
+  const files: (MergeFile & { was: string; is: string })[] = [];
+  let i = 0;
+  while (parts[i]?.startsWith(':')) {
+    const [was, is, old, now, status] = parts[i++]!.slice(1).split(' ');
+    const renamed = status!.startsWith('R') ? parts[i++]! : null;
+    files.push({ path: parts[i++]!, kind: KINDS[status![0]!] ?? 'changed', from: renamed, lines: null, was: `${was} ${old}`, is: `${is} ${now}` });
+  }
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  while (parts[i]) {
+    const [, added, removed, name] = /^(\S+)\t(\S+)\t([^]*)$/.exec(parts[i++]!)!;
+    if (!name) i++; // renamed: the old path, then the new one
+    const file = byPath.get(name || parts[i++]!);
+    if (file && added !== '-') file.lines = { added: Number(added), removed: Number(removed) };
+  }
+  return files;
+}
+
+// What the user is about to merge or push: the commits the base does not have, and the files that change in it.
+export async function mergeChanges(t: TaskBranch, at: MergeCommits): Promise<MergeChanges | null> {
+  const repo = t.repoPath;
+  return brought(t, at, async (from, to, env) => {
+    const [files, log, count] = await Promise.all([
+      filesBetween(repo, from, to, env),
+      git(repo, ['log', '-z', '--no-show-signature', '--format=%s', `-${SHOWN_COMMITS}`, at.head, '--not', at.base]),
+      git(repo, ['rev-list', '--count', at.head, '--not', at.base]),
+    ]);
+    const sum = (side: 'added' | 'removed') => files.reduce((n, f) => n + (f.lines?.[side] ?? 0), 0);
+    return {
+      commits: names(log.raw),
+      commitCount: Number(count.out) || 0,
+      files: files.slice(0, SENT_FILES).map(({ was: _was, is: _is, ...f }) => f),
+      fileCount: files.length,
+      added: sum('added'),
+      removed: sum('removed'),
+    };
+  });
+}
+
+// The diff of one of those files, and of no other file.
+export async function mergeDiff(t: TaskBranch, at: MergeCommits, file: string): Promise<FileDiff | null> {
+  const repo = t.repoPath;
+  return brought(t, at, async (from, to, env) => {
+    const f = (await filesBetween(repo, from, to, env)).find((x) => x.path === file);
+    if (!f) throw new Error(`${file} is not one of the files that ${t.branch} changes.`);
+    if (!f.lines) throw new Error(`${file} is binary: there are no lines to show.`);
+    const created = f.kind === 'new';
+    const sides = [f.was, f.is].map((s) => ({ submodule: s.startsWith('160000'), hash: s.slice(7) }));
+    const there = sides.filter((s) => !/^0+$/.test(s.hash));
+    const read = async (args: string[], input?: string) => {
+      const r = await git(repo, args, { limitMs: GIT_LIMITS.write, env, input });
+      if (!r.ok) throw new Error(`git could not read ${file}:\n${tail(r.err)}`);
+      return r.raw;
+    };
+    let diff: FileDiff | null;
+    if (sides.some((s) => s.submodule)) {
+      const lines = sides.flatMap((s, i) => (s.submodule && there.includes(s) ? [`${'-+'[i]}Subproject commit ${s.hash}`] : []));
+      diff = { path: file, created, hunks: [{ oldStart: 1, newStart: 1, lines }], truncated: false };
+    } else {
+      const sizes = await read(['cat-file', '--batch-check=%(objectsize)'], there.map((s) => `${s.hash}\n`).join(''));
+      if (sizes.split('\n').reduce((n, s) => n + Number(s), 0) > MAX_DIFF_BYTES) return { path: file, created, hunks: [], truncated: true };
+      if (there.length === 1) {
+        diff = lineDiff(file, null, await read(['cat-file', 'blob', there[0]!.hash]));
+        if (!created) diff = { ...diff, created, hunks: diff.hunks.map((h) => ({ oldStart: 1, newStart: 0, lines: h.lines.map((l) => `-${l.slice(1)}`) })) };
+      } else {
+        // Compared by content, not by path: a path would also mean what is below a folder of that name.
+        const patch = await read(['-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-color', '--text', '-U3', ...PLAIN, ...there.map((s) => s.hash)]);
+        const hunks: FileDiff['hunks'] = [];
+        for (const line of patch.split('\n')) {
+          const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+          if (head) hunks.push({ oldStart: Number(head[1]), newStart: Number(head[2]), lines: [] });
+          else hunks.at(-1)?.lines.push(line);
+        }
+        diff = fromStructuredPatch(file, hunks, created) ?? { path: file, created, hunks: [], truncated: false };
+      }
+    }
+    const long = diff.hunks.some((h) => h.lines.some((l) => l.length > MAX_LINE));
+    if (!long) return diff;
+    return { ...diff, truncated: true, hunks: diff.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => (l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)}…` : l)) })) };
+  });
 }
 
 // Moves the base to the task's branch, or to a merge commit of the two when the base went on: exactly the commits given.
