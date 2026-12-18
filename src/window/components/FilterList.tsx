@@ -67,9 +67,9 @@ export function FilterList<T>({ items, idOf, textOf, label, placeholder, selecte
             aria-selected={idOf(x) === selected}
             aria-pressed={idOf(x) === selected}
             className={i === index ? 'at' : undefined}
-            onClick={() => {
+            onClick={(e) => {
               setAt(idOf(x));
-              onChoose(x, false);
+              onChoose(x, e.detail === 0); // 0: Enter or Space on the row a click left the focus on
             }}
           >
             {row(x)}

@@ -308,6 +308,7 @@ export async function startHarness(
     stopTimeoutMs: opts.stopTimeoutMs,
     now: opts.now,
     worktreesDir: worktrees,
+    home: dataDir,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
   });

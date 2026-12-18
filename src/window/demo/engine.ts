@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withCrowd } from './crowd';
@@ -240,6 +240,16 @@ export class DemoEngine implements Connection {
         };
         this.emit({ type: 'task', task });
         return task;
+      }
+      case 'list_repos': {
+        const { projects, chats } = this.app;
+        const last = (p: Project) => chats.flatMap((c) => (c.projectId === p.id && c.lastTurnAt) || []).sort().at(-1) ?? null;
+        const own = projects.map((p): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: last(p), projectId: p.id }));
+        const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+        const others = ([['code/invoices', 2], ['Desktop/landing-page', 30], ['code/price-watch', 200], ['code/dotfiles', 0], ['code/weather-cli', 0], ['Desktop/recipes', 0]] as const)
+          .map(([dir, hours]): RepoEntry => ({ path: `/Users/demo/${dir}`, name: dir.split('/').pop()!, lastUsedAt: hours ? ago(hours) : null, projectId: null }))
+          .filter((r) => !projects.some((p) => p.repoPath === r.path));
+        return [...own, ...others].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
       }
       case 'list_branches': {
         const { from } = body;

@@ -3,6 +3,7 @@
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import {
   PROTOCOL_VERSION,
   accountProblem,
@@ -34,7 +35,7 @@ import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
-import { listBranches } from './repos.js';
+import { findRepos, listBranches } from './repos.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -129,6 +130,7 @@ export interface EngineOptions {
   now?: () => number;
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
+  home?: string; // where repositories are looked for; default the user's home folder
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
   // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
@@ -167,6 +169,7 @@ export class Engine {
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
+  private readonly home: string;
   private readonly images: ImageStore | null;
   private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
   // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
@@ -191,6 +194,7 @@ export class Engine {
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
+    this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
@@ -2188,6 +2192,13 @@ export class Engine {
         this.emit({ type: 'project', project: { ...project } });
         return project;
       }
+      case 'list_repos':
+        return findRepos({
+          home: this.home,
+          worktrees: this.worktreesDir,
+          chats: [...this.accounts.values()].map((a) => async () => (await this.adapters[a.provider]?.listExisting(a)) ?? []),
+          projects: [...this.projects.values()],
+        });
       case 'list_branches': {
         if ('repoPath' in cmd.from) return listBranches(cmd.from.repoPath, null, cmd.remote);
         const project = this.projects.get(cmd.from.projectId);

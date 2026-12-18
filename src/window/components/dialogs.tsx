@@ -1,10 +1,11 @@
 // The New chat dialog and the Existing chats dialog.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
-import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
+import type { Effort, ExistingChat, Id, PermissionMode, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
 import { Model, accountBlocked, ago, effectiveRules, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
+import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
@@ -480,12 +481,15 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   );
 }
 
-// A project is a repository folder the chats work in. The folder comes from the Mac's folder picker.
-export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
+const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? '';
+
+// A project is a repository folder the chats work in: one found on this Mac, or any other from the folder picker.
+export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
   bridge?: OrchestratorBridge;
   run: Run;
   onClose(): void;
   onCreated(projectId: Id): void;
+  onOpen(projectId: Id): void; // a repository that already is a project
 }) {
   const ref = useModal(onClose);
   const [name, setName] = useSession('newproject:name', '');
@@ -494,21 +498,44 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const pick = async () => {
-    if (!bridge) return;
-    const picked = await bridge.pickFolder();
-    if (!picked) return;
-    setRepoPath(picked);
-    setBaseBranch('');
-    if (!name.trim()) setName(picked.split('/').filter(Boolean).pop() ?? '');
+  const [repos, setRepos] = useState<RepoEntry[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    run({ type: 'list_repos' }).then(
+      (data) => live && setRepos(data as RepoEntry[]),
+      () => live && setRepos([]), // run() says why; the folder picker is still there
+    );
+    return () => {
+      live = false;
+    };
+  }, [run]);
+  // A folder chosen outside the list joins it on top, so the list always shows what is selected.
+  const other = repoPath && repos && !repos.some((r) => r.path === repoPath);
+  const listed = other ? [{ path: repoPath, name: folderName(repoPath), lastUsedAt: null, projectId: null }, ...repos] : (repos ?? []);
+
+  const choose = (path: string) => {
+    const taken = repos?.find((r) => r.path === path)?.projectId;
+    if (taken) {
+      ref.current?.close();
+      return onOpen(taken);
+    }
+    setError('');
+    if (path === repoPath) return;
+    setRepoPath(path);
+    setBaseBranch(''); // its own default is filled in
+    if (!name.trim() || name === folderName(repoPath)) setName(folderName(path)); // a name the user typed stays
+  };
+  const pickFolder = async () => {
+    const picked = await bridge?.pickFolder();
+    if (picked) choose(picked);
   };
 
   const submit = async () => {
-    if (!repoPath) return setError('Choose the repository folder.');
+    if (!repoPath || !baseBranch || !name.trim() || busy) return;
     setBusy(true);
     setError('');
     try {
-      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() || 'main' }));
+      const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() }));
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -528,33 +555,59 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated }: {
           void submit();
         }}
       >
-        <label className="w">
-          Repository folder
-          <span className="pick">
-            {bridge ? (
+        <div className="repos w">
+          <FilterList
+            items={listed}
+            idOf={(r) => r.path}
+            textOf={(r) => `${r.name} ${shortPath(r.path)}`}
+            label="Repositories on this Mac"
+            placeholder="Find a repository"
+            selected={repoPath}
+            onChoose={(r, byKey) => (byKey && r.path === repoPath ? void submit() : choose(r.path))}
+            row={(r) => (
               <>
-                <input readOnly placeholder="No folder chosen" value={repoPath ? shortPath(repoPath) : ''} title={repoPath} onClick={() => void pick()} />
-                <button type="button" className="btn" onClick={() => void pick()}>
-                  Choose…
-                </button>
+                <strong>{r.name}</strong>
+                <span>
+                  <code title={r.path}>{shortPath(r.path)}</code>
+                  {r.lastUsedAt && <i>{ago(r.lastUsedAt, Date.now())}</i>}
+                  {r.projectId && <i className="tag">Already added</i>}
+                </span>
               </>
-            ) : (
-              <input placeholder="/Users/you/code/shop" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
             )}
-          </span>
-        </label>
+          >
+            {!repos && <p className="note">Looking for your repositories…</p>}
+            {repos && !listed.length && <p className="note">No git repositories were found in the usual places on this Mac. Choose the folder yourself.</p>}
+          </FilterList>
+        </div>
+        {bridge ? (
+          <button type="button" className="btn other" onClick={() => void pickFolder()}>
+            Choose another folder…
+          </button>
+        ) : (
+          <label className="w">
+            Another folder
+            <input placeholder="/Users/you/code/shop" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
+          </label>
+        )}
         <label>
           Name
-          <input required maxLength={40} placeholder="Shop API" value={name} onChange={(e) => setName(e.target.value)} />
+          <input required maxLength={40} disabled={!repoPath} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        {repoPath && <BranchPicker run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />}
+        {repoPath ? (
+          <BranchPicker run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
+        ) : (
+          <label>
+            Base branch
+            <input disabled />
+          </label>
+        )}
         <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
         {error && <p className="err">{error}</p>}
         <div className="end">
           <button type="button" className="btn" onClick={() => ref.current?.close()}>
             Cancel
           </button>
-          <button className="btn main" disabled={busy}>
+          <button className="btn main" disabled={busy || !repoPath || !baseBranch}>
             Add project
           </button>
         </div>

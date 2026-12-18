@@ -1,6 +1,8 @@
-// What the window shows about git repositories before anything is made in them: the branches to pick a base from.
-import { existsSync } from 'node:fs';
-import type { BranchList } from '../shared/protocol.js';
+// What the window shows about git repositories before anything is made in them: the repositories on this Mac to make
+// a project from, and the branches to pick a base from.
+import { existsSync, promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { BranchList, Id, IsoTime, RepoEntry } from '../shared/protocol.js';
 import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf } from './worktrees.js';
 
 // The repository's own idea of its base: the remote's default branch when the clone knows it, else the branch checked out.
@@ -30,4 +32,96 @@ export async function listBranches(repo: string, base: string | null, askRemote:
   const branches = [...new Set([...here, ...there])].sort((a, b) => rank(a) - rank(b)); // stable: newest first within a rank
   if (!branches.length) return { branches, base: first, problem: 'This repository has no branches yet: make a first commit.' };
   return { branches, base: first, problem: null };
+}
+
+const CODE_FOLDERS = ['code', 'dev', 'Developer', 'projects', 'src', 'repos', 'git', 'workspace'];
+const PRIVATE_FOLDERS = ['Desktop', 'Documents', 'Downloads']; // macOS asks the user before an app may look in these
+const TEMP_FOLDERS = ['/tmp', '/private', '/var'];
+const CHATS_WAIT_MS = 5_000; // an account that takes longer to list its chats is left out
+
+const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
+const exists = (p: string) => fs.lstat(p).then(() => true, () => false);
+
+// The git repositories on this Mac, the one used last first: the folders the CLIs' chats ran in, the projects' own, and
+// what lies next to those or in the usual code folders, one level deep. Reads folder names and git's own links between a
+// worktree and its repository, nothing else; runs no git, so many folders stay quick. Keeps nothing.
+export async function findRepos(from: {
+  home: string;
+  worktrees: string; // the app's own worktrees folder
+  chats: (() => Promise<{ cwd: string; lastUsedAt: IsoTime }[]>)[]; // per account
+  projects: { id: Id; repoPath: string }[];
+  waitMs?: number;
+}): Promise<RepoEntry[]> {
+  const home = await fs.realpath(from.home);
+  const worktrees = await fs.realpath(from.worktrees).catch(() => from.worktrees);
+  const left = (dir: string) => inside(dir, worktrees) || (!inside(dir, home) && TEMP_FOLDERS.some((t) => inside(dir, t)));
+
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never[]>((resolve) => (timer = setTimeout(resolve, from.waitMs ?? CHATS_WAIT_MS, [])));
+  const chats = (await Promise.all(from.chats.map((c) => Promise.race([c().catch(() => []), late])))).flat();
+  clearTimeout(timer);
+
+  const lastUsed = new Map<string, IsoTime>(); // per folder: many chats share one
+  for (const c of chats) if (c.lastUsedAt > (lastUsed.get(c.cwd) ?? '')) lastUsed.set(c.cwd, c.lastUsedAt);
+
+  const found = new Map<string, RepoEntry>(); // by real path
+  const add = (dir: string | null, usedAt: IsoTime | null, projectId: Id | null) => {
+    if (!dir || dir === home || left(dir)) return;
+    const r = found.get(dir) ?? { path: dir, name: path.basename(dir), lastUsedAt: null, projectId: null };
+    if (usedAt && usedAt > (r.lastUsedAt ?? '')) r.lastUsedAt = usedAt;
+    found.set(dir, { ...r, projectId: r.projectId ?? projectId });
+  };
+  await Promise.all([
+    ...[...lastUsed].map(async ([cwd, usedAt]) => add(await mainFolder(cwd, home), usedAt, null)),
+    ...from.projects.map(async (p) => add(await mainFolder(p.repoPath, home), null, p.id)),
+  ]);
+
+  const known = [...found.keys()];
+  // Desktop and the like are looked into only when something known already lies in them.
+  const closed = PRIVATE_FOLDERS.map((f) => path.join(home, f)).filter((f) => !known.some((k) => inside(k, f)));
+  const beside = known.map((k) => path.dirname(k));
+  const scan = new Set([...beside, ...CODE_FOLDERS.map((f) => path.join(home, f))]);
+  const children = await Promise.all([...scan].map((dir) => childFolders(dir, (d) => closed.some((c) => inside(d, c)), [home, path.dirname(home), '/'])));
+  await Promise.all([...new Set(children.flat())].map(async (dir) => (await exists(path.join(dir, '.git'))) && add(await mainFolder(dir, home), null, null)));
+
+  return [...found.values()].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '') || a.name.localeCompare(b.name));
+}
+
+// The real paths of the folders directly in `dir`; none for a folder in `never`, a closed one, or one that cannot be read.
+async function childFolders(dir: string, closed: (dir: string) => boolean, never: string[]): Promise<string[]> {
+  // A link is followed only after a look at where it points, so it opens no closed folder.
+  const follow = async (p: string, isLink: boolean) => {
+    const to = isLink ? path.resolve(path.dirname(p), await fs.readlink(p)) : p;
+    return closed(to) ? null : fs.realpath(to);
+  };
+  try {
+    const at = await follow(dir, (await fs.lstat(dir)).isSymbolicLink());
+    if (!at || never.includes(at) || closed(at)) return [];
+    const entries = (await fs.readdir(at, { withFileTypes: true })).filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.'));
+    const real = await Promise.all(entries.map((e) => follow(path.join(at, e.name), e.isSymbolicLink()).catch(() => null)));
+    return real.filter((p): p is string => !!p);
+  } catch {
+    return [];
+  }
+}
+
+// The main folder of the repository `dir` is in, also when that is one of its worktrees; null when there is none.
+async function mainFolder(dir: string, home: string): Promise<string | null> {
+  try {
+    for (let at = await fs.realpath(dir); at !== home && at !== path.dirname(at); at = path.dirname(at)) {
+      const dotGit = path.join(at, '.git');
+      const stat = await fs.lstat(dotGit).catch(() => null);
+      if (stat?.isDirectory() && (await exists(path.join(dotGit, 'HEAD')))) return at;
+      if (!stat?.isFile()) continue;
+      // A worktree: .git names its folder in the repository's .git, whose commondir names that .git.
+      const own = path.resolve(at, (await fs.readFile(dotGit, 'utf8')).replace(/^gitdir:\s*/, '').trim());
+      const common = await fs.readFile(path.join(own, 'commondir'), 'utf8').catch(() => null);
+      if (common === null) continue; // a submodule: its parent repository is the one
+      const main = path.resolve(own, common.trim());
+      return path.basename(main) === '.git' ? await fs.realpath(path.dirname(main)) : null;
+    }
+  } catch {
+    // gone, or not readable
+  }
+  return null;
 }

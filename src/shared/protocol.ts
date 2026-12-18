@@ -81,6 +81,14 @@ export interface Project {
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
 }
 
+// A git repository on this Mac that a project can be made from.
+export interface RepoEntry {
+  path: string; // its main folder, as a real path
+  name: string; // the folder's name
+  lastUsedAt: IsoTime | null; // when a chat last ran in it or in one of its worktrees, if known
+  projectId: Id | null; // the project that already uses it
+}
+
 // The branches a task can start from, the one to offer first and the likely ones on top.
 export interface BranchList {
   branches: string[];
@@ -338,6 +346,8 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
+  // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
+  | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.
   // remote: also ask the remote (read only, can take seconds) for branches never fetched here.
   | { type: 'list_branches'; from: { projectId: Id } | { repoPath: string }; remote: boolean }

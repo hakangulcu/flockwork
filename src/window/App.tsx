@@ -650,6 +650,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setTimeout(() => go(id), 50);
             say('Project added');
           }}
+          onOpen={go}
         />
       )}
       {stoppingCover}
