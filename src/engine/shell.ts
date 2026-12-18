@@ -122,10 +122,17 @@ export class ShellOutput {
 
 // As a terminal would show it in the end: no colour codes, and of a line that was drawn again and again the last state.
 function plain(text: string): string {
-  return stripVTControlCharacters(text)
-    .replace(/\r+\n/g, '\n')
-    .replace(/[^\n]*\r(?=[^\n])/g, '')
-    .replace(/[\0-\x08\x0b-\x1f\x7f]/g, '');
+  const lines = stripVTControlCharacters(text).split('\n');
+  return lines
+    .map((line, i) => {
+      let end = line.length;
+      if (i < lines.length - 1) while (line[end - 1] === '\r') end--;
+      else if (line.endsWith('\r')) end--; // more may come after it
+      const drawn = line.slice(0, end);
+      return drawn.slice(drawn.lastIndexOf('\r') + 1);
+    })
+    .join('\n')
+    .replace(/[\0-\x08\x0b-\x1f\x7f]|\p{Surrogate}/gu, ''); // also half an emoji, where the output was cut
 }
 
 // What the chat reads, in the form Claude Code gives its own "!" commands. Nothing in it can close a tag or pass for a

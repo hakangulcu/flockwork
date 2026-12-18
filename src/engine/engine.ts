@@ -46,7 +46,7 @@ import {
   type PromptImage,
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
-import { killTree, processStart, slashName } from './adapters/common.js';
+import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
@@ -428,11 +428,15 @@ export class Engine {
 
   /* ---------- wiring ---------- */
 
-  // Ends a CLI or a shell command that an engine which died left running, unless its pid belongs to another process by now. One whose engine
-  // still lives is that engine's: this data is a copy of its data.
+  // Ends a CLI or a shell command that an engine which died left running, unless its pid belongs to another process by now.
+  // One whose engine still lives is that engine's: this data is a copy of its data. A shell may be gone while what it started
+  // in the background runs on in its group; no new process gets that number meanwhile, but after a restart of the Mac
+  // another group may have it.
   private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<void> {
     if ((await processStart(engine.pid)) === engine.startedAt) return;
-    if ((await processStart(pid)) === startedAt) {
+    const started = await processStart(pid);
+    const sinceBoot = Date.parse(`${engine.startedAt} UTC`) > Date.now() - os.uptime() * 1000;
+    if (started ? started === startedAt : !isPidAlive(pid) && isPidAlive(-pid) && sinceBoot) {
       this.log(`ending the CLI or shell command of ${chatId} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
@@ -680,8 +684,9 @@ export class Engine {
   private async rememberPid(chatId: Id, pid: number | null | undefined, runs: () => boolean): Promise<void> {
     if (!pid) return;
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
-    if (!startedAt || !engineStart || this.closing || !runs()) return;
-    this.store.putProcess({ chatId, pid, startedAt, engine: { pid: process.pid, startedAt: engineStart } });
+    if (!engineStart || this.closing || !runs()) return;
+    // No start: a shell that is gone already, with what it started still running in its group.
+    this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
   }
 
   /* ---------- records ---------- */

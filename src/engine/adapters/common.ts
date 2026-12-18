@@ -142,16 +142,19 @@ interface Tree {
 const KILLED_WAIT_MS = 1_000;
 
 // From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
-// descendant by pid), never to a group whose leader is not the CLI or below it.
+// descendant by pid), never to a group whose leader is not the CLI or below it. What is in the CLI's group counts as below
+// it: the CLI itself, or the shell of a user's command, may have ended before what it started.
 async function processTree(root: number): Promise<Tree> {
   const listing = await new Promise<string>((resolve) =>
     execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout)),
   );
   const below = new Map<number, { pid: number; pgid: number }[]>();
+  const add = (parent: number, p: { pid: number; pgid: number }) => below.set(parent, [...(below.get(parent) ?? []), p]);
   for (const line of listing.split('\n')) {
     const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
     if (!pid || !ppid || !pgid) continue;
-    below.set(ppid, [...(below.get(ppid) ?? []), { pid, pgid }]);
+    add(ppid, { pid, pgid });
+    if (pgid === root && pid !== root && ppid !== root) add(root, { pid, pgid });
   }
   const tree = new Map<number, number>(); // pid -> pgid, the CLI's descendants
   for (let todo = [root]; todo.length; ) {
