@@ -46,6 +46,7 @@ import { killTree, processStart, slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
+import { nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
@@ -760,7 +761,7 @@ export class Engine {
   private header(from: Chat): string {
     const project = (this.projects.get(from.projectId) ?? this.removedProjects.get(from.projectId))?.name ?? 'unknown';
     const account = this.accounts.get(from.accountId)?.name ?? 'unknown';
-    return `[From chat "${from.name}", project ${project}, account ${account}]`;
+    return `[From chat "${plainName(from.name)}", project ${plainName(project)}, account ${plainName(account)}]`;
   }
 
   // A message as the other chat reads it: who it is from, the sender's line for the user, the text.
@@ -1043,7 +1044,7 @@ export class Engine {
     // A turn with no text gives the asker a note from the app, not an empty answer.
     const answer = resultText.trim() ? resultText : this.noReplyText(chat, r);
     // A message read during the turn can come after the turn's own answer: the askers get both texts.
-    const whole = [earlierText, resultText].filter((t) => t?.trim()).join('\n\n') || answer;
+    const whole = quoteMarkers([earlierText, resultText].filter((t) => t?.trim()).join('\n\n') || answer);
     r.lastStep = null;
     r.toolNames.clear();
 
@@ -2461,6 +2462,8 @@ export class Engine {
   private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
     const trimmed = name.trim();
     if (!trimmed) throw new Error('A task needs a name.');
+    const badName = nameProblem(trimmed);
+    if (badName) throw new Error(badName);
     return {
       id: randomUUID(),
       projectId: project.id,
@@ -3107,7 +3110,7 @@ export class Engine {
       case 'hello':
         return null;
       case 'create_project': {
-        const badName = await branchNameProblem(cmd.baseBranch.trim());
+        const badName = nameProblem(cmd.name.trim()) ?? (await branchNameProblem(cmd.baseBranch.trim()));
         if (badName) throw new Error(badName);
         // A project that was here before comes back as it was.
         const known = [...this.removedProjects.values()].some((p) => real(p.repoPath) === real(cmd.repoPath));
@@ -3231,6 +3234,8 @@ export class Engine {
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         this.assertAllowed(project.id, cmd.taskId, account);
         this.assertRunnable(account);
+        const badName = nameProblem(cmd.name.trim());
+        if (badName) throw new Error(badName);
         const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
         if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
         if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
@@ -3351,6 +3356,8 @@ export class Engine {
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         const name = cmd.name.trim();
         if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
+        const badName = nameProblem(name);
+        if (badName) throw new Error(badName);
         // Chats name an account in open_chat: two with one name could not be told apart.
         const clash = [...this.accounts.values()].find((a) => a.id !== account.id && a.name.toLowerCase() === name.toLowerCase());
         if (clash) throw new Error(`Another account is already called "${clash.name}".`);
@@ -3417,7 +3424,7 @@ export class Engine {
         // No process yet: it starts with the session on its first message.
         // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
         const back = [...this.removed.values()].find((c) => c.accountId === account.id && c.sessionId === cmd.sessionId);
-        const title = back?.name ?? (existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`);
+        const title = back?.name ?? (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
         const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && c.name.toLowerCase() === n.toLowerCase());
         let name = title;
         for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
