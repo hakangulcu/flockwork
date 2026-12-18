@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, type Chat, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, effectiveRules, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -154,6 +154,8 @@ describe('chats that need the user', () => {
     const idle = setState(start(), 'idle');
     const waits = reduce(idle, { type: 'chat', chat: { ...idle.app!.chats.find((c) => c.id === 'c-code')!, screenWaits: 'A menu is open on its screen.' } });
     expect([needs(idle), needs(waits), info(waits).doing]).toEqual([false, true, 'Needs you: A menu is open on its screen.']);
+    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-code')!;
+    expect([isWorking(coder(setState(idle, 'working'))), isWorking(coder(setState(waits, 'working')))]).toEqual([true, false]);
     expect(needs(setState(start(), 'asked_you'))).toBe(true);
     expect(needs(setState(start(), 'crashed'))).toBe(true);
     expect(needs(setState(add(start(), quitNote), 'finished_unread'))).toBe(true);

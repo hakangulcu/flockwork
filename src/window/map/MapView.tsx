@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok, writePreview, type Pending } from '../model';
+import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
 import { mapRoom } from '../state/sizes';
 import { LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
@@ -637,7 +637,7 @@ function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
   const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
   const q = cs.filter((c) => model.needsYou(c)).length;
   const row = (key: string, n: string, l: Chat[]) => {
-    const w = l.filter((c) => c.state === 'working').length;
+    const w = l.filter(isWorking).length;
     return (
       <li key={key}>
         <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : w ? 'working' : '')} />

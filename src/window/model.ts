@@ -63,6 +63,8 @@ export const STATE_DOT: Record<ChatState, string> = {
 export const isQuiet = (c: Chat) => c.quietSince !== null;
 // Its turn goes on only with the user's answer: a permission or a question.
 export const awaitsAnswer = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
+// At work now. One that waits for the user on its screen, such as at the question whether it may trust the folder, is not.
+export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat';
@@ -435,7 +437,7 @@ export class Model {
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
     if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
-    return c.state === 'working' && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
+    return isWorking(c) && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];

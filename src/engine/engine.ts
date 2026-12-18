@@ -2404,7 +2404,7 @@ export class Engine {
           model: c.model,
           effort: c.effort,
           state: c.state,
-          ...(c.step ? { doing: `${c.step.text}, for ${span(now - Date.parse(c.step.since))}` } : {}),
+          ...(c.screenWaits ? { waitsForTheUser: c.screenWaits } : c.step ? { doing: `${c.step.text}, for ${span(now - Date.parse(c.step.since))}` } : {}),
           ...(c.quietSince ? { noSignSince: c.quietSince } : {}),
           project: this.projects.get(c.projectId)?.name ?? 'unknown',
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
