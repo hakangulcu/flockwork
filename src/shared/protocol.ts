@@ -439,5 +439,5 @@ export interface EngineReady {
 
 /* ---------- the tools every chat gets from the app's MCP server ---------- */
 
-export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
+export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];

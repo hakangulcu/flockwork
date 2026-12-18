@@ -75,6 +75,13 @@ export interface ToolResult {
 
 export class ToolError extends Error {}
 
+interface AskArgs {
+  chat: string;
+  message: string;
+  reason: string;
+  summary?: string | null;
+}
+
 // One ask between two chats. Its id is also the ticket id.
 interface AskRec {
   id: string;
@@ -183,6 +190,10 @@ export interface EngineOptions {
 
 // Tools that change files: a path in their input says where a chat works on the code.
 const EDIT_TOOL = /^(Edit|Write|MultiEdit|NotebookEdit)$|edit|write|replace|create_file|patch/i;
+
+// agy's default for what a tool call may return is 10 KB (its "tool-output-max-bytes"); what is longer may be cut. Joined
+// answers stay below it.
+const GEMINI_RESULT_BYTES = 9_000;
 
 const short = (id: string): string => id.slice(0, 8);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
@@ -1853,7 +1864,8 @@ export class Engine {
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
   }
 
-  async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string; summary?: string | null }, signal?: AbortSignal): Promise<ToolResult> {
+  // `sent` hears of the ask this call waits on.
+  async toolAsk(chatId: Id, args: AskArgs, signal?: AbortSignal, sent?: (rec: AskRec) => void): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const self = this.runtime(caller.id);
     const asked = self.resumes;
@@ -1891,6 +1903,7 @@ export class Engine {
         return this.waitAgain(caller, mine, `Your answer went to "${target.name}".`, true, signal);
       }
       const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
+      sent?.(rec);
       if (live) tr.turnWaiters.push(rec);
       else this.deliver(target, { ...letter, waiter: rec });
       this.endIfAsked(self, asked, rec);
@@ -1913,6 +1926,7 @@ export class Engine {
       const waiting = tr.outgoing.find((a) => a.call && (a.to === caller.id || this.waitsOn(a.to, caller.id)));
       if (waiting) {
         const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal });
+        sent?.(rec);
         tr.questions.push(rec);
         this.setMessageStatus(message.id, 'delivered');
         const waitedOn = this.chats.get(waiting.to)?.name ?? waiting.to;
@@ -1935,11 +1949,75 @@ export class Engine {
     }
 
     const { rec, result } = this.openAsk(caller, target, message.id, { signal });
+    sent?.(rec);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: message.id };
     if (this.goesIn(tr)) this.askNow(caller, target, d, rec);
     else this.deliver(target, d);
     this.endIfAsked(self, asked, rec);
     return result;
+  }
+
+  // Several asks in one call: all go out at once, and the call returns when each has its answer, its ticket or why it was
+  // refused. For agy, which runs the calls of one step one after another.
+  async toolAskMany(chatId: Id, args: { asks: AskArgs[] }, signal?: AbortSignal): Promise<ToolResult> {
+    const caller = this.caller(chatId);
+    const asked = new Set<Id>();
+    const replies = await Promise.all(
+      args.asks.map(async (ask) => {
+        let to: Chat | undefined;
+        let rec: AskRec | undefined;
+        let result: ToolResult;
+        try {
+          to = this.findChat(caller, ask.chat);
+          if (asked.has(to.id)) throw new ToolError(`Not sent: this call already asks "${to.name}". Put all you want from it in one message.`);
+          asked.add(to.id);
+          result = await this.toolAsk(chatId, ask, signal, (r) => (rec = r));
+        } catch (err) {
+          result = { text: err instanceof ToolError ? err.message : `The app failed: ${err instanceof Error ? err.message : String(err)}`, isError: true };
+        }
+        const text = `Your ask to "${to?.name ?? ask.chat}" ${result.isError ? 'failed' : 'returned'}:\n${result.text}`;
+        // A ticket's answer comes by itself; anything else is only in this call.
+        return { to, rec, text, isError: !!result.isError, held: !signal?.aborted && (!rec || rec.done) };
+      }),
+    );
+    // The caller gave up on the call while others still worked: what it already held comes as messages, as the answers
+    // of the tickets do.
+    if (signal?.aborted && !this.ended(caller)) {
+      for (const { to, rec, text, held } of replies) {
+        if (to && held) this.deliver(caller, { text, from: to.id, waiter: null, messageId: null, answerTo: rec });
+      }
+    }
+    return { text: this.join(caller, replies, signal), isError: replies.every((r) => r.isError) };
+  }
+
+  // Stopped, crashed or closing with the app: nobody reads a call's result any more, and a message would start it again.
+  private ended(chat: Chat): boolean {
+    return this.runtime(chat.id).stopping || chat.state === 'stopped' || chat.state === 'crashed';
+  }
+
+  // The answers of several chats in one result. What does not fit in a Gemini chat's result goes into its turn as a
+  // message, which its CLI does not cut; the result says so.
+  private join(caller: Chat, parts: { to?: Chat; rec?: AskRec; text: string }[], signal?: AbortSignal): string {
+    if (signal?.aborted || this.ended(caller) || this.accountOf(caller).provider !== 'gemini') return parts.map((p) => p.text).join('\n\n');
+    const size = (text: string) => Buffer.byteLength(text) + 2;
+    const all = parts.map((p) => ({ ...p, note: `The reply from "${p.to?.name}" is too long for this result: it comes to you next, as a message of its own.` }));
+    let room = GEMINI_RESULT_BYTES - all.reduce((sum, p) => sum + size(p.note), 0);
+    const r = this.runtime(caller.id);
+    const texts = all.map(({ to, rec, text, note }) => {
+      const more = size(text) - size(note);
+      if (!to || more <= room) {
+        room -= more;
+        return text;
+      }
+      const d: Delivery = { text, from: to.id, waiter: null, messageId: null, answerTo: rec };
+      if (this.goesIn(r)) {
+        this.transcript(caller.id, { type: 'user_text', text, from: to.id });
+        r.sentNow.push(d);
+        r.proc!.sendNow(text);
+      } else this.deliver(caller, d);
+      return note;
+    });
+    return texts.join('\n\n');
   }
 
   // A question came while this call was being checked (`asked`: the resumes before that): the caller reads it only when
@@ -2058,7 +2136,8 @@ export class Engine {
     }
     if (plain && got.length === 1) return got[0]!.result;
     const name = (a: AskRec) => this.chats.get(a.to)?.name ?? a.to;
-    return { text: [sent, ...got.map(({ a, result }) => `Your ask to "${name(a)}" returned:\n${result.text}`)].join('\n\n') };
+    const answers = got.map(({ a, result }) => ({ to: this.chats.get(a.to), rec: a, text: `Your ask to "${name(a)}" returned:\n${result.text}` }));
+    return { text: [sent, this.join(caller, answers, signal)].join('\n\n') };
   }
 
   async toolTell(chatId: Id, args: { chat: string; message: string; reason: string; summary?: string | null; ticket?: string }, signal?: AbortSignal): Promise<ToolResult> {
