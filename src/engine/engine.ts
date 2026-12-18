@@ -157,6 +157,7 @@ interface Runtime {
   turnWaiters: AskRec[];
   queue: Delivery[];
   outgoing: AskRec[]; // this chat's asks that are not answered yet
+  left: AskRec[]; // those it left at a stop or a crash (late)
   questions: AskRec[]; // circle questions to this chat that are not answered yet
   opened: AskRec[]; // its own asks made in this turn
   resumes: AskRec[]; // of the last question it got in a turn: a call that was on its way then ends too, and belongs there
@@ -356,8 +357,8 @@ export class Engine {
         // Its answer wakes the asker, as a ticket's does; not one that was stopped or crashed.
         d.waiter = { id: m.id, from: from.id, to: chat.id, messageId: m.id, question: false, silent: false, resumes: [], call: null, timer: null, done: false, parked: true };
         if (from.state === 'stopped' || from.state === 'crashed') d.waiter.late = true;
-        else this.runtime(from.id).outgoing.push(d.waiter);
-        if (d.waiter.late || this.removed.has(from.id) || this.notesOn(d.waiter).length) continue;
+        this.runtime(from.id)[d.waiter.late ? 'left' : 'outgoing'].push(d.waiter);
+        if (d.waiter.late || this.removed.has(from.id) || this.notesOn(m).length) continue;
         note(m, `Your ask to "${chat.name}" still waits: it reads it with its next turn, and the answer then comes to you as a new message. You asked: ${m.text.slice(0, 300)}`);
       }
     }
@@ -366,6 +367,7 @@ export class Engine {
       if (m.status === 'queued' && this.chats.has(m.to)) continue;
       this.store.putMessage({ ...m, status: 'failed', statusReason: 'It was lost when the app closed.' });
       if (!this.chats.has(m.from)) continue;
+      this.dropNotes(m); // one from a stop says that its answer comes
       const to = this.chats.get(m.to) ?? this.removed.get(m.to);
       note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`);
     }
@@ -693,6 +695,7 @@ export class Engine {
         turnWaiters: [],
         queue: [],
         outgoing: [],
+        left: [],
         questions: [],
         opened: [],
         resumes: [],
@@ -1655,7 +1658,8 @@ export class Engine {
   // Leaves a message for the chat's next turn, without starting one.
   private keep(chat: Chat, d: Delivery): void {
     this.setMessageStatus(d.messageId, 'queued');
-    this.runtime(chat.id).queue.push({ ...d, restored: true });
+    const r = this.runtime(chat.id);
+    if (!r.queue.some((q) => q.messageId === d.messageId)) r.queue.push({ ...d, restored: true });
   }
 
   // A message its chat will never read. Who sent a tell was told that it would: it reads this on its next turn.
@@ -1748,12 +1752,13 @@ export class Engine {
     rec.timer = null;
     const r = this.runtimes.get(rec.from);
     if (r) r.outgoing = r.outgoing.filter((a) => a !== rec);
+    if (r) r.left = r.left.filter((a) => a !== rec);
   }
 
   private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null } = {}): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    this.dropNotes(rec);
+    this.dropNotes({ id: rec.messageId, from: rec.from });
     const letter = this.answerLetter(by, rec.id, text);
     // In the asker's hands: as the result of its call, or of another call that ends with the same text.
     const read = opts.wake === false || (!!rec.call && !rec.joined);
@@ -1792,12 +1797,14 @@ export class Engine {
   private failAsk(rec: AskRec, reason: string): void {
     if (rec.done) return;
     this.finishAsk(rec);
-    this.dropNotes(rec);
+    this.dropNotes({ id: rec.messageId, from: rec.from });
     if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
     const live = !!rec.call;
     const text = this.withSaid(rec, reason);
     const news = `[Your ask, ticket ${short(rec.id)}, failed] ${text}`;
-    if (rec.late) return void this.newMessage({ from: rec.to, to: rec.from, kind: 'note', text: news, status: 'queued' });
+    const note = () => this.newMessage({ from: rec.to, to: rec.from, kind: 'note', text: news, status: 'queued' }).id;
+    if (rec.late) return void note();
+    if (live && rec.joined) rec.answer = note(); // until its call returns
     if (live) this.goesOn(rec.from, rec);
     if (live) this.resolveCall(rec, { text, isError: true });
     else this.updateWaiting(rec.from);
@@ -1829,17 +1836,18 @@ export class Engine {
       rec.late = true;
       note(`${you} while "${to}" still worked on your ask ${asked}. You read its answer in a later turn.`);
       r.outgoing = r.outgoing.filter((a) => a !== rec);
+      r.left.push(rec);
       this.resolveCall(rec, { text: why, isError: true });
     }
   }
 
   // The notes its asker has not read yet which say that this ask still waits or runs.
-  private notesOn(rec: AskRec): Message[] {
-    return this.store.messagesTo(rec.from, 'note', 'queued').filter((n) => n.from === 'app' && n.replyTo === rec.messageId);
+  private notesOn(ask: Pick<Message, 'id' | 'from'>): Message[] {
+    return this.store.messagesTo(ask.from, 'note', 'queued').filter((n) => n.from === 'app' && n.replyTo === ask.id);
   }
 
-  private dropNotes(rec: AskRec): void {
-    for (const n of this.notesOn(rec)) this.setMessageStatus(n.id, 'failed', 'What came of the ask was there before it was read.');
+  private dropNotes(ask: Pick<Message, 'id' | 'from'>): void {
+    for (const n of this.notesOn(ask)) this.setMessageStatus(n.id, 'failed', 'What came of the ask was there before it was read.');
   }
 
   // Drops an ask everywhere without an answer.
@@ -2179,7 +2187,11 @@ export class Engine {
     const isError = replies.every((x) => x.isError);
     const plain = { text: replies.map((x) => x.text).join('\n\n'), isError };
     // The caller was stopped or crashed, or the app closes: it reads the answers this call held in its next turn.
-    if (r.startGen !== run || r.stopping || caller.state === 'crashed') return plain;
+    if (r.startGen !== run || r.stopping || caller.state === 'crashed') {
+      // What was refused has no message that waits for it.
+      if (!this.closing) for (const x of replies) if (x.held && !x.rec) this.newMessage({ from: 'app', to: caller.id, kind: 'note', text: x.text, status: 'queued' });
+      return plain;
+    }
     if (!signal?.aborted) return { text: this.join(caller, replies), isError };
     // The caller gave up on the call while others still worked: what it already held comes as messages, as the answers
     // of the tickets do.
@@ -3106,13 +3118,16 @@ export class Engine {
       this.saveMessage({ ...m, to: to.id });
       this.deliver(to, { text: this.letter(asker, m.text, m.summary), from: asker.id, waiter: q, messageId: m.id });
     }
-    for (const n of this.store.messagesTo(from.id, 'note', 'queued')) this.saveMessage({ ...n, to: to.id });
+    // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
+    const own = [...fr.outgoing, ...fr.left];
+    for (const a of own.filter(toTeam)) this.dropNotes({ id: a.messageId, from: from.id });
+    for (const n of this.store.messagesTo(from.id, 'note', 'queued')) if (!own.some((a) => a.messageId === n.replyTo)) this.saveMessage({ ...n, to: to.id });
 
     // The old master's open asks to its chats: the answers go to the new master, and a call still waiting ends now.
     const tr = this.runtime(to.id);
     const openAsks = new Map<Id, AskRec[]>();
-    for (const rec of [...fr.outgoing]) {
-      if (rec.question || !team.some((c) => c.id === rec.to)) continue;
+    for (const rec of own) {
+      if (!toTeam(rec)) continue;
       const child = this.chats.get(rec.to)!;
       if (rec.timer) clearTimeout(rec.timer);
       rec.timer = null;
@@ -3120,6 +3135,8 @@ export class Engine {
       rec.call = null;
       call?.resolve({ text: `The user handed your master role to "${to.name}": the answer of "${child.name}" goes to "${to.name}".` });
       fr.outgoing = fr.outgoing.filter((a) => a !== rec);
+      fr.left = fr.left.filter((a) => a !== rec);
+      rec.late = false; // the heir was not stopped
       rec.from = to.id;
       tr.outgoing.push(rec);
       openAsks.set(child.id, [...(openAsks.get(child.id) ?? []), rec]);

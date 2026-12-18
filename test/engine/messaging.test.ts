@@ -1273,6 +1273,30 @@ describe('a chat that gives no sign', () => {
 });
 
 describe('hand over master', () => {
+  it('of a stopped master: what its chats still work on is the heir\'s, and their answers come to it', async () => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Lead: 'Claude Work', Heir: 'Claude Work' });
+    const work = gate();
+    h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-W'));
+    h.scripts.set('Lead', async (_p, ctx) => {
+      await ctx.call('open_chat', { name: 'Worker', account: 'Claude Personal', purpose: 'x' });
+      return (await ctx.call('ask', { chat: 'Worker', message: 'the long job' })).text;
+    });
+    const turnsOf = (n: string) => h.turns.filter((t) => t.chat === n);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(() => turnsOf('Lead')[0]?.result, 'a ticket');
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Lead').id });
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Lead').id, toChatId: h.chat('Heir').id });
+    await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'take over' });
+    const { prompt } = await h.waitFor(() => turnsOf('Heir')[0], 'Heir works');
+    expect(prompt).toMatch(/open ask "the long job" \(ticket \w+: its answer comes to you\)/);
+    expect(prompt).not.toContain('The user stopped you');
+    await h.waitFor(() => turnsOf('Heir')[0]!.result, 'Heir done');
+    work.open();
+    expect((await h.waitFor(() => turnsOf('Heir')[1], 'the answer')).prompt).toContain('RESULT-W');
+    expect([h.chat('Lead').state, turnsOf('Lead').length]).toEqual(['stopped', 1]);
+  });
+
   it('tells the new master its team, the old master to stop directing it, and the child its new master; answers follow', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
@@ -1726,13 +1750,14 @@ describe('a message that waits', () => {
 
   it.each<End>(['a quit', 'an engine crash', 'a stop', 'a crash of the chat'])('an answer that a running ask_many already held outlives %s', async (how) => {
     h = await startHarness();
-    await h.setup({ Lead: 'Claude Work', Fast: 'Claude Personal', Slow: 'Claude Personal' });
+    await h.setup({ Lead: 'Claude Work', Fast: 'Claude Personal', Slow: 'Claude Personal', Broken: 'Claude Personal' });
     h.scripts.set('Fast', () => 'FAST-1');
-    h.scripts.set('Slow', never);
+    for (const n of ['Slow', 'Broken']) h.scripts.set(n, never);
     const ask = (chat: string) => ({ chat, message: `job for ${chat}`, reason: 'x', summary: 'x' });
-    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask_many', { asks: [ask('Fast'), ask('Slow')] })).text);
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask_many', { asks: [ask('Fast'), ask('Slow'), ask('Broken')] })).text);
     await send('Lead');
-    await h.waitFor(() => row('FAST-1') && turnsOf('Slow')[0], 'one answer is in');
+    await h.waitFor(() => row('FAST-1') && turnsOf('Slow')[0] && turnsOf('Broken')[0], 'one answer is in');
+    h.proc('Broken').emit({ type: 'exit', code: 1, error: 'boom' });
     expect(status('FAST-1')).toEqual(['queued']);
     await end(how, 'Lead');
     h.scripts.set('Lead', () => 'went on');
@@ -1741,6 +1766,47 @@ describe('a message that waits', () => {
     const turn = await h.waitFor(() => turnsOf('Lead')[n], 'Lead goes on');
     expect(once(turn.prompt, 'FAST-1')).toBe(true);
     expect(status('FAST-1')).toEqual(['delivered']);
+    expect(once(turn.prompt, '"Broken" crashed before it answered.')).toBe(true);
+  });
+
+  it('an answer that a tell held, which waits for the asks of its chat again, outlives a stop', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', A: 'Claude Personal', B: 'Claude Personal', Asker: 'Claude Personal' });
+    const work = gate();
+    h.scripts.set('A', () => work.promise.then(() => 'RESULT-A'));
+    h.scripts.set('B', never);
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'which port?' })).text);
+    h.scripts.set('Lead', async (p, ctx) => {
+      if (p !== 'go') return 'went on';
+      await Promise.all(['A', 'B'].map((chat) => ctx.call('ask', { chat, message: `job for ${chat}` })));
+      return (await ctx.call('tell', { chat: 'Asker', message: '8080' })).text;
+    });
+    await send('Lead');
+    await h.waitFor(() => turnsOf('A')[0] && turnsOf('B')[0], 'both asked');
+    await send('Asker');
+    await h.waitFor(() => turnsOf('Asker')[0]?.result, 'Asker has its answer');
+    await h.waitFor(() => h.chat('Lead').waitingFor, 'the tell waits for A and B');
+    work.open();
+    await h.waitFor(() => row('RESULT-A'), 'the answer is in');
+    await end('a stop', 'Lead');
+    await send('Lead', 'go on');
+    expect(once((await h.waitFor(() => turnsOf('Lead')[1], 'Lead goes on')).prompt, 'RESULT-A')).toBe(true);
+  });
+
+  it('a stopped chat reads one note, and a true one, on an ask that was lost in a quit', async () => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });
+    h.scripts.set('Worker', never);
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Worker', message: 'the long job' })).text);
+    await send('Lead');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result, 'a ticket');
+    await end('a stop', 'Lead');
+    await end('a quit', 'Lead');
+    h.scripts.set('Lead', () => 'ok');
+    await send('Lead', 'go on');
+    const { prompt } = await h.waitFor(() => turnsOf('Lead').at(-1)?.prompt.endsWith('go on') && turnsOf('Lead').at(-1), 'Lead goes on');
+    expect(prompt).toContain('Your ask to "Worker" was lost when the app closed');
+    expect(once(prompt, 'the long job')).toBe(true);
   });
 
   it('a tell that can never arrive any more is reported to its sender as a note, without a wake', async () => {
