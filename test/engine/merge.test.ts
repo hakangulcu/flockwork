@@ -1,5 +1,5 @@
 // A task's branch on its way into the base, on real git repositories, without an engine.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,7 +104,7 @@ describe('without a remote', () => {
       if (file === 'deep') rmSync(path.join(repo, file), { recursive: true });
       write(repo, file, 'mine\n');
       expect((await mergeState(t)).blocker, file).toMatchObject({ text: 'files in your checkout of main are in the way', items: [named], ask: null });
-      await expect(merge(), file).rejects.toThrow(`are in the way, and nothing was changed: ${named}`);
+      await expect(merge(), file).rejects.toThrow(`are in the way, so nothing was merged: ${named}`);
       expect([at('main'), readFileSync(path.join(repo, file), 'utf8')]).toEqual([before, 'mine\n']);
       rmSync(path.join(repo, file));
       git(repo, 'checkout', '-q', '.');
@@ -121,53 +121,85 @@ describe('without a remote', () => {
     expect([at('main'), clean(repo)]).toEqual([at(t.branch), true]);
   });
 
-  it('a fast-forward that fails late is taken back, but nothing that somebody wrote', async () => {
-    for (const f of ['d/x', 'gone', 'Name.txt', 'conf/a']) commit(repo, f);
-    await start('x');
-    for (const f of ['README.md', 'a.txt', 'd/y', 'same', 'staged', 'z.bin']) commit(t.worktreePath, f, 'of the task\n');
-    git(t.worktreePath, 'rm', '-q', 'gone', 'conf/a');
-    git(t.worktreePath, 'mv', '-f', 'Name.txt', 'name.txt');
-    commit(t.worktreePath, 'conf', 'a file now\n');
-    commit(repo, 'base.txt');
-    const before = at('main');
-    for (const f of ['same', 'staged']) write(repo, f, 'of the task\n');
-    git(repo, 'add', 'staged');
-    write(repo, 'notes', 'mine\n');
-    const was = status(repo);
-    const refused = async (why: RegExp) => {
-      await expect(merge()).rejects.toThrow(/^git did not move main, and nothing in it was changed:/);
-      await expect(merge()).rejects.toThrow(why);
-      expect([at('main'), status(repo)]).toEqual([before, was]);
-      expect((await mergeState(t)).step).toBe('ready');
-    };
-    const lock = path.join(repo, '.git', 'refs', 'heads', 'main.lock');
-    writeFileSync(lock, '');
-    await refused(/main\.lock/);
-    rmSync(lock);
-    hook('reference-transaction', '[ "$1" = prepared ] && grep -q refs/heads/main && { echo "main is protected" >&2; exit 1; }; exit 0');
-    await refused(/main is protected/);
-    rmSync(path.join(repo, '.git', 'hooks', 'reference-transaction'));
-    chmodSync(path.join(repo, 'd'), 0o555);
-    await refused(/Permission denied/);
-    chmodSync(path.join(repo, 'd'), 0o755);
+  it('after a fast-forward that fails late it says what is in the checkout, touches none of it, and Merge again finishes', async () => {
     writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.bin filter=f\n');
     git(repo, 'config', 'filter.f.required', 'true');
-    git(repo, 'config', 'filter.f.clean', 'cat');
-    git(repo, 'config', 'filter.f.smudge', 'false');
-    await refused(/smudge filter f failed/);
-    // While git works somebody saves a file that it has written already.
-    git(repo, 'config', 'filter.f.smudge', `echo mine > '${path.join(repo, 'README.md')}'; false`);
-    await expect(merge()).rejects.toThrow(/^git did not move main, but left files in .* that are not as before: README\.md\./);
-    expect([at('main'), readFileSync(path.join(repo, 'README.md'), 'utf8'), status(repo)]).toEqual([before, 'mine\n', `M README.md\n${was}`]);
-    git(repo, 'checkout', '-q', 'README.md');
-    // While git works the base moves on.
-    const next = git(repo, 'commit-tree', '-p', 'main', '-m', 'empty', 'main^{tree}');
-    git(repo, 'config', 'filter.f.smudge', `git update-ref refs/heads/main ${next}; cat`);
-    await expect(merge()).rejects.toThrow('main moved on meanwhile and was not changed. Press Merge again.');
-    expect([at('main'), status(repo)]).toEqual([next, was]);
+    for (const f of ['clean', 'smudge']) git(repo, 'config', `filter.f.${f}`, 'cat');
+    const refs = path.join(repo, '.git', 'refs', 'heads', 'main.lock');
+    const refuse = path.join(repo, '.git', 'hooks', 'reference-transaction');
+    const causes: [name: string, why: RegExp, make: () => void, remove: () => void][] = [
+      ['lock', /main\.lock/, () => writeFileSync(refs, ''), () => rmSync(refs)],
+      ['hook', /main is protected/, () => hook('reference-transaction', '[ "$1" = prepared ] && grep -q refs/heads/main && { echo "main is protected" >&2; exit 1; }; exit 0'), () => rmSync(refuse)],
+      ['filter', /smudge filter f failed/, () => git(repo, 'config', 'filter.f.smudge', 'false'), () => git(repo, 'config', 'filter.f.smudge', 'cat')],
+    ];
+    git(repo, 'remote', 'remove', 'origin');
+    for (const [name, why, make, remove] of causes) {
+      for (const f of ['changed', 'gone', 'Name.txt', 'conf/a', 'file']) commit(repo, `${name}/${f}`);
+      t = { ...(await makeWorktree({ repoPath: repo, projectName: 'P', taskName: name, baseBranch: 'main', root: path.join(root, 'wt') }).then((w) => ({ worktreePath: w.path, branch: w.branch }))), repoPath: repo, baseBranch: 'main', codeWorktreePath: null };
+      git(t.worktreePath, 'mv', '-f', `${name}/Name.txt`, `${name}/name.txt`);
+      git(t.worktreePath, 'rm', '-q', `${name}/gone`, `${name}/conf/a`, `${name}/file`);
+      for (const f of ['changed', 'new', 'conf', 'file/in', 'z.bin']) commit(t.worktreePath, `${name}/${f}`, 'of the task\n');
+      const before = at('main');
+      write(repo, 'notes', 'mine\n');
+      make();
+      const said = await merge().then(() => 'merged', (e: Error) => e.message);
+      expect(said, name).toMatch(/^git stopped half-way\. main did not move, but these files of the task are already in your checkout: .*\. Press Merge again to finish\.\n/);
+      for (const f of ['changed', 'gone', 'new', 'file/in']) expect(said).toContain(`${name}/${f}`);
+      expect(said).toMatch(why);
+      expect(at('main')).toBe(before);
+      expect(readFileSync(path.join(repo, name, 'new'), 'utf8')).toBe('of the task\n');
+      remove();
+      expect(await mergeState(t), name).toMatchObject({ step: 'ready' });
+      await merge();
+      expect([at('main'), status(repo)], name).toEqual([at(t.branch), '?? notes']);
+    }
+  });
+
+  it('never moves another branch without a word when the user switches while it merges', async () => {
+    commit(repo, '.gitattributes', 'README.md filter=f\n');
+    await start('x');
+    commit(t.worktreePath, 'README.md', 'task\n');
+    const shown = await mergeState(t);
+    const { base, head } = shown.at;
     git(repo, 'config', 'filter.f.smudge', 'cat');
-    await merge();
-    expect([status(repo), (await mergeState(t)).step]).toEqual(['?? notes', 'landed']);
+    git(repo, 'config', 'filter.f.clean', 'git switch -q -c before; cat'); // just before git merges
+    await expect(mergeTask(t, shown.at)).rejects.toThrow(/^main did not move, and your checkout is as it was\.\nAnother branch was checked out there meanwhile\.$/);
+    expect([at('main'), at('before'), git(repo, 'branch', '--show-current')]).toEqual([base, base, 'before']);
+
+    git(repo, 'config', 'filter.f.clean', 'cat');
+    git(repo, 'switch', '-q', 'main');
+    git(repo, 'config', 'filter.f.smudge', 'git switch -q -c hotfix; cat'); // while it writes
+    await expect(mergeTask(t, shown.at)).rejects.toThrow(`hotfix moved to the merge instead of main: it was checked out in ${repo} while git worked. Before that it was at ${base}. main did not move.`);
+    expect([at('main'), at('hotfix')]).toEqual([base, head]);
+  });
+
+  it('keeps every file that is saved in the checkout while a merge fails', async () => {
+    const files = 150;
+    for (let i = 0; i < files; i++) write(repo, `old/${i}`, 'old\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'many');
+    await start('x');
+    for (let i = 0; i < files; i++) for (const d of ['old', 'new']) write(t.worktreePath, `${d}/${i}`, 'of the task\n');
+    git(t.worktreePath, 'add', '.');
+    git(t.worktreePath, 'commit', '-q', '-m', 'all');
+    writeFileSync(path.join(repo, '.git', 'refs', 'heads', 'main.lock'), '');
+    const shown = await mergeState(t);
+    const saved = new Map<string, string>();
+    let n = 0;
+    const editor = setInterval(() => {
+      const file = path.join(repo, n % 2 ? 'old' : 'new', String((n * 7) % files));
+      const text = n % 3 ? 'mine\n' : 'of the task\n'; // also the same as in the task: copied by hand
+      n++;
+      // Only where git has been: what is saved earlier is in the way, or in a race with git itself.
+      if (!existsSync(file) || readFileSync(file, 'utf8') !== 'of the task\n') return;
+      writeFileSync(file, text);
+      saved.set(file, text);
+    }, 5);
+    const said = await mergeTask(t, shown.at).then(() => 'merged', (e: Error) => e.message);
+    clearInterval(editor);
+    expect(saved.size).toBeGreaterThan(5);
+    for (const [file, text] of saved) expect(readFileSync(file, 'utf8'), file).toBe(text);
+    expect(said).toMatch(/^git stopped half-way\. main did not move/);
   });
 
   it('foresees a conflict without touching anything; one left in the worktree can be dropped, or resolved and merged', async () => {
@@ -231,7 +263,7 @@ describe('without a remote', () => {
     const signer = path.join(root, 'signer');
     git(repo, 'config', 'gpg.program', signer);
     writeFileSync(signer, '#!/bin/sh\necho "no secret key" >&2; exit 1\n', { mode: 0o755 });
-    await expect(merge()).rejects.toThrow(/^git did not make the merge commit, and nothing was changed:\n[^]*no secret key/);
+    await expect(merge()).rejects.toThrow(/^git did not make the merge commit, so main did not move:\n[^]*no secret key/);
     asBefore();
     const runs = path.join(root, 'runs');
     writeFileSync(signer, `#!/bin/sh\ntouch '${runs}'; sleep 30\n`);

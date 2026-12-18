@@ -2,8 +2,9 @@
 // task worktree is never touched: a merge commit is made from objects alone, and only a coder resolves conflicts there.
 // Without a remote the app merges; with one it pushes the task branch, and the merge is done there. Where a branch
 // stands is read from git each time, so it is right after a crash too.
+// In the user's checkout only git's own fast-forward writes files. The app never deletes, restores or resets any there.
 
-import { existsSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { CoderJob, MergeCommits, MergeState } from '../shared/protocol.js';
 import { blobHash, GIT_LIMITS, git, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
@@ -63,8 +64,6 @@ async function changes(dir: string, cmd: string[], limitMs: number): Promise<Cha
   return list;
 }
 
-const isModule = (c: Change) => /^160000/.test(c.to ?? c.from!);
-
 // What is in these places on disk, in the same form; "folder" and "unknown" equal no file.
 async function contents(dir: string, list: Change[], limitMs: number): Promise<Map<string, string | null>> {
   const modes = (await git(dir, ['config', '--type=bool', 'core.fileMode'])).out !== 'false';
@@ -85,18 +84,15 @@ async function contents(dir: string, list: Change[], limitMs: number): Promise<M
 interface Checkout {
   way: string[]; // would be overwritten: changed files, and ones git does not track or ignores
   same: Change[]; // is what the merge brings already, but not staged: git would refuse it
-  staged: Set<string>; // the same, and staged: git takes it as it is
-  disk: Map<string, string | null>; // what is there
-  before: Map<string, string | null>; // the same, without what goes away with the merge
+  is: Map<string, (string | null)[]>; // what is staged and what is on disk
 }
 
 // What stands in a checkout of the base where the merge writes.
 async function compare(dir: string, base: string, list: Change[], limitMs: number): Promise<Checkout> {
   const way = new Set<string>();
   const same: Change[] = [];
-  const staged = new Set<string>();
+  const is: Checkout['is'] = new Map();
   const disk = await contents(dir, list, limitMs);
-  const before = new Map(disk);
   const index = new Map((await changes(dir, ['diff-index', '--cached', base], limitMs)).map((c) => [c.file, c.to]));
   // What goes away with the merge is in nobody's way: a folder that becomes a file, or a name in other case.
   const gone = list.filter((c) => c.to === null).map((c) => c.file.toLowerCase());
@@ -110,49 +106,24 @@ async function compare(dir: string, base: string, list: Change[], limitMs: numbe
   };
   for (const c of list) {
     const { file, from, to } = c;
+    const staged = index.has(file) ? (index.get(file) ?? null) : from;
+    let now = disk.get(file) ?? null;
+    if (now === 'folder' && to === null) now = null; // gone: other files are there
+    is.set(file, [staged, now]);
+    if (staged === to) continue; // git leaves the file alone then
     const parts = file.split('/').slice(0, -1);
     const parent = parts.map((_, i) => parts.slice(0, i + 1).join('/')).find((p) => onDisk(path.join(dir, p))?.isDirectory() === false);
-    if (to && parent && !leaves(parent)) {
-      way.add(parent);
-      continue;
-    }
-    const entry = index.has(file) ? (index.get(file) ?? null) : from;
-    let now = before.get(file) ?? null;
-    if (isModule(c) && (now === null || now === 'folder')) now = entry === to ? to : from; // a merge leaves what is in it
-    if (from === null && now !== null && leaves(file)) {
-      if (now === 'folder') inFolder(file);
-      now = null;
-    }
-    before.set(file, now);
-    if (entry === to && now === to) staged.add(file);
-    else if (entry === from && (now === from || now === null)) continue; // also a deleted file: nothing to lose
-    else if (entry === from && now === to) same.push(c);
+    if (to && parent && !leaves(parent)) way.add(parent);
+    if (parent) now = null; // what is there is not this file
+    if (now === 'folder' && (to ?? from)!.startsWith('160000')) now = from; // a merge leaves what is in it
+    const folder = now === 'folder' && leaves(file);
+    if (folder) inFolder(file);
+    if (folder || (from === null && gone.includes(file.toLowerCase()))) now = null;
+    if (staged === from && (now === from || now === null)) continue; // also a deleted file: nothing to lose
+    if (staged === from && now === to) same.push(c);
     else way.add(file);
   }
-  return { way: [...way].sort(), same, staged, disk, before };
-}
-
-const listed = (files: Change[]) => files.map((c) => `${c.file}\0`).join('');
-
-// After a fast-forward that failed: takes back what it wrote, and gives the files that are not as they were. A file is
-// git's own writing when it was as in the base, or not there, and is now what the merge brings. One that is missing now
-// is put back too: there is nothing to lose. Any other content is somebody's, or cut short, and stays. Goes by the last
-// commit now: the base may have moved on while git wrote.
-async function undo(dir: string, target: string, list: Change[], was: Checkout, limitMs: number): Promise<string[]> {
-  const head = new Map((await changes(dir, ['diff-tree', '-r', 'HEAD', target], limitMs)).map((c) => [c.file, c.from]));
-  const open = list.filter((c) => head.has(c.file));
-  const files = open.filter((c) => !isModule(c));
-  const written = await contents(dir, files, limitMs);
-  for (const c of files) if (c.to && was.before.get(c.file) === null && written.get(c.file) === c.to) rmSync(path.join(dir, c.file), { force: true });
-  const entries = open.filter((c) => !was.staged.has(c.file));
-  if (entries.length) await git(dir, ['--literal-pathspecs', 'reset', '--quiet', '--pathspec-from-file=-', '--pathspec-file-nul'], { limitMs, input: listed(entries) });
-  const now = await contents(dir, files, limitMs);
-  const back = files.filter((c) => head.get(c.file) && was.before.get(c.file) === c.from && [null, c.to].includes(now.get(c.file)!));
-  if (back.length) await git(dir, ['checkout-index', '--force', '--index', '-z', '--stdin'], { limitMs, input: listed(back) });
-  const end = await contents(dir, files, limitMs);
-  const index = new Set((await changes(dir, ['diff-index', '--cached', 'HEAD'], limitMs)).map((c) => c.file));
-  const asBefore = (c: Change) => isModule(c) || [was.disk.get(c.file), head.get(c.file)].includes(end.get(c.file));
-  return open.filter((c) => !asBefore(c) || (index.has(c.file) && !was.staged.has(c.file))).map((c) => c.file);
+  return { way: [...way].sort(), same, is };
 }
 
 // The page that compares the branch with its base on GitHub, where a pull request starts; null for any other host.
@@ -163,15 +134,12 @@ export function compareLink(remoteUrl: string, base: string, branch: string): st
   return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${enc(base)}...${enc(branch)}?expand=1`;
 }
 
-// The last answer per worktree: after a busy time on the base it takes many git commands, and the panel asks often.
-const landedBefore = new Map<string, { of: string; is: boolean }>();
-async function hasLanded(t: TaskBranch, { head, base }: MergeCommits): Promise<boolean> {
-  const of = `${head} ${base}`;
-  const known = landedBefore.get(t.worktreePath);
-  if (known?.of === of) return known.is;
-  const is = await landed(t.repoPath, head, base, GIT_LIMITS.write);
-  landedBefore.set(t.worktreePath, { of, is });
-  return is;
+// Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
+const landedBefore = new Map<string, boolean>();
+async function hasLanded(repo: string, { head, base }: MergeCommits): Promise<boolean> {
+  const key = `${head} ${base}`;
+  if (!landedBefore.has(key)) landedBefore.set(key, await landed(repo, head, base, GIT_LIMITS.write));
+  return landedBefore.get(key)!;
 }
 
 // Where the branch stands. Reads only, and asks no remote.
@@ -219,7 +187,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const unsaved = [...files.changed, ...files.hidden];
   if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit');
 
-  if (await hasLanded(t, at)) {
+  if (await hasLanded(repo, at)) {
     const first = (await git(repo, ['log', '-g', '--format=%H', `refs/heads/${t.branch}`])).out.split('\n').at(-1);
     return { ...state, step: head === first ? 'empty' : 'landed' };
   }
@@ -242,8 +210,8 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
 }
 
 // Moves the base to the task's branch, or to a merge commit of the two when the base went on: exactly the commits given.
-// Throws with the reason when the base did not move, and names the files that are not as before. Call it only in the
-// state "ready".
+// Throws with the reason when the base did not move, with what it then finds in the checkout; another Merge goes on from
+// there. Call it only in the state "ready".
 export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signal }: MergeOptions = {}): Promise<void> {
   const repo = t.repoPath;
   const { write } = { ...GIT_LIMITS, ...limits };
@@ -252,40 +220,56 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   signal?.throwIfAborted();
   const moved = () => holds(repo, baseRef, target);
   const checkout = (await listWorktrees(repo)).find((w) => w.branch === t.baseBranch);
-  // In a checkout nothing may cut it short from here on: not Cancel, not a quit, not a crash of the engine, and the time
-  // limit only once the base has moved (a slow post-merge hook). Ended half-way it would leave the user's files in between.
-  let said: string;
-  let left: string[] = [];
-  if (checkout) {
-    const dir = checkout.path;
-    const list = await changes(repo, ['diff-tree', '-r', at.base, target], write);
-    const was = await compare(dir, at.base, list, write);
-    if (was.way.length) throw new Error(`Files in your checkout of ${t.baseBranch} are in the way, and nothing was changed: ${some(was.way).join(', ')}`);
-    if (was.same.length) await git(dir, ['update-index', '--add', '-z', '--stdin'], { limitMs: write, input: listed(was.same) });
-    const r = await git(dir, ['-c', 'core.quotePath=false', 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', '--no-squash', '--no-autostash', target], { limitMs: write, outlive: true, mayEnd: moved });
-    if (await moved()) return;
-    said = r.err;
-    left = await undo(dir, target, list, was, write);
-  } else {
+  if (!checkout) {
     const r = await git(repo, ['fetch', '--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules', '.', `${target}:${baseRef}`], { limitMs: write, outlive: true });
     if (await moved()) return;
-    said = r.err;
+    throw new Error(`${await notMoved(repo, baseRef, at.base)}.\n${tail(r.err)}`);
   }
-  if (left.length) throw new Error(`git did not move ${t.baseBranch}, but left files in ${checkout!.path} that are not as before: ${some(left).join(', ')}. \`git status\` there shows them; \`git restore --staged --worktree <file>\` brings back the last commit.\n${tail(said)}`);
-  if (!(await holds(repo, target, baseRef))) throw new Error(`${t.baseBranch} moved on meanwhile and was not changed. Press Merge again.`);
-  throw new Error(`git did not move ${t.baseBranch}, and nothing in it was changed:\n${tail(said)}`);
+  const dir = checkout.path;
+  const list = await changes(repo, ['diff-tree', '-r', at.base, target], write);
+  const was = await compare(dir, at.base, list, write);
+  if (was.way.length) throw new Error(`Files in your checkout of ${t.baseBranch} are in the way, so nothing was merged: ${some(was.way).join(', ')}`);
+  const branches = await heads(repo);
+  // Git refuses a file that is the same already, unless it is staged. This writes git's list of files, and no file.
+  if (was.same.length) await git(dir, ['update-index', '-z', '--index-info'], { limitMs: write, input: was.same.map((c) => `${c.to}\t${c.file}\0`).join('') });
+  // `git merge` moves the branch that is checked out when it runs, so that is asked in the same breath. Nothing may cut
+  // it short from here on: not Cancel, not a quit, not a crash of the engine, and the time limit only once the base has
+  // moved (a slow post-merge hook). Ended half-way it would leave the user's files in between.
+  const merge = `!f() { test "$(git symbolic-ref -q HEAD)" = "$1" || { echo "Another branch was checked out there meanwhile." >&2; exit 1; }; exec git merge --quiet --ff-only --no-overwrite-ignore --no-squash --no-autostash "$2"; }; f`;
+  const r = await git(dir, ['-c', 'core.quotePath=false', '-c', `alias.move-base=${merge}`, 'move-base', baseRef, target], { limitMs: write, outlive: true, mayEnd: moved });
+  if (await moved()) return;
+
+  const not = await notMoved(repo, baseRef, at.base);
+  for (const [ref, commit] of await heads(repo)) {
+    if (commit !== target || branches.get(ref) === target) continue;
+    if (!/^(merge |$)/.test((await git(repo, ['log', '-g', '-1', '--format=%gs', ref])).out)) continue; // somebody else made it there
+    throw new Error(`${ref.slice(11)} moved to the merge instead of ${t.baseBranch}: it was checked out in ${dir} while git worked. Before that it was at ${branches.get(ref) ?? at.base}. ${not}.`);
+  }
+  const { is } = await compare(dir, at.base, list, write);
+  const differ = list.filter((c) => String(is.get(c.file)) !== String(was.is.get(c.file)));
+  const here = differ.filter((c) => is.get(c.file)!.includes(c.to)).map((c) => c.file);
+  const other = differ.map((c) => c.file).filter((f) => !here.includes(f));
+  const text = here.length
+    ? `git stopped half-way. ${not}, but these files of the task are already in your checkout: ${some(here).join(', ')}. Press Merge again to finish.`
+    : `${not}${other.length ? '' : ', and your checkout is as it was'}.`;
+  throw new Error(`${text}${other.length ? ` These changed there too, in another way: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
 }
+
+const heads = async (repo: string) =>
+  new Map((await git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])).out.split('\n').map((l) => l.split(' ') as [string, string]));
+
+const notMoved = async (repo: string, ref: string, was: string) => `${ref.slice(11)} ${(await commitOf(repo, ref)) === was ? 'did not move' : 'moved on meanwhile, but not to the task'}`;
 
 // The merge of both as a commit that no branch has yet, as the repository's user, signed when their commits are.
 async function mergeCommit(t: TaskBranch, at: MergeCommits, limitMs: number, signal?: AbortSignal): Promise<string> {
   const repo = t.repoPath;
   const { tree, conflicts, error } = await foresee(repo, at.base, at.head, limitMs, signal);
   signal?.throwIfAborted();
-  if (!tree) throw new Error(`git could not merge ${t.branch} and ${t.baseBranch}, and nothing was changed: ${error ? tail(error) : `conflicts in ${some(conflicts).join(', ')}`}`);
+  if (!tree) throw new Error(`git could not merge ${t.branch} and ${t.baseBranch}, so ${t.baseBranch} did not move: ${error ? tail(error) : `conflicts in ${some(conflicts).join(', ')}`}`);
   const sign = (await git(repo, ['config', '--type=bool', 'commit.gpgSign'])).out === 'true' ? ['-S'] : [];
   const r = await git(repo, ['commit-tree', ...sign, '-p', at.base, '-p', at.head, '-m', `Merge branch '${t.branch}' into ${t.baseBranch}`, tree], { limitMs, signal });
   signal?.throwIfAborted();
-  if (!r.ok) throw new Error(`git did not make the merge commit, and nothing was changed:\n${tail(r.err)}`);
+  if (!r.ok) throw new Error(`git did not make the merge commit, so ${t.baseBranch} did not move:\n${tail(r.err)}`);
   return r.out;
 }
 

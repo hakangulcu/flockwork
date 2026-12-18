@@ -56,7 +56,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       cwd,
       detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
