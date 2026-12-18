@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withoutProject } from '../model';
@@ -17,6 +17,7 @@ export class DemoEngine implements Connection {
   private loop = 0;
   private olderGiven = false;
   private readonly data: DemoData;
+  private readonly merges = new Map<Id, MergeState>(); // where each task's branch stands
   private readonly removed: { project: Project; tasks: Task[]; chats: Chat[] }[] = [];
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
@@ -68,6 +69,26 @@ export class DemoEngine implements Connection {
 
   private get app() {
     return this.state.app!;
+  }
+  // The shop has no remote, so its branches merge here; the docs' are pushed; the billing task conflicts first.
+  private merge(taskId: Id): MergeState {
+    const t = this.app.tasks.find((k) => k.id === taskId);
+    if (!t?.branch) throw new Error('No such task, or it has no branch.');
+    const shared = { branch: t.branch, commits: 3, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+    const first: MergeState =
+      t.projectId === 'p-docs'
+        ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }
+        : t.projectId === 'p-billing'
+          ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/retry.ts'] }
+          : { ...shared, way: 'merge', base: 'main', step: 'ready', behind: true };
+    return this.merges.get(taskId) ?? first;
+  }
+  private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
+    const next = { ...this.merge(taskId), ...patch };
+    this.merges.set(taskId, next);
+    const t = this.app.tasks.find((k) => k.id === taskId)!;
+    this.emit({ type: 'task', task: { ...t, log: [...t.log, { at: new Date().toISOString(), level: 'info', text }] } });
+    return next;
   }
   private chat(id: Id): Chat | undefined {
     return this.app.chats.find((c) => c.id === id);
@@ -223,6 +244,20 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: next });
         return next;
       }
+      case 'get_merge':
+        return this.merge(body.taskId);
+      case 'merge_task':
+      case 'push_task': {
+        const m = this.merge(body.taskId);
+        const push = m.way === 'push';
+        const link = `https://github.com/demo/app/compare/${m.base.replace('origin/', '')}...${m.branch}?expand=1`;
+        return this.merged(body.taskId, push ? { step: 'pushed', commits: 0, link } : { step: 'landed', commits: 0 }, push ? `Pushed ${m.branch}.` : `Merged ${m.branch} into ${m.base}.`);
+      }
+      case 'cancel_merge':
+        return this.merged(body.taskId, { step: 'conflict', unfinished: false }, 'Cancelled the merge that waited in the worktree.');
+      case 'ask_coder':
+        // The demo's coder is done at once.
+        return this.merged(body.taskId, { step: 'ready', conflicts: [], unfinished: false, blocker: null, behind: false }, 'The coder did what you asked.');
       case 'start_suggested_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t) throw new Error('No such task.');

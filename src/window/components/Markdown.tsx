@@ -19,7 +19,7 @@ async function copy(text: string): Promise<boolean> {
 }
 
 // Copies on click and says so for a moment.
-function useCopy(text: string): { said: string; click(): void } {
+export function useCopy(text: string): { said: string; click(): void } {
   const [said, setSaid] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);

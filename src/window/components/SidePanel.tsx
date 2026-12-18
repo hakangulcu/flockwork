@@ -7,6 +7,7 @@ import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
 import { ExchangePanel } from './messages';
+import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
 import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
@@ -370,6 +371,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
                 {blockers || <p>{finished.text}</p>}
               </div>
             )}
+            {t.status === 'open' && t.worktreePath && t.branch && <MergeBox t={t} coder={coder} run={run} />}
             <p style={{ margin: '12px 0' }}>
               <b>{tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}</b> tokens in context now
             </p>
