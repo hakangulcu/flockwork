@@ -1,6 +1,6 @@
 // The sizes of the panels the user can drag. The chosen size is kept as it was chosen, also across restarts; what
 // shows is that size clamped to the window as it is now, so a small window never loses it.
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 
 export interface Limits {
   min: number;
@@ -24,11 +24,30 @@ export const sideLimits = (windowWidth: number): Limits => {
   return { min, max: Math.max(min, windowWidth - beside) };
 };
 
+// The room a window has for the map with the usual Messages panel and nothing else open. The cards are laid out for it,
+// so a panel, a folded Messages list or a bar at the bottom moves none of them.
+export const mapRoom = (windowWidth: number, windowHeight: number) => ({
+  width: windowWidth - (windowWidth > NO_TREE ? TREE : 0),
+  height: Math.max(MAP_HEIGHT, windowHeight - 60 - LOG_HEIGHT), // 60: the top bar and the status bar
+});
+
 // `wanted` can be anything a broken or old store holds.
 export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {
   const n = typeof wanted === 'number' && Number.isFinite(wanted) ? wanted : fallback;
   return Math.round(Math.min(max, Math.max(min, n)));
 }
+
+const low = typeof matchMedia === 'function' ? matchMedia('(max-height: 799px)') : null;
+// A window too low to show a chat's settings and a useful piece of its transcript.
+export const useShort = (): boolean =>
+  useSyncExternalStore(
+    (changed) => {
+      low?.addEventListener('change', changed);
+      return () => low?.removeEventListener('change', changed);
+    },
+    () => !!low?.matches,
+    () => false,
+  );
 
 const read = (key: string): unknown => {
   try {

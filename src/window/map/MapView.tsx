@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, inputText, isQuiet, jobsText, needsYou, shortPath, taskRun, tok } from '../model';
-import { LABEL_W, ends, fitTransform, key, pairs, placeMap, round, routeMap, type Area, type MapInput, type MapMsg } from './layout';
+import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok, writePreview, type Pending } from '../model';
+import { mapRoom } from '../state/sizes';
+import { LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
 type MM = MapMsg & { msg: Message };
 
@@ -14,12 +15,14 @@ export interface MapProps {
   only: Id | null;
   overlay: number; // width the side panel covers, when it floats over the map
   fitKey: number; // changes when the map should fit itself again
+  showKey: number; // changes when the user opens a chat: its card comes into view
   liveMessageId: Id | null;
   toast: React.ReactNode;
   onOpenChat(id: Id): void;
   onFullChat(id: Id): void; // double-click: the chat full size
   onPickMsg(id: Id): void;
   onPickTask(id: Id): void;
+  onNewChatIn(taskId: Id): void; // from a task that has no chats yet
   onGo(projectId: Id): void;
   onStopTask(id: Id): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
@@ -32,6 +35,27 @@ export interface MapProps {
 }
 
 const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+// Where each view's cards were, also after a restart: a map is learned by heart.
+const places = new Map<string, Kept>();
+function placesOf(view: string): Kept | undefined {
+  if (!places.has(view)) {
+    try {
+      const k = JSON.parse(localStorage.getItem(`map:${view}`) ?? 'null') as Kept | null;
+      if (k && Array.isArray(k.rows) && k.rows.every(Array.isArray) && k.at && typeof k.at === 'object') places.set(view, k);
+    } catch {
+      // storage blocked or broken: the map lays itself out
+    }
+  }
+  return places.get(view);
+}
+function keepPlaces(view: string, kept: Kept, shown: Record<string, unknown>): void {
+  try {
+    localStorage.setItem(`map:${view}`, JSON.stringify({ ...kept, at: Object.fromEntries(Object.entries(kept.at).filter(([k]) => k in shown)) }));
+  } catch {
+    // storage blocked or full: the places hold until the window closes
+  }
+}
 
 export function mapInput(model: Model, view: string): MapInput {
   const open = new Set(model.tasks.filter((t) => t.status === 'open').map((t) => t.id));
@@ -48,7 +72,6 @@ export function mapInput(model: Model, view: string): MapInput {
         project: c.projectId,
         task: c.taskId && open.has(c.taskId) ? c.taskId : null,
         parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
-        tall: info.open.length > 0 || c.state === 'crashed',
         subs: info.subs.length + (c.isCoder ? 1 : 0),
       };
     }),
@@ -122,22 +145,28 @@ export function MapView(props: MapProps) {
   const mapRef = useRef<HTMLElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const flyRef = useRef<SVGGElement>(null);
-  // whole: the Fit button was pressed: everything fits the visible area until the view changes.
-  const t = useRef({ scale: 1, tx: 0, ty: 0, manual: false, first: true, whole: false });
+  // manual: the user moved it, so it never fits itself again in this view; whole: the Fit button was pressed;
+  // hold: the selected card stays in view when something beside the map opens or grows, until the user moves the map.
+  const t = useRef({ scale: 1, tx: 0, ty: 0, manual: false, whole: false, hold: false });
   const [allPairs, setAllPairs] = useState(false);
   const skip = useRef(false);
-  const [box, setBox] = useState<Area>({ width: 0, height: 0 });
+  // box: the map as it is now; room: what the window has for it, whatever else is open. The cards are laid out for the room.
+  const [{ box, room }, setSize] = useState<{ box: Area; room: Area }>(() => ({ box: { width: 0, height: 0 }, room: mapRoom(innerWidth, innerHeight) }));
 
   useLayoutEffect(() => {
     const el = mapRef.current!;
     const ro = new ResizeObserver(() => {
-      const b = el.getBoundingClientRect();
-      setBox((o) => (o.width === b.width && o.height === b.height ? o : { width: b.width, height: b.height }));
+      const b = { width: el.clientWidth, height: el.clientHeight };
+      if (!b.width || !b.height) return; // hidden under a full-size chat: it comes back as it was
+      const same = (x: Area, y: Area) => x.width === y.width && x.height === y.height;
+      const now = mapRoom(innerWidth, innerHeight);
+      setSize((o) => (same(o.box, b) && same(o.room, now) ? o : { box: b, room: same(o.room, now) ? o.room : now }));
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
+  // The part of the map that no panel covers.
   const area = useMemo<Area>(
     () => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }),
     [box, overlay],
@@ -148,10 +177,15 @@ export function MapView(props: MapProps) {
   // Only the six newest pairs of chats get lines, unless the user asks for all.
   const ps = useMemo(() => (allPairs ? every : every.slice(0, 6)), [every, allPairs]);
   const pairsHidden = every.length - ps.length;
-  // Cards move only when chats, tasks or the area change, not with messages or a chat's state;
+  // Cards move only when chats or tasks come, go or move, or the window is resized, and then as few as possible;
   // a new message only draws the lines again (cheap).
-  const boardKey = JSON.stringify([input, area]);
-  const board = useMemo(() => placeMap(input, area), [boardKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const boardKey = JSON.stringify([input, room]);
+  const board = useMemo(() => {
+    const b = placeMap(input, room, placesOf(view));
+    places.set(view, b.kept);
+    return b;
+  }, [boardKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => keepPlaces(view, board.kept, board.pos), [board]); // eslint-disable-line react-hooks/exhaustive-deps
   const routeKey = JSON.stringify(ps.map((p) => [p.k, p.from, p.to, p.n, p.m.id, p.m.lw]));
   const L = useMemo(() => routeMap(input, board, ps), [board, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
@@ -164,22 +198,24 @@ export function MapView(props: MapProps) {
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
   };
-  const fit = (ease: boolean) => {
-    if (!area.width) return;
-    Object.assign(t.current, fitTransform(L, area, sel ? L.pos[sel] : undefined, t.current.whole));
-    move(ease);
-  };
-
-  useEffect(() => {
-    t.current.manual = false;
-    t.current.whole = false;
-  }, [props.fitKey, view]);
-
+  const last = useRef<{ board: object; room: Area; view: string; fitKey: number; sel: string | null; showKey: number }>(undefined);
   useLayoutEffect(() => {
-    if (t.current.manual || !area.width) return;
-    fit(!t.current.first);
-    t.current.first = false;
-  });
+    if (!area.width) return;
+    const was = last.current;
+    const v = t.current;
+    last.current = { board, room, view, fitKey: props.fitKey, sel, showKey: props.showKey };
+    const anew = !was || was.view !== view || was.fitKey !== props.fitKey;
+    if (anew) v.manual = v.whole = false;
+    if (anew || was.sel !== sel || was.showKey !== props.showKey) v.hold = true;
+    let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
+    // Opening or closing something beside the map is no reason to move it; only a resized window or other cards are.
+    if (anew || (!v.manual && (was.room !== room || (was.board !== board && !stillGood(L, area, to, v.whole))))) to = fitTransform(L, area, v.whole);
+    const card = sel ? (L.pos[sel] ?? L.regs.find((r) => 't:' + r.t === sel)) : undefined;
+    if (card && v.hold) to = reveal(to, card, area);
+    if (was && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
+    Object.assign(v, to);
+    move(!!was);
+  }, [board, room, area, view, sel, props.fitKey, props.showKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const zoom = (f: number, x?: number, y?: number) => {
     const b = mapRef.current!.getBoundingClientRect();
@@ -190,6 +226,7 @@ export function MapView(props: MapProps) {
     t.current.ty = y - ((y - t.current.ty) * s) / t.current.scale;
     t.current.scale = s;
     t.current.manual = true;
+    t.current.hold = false;
     move(false);
   };
 
@@ -198,7 +235,7 @@ export function MapView(props: MapProps) {
     const map = mapRef.current!;
     let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
     const down = (e: PointerEvent) => {
-      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.pill,.port,.proj,.node,.sugg')) return;
+      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.pill,.port,.proj,.node,.sugg,.first')) return;
       drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
     };
     const moveP = (e: PointerEvent) => {
@@ -211,6 +248,7 @@ export function MapView(props: MapProps) {
       t.current.tx = drag.tx + dx;
       t.current.ty = drag.ty + dy;
       t.current.manual = true;
+      t.current.hold = false;
       move(false);
     };
     const up = () => {
@@ -231,6 +269,7 @@ export function MapView(props: MapProps) {
         t.current.tx -= e.deltaX;
         t.current.ty -= e.deltaY;
         t.current.manual = true;
+        t.current.hold = false;
         move(false);
       }
     };
@@ -299,6 +338,7 @@ export function MapView(props: MapProps) {
     const task = model.task(r.t)!;
     const cs = model.chats.filter((c) => c.taskId === r.t);
     const run = taskRun(cs);
+    const bare = !cs.length;
     els.push(
       <section
         key={'r:' + r.t}
@@ -324,12 +364,20 @@ export function MapView(props: MapProps) {
           <button
             className="mini"
             disabled={run !== 'Stop'}
-            title={run === 'Stop' ? 'Stop every chat in this task' : run === 'Idle' ? 'No chat in this task is running' : 'Every chat in this task is stopped'}
+            title={run === 'Stop' ? 'Stop every chat in this task' : bare ? 'No chat in this task yet' : run === 'Idle' ? 'No chat in this task is running' : 'Every chat in this task is stopped'}
             onClick={guard(() => props.onStopTask(r.t))}
           >
             {run}
           </button>
         </div>
+        {bare && (
+          <div className="first">
+            <p>No chats yet</p>
+            <button className="btn main" onClick={guard(() => props.onNewChatIn(r.t))}>
+              New chat
+            </button>
+          </div>
+        )}
       </section>,
     );
   }
@@ -376,7 +424,6 @@ export function MapView(props: MapProps) {
           key={k}
           model={model}
           c={c}
-          h={n.h}
           style={style}
           sel={sel === k}
           fade={!!only && c.accountId !== only}
@@ -452,9 +499,8 @@ export function MapView(props: MapProps) {
           </button>
           <button
             onClick={() => {
-              t.current.manual = false;
-              t.current.whole = true;
-              fit(true);
+              Object.assign(t.current, fitTransform(L, area, true), { manual: false, whole: true, hold: false });
+              move(true);
             }}
           >
             Fit
@@ -485,7 +531,6 @@ export function MapView(props: MapProps) {
 function ChatNode(props: {
   model: Model;
   c: Chat;
-  h: number;
   style: React.CSSProperties;
   sel: boolean;
   fade: boolean;
@@ -500,11 +545,11 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
-  const cls = 'node' + (needsYou(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}
-      style={{ ...props.style, height: props.h }}
+      style={props.style}
       tabIndex={0}
       role="button"
       aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
@@ -535,14 +580,12 @@ function ChatNode(props: {
           <span title={info.doing}>{info.doing}</span>
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
         </div>
-        <Meter model={model} c={c} jobs={info.jobs} />
+        {!info.open[0] && c.state !== 'crashed' && <Meter model={model} c={c} jobs={info.jobs} />}
       </div>
-      {info.open[0] && (
+      {/* In the meter's place, so a card that asks is no larger and moves no other. */}
+      {info.open[0] ? (
         <div className="ask" onClick={(e) => e.stopPropagation()}>
-          <code title={inputText(info.open[0].input)}>
-            {info.open.length > 1 ? `1 of ${info.open.length}: ` : ''}
-            {inputText(info.open[0].input)}
-          </code>
+          <Wanted p={info.open[0]} of={info.open.length} />
           <button className="mini" onClick={() => props.onAnswer(true)}>
             Allow
           </button>
@@ -550,14 +593,15 @@ function ChatNode(props: {
             Deny
           </button>
         </div>
-      )}
-      {c.state === 'crashed' && !info.open[0] && (
-        <div className="ask" onClick={(e) => e.stopPropagation()}>
-          <code title={info.doing}>Its CLI stopped. Restart starts it again; the chat keeps what it knew.</code>
-          <button className="mini" onClick={props.onRestart}>
-            Restart
-          </button>
-        </div>
+      ) : (
+        c.state === 'crashed' && (
+          <div className="ask" onClick={(e) => e.stopPropagation()}>
+            <code title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>It keeps what it knew.</code>
+            <button className="mini" onClick={props.onRestart}>
+              Restart
+            </button>
+          </div>
+        )
       )}
       {(info.subs.length > 0 || c.isCoder) && (
         <div className="subs">
@@ -574,15 +618,29 @@ function ChatNode(props: {
   );
 }
 
+// What a chat asks to do, in the room a card has: of a path its end, where the file's name is.
+function Wanted({ p, of }: { p: Pending; of: number }) {
+  const text = inputText(p.input);
+  const path = writePreview(p.tool, p.input)?.path ?? (/^\S*\/\S*$/.test(text) ? text : null);
+  return (
+    <>
+      {of > 1 && <span>1 of {of}</span>}
+      <code className={path ? 'path' : ''} title={text}>
+        <bdi>{path ? shortPath(path) : text}</bdi>
+      </code>
+    </>
+  );
+}
+
 function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
   const p = model.project(projectId)!;
   const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
-  const q = cs.filter(needsYou).length;
+  const q = cs.filter((c) => model.needsYou(c)).length;
   const row = (key: string, n: string, l: Chat[]) => {
     const w = l.filter((c) => c.state === 'working').length;
     return (
       <li key={key}>
-        <i className={'st ' + (l.some(needsYou) ? 'waiting' : w ? 'working' : '')} />
+        <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : w ? 'working' : '')} />
         <span>{n}</span>
         <small>
           {l.length} {l.length === 1 ? 'chat' : 'chats'}
@@ -616,4 +674,3 @@ function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
     </>
   );
 }
-

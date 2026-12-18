@@ -32,6 +32,10 @@ To update: `git pull && npm install && npm run app`. If the app was open, press 
 again on the new version, with the same data. From then on it no longer belongs to a terminal: closing the one it was
 started from does not quit it, and its log lines are not shown.
 
+On a Mac the app runs as `out/Orchestrator.app`: Electron under the app's own name, made on the first start and after an
+Electron update. macOS asks once whether it may show notifications: press **Allow**. If they are off, the window says so;
+turn them on in System Settings > Notifications.
+
 - `npm run dev` runs the window from the Vite dev server, for working on the app.
 - `npm run app -- --demo` (or `npm run dev -- --demo`) opens the app with made-up demo data and no engine: nothing
   runs, nothing is spent.
@@ -112,6 +116,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI
   reports every 30 seconds while a command runs and ends its commands by itself, so this is mostly about Gemini.
+- **Chats that need you.** The tabs, the **need you** button and the Dock icon count the chats that wait for your answer,
+  and those that crashed, were cut off by a quit or give no sign, until you have opened them.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
   Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
