@@ -56,8 +56,8 @@ export class AgyLine {
     this.enters = this.enters.filter((e) => e.waits || this.now() - e.at < ENTER_MS);
     const [sent] = this.enters.splice(0, 1);
     if (!sent) return false;
-    // It went out: whatever hid the line then is closed.
-    this.unsure = false;
+    // It went out, with all that stood there: whatever hid the line then is closed.
+    this.unsure = this.appText = false;
     if (this.menuAt <= sent.at) this.menu = null;
     return true;
   }

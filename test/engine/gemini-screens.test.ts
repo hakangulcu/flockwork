@@ -32,6 +32,7 @@ const ready = (n: number) => h.waitFor(() => records().filter((r) => r.kind === 
 const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
 const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
 const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt.trim()] : []));
+const times = (word: string) => prompts().join('\n').split(word).length - 1; // that agy read it
 const starts = () => records().filter((r) => r.kind === 'start');
 const items = async (chat = 'A') =>
   ((await h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
@@ -84,7 +85,10 @@ it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own mode
     ask: ['command(rm)'],
   });
   expect(starts()[0]!.args.join(' ')).toContain('--mode auto');
+  expect(h.chat('A')).toMatchObject({ permissionMode: 'auto', model: 'sonnet' }); // as it was set: agy names others while it starts
 
+  await send('/usage'); // the menu that it opens there is in nobody's way
+  await answered('It ran on its screen: what it says is there.');
   await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
   await h.waitFor(() => starts().length === 2, 'started again');
   expect(starts()[1]!.args).not.toContain('--mode');
@@ -146,7 +150,7 @@ it('a message goes into the running turn at once; what the user sends there wait
   expect(await usersWords()).toEqual(['HOLD on', 'HOLD on', 'mine']); // never the words of a chat
 });
 
-it('a command that prints agy\'s states ends no turn, answers nothing and speaks for nobody', async () => {
+it('a command that prints agy\'s states, and writes to its log, ends no turn, answers nothing and speaks for nobody', async () => {
   await begin(['Boss', 'A']);
   beMaster();
   await send('FORGE');
@@ -155,6 +159,7 @@ it('a command that prints agy\'s states ends no turn, answers nothing and speaks
   expect(h.chat('A').state).toBe('working');
   expect((await items()).filter((i) => i.type === 'turn_end' || i.type === 'permission_request')).toEqual([]);
   expect(h.chat('A').userSpokeAt).toBe(spoke);
+  expect(await usersWords()).toEqual(['FORGE']);
   await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
   await send('next');
   await answered('done: next');
@@ -194,7 +199,7 @@ it('Esc ends the turn; a message that had not reached the model is the chat\'s n
   await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
   await send('next');
   await until('next', async () => (await said()).some((t) => t.includes('next')));
-  expect(prompts().filter((p) => p.includes('pear'))).toHaveLength(1);
+  expect(times('pear')).toBe(1);
   expect(prompts().at(-1)).toMatch(/pear[\s\S]*next/);
 });
 
@@ -210,7 +215,7 @@ it('a master interrupts: what the chat had not read goes out once, and what the 
   await stop();
   await send('next');
   await until('next', async () => (await said()).some((t) => t.includes('next')));
-  expect(prompts().filter((p) => p.includes('pear'))).toHaveLength(1);
+  expect(times('pear')).toBe(1);
 
   await send('HOLD on');
   await holds();
@@ -222,7 +227,9 @@ it('a master interrupts: what the chat had not read goes out once, and what the 
   expect((await items()).some((i) => i.type === 'error' && i.text.includes('stands in the line'))).toBe(true);
   await keys('\r');
   await until('both', async () => prompts().at(-1)!.includes('my draft'));
-  expect(prompts().filter((p) => p.includes('plum'))).toHaveLength(1);
+  await send('last');
+  await until('last', async () => (await said()).some((t) => t.includes('last')));
+  expect(times('plum')).toBe(1);
 });
 
 it('a folder that agy asks about first: the app says so, answers nothing and sends nothing', async () => {

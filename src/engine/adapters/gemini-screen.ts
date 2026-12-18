@@ -38,7 +38,8 @@ const CONFIRM_MS = 8_000; // agy takes a message the app typed within this
 const LAG_MS = 1_500; // its state and the log agree within this
 const LOST_MS = 3_000; // a turn that agy says is over, and whose log has no end
 const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
-const CHOICE_MS = 5_000; // a key that changes the mode shows in state.json within this
+const CHOICE_MS = 5_000; // a key that changes the model or the mode shows in state.json within this
+const SETTLED_MS = 10_000; // while it starts, agy names another model and mode there for some seconds
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
 const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
@@ -82,6 +83,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private signal = { state: '', kind: '', at: 0 };
   private signalRest = ''; // the start of a signal whose end follows
   private starting = false;
+  private readonly startedAt = Date.now();
   private asks: string | null = null; // what agy itself waits for
   private known: Json = {}; // state.json
   private knownText = '';
@@ -159,7 +161,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   canRestart(): boolean {
-    return this.takesKeys && !this.turnOpen && !this.works() && this.signal.state !== 'blocked' && !this.known.task_count && this.line.state === 'empty' && this.line.free && !this.justTyped();
+    return this.takesKeys && !this.turnOpen && !this.works() && this.signal.state !== 'blocked' && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
   }
 
   async interrupt(): Promise<string[]> {
@@ -380,7 +382,6 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!existsSync(listed)) this.item({ type: 'error', text: NO_TOOLS });
     await wait(200);
     this.takesKeys = true;
-    if (this.knownText) this.settings(this.known);
     this.releaseKeys();
     this.pump();
   }
@@ -408,7 +409,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.known = now;
     const id = typeof now.conversation_id === 'string' ? now.conversation_id : '';
     if (/^[\w-]+$/.test(id) && id !== this.sessionId) this.follow(id, 0);
-    if (this.takesKeys) this.settings(now);
+    if (this.byUser()) this.settings(now);
     this.onQuota((now.quota ?? {}) as Json);
   }
 
@@ -427,8 +428,13 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.emit({ type: 'session', sessionId: id });
   }
 
-  // Tells the engine what the user changed on the screen: what differs from what agy said before. At first, from what it was
-  // told to start with: it takes another model, without a word, when it does not know the one it is given.
+  // The user pressed a key just now, so what changes is the user's choice.
+  private byUser(): boolean {
+    return this.takesKeys && Date.now() - this.line.lastKey < CHOICE_MS;
+  }
+
+  // Tells the engine what the user changed on the screen: what differs from what agy said before, or from what it was told to
+  // start with. Also at a turn's end: agy takes another model, without a word, when it does not know the one it is given.
   private settings(now: Json): void {
     const effort = String(now.model?.effort ?? '');
     const name = String(now.model?.display_name ?? now.model?.id ?? '');
@@ -447,14 +453,13 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private modeChange(was: string, now: string): { permissionMode?: PermissionMode } {
     if (now === was || now === 'plan') return {};
-    const byUser = Date.now() - this.line.lastKey < CHOICE_MS;
     if (now === 'accept-edits') {
       // Between the two that the map knows. Shift+Tab also passes it on the way to auto.
       this.after(CHOICE_MS, () => void (this.shown?.mode === now && this.item({ type: 'note', text: ACCEPTS_EDITS })));
       return this.choose('manual');
     }
     // Asking less is the user's choice: a key of the user's comes before it.
-    return now === 'auto' ? (byUser ? this.choose('auto') : {}) : this.choose('manual');
+    return now === 'auto' ? (this.byUser() ? this.choose('auto') : {}) : this.choose('manual');
   }
 
   private choose(mode: PermissionMode): { permissionMode?: PermissionMode } {
@@ -608,6 +613,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.setWaits(null);
     this.turnOpen = false;
     this.readState();
+    if (this.knownText && Date.now() - this.startedAt > SETTLED_MS) this.settings(this.known);
     if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     if (error && /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error)) {

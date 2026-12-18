@@ -1,4 +1,5 @@
-// The Gemini adapter: drives Antigravity (`agy acp`) through the Agent Client Protocol, one process per chat.
+// The Gemini adapter: one Antigravity (`agy`) process per chat, on a screen of its own (gemini-screen.ts) or without one. Here:
+// `agy acp`, through the Agent Client Protocol.
 //
 // How agy behaves (agy 1.6.0, checked live):
 // - session/new connects the session's MCP servers before it answers: the app server saw
