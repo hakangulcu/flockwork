@@ -89,8 +89,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   account. The app sends nothing anywhere else and has no telemetry.
 - Each chat gets the app's tools (list_chats, ask, ask_many, tell, interrupt, open_chat, new_task) from the engine as an MCP server on
   127.0.0.1.
-- Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills and MCP servers, and
-  agy's own settings.
+- Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills, hooks and MCP servers, and
+  agy's own settings. Claude chats on a screen get hooks and a status line of the app's on top, with `--settings` for that
+  process only; they report to the engine on 127.0.0.1. Your own hooks and status line keep running.
 
 ## Behaviour to know
 
@@ -125,9 +126,15 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   half-way, the app takes nothing back: it names the files that are there already, and Merge again finishes. In a
   project with a remote, **Push branch** pushes the task's branch only, never by force, and shows the GitHub page that
   starts a pull request; the app opens none.
-- **A chat as its terminal.** A click on a chat opens its terminal: what it writes, thinks, runs and changes, as it
-  happens. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and `/resume` work there with the keyboard, and Esc stops
-  the chat. **Chat** in the header shows the messages only. The app draws this itself; the CLIs run without a terminal.
+- **A Claude chat on its own screen.** A click on a Claude chat opens Claude Code itself, as in your terminal: type there,
+  or write to the chat from the map. Permissions and questions can be answered in both places. The app types a message only
+  while the line is free: not while a menu or a question is open, or while you type. It then says what it waits for. In a
+  folder Claude Code does not know yet, the card says "Needs you" until you answer its trust question on the screen. A model,
+  effort or permission mode set on the map starts the CLI again in the same session, once it is idle. `/exit` stops the chat.
+  Setup > **Claude chats** > **No screen** runs the chats that start from then on without one, drawn as below.
+- **A chat as its terminal.** Gemini chats, and Claude chats without a screen, open as a terminal that the app draws: what
+  the chat writes, thinks, runs and changes, as it happens. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and
+  `/resume` work there with the keyboard, and Esc stops the chat. **Chat** in the header shows the messages only.
 - **`!command`** runs a command in the chat's folder with your login shell, as you, also while the chat works. Only you can
   start one, in the app's window. It starts no turn: the chat reads the command and its output in front of its next turn, long
   output cut in the middle. Esc ends it with everything it started; so do quitting, removing the chat and finishing the task.

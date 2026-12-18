@@ -25,6 +25,7 @@ describe('open permission requests', () => {
     const both = add(start(), ask('perm-2'));
     expect(open(both)).toEqual(['perm-1', 'perm-2']);
     expect(open(answer(both, 'perm-1'))).toEqual(['perm-2']);
+    expect(open(add(both, { type: 'permission_closed', requestId: 'perm-1' }))).toEqual(['perm-2']); // answered on its own screen
   });
 
   it('shows none on a chat that no longer needs permission, e.g. idle after an engine restart', () => {
@@ -150,6 +151,9 @@ describe('chats that need the user', () => {
 
   it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {
     expect(needs(setState(start(), 'needs_permission'))).toBe(true);
+    const idle = setState(start(), 'idle');
+    const waits = reduce(idle, { type: 'chat', chat: { ...idle.app!.chats.find((c) => c.id === 'c-code')!, screenWaits: 'A menu is open on its screen.' } });
+    expect([needs(idle), needs(waits), info(waits).doing]).toEqual([false, true, 'Needs you: A menu is open on its screen.']);
     expect(needs(setState(start(), 'asked_you'))).toBe(true);
     expect(needs(setState(start(), 'crashed'))).toBe(true);
     expect(needs(setState(add(start(), quitNote), 'finished_unread'))).toBe(true);
