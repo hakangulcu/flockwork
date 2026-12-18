@@ -149,7 +149,6 @@ interface Pasted {
   name: string;
 }
 
-
 // Why images cannot go to this chat, or null.
 export function imageRefusal(model: Model, c: Chat): string | null {
   if (c.imageInput === false) return 'Images are not supported for this chat: its CLI does not take them.';
