@@ -139,6 +139,7 @@ export class FakeProcess implements ChatProcess {
       this.turnNo++;
       this.endTurn('');
     }
+    if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
     return this.fake.untaken;
   }
   async stop(): Promise<void> {
@@ -163,7 +164,8 @@ export class FakeAdapter implements Adapter {
   startGate: Promise<void> | null = null; // start() waits for it
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
-  interruptBehaviour: 'ok' | 'hang' = 'ok'; // hang: the CLI does not end its turn
+  // hang: the CLI does not end its turn; silent: it does, but never says what it had not read
+  interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
   untaken: string[] = []; // what interrupt() says the CLI had not taken yet
   existing: ExistingChat[] = []; // what listExisting returns
   turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports

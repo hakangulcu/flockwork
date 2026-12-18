@@ -45,12 +45,13 @@ const TOOLS = {
   tell: {
     description:
       'Send a message to another chat without waiting for an answer. A busy chat reads it at its next step. ' +
-      'To a chat whose question came in the middle of your turn, it is your answer; if that question interrupted an ask of your own, the call then waits for that ask again and returns its answer.',
+      'To a chat whose question came in the middle of your turn, it is your answer (name its ticket); if that question interrupted an ask of your own, the call then waits for that ask again and returns its answer.',
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The message'),
       reason: z.string().min(1).describe('Why this chat, e.g. "it owns the parser" or "it asked to hear when the tests pass"'),
       summary,
+      ticket: z.string().optional().describe('The ticket of the question you answer, as the question gave it'),
     }),
   },
   interrupt: {
