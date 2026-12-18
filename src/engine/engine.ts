@@ -1028,6 +1028,7 @@ export class Engine {
     }
     if (chat.state === 'needs_permission' || chat.state === 'asked_you') {
       chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
+      if (chat.step) chat.step.since = this.iso(); // what waited for the user runs only now
       this.saveChat(chat);
     }
   }
@@ -1209,12 +1210,14 @@ export class Engine {
     const inTime = await Promise.race([ended, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), this.interruptMs)))]);
     clearTimeout(timer);
     r.turnEnded = null;
+    // Sent during the turn and not read: the user's message is the next turn, a chat's goes in front of the next one.
     const again = (d: Delivery) => {
       this.setMessageStatus(d.messageId, 'queued');
-      r.queue.push({ ...d, restored: true });
+      if (d.from === 'user') r.queue.unshift(d);
+      else r.queue.push({ ...d, restored: true });
     };
     if (inTime && r.proc === proc) {
-      // What the CLI had not read of the messages sent during the turn goes in front of its next one, which waits for this.
+      // The next turn waits until the CLI has said what it had not read.
       const left = await Promise.race([unread, new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_000).unref())]);
       for (const d of r.sentNow.splice(0)) if (left?.includes(d.text)) again(d);
       r.interrupting = false;
@@ -2570,6 +2573,10 @@ export class Engine {
       const m = this.store.getMessage(q.messageId);
       const asker = this.chats.get(q.from);
       if (!m || !asker) continue;
+      if (asker.id === to.id) {
+        this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
+        continue;
+      }
       q.to = to.id;
       q.question = false;
       q.resumes = [];

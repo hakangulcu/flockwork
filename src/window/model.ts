@@ -402,7 +402,9 @@ export class Model {
   longStep(c: Chat): string | null {
     if (this.offline) return null;
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
-    const step = c.step && `${c.step.text} · ${span(ms)}`;
+    // Cut here, so that a long command never pushes the time off the card.
+    const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
+    const step = text && `${text} · ${span(ms)}`;
     if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${step ? `: ${step}` : ''}`;
     return c.state === 'working' && ms >= MIN ? step : null;
   }
