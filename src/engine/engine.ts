@@ -47,7 +47,7 @@ import { killTree, processStart, slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
-import { nameProblem, plainName, quoteMarkers } from './letters.js';
+import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
@@ -1900,12 +1900,12 @@ export class Engine {
   private findChat(caller: Chat, ref: string): Chat {
     const byId = this.chats.get(ref);
     if (byId) return byId;
-    const named = [...this.chats.values()].filter((c) => c.name.toLowerCase() === ref.trim().toLowerCase());
+    const named = [...this.chats.values()].filter((c) => nameKey(c.name) === nameKey(ref));
     const local = named.filter((c) => c.projectId === caller.projectId);
     const pick = local.length ? local : named;
     if (pick.length === 1) return pick[0]!;
     if (pick.length > 1) throw new ToolError(`More than one chat is named "${ref}": use its id (${pick.map((c) => c.id).join(', ')}).`);
-    const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => c.name.toLowerCase() === ref.trim().toLowerCase());
+    const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => nameKey(c.name) === nameKey(ref));
     if (gone) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
@@ -2424,8 +2424,8 @@ export class Engine {
     const names = [...this.accounts.values()].map((a) => a.name).join(', ');
     let account: Account | undefined;
     if (args.account) {
-      const wanted = args.account.trim().toLowerCase();
-      account = [...this.accounts.values()].find((a) => a.id === args.account || a.name.toLowerCase() === wanted);
+      const wanted = nameKey(args.account);
+      account = [...this.accounts.values()].find((a) => a.id === args.account || nameKey(a.name) === wanted);
       if (!account) throw new ToolError(`No account "${args.account}". Accounts: ${names}.`);
     } else {
       account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
@@ -2444,7 +2444,7 @@ export class Engine {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
     }
-    if ([...this.chats.values()].some((c) => c.projectId === caller.projectId && c.name.toLowerCase() === args.name.trim().toLowerCase())) {
+    if ([...this.chats.values()].some((c) => c.projectId === caller.projectId && nameKey(c.name) === nameKey(args.name))) {
       throw new ToolError(`A chat named "${args.name}" already exists in this project. Ask it, or pick another name.`);
     }
     // A rule's default model counts only when this account lists it; else the account's first model.
@@ -2491,9 +2491,9 @@ export class Engine {
 
   // A task of the caller's project, by id or name, that chats can be opened in.
   private taskOf(caller: Chat, ref: string): Task {
-    const wanted = ref.trim().toLowerCase();
+    const wanted = nameKey(ref);
     const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId);
-    const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => t.name.toLowerCase() === wanted);
+    const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => nameKey(t.name) === wanted);
     if (!task) throw new ToolError(`No task "${ref}" in your project. list_chats lists the tasks.`);
     if (task.status === 'suggested') throw new ToolError(`Task "${task.name}" is not started yet: the user starts it from the map.`);
     if (task.status !== 'open') throw new ToolError(`Task "${task.name}" is ${task.status}: open chats in an open task.`);
@@ -3457,7 +3457,7 @@ export class Engine {
         const badName = nameProblem(name);
         if (badName) throw new Error(badName);
         // Chats name an account in open_chat: two with one name could not be told apart.
-        const clash = [...this.accounts.values()].find((a) => a.id !== account.id && a.name.toLowerCase() === name.toLowerCase());
+        const clash = [...this.accounts.values()].find((a) => a.id !== account.id && nameKey(a.name) === nameKey(name));
         if (clash) throw new Error(`Another account is already called "${clash.name}".`);
         if (!LOOK_COLORS.includes(cmd.look.color) || !LOOK_ICONS.includes(cmd.look.icon)) throw new Error('Unknown colour or icon.');
         this.saveAccount({ name, provider: account.provider, configDir: account.configDir, look: { color: cmd.look.color, icon: cmd.look.icon } });
@@ -3523,7 +3523,7 @@ export class Engine {
         // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
         const back = [...this.removed.values()].find((c) => c.accountId === account.id && c.sessionId === cmd.sessionId);
         const title = back?.name ?? (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
-        const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && c.name.toLowerCase() === n.toLowerCase());
+        const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && nameKey(c.name) === nameKey(n));
         let name = title;
         for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
         if (back) return this.bringBack(back, { name, projectId: project.id, taskId: cmd.taskId, cwd: existing.cwd, openElsewhere: existing.openElsewhere });

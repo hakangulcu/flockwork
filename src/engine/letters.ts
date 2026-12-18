@@ -1,18 +1,35 @@
 // What keeps a chat from writing as the app. The app marks what it puts into a chat with lines like "[Note from the app]"
 // and "[From chat ...]", and chats are told that those count: a name or a message must not be able to hold one.
 
-const ODD = /[\p{Cc}\u2028\u2029[\]]+/gu;
+// Not in a name: control characters and line breaks, the brackets and double quotes the app puts around names, and
+// characters that do not show, but for those that join or colour an emoji.
+const ODD = /[\p{Cc}\u2028\u2029[\]"\u201c-\u201f\uff02\uff3b\uff3d]|(?<!\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}\ufe0f]?)[\u200d\ufe0f]|(?![\u200d\ufe0f])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 
 // Why a chat, task, project or account cannot have this name, or null.
 export function nameProblem(name: string): string | null {
-  return name.search(ODD) < 0 ? null : 'A name cannot hold line breaks, other control characters or square brackets.';
+  return name.search(ODD) < 0 ? null : 'A name cannot hold line breaks, square brackets, double quotes or characters that do not show.';
 }
 
 // A name from elsewhere (a session's title, accounts.json, from before names were checked), safe inside a marker line.
 export const plainName = (name: string): string => name.replace(ODD, ' ').replace(/ +/g, ' ').trim();
 
-// A line that opens like one of the app's markers, whatever signs stand before it. One already quoted is left alone.
-const MARKER = /(?<=^|[\n\r\v\f\x85\u2028\u2029])(?=[^\p{L}\p{N}[>\n\r\v\f\x85\u2028\u2029]*\[\s*(?:from chat|note from the app|from the app|answer to your ask|your ask, ticket|for the user)\b)/giu;
+// Two names that look the same have the same key.
+export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|for ?the ?user)(?![\p{L}\p{N}])/u;
+
+// Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
+// Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
+function looksLikeMarker(line: string): boolean {
+  if (!/[[\uff3b]/.test(line) || /^\s*>/.test(line)) return false; // one already quoted is left alone
+  const plain = line.normalize('NFKD').replace(HIDDEN, '');
+  const word = plain.search(/\p{L}/u);
+  const open = plain.lastIndexOf('[', word);
+  if (word < 0 || open < 0 || plain.slice(open, word).includes(']')) return false;
+  if (/^\[[^[\]]*\]\([^\s()]+\)/.test(plain.slice(open))) return false; // a Markdown link
+  return MARKER.test(plain.slice(word).replace(/[^\p{L}\p{N}\s"',]+/gu, '').replace(/\s+/g, ' ').toLowerCase());
+}
 
 // A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is.
-export const quoteMarkers = (text: string): string => text.replace(MARKER, '> ');
+export const quoteMarkers = (text: string): string => text.replace(/[^\n\r\v\f\x85\u2028\u2029]+/g, (line) => (looksLikeMarker(line) ? `> ${line}` : line));

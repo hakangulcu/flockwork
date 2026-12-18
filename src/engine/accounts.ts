@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSy
 import path from 'node:path';
 import type { Account, Provider } from '../shared/protocol.js';
 import { expandHome } from './adapters/common.js';
+import { nameKey } from './letters.js';
 
 export interface AccountEntry {
   name: string;
@@ -113,7 +114,7 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   // A found account whose name is taken gets a number: names stay unique.
   for (const entry of added) {
     let name = entry.name;
-    for (let n = 2; entries.some((e) => e.name.toLowerCase() === name.toLowerCase()); n++) name = `${entry.name} ${n}`;
+    for (let n = 2; entries.some((e) => nameKey(e.name) === nameKey(name)); n++) name = `${entry.name} ${n}`;
     entries.push({ ...entry, name });
     raw.push({ ...entry, name });
   }
