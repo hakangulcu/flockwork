@@ -43,8 +43,9 @@ interface GitOptions {
   mayEnd?: () => Promise<boolean>; // asked at the limit; false: it gets that long again
 }
 
-// Git repeats a remote's address in its messages, with a password or token that is in it.
-export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.-]*:\/\/)[^\s/]*@/gi, '$1');
+// Git repeats a remote's address in its messages, with a password or token that is in it. Rather too much is cut than
+// too little: up to the last @ (a password may hold a slash), and everything after a ? or #.
+export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.-]*:\/\/)\S*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s'"?#]*)[?#][^\s'"]*/gi, '$1');
 
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
@@ -751,7 +752,7 @@ export async function unsavedFiles(wt: string, skip: string[], copies: Record<st
 }
 
 // Undefined when nothing is there, also when a file stands where one of its folders was.
-function onDisk(p: string): Stats | undefined {
+export function onDisk(p: string): Stats | undefined {
   try {
     return lstatSync(p, { throwIfNoEntry: false });
   } catch (err) {
@@ -771,16 +772,25 @@ async function hiddenEdits(wt: string, files: { tag: string; mode: string; hash:
     if (st.isFile() && f.mode !== '120000') flagged.push(f);
     else if (!st.isSymbolicLink() || f.mode !== '120000' || blobHash(readlinkSync(path.join(wt, f.file), 'buffer'), f.hash.length) !== f.hash) edited.push(f.file);
   }
-  for (let i = 0; i < flagged.length; i += 500) {
-    const some = flagged.slice(i, i + 500);
-    const now = (await git(wt, ['hash-object', '--', ...some.map((f) => f.file)], { limitMs })).out.split('\n');
-    edited.push(...some.filter((f, n) => now[n] !== f.hash).map((f) => f.file));
-  }
+  const now = await hashes(wt, flagged.map((f) => f.file), limitMs);
+  edited.push(...flagged.filter((f, n) => now[n] !== f.hash).map((f) => f.file));
   return edited.sort();
 }
 
+// The names git would give to what is in these files now; undefined where it could not read them.
+export async function hashes(wt: string, files: string[], limitMs: number): Promise<(string | undefined)[]> {
+  const found: (string | undefined)[] = [];
+  for (let i = 0; i < files.length; i += 500) {
+    const some = files.slice(i, i + 500);
+    const r = await git(wt, ['hash-object', '--', ...some], { limitMs });
+    const now = r.ok ? r.out.split('\n') : [];
+    found.push(...some.map((_, n) => now[n]));
+  }
+  return found;
+}
+
 // The name git gives to this content, in a repository with names of this length.
-const blobHash = (content: Buffer, length: number) =>
+export const blobHash = (content: Buffer, length: number) =>
   createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
 
 // What git is in the middle of in a worktree; null for nothing. Its git folder then holds work of its own (a rebase's

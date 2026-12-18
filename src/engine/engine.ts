@@ -16,7 +16,7 @@ import {
   type EngineEvent,
   type CoderJob,
   type FinishResult,
-  type MergeState,
+  type MergeCommits, MergeState,
   type Id,
   type ImageRef,
   type Message,
@@ -2751,7 +2751,7 @@ export class Engine {
     }
     if (this.closing) throw new Error('The app is closing.');
     this.task(task.id); // throws when its project was removed meanwhile
-    if (stop.signal.aborted && failure) {
+    if (failure && failure === stop.signal.reason) {
       said = what === 'push' ? 'The push was cancelled. If the remote had taken it already, pushing again changes nothing.' : `The merge was cancelled; ${branch.baseBranch} was not changed.`;
       failure = null;
     }
@@ -2763,22 +2763,32 @@ export class Engine {
     return this.lookAtMerge(task);
   }
 
-  private mergeBranch(task: Task): Promise<MergeState> {
+  // Only what the user saw when they clicked: null when it still is what stands there.
+  private changedSince(shown: MergeCommits, { at, branch, base, way }: MergeState): string | null {
+    if (shown.head === at.head && shown.base === at.base) return null;
+    return `${branch} was not ${way === 'push' ? 'pushed' : 'merged'}: ${shown.head === at.head ? base : branch} changed after the panel showed it. Look at it again.`;
+  }
+
+  private mergeBranch(task: Task, at: MergeCommits): Promise<MergeState> {
     return this.land(task, 'merge', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'merge' || state.step !== 'ready') return null;
+      const changed = this.changedSince(at, state);
+      if (changed) return changed;
       signal.throwIfAborted();
-      await mergeTask(branch, { signal });
-      return `Merged ${branch.branch} into ${branch.baseBranch}${state.behind ? `, after merging ${branch.baseBranch} into it` : ''}.`;
+      await mergeTask(branch, state.at, { signal });
+      return `Merged ${branch.branch} into ${branch.baseBranch}.`;
     });
   }
 
-  private pushBranch(task: Task): Promise<MergeState> {
+  private pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
     return this.land(task, 'push', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'push' || state.step !== 'ready') return null;
+      const changed = this.changedSince(at, state);
+      if (changed) return changed;
       signal.throwIfAborted();
-      await pushTask(branch, { signal });
+      await pushTask(branch, state.at.head, { signal });
       const { step } = await mergeState(branch);
       return step === 'blocked' ? `${branch.branch} was not pushed: the remote has commits on it that are not here.` : `Pushed ${branch.branch}.`;
     });
@@ -3416,9 +3426,9 @@ export class Engine {
       case 'get_merge':
         return this.lookAtMerge(this.task(cmd.taskId));
       case 'merge_task':
-        return this.mergeBranch(this.task(cmd.taskId));
+        return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':
-        return this.pushBranch(this.task(cmd.taskId));
+        return this.pushBranch(this.task(cmd.taskId), cmd.at);
       case 'cancel_merge':
         return this.cancelMerge(this.task(cmd.taskId));
       case 'ask_coder':

@@ -424,7 +424,7 @@ describe('task worktrees', () => {
     await h.engine.shutdown();
     const t = await made;
     expect(t.log.slice(-2).map((l) => [l.level, l.text])).toEqual([
-      ['warning', 'Could not copy data: The app is closing.'],
+      ['warning', expect.stringMatching(/^Could not copy data: the app is closing/i)],
       ['warning', `The app closed while this worktree was made: the setup command "touch '${ran}'; sleep 30" did not run. Run it in ${t.worktreePath} if it is needed.`],
     ]);
     expect(existsSync(ran)).toBe(false);
@@ -582,14 +582,22 @@ describe("a task's branch on its way into the base", () => {
     await h.waitFor(() => prompts.length && ['idle', 'finished_unread'].includes(h.chat('Coder').state), 'the stopped coder committed');
     expect(prompts[0]).toContain(`Commit everything that belongs to it on branch task/local in ${t.worktreePath}`);
     commitIn(h.repo, 'base.txt');
-    expect(await look()).toMatchObject({ way: 'merge', step: 'ready', behind: true });
+    const shown = await look();
+    expect(shown).toMatchObject({ way: 'merge', step: 'ready', behind: true });
+
+    // Only what the panel showed is merged.
+    commitIn(t.worktreePath!, 'unseen.txt');
+    const fresh = await h.cmd<MergeState>({ type: 'merge_task', taskId: t.id, at: shown.at });
+    expect(fresh).toMatchObject({ step: 'ready', commits: 2, at: { head: git(t.worktreePath!, 'rev-parse', 'HEAD'), base: shown.at.base } });
+    expect(git(h.repo, 'rev-parse', 'main')).toBe(shown.at.base);
+    expect(task(t.id).log.at(-1)!.text).toBe('task/local was not merged: task/local changed after the panel showed it. Look at it again.');
 
     // A hook keeps the merge going while another chat writes to the coder.
     const marker = path.join(h.dataDir, 'hook-runs');
     const go = path.join(h.dataDir, 'go');
-    writeFileSync(path.join(h.repo, '.git', 'hooks', 'pre-merge-commit'), `#!/bin/sh\ntouch '${marker}'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 });
+    writeFileSync(path.join(h.repo, '.git', 'hooks', 'post-merge'), `#!/bin/sh\ntouch '${marker}'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 });
     await openChat(projectId, null, 'Lead');
-    const merging = h.cmd<MergeState>({ type: 'merge_task', taskId: t.id });
+    const merging = h.cmd<MergeState>({ type: 'merge_task', taskId: t.id, at: fresh.at });
     await h.waitFor(() => existsSync(marker), 'the merge runs');
     const before = h.turns.filter((x) => x.chat === 'Coder').length;
     h.scripts.set('Coder', () => `base is ${git(h.repo, 'log', '-1', '--format=%s', 'main')}`);
@@ -600,7 +608,7 @@ describe("a task's branch on its way into the base", () => {
     writeFileSync(go, '');
     expect((await merging).running).toBeNull();
     const held = await h.waitFor(() => h.turns.filter((x) => x.chat === 'Coder')[before]?.result, 'the coder got the message after the merge');
-    expect(held).toBe("base is Merge branch 'main' into task/local");
+    expect(held).toBe("base is Merge branch 'task/local' into main");
     expect(readFileSync(path.join(h.repo, 'README.md'), 'utf8')).toBe('task\n');
     expect((await look()).step).toBe('landed');
     expect(await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id })).toMatchObject({ removed: true, blockers: [] });
@@ -616,14 +624,14 @@ describe("a task's branch on its way into the base", () => {
     const marker = path.join(h.dataDir, 'hook-runs');
     const hook = path.join(h.repo, '.git', 'hooks', 'pre-push');
     writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nsleep 30\n`, { mode: 0o755 });
-    const pushing = h.cmd<MergeState>({ type: 'push_task', taskId: t.id });
+    const pushing = h.cmd<MergeState>({ type: 'push_task', taskId: t.id, at: (await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id })).at });
     await h.waitFor(() => existsSync(marker), 'the push runs');
     expect((await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id })).running).toBe('push');
     expect(await h.cmd({ type: 'cancel_merge', taskId: t.id })).toMatchObject({ step: 'ready', running: null });
     expect((await pushing).step).toBe('ready');
     expect(task(t.id).log.at(-1)).toMatchObject({ level: 'info', text: expect.stringContaining('The push was cancelled.') });
     writeFileSync(hook, '#!/bin/sh\n', { mode: 0o755 });
-    expect(await h.cmd({ type: 'push_task', taskId: t.id })).toMatchObject({ step: 'pushed', commits: 0 });
+    expect(await h.cmd({ type: 'push_task', taskId: t.id, at: (await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id })).at })).toMatchObject({ step: 'pushed', commits: 0 });
     expect(git(h.origin, 'rev-parse', 'task/remote')).toBe(git(t.worktreePath!, 'rev-parse', 'HEAD'));
     expect(h.chat('Coder').state).toBe('idle');
   });

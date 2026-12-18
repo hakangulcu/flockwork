@@ -107,10 +107,12 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   come as messages in the same turn, and the result says so.
 - **From a task's branch to its base.** When the coder is idle and everything is committed, the task's panel offers the
   next step; only you can press it, no chat can. In a project without a remote, **Merge into main** moves the base to
-  the task's branch by fast-forward. If the base went on since, it is merged into the task's worktree first, and a
-  conflict is resolved there, by the coder if you ask it. Your own checkout is changed by the fast-forward only, and by
-  nothing at all when a file in it is in the way. In a project with a remote, **Push branch** pushes the task's branch
-  only, never by force, and shows the GitHub page that starts a pull request; the app opens none.
+  the task's branch by fast-forward. If the base went on since, it moves to a merge commit of both, which the app makes
+  without touching any file: the task's worktree stays as it is, and the hooks `pre-merge-commit`, `prepare-commit-msg`
+  and `commit-msg` do not run. A conflict is resolved in the task's worktree, by the coder if you ask it. Your own
+  checkout is changed by the fast-forward only, and by nothing at all when a file in it is in the way. In a project with
+  a remote, **Push branch** pushes the task's branch only, never by force, and shows the GitHub page that starts a pull
+  request; the app opens none.
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.

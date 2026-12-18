@@ -13,12 +13,14 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
   const [error, setError] = useState('');
   const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [changed, setChanged] = useState(false); // the click was refused: not what stands there any more
   const asked = useRef(0); // only the newest answer counts
   const send = useCallback(
     (cmd: WindowCommandBody, ok?: string) => {
       const n = ++asked.current;
       return run(cmd, ok).then((r) => {
         if (n === asked.current && r) setM(r as MergeState);
+        return r as MergeState | undefined;
       });
     },
     [run],
@@ -36,7 +38,9 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
 
   const act = (what: 'merge' | 'push' | 'look' | 'ask', cmd: WindowCommandBody, ok?: string) => {
     setDoing(what);
+    setChanged(false);
     send(cmd, ok)
+      .then((r) => setChanged('at' in cmd && r?.step === 'ready' && (r.at.head !== cmd.at.head || r.at.base !== cmd.at.base)))
       .catch(() => {}) // said by run, and in the task log
       .finally(() => {
         setDoing(null);
@@ -113,14 +117,15 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
               ? `All of ${m.branch} is on the remote. The chats stay open for changes; push again after them.`
               : push
                 ? `${m.commits ? `${commits} on ${m.branch} to push` : `${m.branch} is not on the remote yet`}. Only this branch is pushed, never by force.`
-                : `${commits} on ${m.branch}.${m.behind ? ` ${m.base} went on since: it is merged into the task first.` : ''}`
+                : `${commits} on ${m.branch}.${m.behind ? ` ${m.base} went on since: a merge commit on it joins both.` : ''}`
           }
           files={conflicts ? m.conflicts : []}
+          note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           filesTitle={`It conflicts with ${m.base} in:`}
           after={push && (m.step === 'pushed' || m.link) ? <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} /> : null}
         >
           {m.step === 'ready' && (
-            <button className="btn main" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id })}>
+            <button className="btn main" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
               {push ? 'Push branch' : `Merge into ${m.base}`}
             </button>
           )}

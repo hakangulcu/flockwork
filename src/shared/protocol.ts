@@ -143,11 +143,18 @@ export interface FinishResult {
   checkedAt: IsoTime;
 }
 
+// The task branch's last commit and the base's. The window sends back the ones it showed: only they are merged or pushed.
+export interface MergeCommits {
+  head: string;
+  base: string;
+}
+
 // Where a task's branch stands on its way into its base branch, read from git when asked.
 export interface MergeState {
   way: 'merge' | 'push'; // without a remote the app merges it; with one it pushes the branch, and the merge is done there
   branch: string; // task/<name>
   base: string; // "main", or "origin/main" with a remote, as last fetched
+  at: MergeCommits; // empty texts when there is nothing to merge
   // empty: no commit yet. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
   // landed: the base has all of it.
   step: 'empty' | 'blocked' | 'ready' | 'conflict' | 'pushed' | 'landed';
@@ -418,8 +425,8 @@ export type WindowCommandBody =
   | { type: 'reopen_task'; taskId: Id }
   // An open task's branch. These five reply with a MergeState; only the user can send them, no chat can.
   | { type: 'get_merge'; taskId: Id }
-  | { type: 'merge_task'; taskId: Id } // moves the base to the branch, by fast-forward; does nothing unless the step is 'ready'
-  | { type: 'push_task'; taskId: Id } // pushes the task branch, never by force; does nothing unless the step is 'ready'
+  | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
+  | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
   | { type: 'ask_coder'; taskId: Id; job: CoderJob } // sends the coder the request as the user's message; starts a stopped one
   | {
