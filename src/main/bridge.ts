@@ -11,6 +11,12 @@ export type EngineState =
   | { state: 'failed'; reason: string }
   | { state: 'stopping'; chats: number; restart: boolean }; // restart: the app starts again after it
 
+// A newer build that is ready in the app's folder.
+export interface NewBuild {
+  id: string;
+  startedAgain: boolean; // told because the app was started again: show it even if it was dismissed
+}
+
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
@@ -20,8 +26,8 @@ export interface OrchestratorBridge {
   retryEngine(): void; // after 'failed': try to start the engine again
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
   pickFolder(): Promise<string | null>; // a native folder picker: the folder's path; null when cancelled
-  // Told now and on every change: the newer build that is ready in the app's folder, or null when there is none.
-  onNewBuild(listener: (build: string | null) => void): () => void;
+  // Told now, on every change and when the app is started again; null when there is none.
+  onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 

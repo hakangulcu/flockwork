@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
-import { CHANNELS, type ConnectionInfo, type EngineState } from './bridge.js';
+import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
 
@@ -55,7 +55,7 @@ app.setName('Orchestrator');
 if (process.env.ORCHESTRATOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.ORCHESTRATOR_DATA_DIR));
 // Where the open app runs from, for a second start to read. Not there: an app that has no Restart button.
 const folderFile = path.join(app.getPath('userData'), 'app-folder');
-if (!app.requestSingleInstanceLock()) {
+if (!app.requestSingleInstanceLock({ folder })) {
   console.error(alreadyOpen());
   app.quit(); // one app, one engine
 } else {
@@ -175,16 +175,17 @@ function main() {
     }, wait);
   }
 
+  const told = (startedAgain: boolean): NewBuild | null => (newBuild ? { id: newBuild, startedAgain } : null);
+
   // Looks for a newer build, when the window gets focus or the app is started again. False while one is being written.
-  async function checkBuild(): Promise<boolean> {
+  async function checkBuild(startedAgain = false): Promise<boolean> {
     const ready = await readyBuild(dist, [build, newBuild]);
     if (ready === null) return false;
     const next = ready === build ? null : ready;
-    if (next !== newBuild) {
-      newBuild = next;
-      if (next) log('a newer build is ready');
-      win?.webContents.send(CHANNELS.newBuild, next);
-    }
+    const changed = next !== newBuild;
+    newBuild = next;
+    if (changed && next) log('a newer build is ready');
+    if (changed || (next && startedAgain)) win?.webContents.send(CHANNELS.newBuild, told(startedAgain));
     return true;
   }
 
@@ -224,7 +225,7 @@ function main() {
     });
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
-  ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? newBuild : null));
+  ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? told(false) : null));
   ipcMain.on(CHANNELS.restart, (e) => {
     if (fromWindow(e) && newBuild && !quitting) void restartApp();
   });
@@ -332,9 +333,10 @@ function main() {
     app.exit(0);
   }
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, _argv, _cwd, from) => {
     show();
-    if (!devUrl) void checkBuild();
+    // Only a start from this app's own folder was told to press Restart here.
+    if (!devUrl) void checkBuild((from as { folder?: unknown } | null)?.folder === folder);
   });
   app.on('activate', show);
   app.on('before-quit', (e) => {
