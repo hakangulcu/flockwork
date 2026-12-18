@@ -166,6 +166,9 @@ export interface Chat {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
+  // Ask first: the Auto chats the user let it give work to, and its GIVE_WORK requests still open (also between turns).
+  givesWorkTo?: Id[];
+  openRequests?: string[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
@@ -227,6 +230,10 @@ export interface Message {
   summary?: string | null;
   at: IsoTime;
 }
+
+// The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
+// { question }.
+export const GIVE_WORK = 'give_work';
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';

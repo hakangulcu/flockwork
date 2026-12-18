@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import {
   PROTOCOL_VERSION,
+  GIVE_WORK,
   USER_LINE,
   accountProblem,
   type Account,
@@ -139,6 +140,8 @@ interface Runtime {
   startPromise: Promise<ChatProcess | null> | null;
   needsPermission: boolean; // shown until the user answers, whatever the chat waits on
   permissionRequests: Set<string>; // open requests; the chat needs permission until the last is answered
+  // Of those, the app's own: may this Ask first chat give an Auto chat work? waiting: its calls that wait for the answer.
+  pairs: Map<string, { from: Chat; to: Id; waiting: Set<(yes: boolean | null) => void> }>;
   userQuestions: Map<string, UserQuestion[]>; // questions to the user (AskUserQuestion) not answered yet, oldest first
   edited: string[]; // files its edit tools touched since its last turn_end: where the task's code is
   limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
@@ -300,7 +303,9 @@ export class Engine {
         continue;
       }
       // A chat that ended its turn on a ticket waits between turns: nothing of it was cut.
-      const between = chat.state === 'waiting_for_chat' && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
+      // So does one whose GIVE_WORK request was still open: it asks again when it needs to.
+      chat.openRequests = [];
+      const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
       if (between) {
         chat.state = chat.unread ? 'finished_unread' : 'idle';
       } else if (['working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
@@ -681,6 +686,7 @@ export class Engine {
         startPromise: null,
         needsPermission: false,
         permissionRequests: new Set(),
+        pairs: new Map(),
         userQuestions: new Map(),
         edited: [],
         limit: null,
@@ -1021,7 +1027,7 @@ export class Engine {
 
   private onTurnEnd(chat: Chat, r: Runtime, resultText: string, earlierText: string | undefined, contextTokens: number | null, contextWindow: number | null): void {
     r.inTurn = false;
-    this.clearPermissions(r);
+    this.clearPermissions(r, true);
     this.clearStep(chat, r);
     const at = this.now();
     chat.lastTurnAt = new Date(at).toISOString();
@@ -1037,7 +1043,7 @@ export class Engine {
     const limited = this.limitText(chat) !== null;
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done).at(-1)?.to ?? null;
-    chat.state = limited ? 'account_limit' : waiting ? 'waiting_for_chat' : forUser || chat.unread ? 'finished_unread' : 'idle';
+    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
     if (forUser && !waiting) chat.unread = true;
     this.saveChat(chat);
@@ -1168,9 +1174,17 @@ export class Engine {
     this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
   }
 
-  private clearPermissions(r: Runtime): void {
-    r.needsPermission = false;
-    r.permissionRequests.clear();
+  // keepPairs: at the end of a turn a GIVE_WORK request stays open, as nothing in the CLI waits for it.
+  private clearPermissions(r: Runtime, keepPairs = false): void {
+    if (!keepPairs) {
+      for (const p of r.pairs.values()) {
+        for (const answer of p.waiting) answer(null);
+        p.from.openRequests = [];
+      }
+      r.pairs.clear();
+    }
+    r.permissionRequests = new Set(r.pairs.keys());
+    r.needsPermission = r.pairs.size > 0;
     r.userQuestions.clear();
   }
 
@@ -1633,7 +1647,7 @@ export class Engine {
     from: Chat,
     to: Chat,
     messageId: Id,
-    opts: { question?: boolean; silent?: boolean; signal: AbortSignal | undefined },
+    opts: { question?: boolean; silent?: boolean; signal: AbortSignal | undefined; since?: number },
   ): { rec: AskRec; result: Promise<ToolResult> } {
     const rec: AskRec = {
       id: randomUUID(),
@@ -1649,16 +1663,20 @@ export class Engine {
     };
     this.runtime(from.id).outgoing.push(rec);
     this.runtime(from.id).opened.push(rec);
-    return { rec, result: this.attachCall(rec, opts.signal) };
+    return { rec, result: this.attachCall(rec, opts.signal, opts.since) };
   }
 
-  // The asker's tool call now waits on this ask; after askWaitMs it gets a ticket.
-  private attachCall(rec: AskRec, signal: AbortSignal | undefined): Promise<ToolResult> {
+  // How long a call of this chat may wait, before its CLI gives up on it.
+  private callWaitMs(chat: Chat | undefined): number {
+    return this.accounts.get(chat?.accountId ?? '')?.provider === 'gemini' ? this.geminiAskWaitMs : this.askWaitMs;
+  }
+
+  // The asker's tool call, which runs since then, now waits on this ask; after askWaitMs it gets a ticket.
+  private attachCall(rec: AskRec, signal: AbortSignal | undefined, since = Date.now()): Promise<ToolResult> {
     let resolve!: (r: ToolResult) => void;
     const result = new Promise<ToolResult>((res) => (resolve = res));
     rec.call = { resolve };
-    const gemini = this.accounts.get(this.chats.get(rec.from)?.accountId ?? '')?.provider === 'gemini';
-    rec.timer = setTimeout(() => this.ticket(rec), gemini ? this.geminiAskWaitMs : this.askWaitMs);
+    rec.timer = setTimeout(() => this.ticket(rec), this.callWaitMs(this.chats.get(rec.from)) - (Date.now() - since));
     // A call the chat gave up on (its CLI ended the request) becomes a ticket.
     signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
     this.updateWaiting(rec.from);
@@ -1911,6 +1929,68 @@ export class Engine {
     return target;
   }
 
+  // An Ask first chat that gives an Auto chat work would get around the user's word: they are asked, once for the pair.
+  // An answer is no work: the other chat asked for it.
+  private needsWord(caller: Chat, target: Chat, tool: 'ask' | 'tell'): boolean {
+    if (caller.permissionMode !== 'manual' || target.permissionMode !== 'auto' || caller.givesWorkTo?.includes(target.id)) return false;
+    const r = this.runtime(caller.id);
+    if (tool === 'ask') return !this.runtime(target.id).outgoing.some((a) => a.question && a.to === caller.id && !a.done);
+    return !r.during.some((x) => x.rec.from === target.id && !x.rec.done) && !this.answering(r, target);
+  }
+
+  // Shows the user the request, and returns the target on a yes. The call waits no longer than its CLI does; the request
+  // stays open then, and the answer comes to the chat as a message.
+  private async userSaysYes(caller: Chat, target: Chat, signal?: AbortSignal): Promise<Chat> {
+    const r = this.runtime(caller.id);
+    let pair = [...r.pairs.values()].find((p) => p.to === target.id);
+    if (!pair) {
+      const requestId = `pair-${randomUUID()}`;
+      pair = { from: caller, to: target.id, waiting: new Set() };
+      r.pairs.set(requestId, pair);
+      r.permissionRequests.add(requestId);
+      caller.openRequests = [...r.pairs.keys()];
+      const question = `${caller.name} asks before it acts, ${target.name} does not. Let ${caller.name} give ${target.name} work?`;
+      this.transcript(caller.id, { type: 'permission_request', requestId, tool: GIVE_WORK, input: { question } });
+      if (r.needsPermission) this.saveChat(caller);
+      else this.showPermission(caller, r);
+    }
+    const { waiting } = pair;
+    const yes = await new Promise<boolean | null>((resolve) => {
+      const answer = (said: boolean | null) => {
+        clearTimeout(timer);
+        waiting.delete(answer);
+        resolve(said);
+      };
+      const timer = setTimeout(() => answer(null), this.callWaitMs(caller));
+      signal?.addEventListener('abort', () => answer(null), { once: true });
+      waiting.add(answer);
+    });
+    if (yes) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
+    if (yes === false) throw new ToolError(`Refused: the user said no, you may not give "${target.name}" work. Do without it, or ask the user what they want.`);
+    throw new ToolError(
+      `The user has not said yet whether you may give "${target.name}" work. Nothing was sent. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.`,
+    );
+  }
+
+  // remember: the user answered; else the request is not needed any more, as one of the two chats changed its mode.
+  private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true): void {
+    const { from, to, waiting } = r.pairs.get(requestId)!;
+    r.pairs.delete(requestId);
+    r.permissionRequests.delete(requestId);
+    from.openRequests = [...r.pairs.keys()];
+    if (yes && remember) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
+    this.saveChat(from);
+    const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
+    if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You let ${from.name} give ${name} work.` : `You did not let ${from.name} give ${name} work.` });
+    this.afterAnswer(from, r);
+    if (waiting.size) {
+      for (const answer of waiting) answer(yes);
+      return;
+    }
+    const said = !remember ? `You can give "${name}" work now` : yes ? `The user said yes: you may give "${name}" work from now on` : `The user said no: you may not give "${name}" work`;
+    this.deliver(from, { text: `[From the app] ${said}.${yes ? ' Nothing was sent before: send it now if it is still needed.' : ''}`, from: 'user', waiter: null, messageId: null, byApp: true });
+  }
+
   toolListChats(chatId: Id): ToolResult {
     const caller = this.caller(chatId);
     const rules = this.rulesFor(caller.projectId, caller.taskId);
@@ -1971,7 +2051,9 @@ export class Engine {
     const caller = this.caller(chatId);
     const self = this.runtime(caller.id);
     const asked = self.resumes;
-    const target = await this.arrives(caller, args.chat);
+    const since = Date.now();
+    let target = await this.arrives(caller, args.chat);
+    if (this.needsWord(caller, target, 'ask')) target = await this.userSaysYes(caller, target, signal);
     const refused = this.refuseIfLimited(caller, target, 'ask', args);
     if (refused) return refused;
     this.liftStop(target);
@@ -2028,7 +2110,7 @@ export class Engine {
     if (this.waitsOn(target.id, caller.id)) {
       const waiting = tr.outgoing.find((a) => a.call && (a.to === caller.id || this.waitsOn(a.to, caller.id)));
       if (waiting) {
-        const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal });
+        const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal, since });
         sent?.(rec);
         tr.questions.push(rec);
         tr.userSpokeLast = false;
@@ -2052,7 +2134,7 @@ export class Engine {
       }
     }
 
-    const { rec, result } = this.openAsk(caller, target, message.id, { signal });
+    const { rec, result } = this.openAsk(caller, target, message.id, { signal, since });
     sent?.(rec);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: message.id };
     if (this.goesIn(tr)) this.askNow(caller, target, d, rec);
@@ -2258,7 +2340,8 @@ export class Engine {
 
   async toolTell(chatId: Id, args: { chat: string; message: string; reason: string; summary?: string | null; ticket?: string }, signal?: AbortSignal): Promise<ToolResult> {
     const caller = this.caller(chatId);
-    const target = await this.arrives(caller, args.chat);
+    let target = await this.arrives(caller, args.chat);
+    if (this.needsWord(caller, target, 'tell')) target = await this.userSaysYes(caller, target, signal);
     const open = this.runtime(caller.id).during.filter((x) => x.rec.from === target.id && !x.rec.done);
     const asked = args.ticket ? open.find((x) => short(x.rec.id) === short(args.ticket!.trim())) : open.length === 1 ? open[0] : undefined;
     if (asked) return this.answerNow(caller, asked, args, signal);
@@ -2271,8 +2354,7 @@ export class Engine {
     this.liftStop(target);
     // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
     // another paid turn with the same news. Kept in the log, delivered to no one.
-    const cr = this.runtime(caller.id);
-    const answering = cr.inTurn ? [...cr.turnWaiters, ...cr.questions, ...cr.jobs.filter((j) => j.active).flatMap((j) => j.askers)].find((a) => a.from === target.id && !a.done && !a.late) : undefined;
+    const answering = this.answering(this.runtime(caller.id), target);
     if (answering) {
       const held = this.newMessage({
         from: caller.id,
@@ -2311,6 +2393,12 @@ export class Engine {
             ? `"${target.name}" was not running: it starts now and gets your message at once.`
             : `"${target.name}" is busy: it gets your message when its turn ends.`,
     };
+  }
+
+  // The target's ask that the end of this chat's turn answers.
+  private answering(r: Runtime, target: Chat): AskRec | undefined {
+    if (!r.inTurn) return undefined;
+    return [...r.turnWaiters, ...r.questions, ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)].find((a) => a.from === target.id && !a.done && !a.late);
   }
 
   toolOpenChat(
@@ -2766,6 +2854,7 @@ export class Engine {
       r.proc.sendNow(text, images?.data);
       // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
       for (const rec of [...r.outgoing]) this.ticket(rec);
+      for (const p of r.pairs.values()) for (const answer of p.waiting) answer(null);
     } else {
       this.startTurn(chat, r, d);
     }
@@ -3283,6 +3372,10 @@ export class Engine {
       }
       case 'answer_permission': {
         const r = this.runtime(cmd.chatId);
+        if (r.pairs.has(cmd.requestId)) {
+          this.answerPair(r, cmd.requestId, cmd.allow);
+          return null;
+        }
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
         r.permissionRequests.delete(cmd.requestId);
@@ -3337,6 +3430,11 @@ export class Engine {
         } else {
           await proc?.setPermissionMode(cmd.mode);
           chat.permissionMode = cmd.mode;
+          for (const asker of this.runtimes.values()) {
+            for (const [id, p] of [...asker.pairs]) {
+              if (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual') this.answerPair(asker, id, true, false);
+            }
+          }
         }
         this.saveChat(chat);
         return chat;

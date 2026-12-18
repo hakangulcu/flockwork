@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import { Store } from '../../src/engine/store.js';
-import type { TranscriptItem } from '../../src/shared/protocol.js';
+import { GIVE_WORK, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -1485,6 +1485,98 @@ describe('account limits', () => {
     expect(h.chat('Quiet')).toMatchObject({ state: 'idle', unread: false, lastTurnAt: null });
     const items = await h.cmd<unknown[]>({ type: 'get_transcript', chatId: h.chat('Quiet').id, afterSeq: 0 });
     expect(items).toEqual([]);
+  });
+});
+
+describe('an Ask first chat that gives an Auto chat work', () => {
+  const card = (name: string) =>
+    h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === h.chat(name).id && e.event.item.type === 'permission_request' ? [e.event.item] : []));
+  const answer = (name: string, allow: boolean) => h.cmd({ type: 'answer_permission', chatId: h.chat(name).id, requestId: card(name).at(-1)!.requestId, allow });
+  const askFirst = (name: string) => h.cmd({ type: 'set_permission_mode', chatId: h.chat(name).id, mode: 'manual' });
+  // Each turn makes the calls its message lists, at the same time, and returns their results.
+  const caller = async (_p: string, ctx: TurnContext) => JSON.stringify(await Promise.all((JSON.parse(_p) as [string, object][]).map(([tool, args]) => ctx.call(tool, args as Record<string, unknown>))));
+  const call = (name: string, ...calls: [string, object][]) => say(name, JSON.stringify(calls));
+  const results = async (name: string, n = 0) => JSON.parse(await h.waitFor(resultOf(name, n), `${name} turn ${n}`)) as ToolReply[];
+
+  it('asks the user once for the pair, as a permission request that names both, and keeps the yes; a chat it opens asks first too', async () => {
+    h = await startHarness({ quietMs: 40, quietCheckMs: 5 });
+    await h.setup({ X: 'Claude Work', Y: 'Claude Personal', Z: 'Claude Personal' });
+    await askFirst('X');
+    h.scripts.set('X', caller);
+
+    await call('X', ['ask', { chat: 'Y', message: 'one' }], ['tell', { chat: 'Y', message: 'two' }]);
+    await h.waitFor(() => card('X').length, 'the card');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(card('X')).toEqual([{ type: 'permission_request', requestId: expect.any(String), tool: GIVE_WORK, input: { question: 'X asks before it acts, Y does not. Let X give Y work?' } }]);
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', quietSince: null, openRequests: [card('X')[0]!.requestId] });
+    expect(h.turns.filter((t) => t.chat === 'Y')).toEqual([]);
+
+    await answer('X', true);
+    expect((await results('X')).map((r) => r.isError)).toEqual([false, false]);
+    expect(h.chat('X')).toMatchObject({ state: 'finished_unread', openRequests: [] });
+
+    await call('X', ['ask', { chat: 'Y', message: 'three' }], ['open_chat', { name: 'Kid', account: 'Claude Work', purpose: 'p' }]);
+    await results('X', 1);
+    expect(h.chat('Kid').permissionMode).toBe('manual');
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('X', caller);
+    await call('X', ['ask', { chat: 'Y', message: 'four' }], ['ask', { chat: 'Kid', message: 'five' }]);
+    expect((await results('X')).map((r) => r.text.replace(/^[^]*\n/, ''))).toEqual(['four', 'five']);
+    expect(card('X')).toEqual([]);
+  });
+
+  it('gives a no back as a refusal, and needs no yes to answer the other chat', async () => {
+    h = await startHarness();
+    await h.setup({ X: 'Claude Work', Y: 'Claude Personal' });
+    await askFirst('X');
+    h.scripts.set('X', caller);
+    await call('X', ['ask', { chat: 'Y', message: 'one' }]);
+    await h.waitFor(() => card('X').length, 'the card');
+    await answer('X', false);
+    expect(await results('X')).toEqual([{ isError: true, text: expect.stringContaining('Refused: the user said no') }]);
+    expect(h.turns.filter((t) => t.chat === 'Y')).toEqual([]);
+
+    const hold = gate();
+    h.scripts.set('X', async (_p, ctx) => {
+      await hold.promise;
+      return (await ctx.call('tell', { chat: 'Y', message: 'it is 42' })).text;
+    });
+    h.scripts.set('Y', caller);
+    await say('X', 'work');
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'X').length === 2, 'X works');
+    await call('Y', ['ask', { chat: 'X', message: 'what is it?' }]);
+    await h.waitFor(() => h.proc('X').sentNow.length, 'the question');
+    hold.open();
+    expect(await results('Y')).toEqual([{ isError: false, text: 'it is 42' }]);
+    expect(card('X')).toHaveLength(1);
+  });
+
+  it("ends a Gemini chat's call before its CLI does; the request stays open after the turn, and the answer comes as a message", async () => {
+    h = await startHarness({ geminiAskWaitMs: 30 });
+    await h.setup({ X: 'Gemini', Y: 'Claude Personal', Z: 'Claude Personal' });
+    await askFirst('X');
+    h.scripts.set('X', (p, ctx) => (p.startsWith('[From the app]') ? `heard: ${p}` : caller(p, ctx)));
+    await call('X', ['ask_many', { asks: ['Y', 'Z'].map((chat) => ({ chat, message: 'one', reason: 'r' })) }]);
+    const [reply] = await results('X');
+    expect(reply!.text).toContain('The user has not said yet whether you may give "Y" work. Nothing was sent.');
+    expect(reply!.text).toContain('may give "Z" work');
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', openRequests: card('X').map((c) => c.requestId) });
+
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('X').id, requestId: card('X')[0]!.requestId, allow: true });
+    expect(await h.waitFor(resultOf('X', 1), 'X heard')).toContain('The user said yes: you may give "Y" work');
+    expect(h.turns.filter((t) => t.chat === 'Y')).toEqual([]);
+    // Setting the chat to Auto answers what is still open; stopping it takes such a request back.
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat('X').id, mode: 'auto' });
+    expect(h.chat('X').openRequests).toEqual([]);
+    await h.waitFor(resultOf('X', 2), 'X heard again');
+    expect(h.chat('X').state).not.toBe('needs_permission');
+    await askFirst('X');
+    await call('X', ['ask', { chat: 'Z', message: 'two' }]);
+    await h.waitFor(() => card('X').length === 3, 'a new card');
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('X').id });
+    expect(h.chat('X')).toMatchObject({ state: 'stopped', openRequests: [] });
   });
 });
 
