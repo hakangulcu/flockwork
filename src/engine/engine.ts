@@ -53,7 +53,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
-import { abortMerge, mergeState, mergeTask, pushTask, type TaskBranch } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type TaskBranch } from './merge.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -3823,6 +3823,10 @@ export class Engine {
         return this.reopenTask(this.task(cmd.taskId));
       case 'get_merge':
         return this.lookAtMerge(this.task(cmd.taskId));
+      case 'get_merge_changes':
+        return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
+      case 'get_merge_diff':
+        return mergeDiff(this.branchOf(this.task(cmd.taskId)), cmd.at, cmd.path);
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':
