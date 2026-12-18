@@ -1240,6 +1240,7 @@ describe('account limits', () => {
 
   it('a chat at its limit stays limited after its turn, answers queued and new asks at once, and clears when the user writes', async () => {
     h = await startHarness();
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
     await h.setup({ Asker: 'Claude Work', Late: 'Gemini', Limited: 'Claude Personal' });
     const hold = gate();
     h.scripts.set('Limited', async (p) => {
@@ -1254,15 +1255,15 @@ describe('account limits', () => {
     await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
 
     // The adapter reports the limit before the turn's end.
-    h.proc('Limited').emit({ type: 'account_limit', resetsAt: '2026-12-18T15:00:00Z' });
-    expect(await h.waitFor(resultOf('Asker'), 'Asker answered')).toBe(limitText('2026-12-18T15:00:00Z'));
+    h.proc('Limited').emit({ type: 'account_limit', resetsAt });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker answered')).toBe(limitText(resetsAt));
     hold.open();
     await h.waitFor(resultOf('Limited'), 'Limited turn end');
     await new Promise((r) => setTimeout(r, 20));
     expect(h.chat('Limited').state).toBe('account_limit');
 
     await h.cmd({ type: 'send', chatId: h.chat('Late').id, text: 'go' });
-    expect(await h.waitFor(resultOf('Late'), 'Late answered')).toBe(limitText('2026-12-18T15:00:00Z'));
+    expect(await h.waitFor(resultOf('Late'), 'Late answered')).toBe(limitText(resetsAt));
     expect(h.engine.snapshot().messages.filter((m) => m.kind === 'ask').map((m) => m.status)).toEqual(['failed', 'failed']);
     expect(h.turns.filter((t) => t.chat === 'Limited')).toHaveLength(1);
 
