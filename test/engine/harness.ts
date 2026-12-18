@@ -107,8 +107,8 @@ export class FakeProcess implements ChatProcess {
     this.sentNow.push(text);
   }
   answerPermission(): void {}
-  readonly answers: { requestId: string; answers: Record<string, string> }[] = [];
-  answerQuestion(requestId: string, answers: Record<string, string>): void {
+  readonly answers: { requestId: string; answers: Record<string, string> | null }[] = [];
+  answerQuestion(requestId: string, answers: Record<string, string> | null): void {
     this.answers.push({ requestId, answers });
   }
   async setModel(): Promise<void> {}

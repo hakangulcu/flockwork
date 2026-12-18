@@ -133,6 +133,7 @@ export interface Pending {
 export interface OpenQuestion {
   requestId: string;
   questions: UserQuestion[];
+  raw: string | null; // the tool input, when it could not be read as questions
 }
 
 export interface ChatInfo {
@@ -298,16 +299,18 @@ export class Model {
       const it = e.item;
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
       else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
-      else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions });
+      else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
+      else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
       else if (it.type === 'turn_end' || it.type === 'user_text') {
         open = [];
-        asks = [];
+        // A question stays open through text the user sends meanwhile: the engine records its answer.
+        if (it.type === 'turn_end') asks = [];
         turnFrom = e.seq;
       }
     }
     const answered = new Set((this.answered[c.id] ?? []).filter((a) => a.seq >= turnFrom).map((a) => a.requestId));
     open = this.offline || c.state !== 'needs_permission' ? [] : open.filter((p) => !answered.has(p.requestId));
-    asks = this.offline || c.state !== 'asked_you' ? [] : asks.filter((q) => !answered.has(q.requestId));
+    asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);

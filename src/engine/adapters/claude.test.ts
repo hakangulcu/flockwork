@@ -233,7 +233,26 @@ describe('claude adapter', () => {
     });
   });
 
-  it('reports an account limit after the turn the account refused', async () => {
+  it('shows a question it cannot read as raw input, and a skipped question is refused so the CLI goes on', async () => {
+    const input = { questions: 'not a list' };
+    const { start, records } = setup({
+      turns: [[{ ask: { request_id: 'q-2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input } } }, result()]],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Ask me');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'question');
+    expect(events.at(-1)).toEqual({ type: 'item', item: { type: 'question', requestId: 'q-2', questions: [], raw: JSON.stringify(input, null, 1) } });
+    chat.answerQuestion('q-2', null);
+    await waitFor((e) => e.type === 'turn_end');
+    expect(records().find((r) => r.kind === 'answer')).toEqual({
+      kind: 'answer',
+      request_id: 'q-2',
+      response: { behavior: 'deny', message: 'The user skipped this question.' },
+    });
+  });
+
+    it('reports an account limit after the turn the account refused', async () => {
     const { start } = setup({
       turns: [
         [

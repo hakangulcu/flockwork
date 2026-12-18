@@ -168,7 +168,9 @@ export type TranscriptItem =
   | { type: 'tool_result'; callId: string; ok: boolean; text: string }
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
-  | { type: 'question'; requestId: string; questions: UserQuestion[] } // the chat asked the user (Claude: AskUserQuestion)
+  // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
+  | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
+  | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }
   | { type: 'error'; text: string };
 
@@ -267,8 +269,8 @@ export type WindowCommandBody =
     }
   | { type: 'send'; chatId: Id; text: string } // from the user: goes in at once, even while the chat works
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
-  // answers: question text -> the chosen label(s), comma separated, or the user's own words
-  | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> }
+  // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
+  | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
   | { type: 'stop_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
   | { type: 'set_model'; chatId: Id; model: string }

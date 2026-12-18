@@ -298,11 +298,13 @@ class ClaudeChat implements ChatProcess {
     this.writeUser(text);
   }
 
-  answerQuestion(requestId: string, answers: Record<string, string>): void {
+  answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {
     if (!this.permissions.has(requestId)) return;
     const input = (this.permissions.get(requestId) ?? {}) as Json;
     this.permissions.delete(requestId);
-    const response = { behavior: 'allow', updatedInput: { ...input, answers } };
+    const response = answers
+      ? { behavior: 'allow', updatedInput: { ...input, answers } }
+      : { behavior: 'deny', message: note ?? 'The user skipped this question.' };
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   }
 
@@ -419,7 +421,9 @@ class ClaudeChat implements ChatProcess {
     if (request.subtype === 'can_use_tool' && request.tool_name === QUESTION_TOOL) {
       // A question for the user, not a permission: it is asked in every mode, also auto.
       this.permissions.set(m.request_id, request.input);
-      this.item({ type: 'question', requestId: m.request_id, questions: toQuestions(request.input) });
+      const questions = toQuestions(request.input);
+      // One it cannot read still shows, raw, so the user can skip it: the CLI waits for an answer.
+      this.item({ type: 'question', requestId: m.request_id, questions, ...(questions.length ? {} : { raw: JSON.stringify(request.input ?? null, null, 1) }) });
       return;
     }
     if (request.subtype === 'can_use_tool') {

@@ -20,6 +20,7 @@ export interface MapProps {
   onPickTask(id: Id): void;
   onGo(projectId: Id): void;
   onStopTask(id: Id): void;
+  starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
   onDismissSuggested(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
@@ -306,11 +307,11 @@ export function MapView(props: MapProps) {
           <p title={task.reason ?? ''}>{task.reason}</p>
           <div className="f">
             <span>{by ? <>from <Own account={model.account(by.accountId)} /> {by.name}</> : 'Suggested by a chat'}</span>
-            <button className="mini no" title="Not this task" onClick={guard(() => props.onDismissSuggested(task.id))}>
+            <button className="mini no" title="Not this task" disabled={props.starting.has(task.id)} onClick={guard(() => props.onDismissSuggested(task.id))}>
               Dismiss
             </button>
-            <button className="mini go" title="Make its worktree and start it" onClick={guard(() => props.onStartSuggested(task.id))}>
-              Start
+            <button className="mini go" title="Make its worktree and start it" disabled={props.starting.has(task.id)} onClick={guard(() => props.onStartSuggested(task.id))}>
+              {props.starting.has(task.id) ? 'Starting…' : 'Start'}
             </button>
           </div>
         </div>,

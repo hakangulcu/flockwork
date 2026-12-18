@@ -151,3 +151,4 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-size:12px;color:var
 .rhead .br .code{margin-left:6px;padding:0 5px;border-radius:3px;background:var(--needbg);color:var(--need)}
 .form .check,dialog .check{display:flex;gap:8px;align-items:flex-start;color:var(--ink)}.check input{width:auto;height:auto;margin:3px 0 0}.check small{display:block;color:var(--soft);font-size:12px;margin-top:2px}
 .note code{font:11.5px var(--mono)}
+.permit.ask pre{font:11px/1.4 var(--mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;background:var(--bg2,rgba(0,0,0,.04));padding:6px 8px;border-radius:6px;margin-top:4px}

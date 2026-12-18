@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runSetup } from '../../src/engine/worktrees.js';
 import type { FinishResult, Id, Task } from '../../src/shared/protocol.js';
 import { git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
@@ -26,6 +27,14 @@ const openChat = (projectId: Id, taskId: Id | null, name: string, coder?: boolea
     coder,
   });
 const startedWith = (name: string) => h.claude.started.find((s) => s.name === name)?.options;
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 // One turn of `chat` running `script`; resolves with its result.
 async function turn(chat: string, script: Script): Promise<string> {
@@ -89,17 +98,53 @@ describe('task worktrees', () => {
     h = await startHarness();
     const { projectId } = await h.setup({});
     writeFileSync(path.join(h.repo, '.env'), 'KEY=made-up\n');
-    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: 'echo ready > setup-done.txt && echo set up', copyFiles: ['.env', 'missing.txt', '../outside'] });
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: 'echo ready > setup-done.txt && echo set up', copyFiles: ['.env', 'missing.txt'] });
 
     const t = await create(projectId, 'With setup');
     const done = await h.waitFor(() => task(t.id).log.find((l) => l.text.startsWith('Setup command')), 'setup');
     expect(done.text).toMatch(/^Setup command "echo ready > setup-done.txt && echo set up" finished\.\n(.|\n)*set up$/);
     expect(readFileSync(path.join(t.worktreePath!, '.env'), 'utf8')).toBe('KEY=made-up\n');
     expect(readFileSync(path.join(t.worktreePath!, 'setup-done.txt'), 'utf8')).toBe('ready\n');
-    expect(task(t.id).log.filter((l) => l.level === 'warning').map((l) => l.text)).toEqual([
-      `Did not copy missing.txt: it is not in ${h.repo}.`,
-      'Did not copy ../outside: only paths inside the repository are copied.',
-    ]);
+    expect(task(t.id).log.filter((l) => l.level === 'warning').map((l) => l.text)).toEqual([`Did not copy missing.txt: it is not in ${h.repo}.`]);
+  });
+
+  it('refuses branch names git could read as options, and files to copy outside the repository or in .git', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const marker = path.join(h.dataDir, 'injected');
+    const evil = `--upload-pack=touch ${marker}`;
+    const project = { type: 'update_project', projectId, baseBranch: 'main', setupCommand: null, copyFiles: [] as string[] } as const;
+    await expect(h.cmd({ type: 'create_project', name: 'Evil', repoPath: h.repo, baseBranch: evil })).rejects.toThrow(`"${evil}" is not a valid branch name.`);
+    await expect(h.cmd({ ...project, baseBranch: evil })).rejects.toThrow('is not a valid branch name.');
+    await expect(h.cmd({ ...project, baseBranch: 'two..dots' })).rejects.toThrow('"two..dots" is not a valid branch name.');
+    await expect(create(projectId, 'Evil', evil)).rejects.toThrow('is not a valid branch name.');
+    expect(existsSync(marker)).toBe(false);
+    expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main']);
+    expect(h.engine.snapshot().tasks).toEqual([]);
+
+    mkdirSync(path.join(h.dataDir, 'outside'));
+    symlinkSync(path.join(h.dataDir, 'outside'), path.join(h.repo, 'link'));
+    for (const [file, why] of [
+      ['.', 'that is the whole repository'],
+      ['.git', "git's own files are never copied"],
+      ['sub/../.git/config', "git's own files are never copied"],
+      ['/etc/hosts', 'only paths inside the repository can be copied'],
+      ['../outside', 'only paths inside the repository can be copied'],
+      ['link', 'only paths inside the repository can be copied'],
+    ]) {
+      await expect(h.cmd({ ...project, copyFiles: [file!] })).rejects.toThrow(`Refused to copy "${file}": ${why}.`);
+    }
+    expect(h.engine.snapshot().projects[0]!.copyFiles).toEqual([]);
+  });
+
+  it('a setup command that runs too long is stopped with everything it started', async () => {
+    const dir = path.join((h = await startHarness()).dataDir, 'setup');
+    mkdirSync(dir);
+    const out = await runSetup('sleep 30 & echo $! > child.pid; wait', dir, 300).done;
+    expect(out.ok).toBe(false);
+    expect(out.text).toMatch(/^Setup command ".*" timed out after 0 s and was stopped\./);
+    const child = Number(readFileSync(path.join(dir, 'child.pid'), 'utf8'));
+    await h.waitFor(() => !alive(child), 'the background child stopped');
   });
 
   it('the task shows the branch the code is really on, also in a worktree the coder made inside it', async () => {
@@ -132,6 +177,19 @@ describe('task worktrees', () => {
     await turn('Coder', edit(path.join(sub, 'src', 'new.ts'), 'agent-1'));
     await h.waitFor(() => task(t.id).codeBranch === 'feature/sub', 'code on the subagent branch again');
     expect(task(t.id).branch).toBe('task/code-moves');
+
+    // A reader's turns never move it, not even with a worktree the reader made; nor the coder's next turn.
+    await turn('Coder', edit(path.join(wt, 'README.md'), null));
+    await h.waitFor(() => task(t.id).codeBranch === 'task/code-moves', 'code on the task branch again');
+    await openChat(projectId, t.id, 'Reader');
+    await h.waitFor(() => h.chat('Reader')?.state === 'idle', 'reader started');
+    await turn('Reader', () => {
+      git(wt, 'worktree', 'add', '--quiet', '-b', 'reader/own', path.join(wt, '.claude', 'worktrees', 'reader'));
+      return 'made a worktree';
+    });
+    await turn('Coder', () => 'read only');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(task(t.id).codeBranch).toBe('task/code-moves');
   });
 
   it('Finish keeps a worktree with unsaved work and says why, and removes one whose work is pushed; branches stay', async () => {
@@ -154,6 +212,18 @@ describe('task worktrees', () => {
     expect(r1.task).toMatchObject({ status: 'done', worktreePath: kept.worktreePath });
     expect(task(kept.id).log.at(-1)?.text).toBe(r1.text);
     expect(h.chat('Coder').state).toBe('stopped');
+    // A done task's chats do not start again; asks to them are answered at once.
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Task "Unpushed" is done.');
+    await openChat(projectId, null, 'Asker');
+    expect(await turn('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'status?' })).text)).toBe('Task "Unpushed" is done.');
+    expect(h.chat('Coder').state).toBe('stopped');
+    // After the user saves the work, Finish again cleans the kept worktree up.
+    git(kept.worktreePath!, 'add', 'b.txt');
+    git(kept.worktreePath!, 'commit', '--quiet', '-m', 'b');
+    git(kept.worktreePath!, 'push', '--quiet', 'origin', 'task/unpushed');
+    const again = await h.cmd<FinishResult>({ type: 'finish_task', taskId: kept.id });
+    expect(again).toMatchObject({ removed: true, task: { status: 'done', worktreePath: null } });
+    await expect(h.cmd({ type: 'finish_task', taskId: kept.id })).rejects.toThrow('already done');
 
     // The task branch is clean and on origin/main, but the code is on an unpushed branch in a worktree inside it.
     const sub = path.join(coded.worktreePath!, '.claude', 'worktrees', 'sub');
@@ -171,6 +241,38 @@ describe('task worktrees', () => {
     expect(r3.text).toBe(`Removed the worktree at ${gone.worktreePath}; nothing in it was unsaved. The branch task/pushed stays.`);
     expect(existsSync(gone.worktreePath!)).toBe(false);
     expect(git(h.repo, 'branch', '--list', '--format=%(refname:short)', 'task/*').split('\n').map((b) => b.trim())).toEqual(['task/code-elsewhere', 'task/pushed', 'task/unpushed']);
+  });
+
+  it('Finish keeps a worktree with files git ignores, unless they are unchanged copies of the files to copy', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), '.env\nconf/\nscratch.txt\n');
+    writeFileSync(path.join(h.repo, '.env'), 'KEY=made-up\n');
+    mkdirSync(path.join(h.repo, 'conf'));
+    writeFileSync(path.join(h.repo, 'conf', 'a.txt'), 'a\n');
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: null, copyFiles: ['.env', 'conf'] });
+
+    const clean = await create(projectId, 'Only copies');
+    const r1 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: clean.id });
+    expect(r1.removed).toBe(true);
+
+    const edited = await create(projectId, 'Edited copy');
+    writeFileSync(path.join(edited.worktreePath!, '.env'), 'KEY=changed\n');
+    writeFileSync(path.join(edited.worktreePath!, 'scratch.txt'), 'notes\n');
+    const r2 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: edited.id });
+    expect(r2.removed).toBe(false);
+    expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted.`);
+    expect(readFileSync(path.join(edited.worktreePath!, '.env'), 'utf8')).toBe('KEY=changed\n');
+  });
+
+  it('Finish stops a setup command that still runs instead of waiting for it', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: 'sleep 30', copyFiles: [] });
+    const t = await create(projectId, 'Slow setup');
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    expect(r.removed).toBe(true);
+    expect(task(t.id).log.map((l) => l.text)).toContain('Stopped the setup command "sleep 30": the task was finished.');
   });
 });
 
@@ -195,10 +297,29 @@ describe('suggested tasks', () => {
     expect(started).toMatchObject({ status: 'open', branch: 'task/split-the-parser' });
     expect(git(started.worktreePath!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('task/split-the-parser');
 
-    await h.cmd({ type: 'dismiss_task', taskId: rename!.id });
-    expect(task(rename!.id).status).toBe('dismissed');
-    await expect(h.cmd({ type: 'start_suggested_task', taskId: rename!.id })).rejects.toThrow('not a suggestion');
+    // Start pressed twice, or Dismiss while it starts: one worktree, the rest refused.
+    const again = await Promise.allSettled([
+      h.cmd({ type: 'start_suggested_task', taskId: rename!.id }),
+      h.cmd({ type: 'start_suggested_task', taskId: rename!.id }),
+      h.cmd({ type: 'dismiss_task', taskId: rename!.id }),
+    ]);
+    expect(again.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+    expect(again.slice(1).map((x) => (x as PromiseRejectedResult).reason.message)).toEqual([
+      'Task "Rename helpers" is already starting.',
+      'Task "Rename helpers" is starting; it cannot be dismissed now.',
+    ]);
+    expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['rename-helpers', 'split-the-parser']);
+    expect(task(rename!.id).status).toBe('open');
+
+    await turn('Master', async (_p, ctx) => {
+      await ctx.call('new_task', { name: 'Not wanted', reason: 'Not now' });
+      return 'suggested';
+    });
+    const unwanted = h.engine.snapshot().tasks.find((x) => x.name === 'Not wanted')!;
+    await h.cmd({ type: 'dismiss_task', taskId: unwanted.id });
+    expect(task(unwanted.id).status).toBe('dismissed');
+    await expect(h.cmd({ type: 'start_suggested_task', taskId: unwanted.id })).rejects.toThrow('not a suggestion');
     const next = await turn('Master', (p) => p);
-    expect(next).toContain('The user dismissed the task you suggested, "Rename helpers".');
+    expect(next).toContain('The user dismissed the task you suggested, "Not wanted".');
   });
 });

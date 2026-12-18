@@ -2,12 +2,15 @@
 // worktree, and removed on Finish only when nothing in them can be lost. Never deletes a branch, never forces.
 
 import { execFile, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
 const SETUP_TIMEOUT_MS = 15 * 60_000;
+const SETUP_KILL_GRACE_MS = 3_000;
+const COPIES_FILE = 'orchestrator-copies.json'; // in the worktree's own git folder: the files copied in, with their hashes
 const LOG_TAIL = 4_000;
 
 export function worktreesRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -58,6 +61,34 @@ export const real = (p: string): string => {
 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
 
+// Null when `name` is a branch name git takes as given; otherwise why not. Names reach git as arguments,
+// so one that starts with "-" could be read as an option.
+export async function branchNameProblem(name: string): Promise<string | null> {
+  const bad = `"${name}" is not a valid branch name.`;
+  if (!name || name.startsWith('-')) return bad;
+  const r = await git(os.tmpdir(), ['check-ref-format', '--branch', name]);
+  return r.ok && r.out === name ? null : bad;
+}
+
+// Null when `file` (a path in the project's files to copy) may be copied from `repo`; otherwise why not.
+export function copyProblem(repo: string, file: string): string | null {
+  const refuse = (why: string) => `Refused to copy "${file}": ${why}.`;
+  const outside = refuse('only paths inside the repository can be copied');
+  if (path.isAbsolute(file)) return outside;
+  const rel = path.normalize(file).replace(/[\\/]+$/, '');
+  if (rel === '' || rel === '.') return refuse('that is the whole repository');
+  if (rel === '..' || rel.startsWith('..' + path.sep)) return outside;
+  if (rel.split(path.sep)[0] === '.git') return refuse("git's own files are never copied");
+  const repoReal = real(repo);
+  const from = path.join(repoReal, rel);
+  if (existsSync(from)) {
+    const target = real(from); // follows links: one pointing outside the repository is refused
+    if (!inside(target, repoReal) || target === repoReal) return outside;
+    if (inside(target, path.join(repoReal, '.git'))) return refuse("git's own files are never copied");
+  }
+  return null;
+}
+
 // The remote the base branch follows, else origin, else the only remote; null without remotes.
 async function baseRemote(repo: string, base: string): Promise<string | null> {
   const remotes = (await git(repo, ['remote'])).out.split('\n').filter(Boolean);
@@ -67,7 +98,7 @@ async function baseRemote(repo: string, base: string): Promise<string | null> {
   return remotes.includes('origin') ? 'origin' : remotes[0]!;
 }
 
-const hasRef = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).ok;
+const hasRef = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).ok;
 
 export interface WorktreeSpec {
   repoPath: string;
@@ -90,7 +121,8 @@ export interface MadeWorktree {
 export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   const repo = spec.repoPath;
   const base = spec.baseBranch.trim();
-  if (!base) throw new Error('No base branch given.');
+  const badName = await branchNameProblem(base);
+  if (badName) throw new Error(badName);
   if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) {
     throw new Error(`${repo} is not a git repository, so the task cannot have its own worktree.`);
   }
@@ -98,7 +130,7 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   const remote = await baseRemote(repo, base);
   let startPoint: string | null = null;
   if (remote) {
-    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', remote, base]);
+    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, base]);
     const tracking = `refs/remotes/${remote}/${base}`;
     if (!fetched.ok) {
       const why = fetched.err.split('\n').filter(Boolean).at(-1) ?? 'unknown error';
@@ -121,7 +153,7 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (!startPoint) {
     throw new Error(`The base branch "${base}" does not exist${remote ? ` on ${remote} or` : ''} in ${repo}. Check the project's base branch.`);
   }
-  const startSha = await gitOrThrow(repo, ['rev-parse', `${startPoint}^{commit}`], 'Reading the base');
+  const startSha = await gitOrThrow(repo, ['rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`], 'Reading the base');
 
   const dir = path.join(spec.root ?? worktreesRoot(), slug(spec.projectName));
   mkdirSync(dir, { recursive: true });
@@ -138,17 +170,20 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   throw new Error(`No free branch name for task/${name}.`);
 }
 
-// Copies the project's files (paths relative to the repository) into a new worktree. Returns log lines.
+// Copies the project's files (paths relative to the repository) into a new worktree, and remembers a hash of
+// every file copied, so Finish knows an unchanged copy from work. Returns log lines.
 export function copyIntoWorktree(repo: string, worktree: string, files: string[]): { level: 'info' | 'warning'; text: string }[] {
   const lines: { level: 'info' | 'warning'; text: string }[] = [];
-  const repoReal = real(repo);
+  const copies: Record<string, string> = {};
   for (const f of files.map((x) => x.trim()).filter(Boolean)) {
-    const from = path.resolve(repoReal, f);
-    const to = path.resolve(worktree, f);
-    if (path.isAbsolute(f) || !inside(from, repoReal) || !inside(to, path.resolve(worktree))) {
-      lines.push({ level: 'warning', text: `Did not copy ${f}: only paths inside the repository are copied.` });
+    const problem = copyProblem(repo, f);
+    if (problem) {
+      lines.push({ level: 'warning', text: problem });
       continue;
     }
+    const rel = path.normalize(f).replace(/[\\/]+$/, '');
+    const from = path.join(real(repo), rel);
+    const to = path.join(worktree, rel);
     if (!existsSync(from)) {
       lines.push({ level: 'warning', text: `Did not copy ${f}: it is not in ${repo}.` });
       continue;
@@ -156,36 +191,118 @@ export function copyIntoWorktree(repo: string, worktree: string, files: string[]
     try {
       mkdirSync(path.dirname(to), { recursive: true });
       cpSync(from, to, { recursive: true, force: true });
+      walk(to, [], (file) => {
+        copies[path.relative(worktree, file)] = fingerprint(file);
+        return true;
+      });
       lines.push({ level: 'info', text: `Copied ${f}.` });
     } catch (err) {
       lines.push({ level: 'warning', text: `Could not copy ${f}: ${err instanceof Error ? err.message : String(err)}` });
     }
   }
+  const dir = ownGitDir(worktree);
+  if (dir) writeFileSync(path.join(dir, COPIES_FILE), JSON.stringify(copies));
   return lines;
 }
 
-// Runs the project's setup command in the worktree with the user's login shell (for their PATH).
-export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT_MS): Promise<{ ok: boolean; text: string }> {
-  return new Promise((resolve) => {
+// A file's content hash (a link's target for a link).
+function fingerprint(file: string): string {
+  const st = lstatSync(file);
+  const h = createHash('sha256');
+  h.update(st.isSymbolicLink() ? `link:${readlinkSync(file)}` : readFileSync(file));
+  return h.digest('hex');
+}
+
+// Calls `visit` with every file (and link) under `p` (or `p` itself), skipping the folders in `skip`.
+// Stops when `visit` returns false; returns false then.
+function walk(p: string, skip: string[], visit: (file: string) => boolean): boolean {
+  if (skip.some((x) => inside(p, x))) return true;
+  let st;
+  try {
+    st = lstatSync(p);
+  } catch {
+    return true;
+  }
+  if (!st.isDirectory()) return visit(p);
+  for (const name of readdirSync(p).sort()) if (!walk(path.join(p, name), skip, visit)) return false;
+  return true;
+}
+
+// The worktree's own git folder (.git/worktrees/<name> of the repository), or null.
+function ownGitDir(worktree: string): string | null {
+  try {
+    const dotGit = path.join(worktree, '.git');
+    if (statSync(dotGit).isDirectory()) return dotGit;
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    return m ? path.resolve(worktree, m[1]!.trim()) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCopies(worktree: string): Record<string, string> {
+  const dir = ownGitDir(worktree);
+  try {
+    return dir ? (JSON.parse(readFileSync(path.join(dir, COPIES_FILE), 'utf8')) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export interface SetupRun {
+  done: Promise<{ ok: boolean; text: string }>;
+  stop(why: string): void; // stops it and everything it started; `why` heads its result
+}
+
+const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
+
+// Runs the project's setup command in the worktree with the user's login shell (for their PATH), in its own
+// process group: a timeout or stop() ends the shell and everything it started, SIGTERM first, then SIGKILL.
+export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT_MS): SetupRun {
+  let stop: (why: string) => void = () => {};
+  const done = new Promise<{ ok: boolean; text: string }>((resolve) => {
     const shell = process.env.SHELL || '/bin/sh';
-    const child = spawn(shell, ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(shell, ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let out = '';
+    let stoppedWhy: string | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
     const take = (d: Buffer) => {
       out = (out + d.toString()).slice(-LOG_TAIL * 2);
     };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
-    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+    const signalGroup = (signal: NodeJS.Signals) => {
+      try {
+        if (child.pid) process.kill(-child.pid, signal);
+      } catch {
+        // the group is gone already
+      }
+    };
+    stop = (why: string) => {
+      if (stoppedWhy !== null || child.exitCode !== null || child.signalCode !== null) return;
+      stoppedWhy = why;
+      signalGroup('SIGTERM');
+      killTimer = setTimeout(() => signalGroup('SIGKILL'), SETUP_KILL_GRACE_MS);
+      killTimer.unref();
+    };
+    const timer = setTimeout(() => stop(`Setup command "${command}" timed out after ${duration(timeoutMs)} and was stopped.`), timeoutMs);
     const finish = (ok: boolean, head: string) => {
       clearTimeout(timer);
       const tail = out.trim().slice(-LOG_TAIL);
       resolve({ ok, text: tail ? `${head}\n${tail}` : head });
     };
     child.once('error', (e) => finish(false, `Setup command "${command}" could not start: ${e.message}`));
-    child.once('exit', (code, signal) =>
-      finish(code === 0, code === 0 ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`),
-    );
+    child.once('exit', (code, signal) => {
+      if (stoppedWhy !== null) {
+        // Children that ignored SIGTERM get SIGKILL after the grace; the shell is gone already.
+        signalGroup('SIGTERM');
+        return finish(false, stoppedWhy);
+      }
+      if (killTimer) clearTimeout(killTimer);
+      finish(code === 0, code === 0 ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`);
+    });
   });
+  return { done, stop: (why) => stop(why) };
 }
 
 /* ---------- worktrees of a repository ---------- */
@@ -210,6 +327,12 @@ export async function listWorktrees(repo: string): Promise<WorktreeInfo[]> {
     list.push({ path: real(wt), branch, head, gitDir: null });
   }
   return list;
+}
+
+// The worktrees made inside a task worktree (real paths).
+export async function nestedWorktrees(repo: string, taskWorktree: string): Promise<string[]> {
+  const task = real(taskWorktree);
+  return (await listWorktrees(repo)).map((w) => w.path).filter((p) => p !== task && inside(p, task));
 }
 
 const branchLabel = (w: WorktreeInfo) => w.branch ?? `detached at ${w.head.slice(0, 7)}`;
@@ -277,6 +400,44 @@ function realParent(p: string): string {
 
 /* ---------- finishing ---------- */
 
+// What removing a worktree would lose: the number of changed or untracked files, and the files git ignores
+// (named, up to a few) that are not unchanged copies of the project's files to copy. Worktrees inside it
+// (`skip`) are checked on their own. A string is git's error.
+async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>): Promise<{ changed: number; ignored: string[] } | string> {
+  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored']);
+  if (!status.ok) return status.err;
+  const tokens = status.out.split('\0').filter(Boolean);
+  let changed = 0;
+  const ignored: string[] = [];
+  const isCopy = (file: string) => {
+    const rel = path.relative(wt, file);
+    try {
+      return copies[rel] !== undefined && copies[rel] === fingerprint(file);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const code = tokens[i]!.slice(0, 2);
+    const rel = tokens[i]!.slice(3);
+    if (/[RC]/.test(code)) i++; // a rename or copy carries its old path next
+    if (code !== '??' && code !== '!!') {
+      changed++;
+      continue;
+    }
+    walk(path.join(wt, rel), skip, (file) => {
+      if (isCopy(file)) return true;
+      if (code === '??') {
+        changed++;
+        return true;
+      }
+      ignored.push(path.relative(wt, file));
+      return ignored.length <= 5; // a few names are enough
+    });
+  }
+  return { changed, ignored: ignored.sort() };
+}
+
 export interface FinishSpec {
   repoPath: string;
   worktreePath: string;
@@ -313,25 +474,25 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   if (code && !toCheck.includes(code)) toCheck.push(code);
 
   const problems: string[] = [];
+  const copies = readCopies(task);
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
-    const status = await git(w.path, ['status', '--porcelain', '--untracked-files=all']);
-    if (!status.ok) {
-      problems.push(`git could not read ${shown}: ${status.err}`);
+    const files = await unsavedFiles(w.path, nested.map((n) => n.path).filter((n) => n !== w.path), w === own ? copies : {});
+    if (typeof files === 'string') {
+      problems.push(`git could not read ${shown}: ${files}`);
       continue;
     }
-    // Worktrees made inside this one show as untracked folders of it; they are checked on their own.
-    const changed = status.out
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => path.join(w.path, l.slice(3).replace(/^"|"$/g, '')).replace(/\/$/, ''))
-      .filter((f) => !nested.some((n) => inside(f, n.path)));
-    if (changed.length) problems.push(`${shown} has uncommitted changes (${changed.length} ${changed.length === 1 ? 'file' : 'files'})`);
+    const { changed, ignored } = files;
+    if (changed) problems.push(`${shown} has uncommitted changes (${changed} ${changed === 1 ? 'file' : 'files'})`);
+    if (ignored.length) {
+      const names = ignored.slice(0, 5).join(', ') + (ignored.length > 5 ? ', and more' : '');
+      problems.push(`${shown} has files git ignores that removing it would delete: ${names}`);
+    }
     const label = branchLabel(w);
     if (!w.head) continue;
     const safe = remote
       ? (await git(repo, ['branch', '-r', '--contains', w.head])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))
-      : (await git(repo, ['merge-base', '--is-ancestor', w.head, spec.baseBranch])).ok;
+      : (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', w.head, spec.baseBranch])).ok;
     if (!safe) {
       problems.push(
         remote

@@ -39,6 +39,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const loaded = useRef(new Set<Id>());
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
+  // Suggested tasks whose worktree is being made: their Start buttons wait.
+  const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   openChatRef.current = panel === 'chat' ? sel : null;
 
   const say = useCallback((text: string, undo?: () => void) => {
@@ -167,6 +169,17 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // After a dialog, the new chat arrives with the next state update: open it then.
   const openSoon = (id: Id) => setTimeout(() => openRef.current(id), 50);
 
+  const startSuggested = (id: Id) => {
+    if (startingTasks.has(id)) return;
+    setStartingTasks((x) => new Set([...x, id]));
+    void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
+      .then(() => {
+        setSel('t:' + id);
+        setPanel('task');
+      })
+      .catch(() => {})
+      .finally(() => setStartingTasks((x) => new Set([...x].filter((t) => t !== id))));
+  };
   const go = (v: string) => {
     setView(v);
     setSel(null);
@@ -385,12 +398,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             }}
             onGo={go}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
-            onStartSuggested={(id) =>
-              void run({ type: 'start_suggested_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} started`).then(() => {
-                setSel('t:' + id);
-                setPanel('task');
-              })
-            }
+            starting={startingTasks}
+            onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onBlank={() => (sel || panel) && shutAll()}
@@ -442,6 +451,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onClose={shutAll}
           onMerge={merge}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+          starting={startingTasks}
+          onStartTask={startSuggested}
           onNewChatIn={(taskId) => {
             forget('newchat:');
             sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));

@@ -22,6 +22,8 @@ export interface PanelProps {
   onMerge(chatId: Id, toId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
+  starting: ReadonlySet<Id>; // suggested tasks being started
+  onStartTask(taskId: Id): void;
 }
 
 export function SidePanel(props: PanelProps) {
@@ -83,7 +85,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
 
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
-  const answerQuestion = (requestId: string, answers: Record<string, string>) =>
+  const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
     void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
   const send = () => {
     const text = draft.trim();
@@ -116,7 +118,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
           <p>
             {model.label(c)}
             {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-            {c.isCoder ? ', answers for the code' : ', reads only'}
+            {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
           </p>
         </div>
         {stoppable && (
@@ -292,10 +294,16 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
               );
             case 'question':
               return info.asks.some((q) => q.requestId === item.requestId) ? (
-                <QuestionCard key={seq} questions={item.questions} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
+                <QuestionCard key={seq} questions={item.questions} raw={item.raw ?? null} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
               ) : (
                 <div key={seq} className="row tool">
-                  Asked you: {item.questions.map((q) => q.question).join(' ')}
+                  Asked you: {item.questions.length ? item.questions.map((q) => q.question).join(' ') : 'a question it could not show'}
+                </div>
+              );
+            case 'question_answered':
+              return (
+                <div key={seq} className="row tool">
+                  You answered: {item.text}
                 </div>
               );
             case 'error':
@@ -323,7 +331,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
             value={draft}
             disabled={c.openElsewhere}
             aria-label={`Message ${c.name}`}
-            placeholder={c.openElsewhere ? 'Read only while it is open elsewhere' : `Message ${c.name}`}
+            placeholder={c.openElsewhere ? 'Read only while it is open elsewhere' : info.asks.length ? 'Your answer to its question, in your own words' : `Message ${c.name}`}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -342,8 +350,9 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
   );
 }
 
-// A question the chat asked the user: pick an option (or several), or write an own answer.
-function QuestionCard({ questions, onAnswer }: { questions: UserQuestion[]; onAnswer(answers: Record<string, string>): void }) {
+// A question the chat asked the user: pick an option (or several), or write an own answer (here or in the
+// message box), or skip it. One that could not be read shows raw, with Skip only: the chat waits for an answer.
+function QuestionCard({ questions, raw, onAnswer }: { questions: UserQuestion[]; raw: string | null; onAnswer(answers: Record<string, string> | null): void }) {
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const [own, setOwn] = useState<Record<number, string>>({});
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
@@ -373,16 +382,27 @@ function QuestionCard({ questions, onAnswer }: { questions: UserQuestion[]; onAn
           </div>
         </div>
       ))}
-      <div>
-        <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
-          Answer
+      {!questions.length && (
+        <div className="q">
+          <p>It asked a question the app could not read:</p>
+          <pre>{raw ?? 'no details'}</pre>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        {questions.length > 0 && (
+          <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+            Answer
+          </button>
+        )}
+        <button className="btn" title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
+          Skip
         </button>
       </div>
     </div>
   );
 }
 
-function TaskPanel({ model, run, onClose, onNewChatIn, t }: PanelProps & { t: Task }) {
+function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t }: PanelProps & { t: Task }) {
   const cs = model.chats.filter((c) => c.taskId === t.id).sort((a, b) => (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
   const mx = cs[0]?.contextTokens || 1;
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
@@ -438,10 +458,10 @@ function TaskPanel({ model, run, onClose, onNewChatIn, t }: PanelProps & { t: Ta
                   Start makes its worktree: a branch task/… from the newest origin/{t.baseBranch}.
                 </p>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="btn main" onClick={() => void run({ type: 'start_suggested_task', taskId: t.id }, `${t.name} started`)}>
-                    Start
+                  <button className="btn main" disabled={starting.has(t.id)} onClick={() => onStartTask(t.id)}>
+                    {starting.has(t.id) ? 'Starting…' : 'Start'}
                   </button>
-                  <button className="btn" onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+                  <button className="btn" disabled={starting.has(t.id)} onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
                     Dismiss
                   </button>
                 </div>
@@ -485,6 +505,14 @@ function TaskPanel({ model, run, onClose, onNewChatIn, t }: PanelProps & { t: Ta
                 <u style={{ width: `${((c.contextTokens ?? 0) / mx) * 100}%` }} />
               </div>
             ))}
+            {t.status === 'done' && t.worktreePath && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 16, alignItems: 'center' }}>
+                <button className="btn" disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={finish}>
+                  {busy ? 'Checking…' : 'Finish again'}
+                </button>
+                <span className="note">Once its branch is pushed or merged, this removes the kept worktree.</span>
+              </div>
+            )}
             {t.status === 'open' &&
               (asking ? (
                 <div className="confirm">

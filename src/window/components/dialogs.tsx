@@ -201,6 +201,9 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
             </span>
           </label>
         )}
+        {acc?.provider === 'gemini' && !(canCode && coder) && (
+          <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>
+        )}
         <label className="w">
           First message
           <textarea placeholder="Optional" value={msg} onChange={(e) => setMsg(e.target.value)} />

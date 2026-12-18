@@ -232,6 +232,24 @@ describe('permission requests', () => {
     expect(h.proc('Chat').answers).toEqual([{ requestId: 'q1', answers: { 'Which file first?': 'b.ts' } }]);
     expect(h.chat('Chat').state).toBe('working');
     await expect(h.cmd({ type: 'answer_question', chatId: h.chat('Chat').id, requestId: 'q1', answers: {} })).rejects.toThrow('not open');
+
+    // A permission and a question at once: once the permission is answered, the chat still asks the user.
+    h.proc('Chat').emit({ type: 'item', item: { type: 'permission_request', requestId: 'p2', tool: 'Bash', input: {} } });
+    h.proc('Chat').emit({ type: 'item', item: { type: 'question', requestId: 'q2', questions } });
+    expect(h.chat('Chat').state).toBe('needs_permission');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'p2', allow: true });
+    expect(h.chat('Chat').state).toBe('asked_you');
+    // Text the user writes while a question is open answers it in their own words, instead of being a new message.
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'c.ts, then a.ts' });
+    expect(h.proc('Chat').answers.at(-1)).toEqual({ requestId: 'q2', answers: { 'Which file first?': 'c.ts, then a.ts' } });
+    expect(h.proc('Chat').sentNow).toEqual([]);
+    expect(h.chat('Chat').state).toBe('working');
+    // A question the adapter could not read can be skipped, so the CLI never waits forever.
+    h.proc('Chat').emit({ type: 'item', item: { type: 'question', requestId: 'q3', questions: [], raw: '{"odd":true}' } });
+    await h.cmd({ type: 'answer_question', chatId: h.chat('Chat').id, requestId: 'q3', answers: null });
+    expect(h.proc('Chat').answers.at(-1)).toEqual({ requestId: 'q3', answers: null });
+    const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Chat').id, afterSeq: 0 })).map((e) => e.item);
+    expect(items.filter((i) => i.type === 'question_answered').map((i) => i.text)).toEqual(['b.ts', 'c.ts, then a.ts', 'Skipped.']);
     hold.open();
   });
 });
