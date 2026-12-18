@@ -32,6 +32,7 @@ async function screen() {
   let waiting = []; // messages taken during the turn
   let cost = 0;
   let pending = '';
+  let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
@@ -170,6 +171,7 @@ async function screen() {
   async function key(k) {
     if (dialog) return dialog(k);
     if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+    else if (k === '\r' && !mounted) return;
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();
@@ -203,6 +205,8 @@ async function screen() {
   process.stdout.on('resize', () => process.stdout.write(`\r\nnow ${process.stdout.columns}x${process.stdout.rows}\r\n`));
   status('idle');
   await hook('SessionStart', { source: arg('--resume') ? 'resume' : 'startup' });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  mounted = true;
   statusLine();
   record({ kind: 'ready' });
   draw();

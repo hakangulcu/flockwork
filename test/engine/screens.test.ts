@@ -84,6 +84,13 @@ it('types nothing while a menu or a half-typed command is open, says why, and th
   expect(prompts()).toEqual(['one', 'two']);
 });
 
+it('a message for a chat that still starts waits until the CLI takes keys', async () => {
+  await begin();
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  await send('at once');
+  await answered('done: at once');
+});
+
 it('a folder the CLI asks about first: the app says so, answers nothing and sends nothing', async () => {
   await begin(['A'], { trust: true });
   await send('hello');

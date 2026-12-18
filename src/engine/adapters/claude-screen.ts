@@ -35,6 +35,7 @@ export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIME
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
+const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
@@ -130,6 +131,7 @@ export class ScreenChat implements ChatProcess {
   private readonly line: InputLine;
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private ready = false; // its first hook came
+  private takesKeys = false; // before that its line takes a text, but loses the Enter
   private exited = false;
   private stopping = false;
   private interrupting = false;
@@ -336,7 +338,7 @@ export class ScreenChat implements ChatProcess {
   private pump(): void {
     clearTimeout(this.pumpTimer);
     const out = this.outbox[0];
-    if (!out || out.typed || !this.ready || this.exited || this.interrupting) return;
+    if (!out || out.typed || !this.takesKeys || this.exited || this.interrupting) return;
     const why = this.blocked();
     this.setWaits(why || null);
     if (why === null) return void this.type(out);
@@ -489,6 +491,13 @@ export class ScreenChat implements ChatProcess {
       (commands) => this.emit({ type: 'commands', commands }),
       () => {},
     );
+    this.after(MOUNT_MS, () => this.mounted()); // whatever kept its status line away
+  }
+
+  private mounted(): void {
+    if (this.takesKeys) return;
+    this.takesKeys = true;
+    if (!this.ready) this.started();
     this.pump();
   }
 
@@ -516,6 +525,7 @@ export class ScreenChat implements ChatProcess {
     }
     if (this.ending) this.ending.cost = true;
     this.settled();
+    this.mounted(); // only its drawn interface asks for a status line
   }
 
   // Tells the engine what the user changed on the screen: what differs from what the CLI said before.
