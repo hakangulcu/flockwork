@@ -35,11 +35,11 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, parseLine, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,

@@ -2,16 +2,13 @@
 // so it must know whether something is there. It never reads the screen for this: what it cannot follow is 'unknown', and
 // then it types nothing. Which keys leave the line alone was tried on the CLI (2.1.353).
 
+import { CLICK, keysOf } from './screen-keys.js';
+
 // text: a draft the CLI puts away and brings back around a message (Ctrl+S). command: a half-typed "/command" or
 // "!command", which it would not bring back. unknown: anything may stand there. It is empty again after Ctrl+C, or once the
 // CLI took what the user sent: a prompt or a command, or a menu that a command opened.
 export type LineState = 'empty' | 'text' | 'command' | 'unknown';
 
-const PASTE = /^\x1b\[200~([\s\S]*?)(?:\x1b\[201~|$)/;
-// The terminal's own answers and reports, and the mouse: not typed.
-const NOT_TYPED = /^(?:\x1b\[<[\d;]*[Mm]|\x1b\[M[\s\S]{3}|\x1b\[[IO]|\x1b\[[?>]?[\d;]*(?:c|R|n|\$y)|\x1b\[\?\d*u|\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1bP[\s\S]*?\x1b\\)/;
-const CLICK = /^\x1b\[(?:<0;|M )/;
-const KEY = /^\x1b(?:\[[\d;]*[A-Za-z~]|O[A-Za-z]|[^\x1b[\]OP])/;
 // Keys that never change the line: Shift+Tab, Page Up and Down, Ctrl+L, Ctrl+T.
 const HARMLESS = new Set(['\x1b[Z', '\x1b[5~', '\x1b[6~', '\x0c', '\x14']);
 // These only move in it or delete forward. To the right they also take a suggestion, which an empty line can show.
@@ -98,18 +95,13 @@ export class InputLine {
   }
 
   push(data: string): void {
-    for (let rest = data; rest; ) {
-      const skip = NOT_TYPED.exec(rest);
-      if (skip) {
-        if (CLICK.test(rest)) this.exact &&= !this.text; // it can move the cursor
-        rest = rest.slice(skip[0].length);
+    for (const { key, paste, typed } of keysOf(data)) {
+      if (!typed) {
+        if (CLICK.test(key)) this.exact &&= !this.text; // it can move the cursor
         continue;
       }
       this.lastKey = this.now();
-      const paste = PASTE.exec(rest);
-      const key = paste?.[0] ?? KEY.exec(rest)?.[0] ?? String.fromCodePoint(rest.codePointAt(0)!);
-      rest = rest.slice(key.length);
-      if (paste) this.paste(paste[1]!);
+      if (paste !== null) this.paste(paste);
       else this.press(key);
       if (key !== '\x1b') this.escaped = false;
     }
