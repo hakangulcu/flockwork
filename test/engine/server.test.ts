@@ -1,7 +1,9 @@
+import { readdirSync } from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import type { EngineEvent } from '../../src/shared/protocol.js';
+import type { EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -18,6 +20,24 @@ function connect(query: string, origin?: string): Promise<EngineEvent> {
       ws.close();
     });
     ws.once('error', reject);
+  });
+}
+
+// A command over the WebSocket, built as the window's client builds it; resolves with the reply's data.
+function windowCommand(body: WindowCommandBody): Promise<unknown> {
+  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+  const id = 'window-1';
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no reply')), 2000);
+    ws.once('open', () => ws.send(JSON.stringify({ id, ...body })));
+    ws.on('message', (data) => {
+      const m = JSON.parse(String(data)) as EngineEvent;
+      if (m.type !== 'reply' || m.id !== id) return;
+      clearTimeout(timer);
+      ws.close();
+      if (m.ok) resolve(m.data);
+      else reject(new Error(m.error));
+    });
   });
 }
 
@@ -180,6 +200,71 @@ describe('window commands', () => {
     expect(chat.name).toBe('A');
     const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
     expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
+  });
+});
+
+describe('the full-size chat view', () => {
+  it('keeps pasted images as files and sends them with the text; refuses large ones and chats without image input', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', G: 'Gemini' });
+    // The type comes from the bytes, not from the name or what the window says.
+    const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const pngOf = (size: number) => Buffer.concat([Buffer.from(PNG_HEAD), Buffer.alloc(size - PNG_HEAD.length)]).toString('base64');
+    const png = pngOf(11);
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'What is this?', images: [{ mimeType: 'image/jpeg', data: png }] });
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result !== null));
+    expect(turn.images).toEqual([{ mimeType: 'image/png', data: png }]);
+    const items = await h.cmd<{ item: { type: string; images?: { id: string }[] } }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 });
+    const said = items.find((e) => e.item.type === 'user_text')!.item;
+    expect(said.images).toEqual([{ id: expect.any(String), mimeType: 'image/png', bytes: 11 }]);
+    // A file in the data folder, not a row: the window loads it by id.
+    expect(readdirSync(path.join(h.dataDir, 'images'))).toEqual([`${said.images![0]!.id}.png`]);
+    // Over the window's connection, as the window sends commands: its own id first, then the body.
+    expect(await windowCommand({ type: 'get_image', imageId: said.images![0]!.id })).toEqual({ mimeType: 'image/png', data: png });
+    await expect(h.cmd({ type: 'get_image', imageId: '../orchestrator.db' })).rejects.toThrow('No such image.');
+
+    // Base64 of at most 5 MB reaches the model: 3.75 MB of image.
+    const send = (data: string, mimeType = 'image/png') => h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType, data }] });
+    await expect(send(pngOf(3.75 * 1024 * 1024 + 1))).rejects.toThrow('The image is 3.8 MB; images up to 3.75 MB can be sent.');
+    await expect(send(Buffer.from('a text file').toString('base64'))).rejects.toThrow('That file is not a PNG, JPEG, GIF or WebP image.');
+    h.proc('G').emit({ type: 'image_input', supported: false });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('G').id, text: 'x', images: [{ mimeType: 'image/png', data: png }] })).rejects.toThrow(/does not take images/);
+    expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
+  });
+
+  it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
+    h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
+    expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
+
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);
+    // Commands that would take the chat out of the app's hands, by any of their names, and the CLI's internal ones.
+    for (const text of ['/goal tests pass', '/loop 5m /compact', '/proactive', '/fast', '/advisor', '/output-style', '/usage-credits', '/plan', '/allowed-tools', '/__remote-workflow']) {
+      await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text }), text).rejects.toThrow('does not run in the app.');
+    }
+    // A command the CLI lists under a new name with a refused alias is refused by its new name too.
+    h.proc('A').emit({ type: 'commands', commands: [...['compact', 'review'].map(command), { ...command('fresh-start'), aliases: ['clear'] }] });
+    expect(h.chat('A').commands.map((c) => c.name)).toEqual(['compact', 'review']);
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/fresh-start' })).rejects.toThrow('/fresh-start does not run in the app. It would start a conversation');
+    // While it asks the user, text is the answer; one of its commands is not.
+    const question = { question: 'Which format?', header: '', options: [{ label: 'ISO', description: '' }], multiSelect: false };
+    h.proc('A').emit({ type: 'item', item: { type: 'question', requestId: 'q1', questions: [question] } });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' })).rejects.toThrow(/answer its question first/);
+    expect(h.proc('A').answers).toEqual([]);
+    await h.cmd({ type: 'answer_question', chatId: h.chat('A').id, requestId: 'q1', answers: { 'Which format?': 'ISO' } });
+    // A note from the app waiting for A's next turn is not glued in front of a command: it goes with the next message.
+    const b = await h.cmd<{ id: string }>({ type: 'open_chat', projectId: h.chat('A').projectId, taskId: null, parentId: h.chat('A').id, name: 'B', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.waitFor(() => h.chat('B').state === 'idle', 'B started');
+    await h.cmd({ type: 'send', chatId: b.id, text: 'use ISO dates' });
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' });
+    expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result))).toMatchObject({ prompt: '/compact keep the plan' });
+    await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go on' });
+    const next = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1]);
+    expect(next.prompt).toMatch(/^\[Note from the app\] The user wrote to your chat "B": use ISO dates\n\ngo on$/);
   });
 });
 

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
+import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
 import type { AccountEntry } from '../../src/engine/accounts.js';
 import { Engine } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -34,6 +34,7 @@ export interface Turn {
   prompt: string;
   result: string | null;
   error?: string;
+  images?: PromptImage[];
 }
 
 export class FakeProcess implements ChatProcess {
@@ -67,14 +68,14 @@ export class FakeProcess implements ChatProcess {
     return this.client;
   }
 
-  prompt(text: string): void {
+  prompt(text: string, images?: PromptImage[]): void {
     if (this.inTurn) throw new Error(`${this.name}: prompt() during a turn`);
     this.inTurn = true;
     if (!this.sessionSent) {
       this.sessionSent = true;
       this.emit({ type: 'session', sessionId: this.options.resumeSessionId ?? randomUUID() });
     }
-    const turn: Turn = { chat: this.name, prompt: text, result: null };
+    const turn: Turn = { chat: this.name, prompt: text, result: null, ...(images?.length ? { images } : {}) };
     this.fake.turns.push(turn);
     this.emit({ type: 'state', state: 'working' });
     const ctx: TurnContext = {
@@ -270,7 +271,7 @@ export async function startHarness(
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
   const gemini = new FakeAdapter('gemini', scripts, turns);
-  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now, worktreesDir: worktrees });
+  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now, worktreesDir: worktrees, imagesDir: path.join(dataDir, 'images') });
   await engine.probeAccounts();
   const token = randomUUID();
   const server = await startServer({ engine, token, allowedOrigins: opts.allowedOrigins ?? [] });

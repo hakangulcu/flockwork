@@ -266,6 +266,8 @@ export class DemoEngine implements Connection {
           limitResetsAt: null,
           unread: false,
           openReason: null,
+          commands: [],
+          imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
         };
         this.emit({ type: 'chat', chat });
@@ -302,6 +304,8 @@ export class DemoEngine implements Connection {
           limitResetsAt: null,
           unread: false,
           openReason: null,
+          commands: [],
+          imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
         };
         this.emit({ type: 'chat', chat });

@@ -1,0 +1,210 @@
+// The full-size chat view's rows, built from a chat's transcript. Pure: no React, no I/O.
+// A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
+// searches collapse into one row with a count.
+import type { FileDiff, Id, ImageRef, TranscriptEvent, UserQuestion } from '../shared/protocol';
+
+export interface ToolCall {
+  key: string; // unique in the chat: agy's call ids start again in each process
+  callId: string;
+  name: string;
+  input: unknown;
+  at: string;
+  endAt: string | null;
+  status: 'running' | 'ok' | 'failed';
+  result: string | null;
+  images: ImageRef[];
+  diffs: FileDiff[];
+  subagent: { description: string; done: boolean } | null;
+  children: ToolItem[]; // a subagent's own tool calls
+}
+
+export type ToolItem = { kind: 'tool'; key: string; tool: ToolCall } | { kind: 'group'; key: string; tools: ToolCall[] };
+
+export type Row =
+  | ToolItem
+  | { kind: 'user'; key: string; at: string; text: string; from: Id | 'user'; images: ImageRef[] }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'thinking'; key: string; text: string }
+  | { kind: 'permission'; key: string; requestId: string; tool: string; input: unknown }
+  | { kind: 'question'; key: string; requestId: string; questions: UserQuestion[]; raw: string | null }
+  | { kind: 'answered'; key: string; text: string }
+  | { kind: 'error'; key: string; text: string }
+  | { kind: 'turn'; key: string; at: string; costUsd: number | null; outputTokens: number | null };
+
+// Tools that only look: Claude's Read, Grep, Glob, LS, and agy's view_file, grep_search, find_by_name, list_dir and the like.
+const LOOKS = /^(Read|Grep|Glob|LS)$|^(view|read|grep|find|list|search|glob|codebase)(_|$)/i;
+const READS = /^Read$|^(view|read)(_|$)/i;
+const looks = (t: ToolCall) => LOOKS.test(t.name) && !t.subagent && !t.diffs.length && !t.images.length && !t.children.length;
+
+export function buildRows(events: TranscriptEvent[]): Row[] {
+  const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
+  const calls = new Map<string, ToolCall>(); // the latest call with each id
+  const before = new Set<ToolCall>(); // calls made before the last turn end or user message
+  for (const { chatId, seq, at, item } of events) {
+    // Keys carry the chat: fold state kept by key never spills into another chat.
+    const key = `${chatId}/s:${seq}`;
+    if (item.type === 'user_text' || item.type === 'turn_end') for (const t of calls.values()) before.add(t);
+    switch (item.type) {
+      case 'user_text':
+        rows.push({ kind: 'user', key, at, text: item.text, from: item.from, images: item.images ?? [] });
+        break;
+      case 'assistant_text':
+        rows.push({ kind: 'text', key, text: item.text });
+        break;
+      case 'thinking':
+        rows.push({ kind: 'thinking', key, text: item.text });
+        break;
+      case 'tool_call': {
+        // The same id again in the same turn repeats the call (the first one stands); after a turn end or a
+        // user message it is a new call (a new agy process numbers its calls from the start again).
+        const known = calls.get(item.callId);
+        if (known && !before.has(known)) break;
+        const tool: ToolCall = {
+          key: `${chatId}/t:${seq}`,
+          callId: item.callId,
+          name: item.name,
+          input: item.input,
+          at,
+          endAt: null,
+          status: 'running',
+          result: null,
+          images: [],
+          diffs: [],
+          subagent: null,
+          children: [],
+        };
+        calls.set(item.callId, tool);
+        const parent = item.subagentOf ? calls.get(item.subagentOf) : undefined;
+        if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
+        else rows.push({ kind: 'tool', key: tool.key, tool });
+        break;
+      }
+      case 'tool_result': {
+        const tool = calls.get(item.callId);
+        if (!tool) break;
+        tool.status = item.ok ? 'ok' : 'failed';
+        tool.endAt = at;
+        tool.result = item.text;
+        tool.images = item.images ?? [];
+        tool.diffs = item.diffs ?? [];
+        break;
+      }
+      case 'subagent': {
+        const tool = calls.get(item.callId);
+        if (tool) tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' };
+        break;
+      }
+      case 'permission_request':
+        rows.push({ kind: 'permission', key, requestId: item.requestId, tool: item.tool, input: item.input });
+        break;
+      case 'question':
+        rows.push({ kind: 'question', key, requestId: item.requestId, questions: item.questions, raw: item.raw ?? null });
+        break;
+      case 'question_answered':
+        rows.push({ kind: 'answered', key, text: item.text });
+        break;
+      case 'error':
+        rows.push({ kind: 'error', key, text: item.text });
+        break;
+      case 'turn_end':
+        rows.push({ kind: 'turn', key, at, costUsd: item.costUsd, outputTokens: item.outputTokens });
+        break;
+    }
+  }
+  // A turn that ended (or a chat that stopped) leaves no call running.
+  for (const tool of calls.values()) tool.children = group(tool.children);
+  return group(rows as Row[]);
+}
+
+// Collapses runs of two or more looking tool calls into one group row.
+function group<T extends Row>(rows: T[]): T[] {
+  const out: T[] = [];
+  let run: ToolCall[] = [];
+  const flush = () => {
+    if (run.length === 1) out.push({ kind: 'tool', key: run[0]!.key, tool: run[0]! } as T);
+    else if (run.length > 1) out.push({ kind: 'group', key: 'g:' + run[0]!.key, tools: run } as T);
+    run = [];
+  };
+  for (const row of rows) {
+    if (row.kind === 'tool' && looks(row.tool)) {
+      run.push(row.tool);
+      continue;
+    }
+    flush();
+    out.push(row);
+  }
+  flush();
+  return out;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function groupLabel(tools: ToolCall[]): string {
+  const reads = tools.filter((t) => READS.test(t.name)).length;
+  const searches = tools.length - reads;
+  const parts = [reads ? `Read ${plural(reads, 'file', 'files')}` : '', searches ? `searched ${plural(searches, 'time', 'times')}` : ''].filter(Boolean);
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// The tool's name as shown: MCP tools as "tool (server)".
+export function toolName(name: string): string {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  return m ? `${m[2]} (${m[1]})` : name;
+}
+
+const KEYS = ['command', 'CommandLine', 'file_path', 'filePath', 'notebook_path', 'TargetFile', 'AbsolutePath', 'path', 'pattern', 'Pattern', 'Query', 'query', 'url', 'Url', 'description', 'prompt', 'to', 'name'];
+
+// The call's main argument: the command, the file, the pattern, the subagent's job.
+export function mainArg(name: string, input: unknown, home = ''): string {
+  if (!input || typeof input !== 'object') return typeof input === 'string' ? input : '';
+  const i = input as Record<string, unknown>;
+  let value = KEYS.map((k) => i[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  if (value === undefined) value = Object.values(i).find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  if (value === undefined) return '';
+  if (name === 'Grep' && typeof i.path === 'string' && typeof i.pattern === 'string') value = `${i.pattern} in ${i.path}`;
+  const line = value.split('\n')[0]!.trim();
+  return home && line.startsWith(home + '/') ? '~' + line.slice(home.length) : line;
+}
+
+export function duration(from: string, to: string | null): string {
+  if (!to) return '';
+  const ms = Date.parse(to) - Date.parse(from);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+export function diffStats(diff: FileDiff): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const h of diff.hunks) for (const l of h.lines) l.startsWith('+') ? added++ : l.startsWith('-') ? removed++ : 0;
+  return { added, removed };
+}
+
+// Long text folds to its first lines until the user asks for all of it.
+export function fold(text: string, lines: number): { shown: string; hidden: number } {
+  const all = text.split('\n');
+  if (all.length <= lines + 2) return { shown: text, hidden: 0 };
+  return { shown: all.slice(0, lines).join('\n'), hidden: all.length - lines };
+}
+
+// Which rows of a long list to draw: the ones in view plus `overscan` pixels on each side,
+// with the space of the rows above and below kept by two spacers.
+export function windowRange(
+  heights: readonly number[],
+  scrollTop: number,
+  viewport: number,
+  overscan: number,
+): { start: number; end: number; before: number; after: number } {
+  let y = 0;
+  let start = 0;
+  while (start < heights.length && y + heights[start]! < scrollTop - overscan) y += heights[start++]!;
+  const before = y;
+  let end = start;
+  while (end < heights.length && y < scrollTop + viewport + overscan) y += heights[end++]!;
+  let after = 0;
+  for (let i = end; i < heights.length; i++) after += heights[i]!;
+  return { start, end, before, after };
+}

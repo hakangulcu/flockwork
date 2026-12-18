@@ -14,3 +14,14 @@ export async function fetchTranscript(send: (body: WindowCommandBody) => Promise
     after = last.seq;
   }
 }
+
+// The last seq the window holds without a gap from the start: a fetch goes on from there, so what is held is not
+// fetched again (live events can arrive before the older ones were loaded).
+export function heldThrough(events: readonly TranscriptEvent[] | undefined): number {
+  let n = 0;
+  for (const e of events ?? []) {
+    if (e.seq !== n + 1) break;
+    n = e.seq;
+  }
+  return n;
+}

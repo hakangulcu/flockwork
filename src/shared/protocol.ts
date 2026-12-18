@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /* ---------- basics ---------- */
 
@@ -139,7 +139,19 @@ export interface Chat {
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account's limit resets, if known
   unread: boolean;
   openReason: string | null; // why its master opened a new chat instead of using an open one
+  // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
+  // minus the ones the app refuses. Empty until the chat has run once.
+  commands: SlashCommand[];
+  // Whether the chat takes pasted images. Claude: always. Gemini: what agy advertised; null = not known until it ran once.
+  imageInput: boolean | null;
   createdAt: IsoTime;
+}
+
+export interface SlashCommand {
+  name: string; // without the slash
+  description: string; // '' when the CLI gives none
+  hint: string; // what goes after the name, '' when none
+  aliases?: string[]; // other names the CLI takes for it
 }
 
 /* ---------- messages between chats: the map and the Messages log ---------- */
@@ -167,11 +179,12 @@ export interface PairCount {
 /* ---------- transcript: side panel and full-size chat view ---------- */
 
 export type TranscriptItem =
-  | { type: 'user_text'; text: string; from: Id | 'user' }
+  | { type: 'user_text'; text: string; from: Id | 'user'; images?: ImageRef[] }
   | { type: 'assistant_text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
-  | { type: 'tool_result'; callId: string; ok: boolean; text: string }
+  // images: images the tool returned; diffs: the files an edit tool changed
+  | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[] }
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
@@ -180,6 +193,39 @@ export type TranscriptItem =
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null } // costUsd: this turn's
   | { type: 'note'; text: string } // from the app, e.g. that a turn was cut when the app quit
   | { type: 'error'; text: string };
+
+// An image kept as a file in the engine's data folder; the window loads it with get_image.
+export interface ImageRef {
+  id: Id;
+  mimeType: string;
+  bytes: number;
+}
+
+// Images larger than this are not kept or sent: the model takes at most 5 MB of base64 per image (3.75 MB of image).
+export const IMAGE_MAX_BYTES = (5 * 1024 * 1024 * 3) / 4;
+
+// The image type its first bytes show (PNG, JPEG, GIF or WebP), or null: never the file name or a claimed type.
+export function imageTypeOf(head: Uint8Array): string | null {
+  const at = (offset: number, bytes: number[]) => bytes.every((b, i) => head[offset + i] === b);
+  if (at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (at(0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (at(0, [0x47, 0x49, 0x46, 0x38]) && (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61) return 'image/gif';
+  if (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50])) return 'image/webp';
+  return null;
+}
+
+// "3.8 MB", and the limit as "3.75 MB".
+export function megabytes(bytes: number): string {
+  return `${bytes === IMAGE_MAX_BYTES ? '3.75' : (bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// A unified diff of one file. Each line starts with ' ' (context), '+' (added) or '-' (removed).
+export interface FileDiff {
+  path: string;
+  created: boolean; // a new file: every line is added
+  hunks: { oldStart: number; newStart: number; lines: string[] }[];
+  truncated: boolean; // lines past the app's limit were left out
+}
 
 export interface UserQuestion {
   question: string;
@@ -277,7 +323,8 @@ export type WindowCommandBody =
       firstMessage: string | null;
       coder?: boolean; // answers for the code in its task; refused when the task has a coder
     }
-  | { type: 'send'; chatId: Id; text: string } // from the user: goes in at once, even while the chat works
+  // From the user: goes in at once, even while the chat works. images: base64, at most IMAGE_MAX_BYTES each.
+  | { type: 'send'; chatId: Id; text: string; images?: { mimeType: string; data: string }[] }
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
@@ -289,6 +336,7 @@ export type WindowCommandBody =
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
+  | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
   | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]

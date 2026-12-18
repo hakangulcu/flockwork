@@ -1,0 +1,588 @@
+// Parts of a chat that the side panel and the full-size view share: its settings, the composer (with the "/" menu
+// and images), permission and question cards, who sent a message, images and diffs.
+import { useEffect, useRef, useState } from 'react';
+import { ImageCache } from '../state/images';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { Model, inputText, shortPath } from '../model';
+import { diffStats, fold } from '../rows';
+import { useSession } from '../state/session';
+import { Own } from './icons';
+import { Meter } from '../map/MapView';
+
+export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+
+/* ---------- settings ---------- */
+
+export function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
+  const a = model.account(c.accountId);
+  const models = a.models.some((m) => m.id === c.model) ? a.models : [{ id: c.model, label: c.model, efforts: [], contextWindow: null }, ...a.models];
+  const efforts = model.modelInfo(c)?.efforts ?? [];
+  return (
+    <div className="set">
+      <label>
+        Account
+        <span className="fixed" title="The account is chosen when a chat opens and never changes">
+          <Own account={a} full />
+        </span>
+      </label>
+      <label>
+        Model
+        <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="hintw">A new model re-reads the whole chat.</p>
+      <label>
+        Effort
+        <select
+          value={c.effort ?? ''}
+          disabled={c.openElsewhere || !efforts.length}
+          onChange={(e) => void run({ type: 'set_effort', chatId: c.id, effort: e.target.value as Effort })}
+        >
+          {!efforts.length && <option value="">Not offered</option>}
+          {c.effort && !efforts.includes(c.effort) && <option value={c.effort}>{c.effort}</option>}
+          {efforts.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Permissions
+        <select
+          value={c.permissionMode}
+          disabled={c.openElsewhere}
+          onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
+        >
+          <option value="auto">Auto</option>
+          <option value="manual">Ask first</option>
+        </select>
+      </label>
+      {children}
+    </div>
+  );
+}
+
+/* ---------- composer ---------- */
+
+interface Pasted {
+  mimeType: string;
+  data: string; // base64
+  url: string; // for the preview
+  name: string;
+}
+
+
+// Why images cannot go to this chat, or null.
+export function imageRefusal(model: Model, c: Chat): string | null {
+  if (c.imageInput === false) return 'Images are not supported for this chat: its CLI does not take them.';
+  if (c.imageInput === null && model.account(c.accountId).provider === 'gemini') {
+    return 'Images: not known until this chat has run once (agy says whether it takes them).';
+  }
+  return null;
+}
+
+// The type comes from the file's first bytes (the name and the browser's guess do not count); the engine checks again.
+async function readImage(file: File): Promise<Pasted> {
+  const type = imageTypeOf(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+  if (!type) throw new Error(`${file.name || 'That file'} is not a PNG, JPEG, GIF or WebP image.`);
+  if (file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name || 'That image'} is ${megabytes(file.size)}; images up to ${megabytes(IMAGE_MAX_BYTES)} can be sent.`);
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('The image could not be read.'));
+    reader.readAsDataURL(file);
+  });
+  return { mimeType: type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' };
+}
+
+export function Composer(props: {
+  model: Model;
+  c: Chat;
+  run: Run;
+  placeholder: string;
+  drafted?: string; // text to put in the input once
+  onDrafted?(): void;
+  footer?: React.ReactNode;
+  big?: boolean;
+}) {
+  const { model, c, run, drafted, onDrafted } = props;
+  const [draft, setDraft] = useSession(`composer:${c.id}`, '');
+  const [images, setImages] = useState<Pasted[]>([]);
+  const [note, setNote] = useState('');
+  const [pick, setPick] = useState(0);
+  const [menuShut, setMenuShut] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!drafted) return;
+    setDraft(drafted);
+    onDrafted?.();
+  }, [drafted, onDrafted, setDraft]);
+
+  // The "/" menu: while the first word is a command being typed.
+  const typed = /^\/(\S*)$/.exec(draft)?.[1];
+  const query = typed?.toLowerCase() ?? '';
+  const matches =
+    typed === undefined
+      ? []
+      : c.commands
+          .filter((x) => x.name.toLowerCase().includes(query))
+          .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)))
+          .slice(0, 60);
+  const menu = typed !== undefined && !menuShut;
+  const at = Math.min(pick, Math.max(0, matches.length - 1));
+  useEffect(() => {
+    setPick(0);
+    if (typed === undefined) setMenuShut(false);
+  }, [typed]);
+  useEffect(() => {
+    document.querySelector('.cmds [aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [at]);
+
+  const choose = (name: string) => {
+    setDraft(`/${name} `);
+    setMenuShut(true);
+    box.current?.focus();
+  };
+
+  const add = (files: File[]) => {
+    const why = imageRefusal(model, c);
+    if (why) return setNote(why);
+    setNote('');
+    for (const f of files) {
+      readImage(f).then(
+        (img) => setImages((list) => (list.length >= 10 ? list : [...list, img])),
+        (e: unknown) => setNote(e instanceof Error ? e.message : String(e)),
+      );
+    }
+  };
+
+  const send = () => {
+    const text = draft.trim();
+    if ((!text && !images.length) || c.openElsewhere) return;
+    const sent = images;
+    setDraft('');
+    setImages([]);
+    setNote('');
+    run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }).catch(() => {
+      // Refused (a command the app does not run, an image too large): the text and images come back to fix.
+      setDraft((d) => d || text);
+      setImages((list) => (list.length ? list : sent));
+    });
+  };
+
+  return (
+    <form
+      className={'say' + (props.big ? ' big' : '')}
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
+        if (!files.length) return;
+        e.preventDefault();
+        add(files);
+      }}
+    >
+      {menu && (
+        <div className="cmds" role="listbox" aria-label="Commands">
+          {matches.map((x, i) => (
+            <button
+              key={x.name}
+              type="button"
+              role="option"
+              aria-selected={i === at}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(x.name)}
+            >
+              <b>/{x.name}</b>
+              {x.hint && <span className="hint2">{x.hint}</span>}
+              {x.description && <small>{x.description}</small>}
+            </button>
+          ))}
+          {!matches.length && (
+            <p className="note">
+              {c.commands.length ? `No command starts with "/${typed}".` : 'No commands known yet: the chat reports them once it has started.'}
+            </p>
+          )}
+        </div>
+      )}
+      {images.length > 0 && (
+        <div className="pasted">
+          {images.map((img, i) => (
+            <span key={i}>
+              <img src={img.url} alt={img.name} />
+              <button type="button" aria-label={`Remove ${img.name}`} onClick={() => setImages((list) => list.filter((_, j) => j !== i))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="in">
+        <textarea
+          ref={box}
+          rows={props.big ? 2 : 1}
+          value={draft}
+          disabled={c.openElsewhere}
+          aria-label={`Message ${c.name}`}
+          placeholder={props.placeholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+            if (!files.length) return;
+            e.preventDefault();
+            add(files);
+          }}
+          onKeyDown={(e) => {
+            if (menu && matches.length) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setPick((at + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing)) {
+                e.preventDefault();
+                choose(matches[at]!.name);
+                return;
+              }
+            }
+            if (menu && e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation(); // closes the menu only, not the view
+              setMenuShut(true);
+              return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <button className="btn main" disabled={c.openElsewhere}>
+          Send
+        </button>
+      </div>
+      {note && (
+        <p className="warn" role="alert">
+          {note}
+        </p>
+      )}
+      {props.footer}
+    </form>
+  );
+}
+
+/* ---------- cards ---------- */
+
+export function PermissionCard({ tool, input, onAnswer }: { tool: string; input: unknown; onAnswer(allow: boolean): void }) {
+  return (
+    <div className="permit">
+      <p>Wants to {tool === 'Bash' ? 'run a command' : `use ${tool}`}</p>
+      <code>{inputText(input)}</code>
+      <div>
+        <button className="btn main" onClick={() => onAnswer(true)}>
+          Allow
+        </button>
+        <button className="btn" onClick={() => onAnswer(false)}>
+          Deny
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// A question the chat asked the user: pick an option (or several), or write an own answer (here or in the
+// message box), or skip it. One that could not be read shows raw, with Skip only: the chat waits for an answer.
+// What was picked so far survives the card unmounting (a long transcript draws only the rows in view).
+const drafts = new Map<string, { picked: Record<number, string[]>; own: Record<number, string> }>();
+
+export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw: string | null; onAnswer(answers: Record<string, string> | null): void }) {
+  const { id, questions, raw, onAnswer } = props;
+  const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
+  const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
+  const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
+    setPickedState((p) => {
+      const next = f(p);
+      drafts.set(id, { picked: next, own: drafts.get(id)?.own ?? {} });
+      return next;
+    });
+  const setOwn = (f: (p: Record<number, string>) => Record<number, string>) =>
+    setOwnState((p) => {
+      const next = f(p);
+      drafts.set(id, { picked: drafts.get(id)?.picked ?? {}, own: next });
+      return next;
+    });
+  const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
+  const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
+  const pick = (i: number, q: UserQuestion, label: string) =>
+    setPicked((p) => {
+      const now = p[i] ?? [];
+      const next = q.multiSelect ? (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]) : [label];
+      return { ...p, [i]: next };
+    });
+  return (
+    <div className="permit ask" role="group" aria-label="Question for you">
+      {questions.map((q, i) => (
+        <div key={i} className="q">
+          <p>
+            {q.header ? `${q.header}: ` : ''}
+            {q.question}
+          </p>
+          <div className="opts">
+            {q.options.map((o) => (
+              <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
+                {o.label}
+                {o.description && <small>{o.description}</small>}
+              </button>
+            ))}
+            <input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+          </div>
+        </div>
+      ))}
+      {!questions.length && (
+        <div className="q">
+          <p>It asked a question the app could not read:</p>
+          <pre>{raw ?? 'no details'}</pre>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        {questions.length > 0 && (
+          <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+            Answer
+          </button>
+        )}
+        <button className="btn" title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
+          Skip
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Who sent a message that came from another chat: its account colour and name, linked to that chat.
+export function Sender({ model, c, from, onOpen }: { model: Model; c: Chat; from: Id; onOpen?(id: Id): void }) {
+  const f = model.chat(from);
+  if (!f) return <div className="who">from a closed chat</div>;
+  const where = f.projectId !== c.projectId ? ` in ${model.project(f.projectId)?.name ?? ''}` : '';
+  return (
+    <div className="who">
+      from <Own account={model.account(f.accountId)} />{' '}
+      {onOpen ? (
+        <button className="link" title={`Open ${f.name}`} onClick={() => onOpen(f.id)}>
+          {f.name}
+        </button>
+      ) : (
+        <b>{f.name}</b>
+      )}
+      {where}
+    </div>
+  );
+}
+
+// The chat that should take over work a master gave to a new chat: another chat under the same master,
+// preferably on another account (the prototype's rule).
+export function mergeTarget(model: Model, c: Chat): Chat | undefined {
+  if (!c.parentId) return undefined;
+  const sibs = model.kids(c.parentId).filter((k) => k.id !== c.id && k.state !== 'stopped' && model.live(k));
+  return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
+}
+
+// Hand its managed chats to another chat of the project (only for a chat that manages some).
+export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  const [heir, setHeir] = useState('');
+  const k = model.kids(c.id).filter((x) => model.live(x));
+  if (!k.length) return null;
+  const heirs = model.chats.filter((x) => x.projectId === c.projectId && x.id !== c.id && model.live(x) && x.state !== 'stopped');
+  return (
+    <div className="row2 w">
+      <label>
+        Hand over master to
+        <select value={heir} onChange={(e) => setHeir(e.target.value)}>
+          <option value="">Choose a chat</option>
+          {heirs.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name} ({model.account(x.accountId).name})
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="btn"
+        disabled={!heir}
+        title="Its chats and open questions move too"
+        onClick={() => {
+          const to = model.chat(heir);
+          if (!to) return;
+          setHeir('');
+          void run({ type: 'hand_over_master', fromChatId: c.id, toChatId: to.id }, `${to.name} now manages the chats of ${c.name}`);
+        }}
+      >
+        Hand over
+      </button>
+    </div>
+  );
+}
+
+// Why a master opened it (with "Use an open chat instead"), what it already knows, what it asks first, its context.
+export function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
+  const up = model.chat(c.parentId);
+  const target = c.openReason ? mergeTarget(model, c) : undefined;
+  const knows = c.card.knows.split(/,\s+/).filter(Boolean);
+  return (
+    <div className="mem">
+      {c.openReason && up && (
+        <p style={{ marginBottom: 9 }}>
+          <b style={{ color: 'var(--ink)' }}>New chat, opened by {up.name}.</b> {c.openReason}{' '}
+          {target && (
+            <button style={{ color: 'var(--accent)' }} onClick={() => onMerge(c.id, target.id)}>
+              Use an open chat instead
+            </button>
+          )}
+        </p>
+      )}
+      {knows.length > 0 && (
+        <>
+          <p style={{ marginBottom: 5 }}>Already knows</p>
+          <div className="tags">
+            {knows.map((x) => (
+              <span key={x} className="tag">
+                {x}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      {c.card.asksUserFirst && <p style={{ marginBottom: 6 }}>Asks you first: {c.card.asksUserFirst}</p>}
+      <Meter model={model} c={c} jobs={model.infoOf(c).jobs} />
+    </div>
+  );
+}
+
+// Under the composer of a managed chat: its master hears about what the user writes here.
+export function ComposerFooter({ model, c }: { model: Model; c: Chat }) {
+  const up = model.chat(c.parentId);
+  return up ? <p>{up.name} is told when you change the direction here.</p> : null;
+}
+
+/* ---------- images and diffs ---------- */
+
+// Shown images as Blob URLs; ones no row shows are freed past 100 MB.
+const images = new ImageCache(100 * 1024 * 1024);
+
+// An image kept by the engine, loaded once per window while some row shows it.
+export function Img({ image, run }: { image: ImageRef; run: Run }) {
+  const [url, setUrl] = useState<string | null>(() => images.peek(image.id));
+  const [failed, setFailed] = useState(false);
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    let live = true;
+    images
+      .acquire(image.id, () => run({ type: 'get_image', imageId: image.id }) as Promise<{ mimeType: string; data: string }>)
+      .then(
+        (u) => live && setUrl(u),
+        () => live && setFailed(true),
+      );
+    return () => {
+      live = false;
+      images.release(image.id);
+    };
+  }, [image.id, run]);
+  if (failed) return <span className="img gone">Image not available</span>;
+  if (!url) return <span className="img wait">Loading image…</span>;
+  return (
+    <button type="button" className={'img' + (big ? ' big' : '')} title={big ? 'Smaller' : 'Larger'} onClick={() => setBig((b) => !b)}>
+      <img src={url} alt={`Image, ${megabytes(image.bytes)}`} />
+    </button>
+  );
+}
+
+const DIFF_LINES = 24;
+// What the user unfolded, by id: rows of a long transcript unmount when scrolled away and must come back unfolded.
+const unfolded = new Set<string>();
+function useUnfolded(id: string): [boolean, () => void] {
+  const [all, setAll] = useState(() => unfolded.has(id));
+  return [
+    all,
+    () => {
+      unfolded.add(id);
+      setAll(true);
+    },
+  ];
+}
+
+export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
+  const [all, showAll] = useUnfolded(id);
+  const { added, removed } = diffStats(diff);
+  const total = diff.hunks.reduce((n, h) => n + h.lines.length, 0);
+  let left = all ? Infinity : DIFF_LINES;
+  return (
+    <div className="diff">
+      <div className="dh">
+        <code>{shortPath(diff.path)}</code>
+        {diff.created && <span className="tag">new file</span>}
+        <span className="add">+{added}</span>
+        <span className="del">−{removed}</span>
+      </div>
+      <div className="dl">
+        {diff.hunks.map((h, hi) => {
+          if (left <= 0) return null;
+          let o = h.oldStart;
+          let n = h.newStart;
+          const lines = h.lines.slice(0, left);
+          left -= lines.length;
+          return (
+            <div key={hi}>
+              {hi > 0 && <div className="gap">⋯</div>}
+              {lines.map((l, i) => {
+                const k = l[0];
+                const row = (
+                  <div key={i} className={k === '+' ? 'a' : k === '-' ? 'd' : ''}>
+                    <i>{k === '+' ? '' : o}</i>
+                    <i>{k === '-' ? '' : n}</i>
+                    <span>{k === ' ' ? ' ' : k}</span>
+                    <pre>{l.slice(1)}</pre>
+                  </div>
+                );
+                if (k !== '+') o++;
+                if (k !== '-') n++;
+                return row;
+              })}
+            </div>
+          );
+        })}
+      </div>
+      {!all && total > DIFF_LINES && (
+        <button className="more" onClick={showAll}>
+          Show all {total} lines
+        </button>
+      )}
+      {diff.truncated && <p className="note">The rest of this diff was too long to keep.</p>}
+    </div>
+  );
+}
+
+// Long text, folded to its first lines with "Show all".
+export function Folded({ text, lines, className, id }: { text: string; lines: number; className?: string; id: string }) {
+  const [all, showAll] = useUnfolded(id);
+  const f = fold(text, lines);
+  return (
+    <>
+      <pre className={className}>{all ? text : f.shown}</pre>
+      {!all && f.hidden > 0 && (
+        <button className="more" onClick={showAll}>
+          Show all ({f.hidden} more lines)
+        </button>
+      )}
+    </>
+  );
+}

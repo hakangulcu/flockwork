@@ -34,7 +34,7 @@ const csp = (connection: ConnectionInfo) =>
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:", // blob: the window's own object URLs for images it loaded from the engine
     `connect-src ${connection.mode === 'engine' ? `ws://127.0.0.1:${connection.port}` : "'none'"}`,
     "object-src 'none'",
     "base-uri 'none'",

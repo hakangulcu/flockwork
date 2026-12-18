@@ -83,6 +83,7 @@ export function Tree(props: {
   sel: string | null;
   only: Id | null;
   onOpen(id: Id): void;
+  onFull(id: Id): void; // double-click: the chat full size
   onGo(v: string): void;
   onTask(id: Id): void;
   onOnly(id: Id | null): void;
@@ -92,7 +93,7 @@ export function Tree(props: {
   const cs = view === 'all' ? live : live.filter((c) => c.projectId === view);
   const leaf = (c: Chat, d: number): React.ReactNode => (
     <div key={c.id} style={{ display: 'contents' }}>
-      <button className={'tr' + (sel === c.id ? ' on' : '')} style={{ '--d': d } as React.CSSProperties} onClick={() => props.onOpen(c.id)}>
+      <button className={'tr' + (sel === c.id ? ' on' : '')} style={{ '--d': d } as React.CSSProperties} onClick={() => props.onOpen(c.id)} onDoubleClick={() => props.onFull(c.id)}>
         <i className={'st ' + model.dot(c)} />
         <span className={'n' + (c.unread ? ' unread' : '')}>{c.name}</span>
         <Own account={model.account(c.accountId)} />

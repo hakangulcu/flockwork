@@ -5,10 +5,12 @@ import type {
   Account,
   Effort,
   ExistingChat,
+  ImageRef,
   LimitWindow,
   ModelInfo,
   PermissionMode,
   Provider,
+  SlashCommand,
   TranscriptItem,
 } from '../../shared/protocol.js';
 
@@ -40,6 +42,15 @@ export interface StartOptions {
   instructions: string;
   // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
   mcp: { name: string; url: string; headers: Record<string, string> };
+  // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
+  // null when it is not kept (too large, an unknown type): the adapter then says so in the result text.
+  saveImage(mimeType: string, base64: string): ImageRef | null; // the engine reads the type from the bytes
+}
+
+// An image the user sends with a message.
+export interface PromptImage {
+  mimeType: string;
+  data: string; // base64
 }
 
 export interface TurnUsage {
@@ -58,14 +69,16 @@ export type ChatProcessEvent =
   | { type: 'turn_end'; resultText: string; usage: TurnUsage }
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
   | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run
+  | { type: 'commands'; commands: SlashCommand[] } // the chat's slash commands, whenever the CLI reports them
+  | { type: 'image_input'; supported: boolean } // whether prompts may carry images (Gemini: as agy advertises)
   | { type: 'exit'; code: number | null; error: string | null }; // without a stop() call this means crashed
 
 export interface ChatProcess {
   readonly provider: Provider;
   // Start a turn. The core calls it only when the chat is not in a turn.
-  prompt(text: string): void;
+  prompt(text: string, images?: PromptImage[]): void;
   // A message from the user while a turn runs: delivered as soon as the CLI allows.
-  sendNow(text: string): void;
+  sendNow(text: string, images?: PromptImage[]): void;
   answerPermission(requestId: string, allow: boolean): void;
   // The user's answer to a 'question' item: question text -> answer. Null refuses the question (the user skipped it,
   // or it could not be read); `note` then says why or holds the user's own words.

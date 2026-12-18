@@ -13,6 +13,7 @@ import {
   type EngineEvent,
   type FinishResult,
   type Id,
+  type ImageRef,
   type Message,
   type Project,
   type RuleSet,
@@ -23,7 +24,10 @@ import {
   type WindowCommand,
   type Effort,
 } from '../shared/protocol.js';
-import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent } from './adapters/types.js';
+import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
+import { commandRefusal, refusals, usableCommands } from './commands.js';
+import { slashName } from './adapters/common.js';
+import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
@@ -72,6 +76,7 @@ interface Delivery {
   from: Id | 'user';
   waiter: AskRec | null; // answered by the turn this delivery starts
   messageId: Id | null;
+  images?: { refs: ImageRef[]; data: PromptImage[] }; // pasted by the user: kept in the data folder, sent with the text
 }
 
 // Whom a turn works for. 'user': the user started it or wrote during it. 'own': the answer to one of the chat's own
@@ -81,6 +86,7 @@ const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter
 
 interface Runtime {
   token: string;
+  refusedCommands: ReadonlyMap<string, string>; // the CLI's own names for commands the app refuses
   proc: ChatProcess | null;
   starting: boolean;
   startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
@@ -111,6 +117,7 @@ export interface EngineOptions {
   now?: () => number;
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
+  imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
@@ -137,6 +144,7 @@ export class Engine {
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
+  private readonly images: ImageStore | null;
   private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
   // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
   private readonly setups = new Map<Id, Pick<SetupRun, 'end'> & { done: Promise<void>; command: string }>();
@@ -153,6 +161,7 @@ export class Engine {
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
+    this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
 
     for (const entry of options.accounts) {
       const key = accountKey(entry);
@@ -193,6 +202,9 @@ export class Engine {
       }
       chat.waitingFor = null;
       chat.limitResetsAt = null;
+      // Chats stored before the full-size view lack these.
+      chat.commands ??= [];
+      chat.imageInput ??= this.accounts.get(chat.accountId)?.provider === 'claude' ? true : null;
       this.store.putChat(chat);
       this.chats.set(chat.id, chat);
     }
@@ -425,6 +437,7 @@ export class Engine {
     if (!r) {
       r = {
         token: randomBytes(24).toString('hex'),
+        refusedCommands: new Map(),
         proc: null,
         starting: false,
         startGen: 0,
@@ -531,6 +544,7 @@ export class Engine {
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
         },
+        saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
       }),
     );
     r.startPromise = started.then(
@@ -651,6 +665,21 @@ export class Engine {
           const edited = r.edited;
           r.edited = [];
           void this.checkCode(chat.taskId, this.tasks.get(chat.taskId)?.coderChatId === chat.id ? edited : null);
+        }
+        return;
+      case 'commands': {
+        r.refusedCommands = refusals(event.commands);
+        const commands = usableCommands(event.commands);
+        if (JSON.stringify(commands) !== JSON.stringify(chat.commands)) {
+          chat.commands = commands;
+          this.saveChat(chat);
+        }
+        return;
+      }
+      case 'image_input':
+        if (chat.imageInput !== event.supported) {
+          chat.imageInput = event.supported;
+          this.saveChat(chat);
         }
         return;
       case 'limits': {
@@ -853,17 +882,18 @@ export class Engine {
     r.turnWaiters = d.waiter ? [d.waiter] : [];
     this.setMessageStatus(d.messageId, 'delivered');
     let text = d.text;
-    // Notes about the user's messages to this chat's managed chats are read on its next turn.
-    const notes = this.store.messagesTo(chat.id, 'note', 'queued');
+    // Notes about the user's messages to this chat's managed chats are read on its next turn; never in front of
+    // a slash command, which must be the whole prompt: they wait for the turn after it.
+    const notes = slashName(d.text) ? [] : this.store.messagesTo(chat.id, 'note', 'queued');
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
       for (const n of notes) this.saveMessage({ ...n, status: 'delivered' });
     }
-    this.transcript(chat.id, { type: 'user_text', text, from: d.from });
+    this.transcript(chat.id, { type: 'user_text', text, from: d.from, ...(d.images ? { images: d.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
-      r.proc!.prompt(text);
+      r.proc!.prompt(text, d.images?.data);
     } catch (err) {
       // An adapter that refuses the prompt must not take the engine down: the turn fails instead.
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
@@ -1556,7 +1586,10 @@ export class Engine {
   /* ---------- records the window and the tools create ---------- */
 
   private createChat(
-    c: Omit<Chat, 'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'limitResetsAt'> & {
+    c: Omit<
+      Chat,
+      'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'limitResetsAt' | 'commands' | 'imageInput'
+    > & {
       openElsewhere?: boolean;
     },
   ): Chat {
@@ -1572,6 +1605,8 @@ export class Engine {
       openElsewhere: c.openElsewhere ?? false,
       limitResetsAt: null,
       unread: false,
+      commands: [],
+      imageInput: this.accounts.get(c.accountId)?.provider === 'claude' ? true : null,
       createdAt: this.iso(),
     };
     this.chats.set(chat.id, chat);
@@ -1605,14 +1640,23 @@ export class Engine {
     if (refusal) throw new Error(`Refused: ${refusal}.`);
   }
 
-  private async userSend(chat: Chat, text: string): Promise<void> {
+  private async userSend(chat: Chat, text: string, pasted: { mimeType: string; data: string }[] = []): Promise<void> {
     if (await this.stillOpenElsewhere(chat)) {
       throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
     }
     const done = this.doneText(chat);
     if (done) throw new Error(done);
+    const refused = commandRefusal(text, this.runtime(chat.id).refusedCommands);
+    if (refused) throw new Error(refused);
+    if (!text.trim() && !pasted.length) throw new Error('Write a message or add an image.');
     const r = this.runtime(chat.id);
     const [open] = r.userQuestions;
+    if (pasted.length && r.proc && open) throw new Error('It waits for an answer to its question: answer it first, then send the image.');
+    const command = slashName(text);
+    if (r.proc && open && command && chat.commands.some((x) => x.name === command)) {
+      throw new Error(`It waits for an answer to its question: answer its question first, then run /${command}.`);
+    }
+    const images = pasted.length ? this.keepImages(chat, pasted) : undefined;
     if (r.proc && open) {
       // While it asks the user, what the user writes is their answer, in their own words.
       const [requestId, questions] = open;
@@ -1633,14 +1677,18 @@ export class Engine {
       // Its master reads this on its next turn, without being woken.
       this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
     }
-    const d: Delivery = { text, from: 'user', waiter: null, messageId: message.id };
+    const d: Delivery = { text, from: 'user', waiter: null, messageId: message.id, images };
     if (!r.proc) {
       r.queue.unshift(d); // the user's message goes first, once the process runs
       this.ensureProcess(chat);
+    } else if (r.inTurn && command) {
+      // A command waits for the turn to end and runs as its own turn: sent now, the CLI would take it as text.
+      r.queue.unshift(d);
+      this.setMessageStatus(d.messageId, 'queued');
     } else if (r.inTurn) {
-      this.transcript(chat.id, { type: 'user_text', text, from: 'user' });
+      this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
       r.turnFor = 'user';
-      r.proc.sendNow(text);
+      r.proc.sendNow(text, images?.data);
       // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
       for (const rec of [...r.outgoing]) this.ticket(rec);
     } else {
@@ -1651,6 +1699,20 @@ export class Engine {
   // The app chat that holds this session of this account, if any.
   private holder(accountId: Id, sessionId: string): Chat | undefined {
     return [...this.chats.values()].find((c) => c.accountId === accountId && c.sessionId === sessionId);
+  }
+
+  // Checks the user's pasted images and keeps them as files. Throws with the reason when one cannot be sent.
+  private keepImages(chat: Chat, pasted: { mimeType: string; data: string }[]): { refs: ImageRef[]; data: PromptImage[] } {
+    if (!this.images) throw new Error('This engine keeps no images.');
+    if (chat.imageInput === false) throw new Error(`"${chat.name}" does not take images: its CLI did not offer image input.`);
+    if (pasted.length > 10) throw new Error('At most 10 images go with one message.');
+    for (const p of pasted) {
+      const found = inspectImage(p.data);
+      if ('problem' in found) throw new Error(found.problem);
+    }
+    const refs = pasted.map((p) => this.images!.save(p.data));
+    // The CLI gets the type the bytes show, not the one the window claimed.
+    return { refs, data: pasted.map((p, i) => ({ mimeType: refs[i]!.mimeType, data: p.data })) };
   }
 
   private async stopChat(chat: Chat): Promise<void> {
@@ -1863,7 +1925,7 @@ export class Engine {
       }
       case 'send': {
         const chat = this.chat(cmd.chatId);
-        await this.userSend(chat, cmd.text);
+        await this.userSend(chat, cmd.text, cmd.images);
         return null;
       }
       case 'answer_permission': {
@@ -1918,6 +1980,9 @@ export class Engine {
       case 'get_transcript':
         this.chat(cmd.chatId);
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+      case 'get_image':
+        if (!this.images) throw new Error('This engine keeps no images.');
+        return this.images.read(cmd.imageId);
       case 'get_messages':
         return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
       case 'set_rules': {

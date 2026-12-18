@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
-import { FAKE_AGY, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
+import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
@@ -29,6 +29,7 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
   const dir = tempDir();
   const sc = scenario(dir, { sessionId: 'gem-1', configOptions: CONFIG, ...body });
   const adapter = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE_AGY, sc.file], ...options });
+  const images = imageSaver();
   const start = async (options: Partial<StartOptions> = {}) => {
     const chat = await adapter.start({
       account: account('gemini'),
@@ -40,13 +41,14 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
       resumeSessionId: null,
       instructions: 'You are a chat in Orchestrator.',
       mcp: MCP,
+      saveImage: images.saveImage,
       ...options,
     });
     started.push(chat);
     return chat;
   };
   const requests = (method: string) => sc.records().filter((r) => r.kind === 'request' && r.method === method).map((r) => r.params);
-  return { adapter, start, records: sc.records, requests, dir };
+  return { adapter, start, records: sc.records, requests, dir, images };
 }
 
 // The id of the latest permission request a chat reported.
@@ -111,6 +113,7 @@ describe('gemini adapter', () => {
     ]);
     expect(events).toEqual([
       { type: 'session', sessionId: 'gem-1' },
+      { type: 'image_input', supported: false },
       { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'thinking', text: 'Thinking' } },
       { type: 'item', item: { type: 'assistant_text', text: 'Hello' } },
@@ -148,6 +151,90 @@ describe('gemini adapter', () => {
     expect(records().filter((r) => r.kind === 'answer')).toEqual([{ kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } }]);
     expect(events.some((e) => e.type === 'item' && (e.item.type === 'assistant_text' || e.item.type === 'permission_request'))).toBe(false);
     expect(events[0]).toEqual({ type: 'session', sessionId: 'gem-old' });
+  });
+
+  it('reports slash commands and image input, sends images, and shows diffs and images of tool calls', async () => {
+    const png = Buffer.from('fake png bytes').toString('base64');
+    const png2 = Buffer.from('other png bytes').toString('base64');
+    const { start, requests, images } = setup({
+      promptCapabilities: { image: true },
+      afterOpen: [
+        { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review the changes', input: { hint: 'what to look at' } }, { name: 'logout', description: 'Sign out' }] },
+      ],
+      turns: [
+        [
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Write new.txt', name: 'write_to_file', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'completed', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a.txt', name: 'replace_file_content', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/a.txt', oldText: 'a\nb\nc\n', newText: 'a\nB\nc\n' }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' } },
+          // Each update's content replaces the one before: the same image again is not kept twice.
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'View pic.png', name: 'view_file', kind: 'read', status: 'pending', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'in_progress', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: png2 } }] } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: png } }, { type: 'content', content: { type: 'image', mimeType: 'image/png', data: png2 } }] } },
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    await waitFor((e) => e.type === 'commands');
+    chat.prompt('Look at this', [{ mimeType: 'image/png', data: png }]);
+    await waitFor((e) => e.type === 'turn_end');
+
+    expect(events.find((e) => e.type === 'image_input')).toEqual({ type: 'image_input', supported: true });
+    // The adapter passes the CLI's list on; the engine leaves out the ones it refuses.
+    expect(events.find((e) => e.type === 'commands')).toEqual({
+      type: 'commands',
+      commands: [
+        { name: 'review', description: 'Review the changes', hint: 'what to look at' },
+        { name: 'logout', description: 'Sign out', hint: '' },
+      ],
+    });
+    expect(requests('session/prompt')[0].prompt).toEqual([
+      { type: 'image', mimeType: 'image/png', data: png },
+      { type: 'text', text: expect.stringContaining('Look at this') },
+    ]);
+    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [e.item] : []));
+    expect(results.map((r) => [r.callId, r.diffs, r.images])).toEqual([
+      ['w1', [{ path: '/r/new.txt', created: true, truncated: false, hunks: [{ oldStart: 0, newStart: 1, lines: ['+one'] }] }], undefined],
+      ['e1', [{ path: '/r/a.txt', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: [' a', '-b', '+B', ' c'] }] }], undefined],
+      ['v1', undefined, [{ id: 'img-1', mimeType: 'image/png', bytes: expect.any(Number) }, { id: 'img-2', mimeType: 'image/png', bytes: expect.any(Number) }]],
+    ]);
+    expect(images.saved).toHaveLength(2);
+  });
+
+  it('sends a slash command to agy as the whole prompt: instructions wait, and queued messages are not glued to it', async () => {
+    const { start, requests } = setup({
+      turns: [[], [{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }], [], [], []],
+    });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('/review the parser');
+    await waitFor((e) => e.type === 'turn_end');
+    chat.prompt('First');
+    await waitFor((e) => e.type === 'state' && e.state === 'needs_permission');
+    chat.sendNow('Second');
+    chat.sendNow('/compact');
+    chat.sendNow('Third');
+    chat.answerPermission(askedId(events), true);
+    await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
+    expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual([
+      '/review the parser',
+      'You are a chat in Orchestrator.\n\n---\n\nFirst',
+      'Second',
+      '/compact',
+      'Third',
+    ]);
+  });
+
+  it('sends a message without its images when agy does not take images, and says so', async () => {
+    const { start, requests } = setup({ turns: [[]] });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Look at this', [{ mimeType: 'image/png', data: 'AAAA' }]);
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'image_input')).toEqual({ type: 'image_input', supported: false });
+    expect(requests('session/prompt')[0].prompt.map((b: { type: string }) => b.type)).toEqual(['text']);
+    expect(events.some((e) => e.type === 'item' && e.item.type === 'error' && /does not take images/.test(e.item.text))).toBe(true);
   });
 
   it('a reading chat stays in agy default mode and refuses edits, also in auto mode', async () => {
@@ -247,7 +334,7 @@ describe('gemini adapter', () => {
     expect(await missing.listExisting(account('gemini'))).toEqual([]);
     const dir = tempDir();
     await expect(
-      missing.start({ account: account('gemini'), cwd: dir, model: 'm', effort: null, permissionMode: 'auto', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP }),
+      missing.start({ account: account('gemini'), cwd: dir, model: 'm', effort: null, permissionMode: 'auto', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null }),
     ).rejects.toThrow(/not installed|ENOENT/);
 
     // Found neither on PATH nor in ~/.local/bin.
