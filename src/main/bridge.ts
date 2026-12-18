@@ -9,7 +9,7 @@ export type ConnectionInfo =
 export type EngineState =
   | { state: 'restarting'; attempt: number; of: number; reason: string }
   | { state: 'failed'; reason: string }
-  | { state: 'stopping'; chats: number };
+  | { state: 'stopping'; chats: number; restart: boolean }; // restart: the app starts again after it
 
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
@@ -20,6 +20,9 @@ export interface OrchestratorBridge {
   retryEngine(): void; // after 'failed': try to start the engine again
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
   pickFolder(): Promise<string | null>; // a native folder picker: the folder's path; null when cancelled
+  // Told now and on every change: the newer build that is ready in the app's folder, or null when there is none.
+  onNewBuild(listener: (build: string | null) => void): () => void;
+  restart(): void; // restart the app on that build; asks first when chats are working
 }
 
 export const CHANNELS = {
@@ -31,4 +34,6 @@ export const CHANNELS = {
   retryEngine: 'orchestrator:retry-engine',
   useDemo: 'orchestrator:use-demo',
   pickFolder: 'orchestrator:pick-folder',
+  newBuild: 'orchestrator:new-build',
+  restart: 'orchestrator:restart',
 } as const;

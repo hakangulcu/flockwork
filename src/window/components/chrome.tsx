@@ -1,6 +1,9 @@
 // The parts around the map: project tabs, the chat tree, the Messages log and the status bar.
+import { useEffect, useState } from 'react';
+import type { OrchestratorBridge } from '../../main/bridge';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
+import { useSession } from '../state/session';
 import { Model, ago, clock, isRunning, limitsText, needsYou, preview, restAfterFirst, until } from '../model';
 import { Icon, Own, accColor } from './icons';
 
@@ -313,6 +316,25 @@ export function Log(props: {
         </div>
       )}
     </section>
+  );
+}
+
+// The app found a newer build of itself. Dismissed, it stays away until a still newer one is ready.
+export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
+  const [build, setBuild] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useSession<string | null>('dismissedBuild', null);
+  useEffect(() => bridge.onNewBuild(setBuild), [bridge]);
+  if (!build || build === dismissed) return null;
+  return (
+    <div className="proto" role="status">
+      <b>A new version is ready.</b>
+      <button className="mini go" onClick={() => bridge.restart()}>
+        Restart
+      </button>
+      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(build)}>
+        ×
+      </button>
+    </div>
   );
 }
 

@@ -13,6 +13,8 @@ const CH = {
   retryEngine: 'orchestrator:retry-engine',
   useDemo: 'orchestrator:use-demo',
   pickFolder: 'orchestrator:pick-folder',
+  newBuild: 'orchestrator:new-build',
+  restart: 'orchestrator:restart',
 };
 
 const listen = <T,>(channel: string, listener: (value: T) => void) => {
@@ -32,6 +34,11 @@ const bridge: OrchestratorBridge = {
   retryEngine: () => ipcRenderer.send(CH.retryEngine),
   useDemo: () => ipcRenderer.send(CH.useDemo),
   pickFolder: () => ipcRenderer.invoke(CH.pickFolder) as Promise<string | null>,
+  onNewBuild: (listener) => {
+    void (ipcRenderer.invoke(CH.newBuild) as Promise<string | null>).then(listener);
+    return listen<string | null>(CH.newBuild, listener);
+  },
+  restart: () => ipcRenderer.send(CH.restart),
 };
 
 contextBridge.exposeInMainWorld('orchestrator', bridge);

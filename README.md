@@ -28,6 +28,10 @@ npm install        # also downloads Electron (about 100 MB)
 npm run app        # builds, then opens the app
 ```
 
+To update: `git pull && npm install && npm run app`. If the app was open, press **Restart** in its window: it starts
+again on the new version, with the same data. From then on it no longer belongs to a terminal: closing the one it was
+started from does not quit it, and its log lines are not shown.
+
 - `npm run dev` runs the window from the Vite dev server, for working on the app.
 - `npm run app -- --demo` (or `npm run dev -- --demo`) opens the app with made-up demo data and no engine: nothing
   runs, nothing is spent.
