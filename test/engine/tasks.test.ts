@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import type { FinishResult, Id, Task } from '../../src/shared/protocol.js';
 import { git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
@@ -43,6 +44,16 @@ async function turn(chat: string, script: Script): Promise<string> {
   await h.cmd({ type: 'send', chatId: h.chat(chat).id, text: 'go' });
   const t = await h.waitFor(() => h.turns.slice(before).find((x) => x.chat === chat && x.result !== null), `${chat} turn`);
   return t.result!;
+}
+
+// A setup whose child ignores SIGTERM: Finish takes its 3 s grace, so the task stays "finishing" meanwhile.
+async function stubbornSetupFor(projectId: Id, name: string): Promise<{ t: Task }> {
+  const pidFile = path.join(h.dataDir, `${name.replace(/\W+/g, '-')}.pid`);
+  await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `(trap '' TERM; sleep 30) & echo $! > '${pidFile}'; wait`, copyFiles: [] });
+  const t = await create(projectId, name);
+  await h.waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim(), 'setup child started');
+  await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: null, copyFiles: [] });
+  return { t };
 }
 
 const commitIn = (dir: string, file: string) => {
@@ -463,5 +474,81 @@ describe('suggested tasks', () => {
     await expect(h.cmd({ type: 'start_suggested_task', taskId: unwanted.id })).rejects.toThrow('not a suggestion');
     const next = await turn('Master', (p) => p);
     expect(next).toContain('The user dismissed the task you suggested, "Not wanted".');
+  });
+});
+
+describe('a shared master staffs a task', () => {
+  it('open_chat opens only in an open task of the caller\'s project, under that task\'s rules', async () => {
+    h = await startHarness({ stopTimeoutMs: 1_000 });
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const master = h.chat('Master').id;
+    const open = (name: string, taskId: string, account = 'Claude Personal') => () =>
+      h.engine.toolOpenChat(master, { name, account, purpose: 'p', reason: 'r', taskId });
+    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: h.repo, baseBranch: 'main' });
+    const elsewhere = await create(other.id, 'Elsewhere');
+    expect(open('A', elsewhere.id)).toThrow('No task "' + elsewhere.id + '" in your project. list_chats lists the tasks.');
+    h.engine.toolNewTask(master, { name: 'Later', reason: 'r' });
+    expect(open('B', 'Later')).toThrow('Task "Later" is not started yet: the user starts it from the map.');
+    const done = await create(projectId, 'Done one');
+    await h.cmd({ type: 'finish_task', taskId: done.id });
+    expect(open('C', done.id)).toThrow('Task "Done one" is done: open chats in an open task.');
+    const banned = await create(projectId, 'Claude only');
+    await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId: banned.id }), allowedProviders: ['claude'] } });
+    expect(open('D', banned.id, 'Gemini')).toThrow('Refused: the task rules allow only claude providers, not gemini.');
+    expect(open('D', banned.id, 'Claude Personal')).not.toThrow();
+    const { t: slow } = await stubbornSetupFor(projectId, 'Slow finish');
+    const finishing = h.cmd({ type: 'finish_task', taskId: slow.id });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(open('E', slow.id)).toThrow('Task "Slow finish" is finishing.');
+    await finishing;
+    expect(h.engine.snapshot().chats.map((c) => c.name).sort()).toEqual(['D', 'Master']);
+  });
+
+  it('a chat opened outside a task works in the project folder, not where its opener works', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    h.claude.existing = [{ accountId: h.account('Claude Work').id, sessionId: 'outside-5', cwd: h.dataDir, title: 'Elsewhere', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
+    await h.cmd({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Claude Work').id, sessionId: 'outside-5' });
+    await turn('Elsewhere', async (_p, ctx) => (await ctx.call('open_chat', { name: 'Helper', account: 'Claude Personal', purpose: 'p', reason: 'r' })).text);
+    await h.waitFor(() => startedWith('Helper'), 'Helper started');
+    expect(startedWith('Elsewhere')!.cwd).toBe(h.dataDir);
+    expect(startedWith('Helper')!.cwd).toBe(h.repo);
+  });
+
+  it('suggests it, hears that it started, and opens a coder and a reviewer in it', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const replies: Record<string, { text: string; isError: boolean }> = {};
+    const master: Script = async (p, ctx) => {
+      if (!p.includes('[Note from the app]')) {
+        await ctx.call('new_task', { name: 'Small fix', reason: 'A coding job' });
+        return 'suggested; waiting for the user to start it';
+      }
+      const id = /task id ([0-9a-f-]{36})/.exec(p)![1]!;
+      const tasks = (JSON.parse((await ctx.call('list_chats')).text) as { tasks: { id: string; name: string; status: string; coder: string | null }[] }).tasks;
+      replies.listed = { text: JSON.stringify(tasks), isError: false };
+      replies.coder = await ctx.call('open_chat', { name: 'Coder', account: 'Claude Personal', model: 'sonnet', effort: 'low', purpose: 'writes the fix', reason: 'the task needs its coder', coder: true, taskId: id });
+      replies.reviewer = await ctx.call('open_chat', { name: 'Reviewer', account: 'Claude Personal', model: 'haiku', purpose: 'reviews', reason: 'fresh eyes', taskId: id });
+      replies.other = await ctx.call('open_chat', { name: 'Elsewhere', account: 'Claude Personal', purpose: 'x', reason: 'y', taskId: 'no-such-task' });
+      return 'staffed';
+    };
+    await turn('Master', master);
+    const suggested = h.engine.snapshot().tasks[0]!;
+    const started = await h.cmd<Task>({ type: 'start_suggested_task', taskId: suggested.id });
+    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I started the task. Go on.' });
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Master')[1]?.result, 'Master staffed it');
+
+    expect(h.turns.filter((t) => t.chat === 'Master')[1]!.prompt).toContain(
+      `[Note from the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
+    );
+    expect(JSON.parse(replies.listed!.text)).toEqual([{ id: started.id, name: 'Small fix', status: 'open', branch: 'task/small-fix', coder: null }]);
+    expect(replies.coder!.isError).toBe(false);
+    expect(replies.reviewer!.isError).toBe(false);
+    expect(replies.other).toMatchObject({ isError: true, text: 'No task "no-such-task" in your project. list_chats lists the tasks.' });
+    await h.waitFor(() => startedWith('Coder') && startedWith('Reviewer'), 'team started');
+    expect(startedWith('Coder')).toMatchObject({ cwd: started.worktreePath, readOnly: false });
+    expect(startedWith('Reviewer')).toMatchObject({ cwd: started.worktreePath, readOnly: true });
+    expect(h.chat('Coder')).toMatchObject({ taskId: started.id, parentId: h.chat('Master').id, isCoder: true });
+    expect(task(started.id).coderChatId).toBe(h.chat('Coder').id);
   });
 });

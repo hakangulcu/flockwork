@@ -178,11 +178,11 @@ export function Tree(props: {
   );
 }
 
-function Who({ model, id, view }: { model: Model; id: Id | 'user'; view: string }) {
-  if (id === 'user')
+function Who({ model, id, view }: { model: Model; id: Id | 'user' | 'app'; view: string }) {
+  if (id === 'user' || id === 'app')
     return (
       <span className="who">
-        <span>You</span>
+        <span>{id === 'user' ? 'You' : 'The app'}</span>
       </span>
     );
   const c = model.chat(id);
@@ -345,12 +345,18 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
           );
         };
         return (
-          <span key={a.id} className="lim" title={`${a.name}: limit left`}>
+          <span
+            key={a.id}
+            className="lim"
+            title={l?.reported === false ? `${a.name}: its CLI reports no limits` : l ? `${a.name}: limit left, as of ${ago(l.updatedAt, model.now)}` : `${a.name}: limit left`}
+          >
             <Own account={a} />
-            {l ? (
+            {l?.reported === false ? (
+              <span>limits not reported</span>
+            ) : l ? (
               <>
                 {w('5h', l.fiveHour)}
-                {l.weekly && <span className="wk">·</span>}
+                {l.fiveHour && l.weekly && <span className="wk">·</span>}
                 {l.weekly && <span className="wk">{w('week', l.weekly)}</span>}
               </>
             ) : (

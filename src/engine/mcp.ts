@@ -16,7 +16,8 @@ const TOOLS = {
   list_chats: {
     description:
       'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
-      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first). Also the limit left per account.',
+      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first). Also the limit left per account, ' +
+      'and the tasks of your project (id, name, status, branch, coder): open_chat with taskId opens a chat in one.',
     schema: z.object({}),
   },
   ask: {
@@ -26,7 +27,10 @@ const TOOLS = {
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The question, with everything the other chat needs'),
-      reason: z.string().optional().describe('Why this chat'),
+      reason: z
+        .string()
+        .min(1)
+        .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
     }),
   },
   tell: {
@@ -34,12 +38,14 @@ const TOOLS = {
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The message'),
+      reason: z.string().min(1).describe('Why this chat, e.g. "it owns the parser" or "it asked to hear when the tests pass"'),
     }),
   },
   open_chat: {
     description:
-      'Open a new chat under you, in your project and task. Prefer a chat that is already open when what it knows helps; ' +
-      'open a new one for a different job or fresh eyes, and say why in reason. Set coder only for the one chat that writes the code in this task.',
+      'Open a new chat under you, in your project: in your task, or in the task you name with taskId. A chat in a task works in its worktree; ' +
+      'a chat in no task works in the project folder. Prefer a chat that is already open when what it knows helps; ' +
+      'open a new one for a different job or fresh eyes, and say why in reason. Set coder only for the one chat that writes the code in the task.',
     schema: z.object({
       name: z.string().min(1).describe('Short name, unique in the project'),
       account: z.string().min(1).optional().describe('Account name, as list_chats shows it; the rules\' default account when left out'),
@@ -48,8 +54,9 @@ const TOOLS = {
       purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),
       sendMe: z.string().optional().describe('What a message to it should contain'),
       asksUserFirst: z.string().optional().describe('What it never does without the user'),
-      reason: z.string().min(1).describe('Why a new chat and not an open one'),
+      reason: z.string().min(1).describe('Why a new chat and not an open one, e.g. "fresh eyes for the review" or "no open chat knows the logs"'),
       coder: z.boolean().optional().describe('This chat answers for the code in the task'),
+      taskId: z.string().min(1).optional().describe('A task of your project, by id or name from list_chats; your own task when left out'),
     }),
   },
   new_task: {

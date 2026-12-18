@@ -25,7 +25,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, ModelInfo, PermissionMode, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, parseVersion, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, parseVersion, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, StartOptions, TurnUsage } from './types.js';
 
 export const TESTED_AGY_VERSIONS = ['1.6.0'];
@@ -57,10 +57,10 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       const agy = command();
       if (!agy) return { signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
       return withEmptyDir(async (dir) => {
-        const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir })
+        const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
           .then(parseVersion)
           .catch(() => null);
-        const models = await runCommand(agy, [...commandArgs, 'models'], { cwd: dir, timeoutMs: 60_000 })
+        const models = await runCommand(agy, [...commandArgs, 'models'], { cwd: dir, env: chatEnv(), timeoutMs: 60_000 })
           .then(parseModels)
           .catch(() => null);
         return {
@@ -137,7 +137,7 @@ async function listSessions(connection: acp.ClientConnection, accountId: string)
 
 // Starts `agy acp` as its own process group (stop() ends what it started too). Rejects if it cannot start.
 async function spawnAcp(agy: string, commandArgs: string[], cwd: string): Promise<ChildProcessWithoutNullStreams> {
-  const child = spawn(agy, [...commandArgs, 'acp'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const child = spawn(agy, [...commandArgs, 'acp'], { cwd, env: chatEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
@@ -524,7 +524,7 @@ class GeminiChat implements ChatProcess {
     if (this.toolResults.has(u.toolCallId)) return;
     this.toolResults.add(u.toolCallId);
     const text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
-    this.item({ type: 'tool_result', callId: u.toolCallId, ok: u.status === 'completed', text });
+    this.item({ type: 'tool_result', callId: u.toolCallId, ok: u.status === 'completed' && !exitedNonzero(u, text), text });
   }
 
   private item(item: TranscriptItem): void {
@@ -572,4 +572,12 @@ function choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPer
   const kinds = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
   const option = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean);
   return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
+}
+
+// agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
+function exitedNonzero(u: Json, text: string): boolean {
+  const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
+  if (typeof code === 'number') return code !== 0;
+  const said = /^Command exited with code (-?\d+)/.exec(text.trimStart());
+  return said !== null && Number(said[1]) !== 0;
 }

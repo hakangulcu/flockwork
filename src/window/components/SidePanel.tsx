@@ -306,6 +306,12 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
                   You answered: {item.text}
                 </div>
               );
+            case 'note':
+              return (
+                <div key={seq} className="row tool">
+                  {item.text}
+                </div>
+              );
             case 'error':
               return (
                 <div key={seq} className="row err">

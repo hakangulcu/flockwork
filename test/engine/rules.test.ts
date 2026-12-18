@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RuleSet } from '../../src/shared/protocol.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import { startHarness, type Harness, type ToolReply } from './harness.js';
+import { gate, startHarness, type Harness, type ToolReply } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -45,7 +45,7 @@ describe('rules for the app chats', () => {
 
   it('a lower level wins a clash, and allowed accounts hold', async () => {
     h = await startHarness();
-    const { projectId, taskId } = await h.setup({ Master: 'Claude Work' }, { task: true });
+    const { projectId, taskId } = await h.setup({ Master: 'Claude Personal' }, { task: true });
     await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['gemini'] }) });
     await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: [h.account('Claude Personal').id] }) });
     await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'task', taskId: taskId! }, allowedProviders: ['claude'] }) });
@@ -124,5 +124,130 @@ describe('rules for the app chats', () => {
     const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
     expect(task.coderChatId).toBe(h.chat('Coder').id);
     expect(h.chat('Coder2')).toBeUndefined();
+  });
+});
+
+describe('rules for what the user opens', () => {
+  it('open_chat, send and continue_chat from the window keep the rules too', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Gem: 'Gemini' });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['claude'] }) });
+    const why = 'Refused: the app rules allow only claude providers, not gemini.';
+    const open = { type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Gem2', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null } as const;
+    await expect(h.cmd(open)).rejects.toThrow(why);
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hi' })).rejects.toThrow(why);
+    h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: 'outside-1', cwd: h.repo, title: 'old chat', model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
+    await expect(h.cmd({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: 'outside-1' })).rejects.toThrow(why);
+    expect(h.gemini.started.map((s) => s.name)).toEqual(['Gem']);
+    expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Gem']);
+  });
+
+  it("a chat's own rules hold when another chat writes to it", async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const t = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'gem-only-not' });
+    await h.cmd({ type: 'open_chat', projectId, taskId: t.id, parentId: null, name: 'Gem', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'task', taskId: t.id }, allowedProviders: ['claude'] }) });
+    // Master's own (project) rules allow Gemini; Gem's task rules do not.
+    const [ask, tell] = await calls('Master', [
+      ['ask', { chat: 'Gem', message: 'hi' }],
+      ['tell', { chat: 'Gem', message: 'fyi' }],
+    ]);
+    for (const reply of [ask!, tell!]) {
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toBe('Refused: "Gem" may not run under its own rules: the task rules allow only claude providers, not gemini.');
+    }
+    expect(h.turns.filter((x) => x.chat === 'Gem')).toEqual([]);
+  });
+
+  it('a typed answer to an open question is never refused by the rules', async () => {
+    h = await startHarness();
+    await h.setup({ Gem: 'Gemini' });
+    const hold = gate();
+    h.scripts.set('Gem', async (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'question', requestId: 'q1', questions: [{ question: 'Which file?', header: 'File', options: [], multiSelect: false }] } });
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'go' });
+    await h.waitFor(() => h.chat('Gem').state === 'asked_you', 'Gem asks');
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['claude'] }) });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'README.md' });
+    expect(h.proc('Gem').answers).toEqual([{ requestId: 'q1', answers: { 'Which file?': 'README.md' } }]);
+    hold.open();
+  });
+});
+
+describe('existing chats', () => {
+  it('a session an app chat already holds is marked, and cannot be continued again', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Gem: 'Gemini' });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hi' });
+    const session = await h.waitFor(() => h.chat('Gem').sessionId, 'session');
+    const base = { accountId: h.account('Gemini').id, cwd: h.repo, model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null };
+    h.gemini.existing = [
+      { ...base, sessionId: session, title: 'Repository language' },
+      { ...base, sessionId: 'outside-2', title: 'Other' },
+    ];
+    const listed = await h.cmd<{ sessionId: string; inAppChat: string | null }[]>({ type: 'list_existing_chats', accountId: h.account('Gemini').id });
+    expect(listed.map((e) => [e.sessionId, e.inAppChat])).toEqual([
+      [session, 'Gem'],
+      ['outside-2', null],
+    ]);
+    await expect(h.cmd({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: session })).rejects.toThrow(
+      'That chat is already in the app: "Gem".',
+    );
+    expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Gem']);
+  });
+
+  it('two quick continues of one session make one chat', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: 'outside-3', cwd: h.repo, title: 'Twice', model: 'gemini-neon', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
+    const go = () => h.cmd({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: 'outside-3' });
+    const [a, b] = await Promise.allSettled([go(), go()]);
+    expect([a.status, b.status].sort()).toEqual(['fulfilled', 'rejected']);
+    expect(((a.status === 'rejected' ? a : b) as PromiseRejectedResult).reason.message).toBe('That chat is already in the app: "Twice".');
+    expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Twice']);
+  });
+
+  it('a continued chat whose model is unknown says which model it uses now', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: 'outside-4', cwd: h.repo, title: 'No model', model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
+    const chat = await h.cmd<{ id: string; model: string }>({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: 'outside-4' });
+    expect(chat.model).toBe('gemini-neon');
+    const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 })).map((e) => e.item);
+    expect(items).toEqual([{ type: 'note', text: 'The CLI does not say which model this chat used, so it continues on gemini-neon.' }]);
+  });
+});
+
+describe('account models', () => {
+  it('one label per model id across accounts, and the context window a turn reports fills the model', async () => {
+    h = await startHarness();
+    h.claude.probeModel = (account, id) => ({ label: account.configDir ? `${id} 5.5` : id, contextWindow: null });
+    await h.engine.probeAccounts();
+    const sonnet = (name: string) => h.account(name).models.find((m) => m.id === 'sonnet')!;
+    expect([sonnet('Claude Work').label, sonnet('Claude Personal').label]).toEqual(['sonnet 5.5', 'sonnet 5.5']);
+    expect(sonnet('Claude Work').contextWindow).toBeNull();
+    await h.setup({ Chat: 'Claude Work' });
+    h.claude.turnUsage = { contextWindow: 200_000 };
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+    await h.waitFor(() => sonnet('Claude Work').contextWindow === 200_000, 'context window filled');
+    expect(sonnet('Claude Personal').contextWindow).toBeNull(); // another account, not known there yet
+  });
+
+  it('each account shows as soon as its own probe ends', async () => {
+    h = await startHarness();
+    const slow = gate();
+    h.gemini.probeGate = slow.promise;
+    const before = h.events.length;
+    const probing = h.engine.probeAccounts();
+    const shown = () => h.events.slice(before).flatMap((e) => (e.type === 'account' ? [e.account.name] : []));
+    await h.waitFor(() => shown().includes('Claude Work') && shown().includes('Claude Personal'), 'Claude accounts shown');
+    expect(shown()).not.toContain('Gemini');
+    slow.open();
+    await probing;
+    expect(shown()).toContain('Gemini');
   });
 });

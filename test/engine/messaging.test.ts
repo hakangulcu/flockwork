@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -87,7 +88,7 @@ describe('asks between chats', () => {
     expect(h.chat('Asker').state).toBe('needs_permission');
     expect(h.events.some((e) => e.type === 'notify' && e.chatId === h.chat('Asker').id)).toBe(true);
     slow.open();
-    await h.waitFor(() => h.chat('Slow').state === 'finished_unread', 'Slow answered');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'answer'), 'Slow answered');
     expect(h.chat('Asker').state).toBe('needs_permission');
 
     await h.cmd({ type: 'answer_permission', chatId: h.chat('Asker').id, requestId: 'r1', allow: true });
@@ -95,7 +96,7 @@ describe('asks between chats', () => {
     asker.open();
   });
 
-  it('a circle of three does not lock, and the ticket wakes the first asker later', async () => {
+  it('a circle of three does not lock, and the first asker gets its own answer back, not the middle step', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Claude Personal', C: 'Gemini' });
     h.scripts.set('A', async (p, ctx) => {
@@ -110,11 +111,12 @@ describe('asks between chats', () => {
 
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go' });
 
-    expect(await h.waitFor(resultOf('A'), 'A result')).toBe('A: C: the number is 42');
+    // A's answering call waits again on its own ask to B: it returns B's answer, so A ends one turn with the real answer.
+    expect(await h.waitFor(resultOf('A'), 'A result')).toBe('A: B: C: the number is 42');
     expect(await h.waitFor(resultOf('B'), 'B result')).toBe('B: C: the number is 42');
-    const late = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1], 'A woken by the ticket');
-    expect(late.prompt).toContain('B: C: the number is 42');
     await h.waitFor(noneWaiting, 'no chat waiting');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(1);
     expect(h.engine.snapshot().pairs.map((p) => p.roundTrips)).toEqual([1, 1, 1]);
   });
 
@@ -318,5 +320,193 @@ describe('account limits', () => {
     expect(h.chat('Quiet')).toMatchObject({ state: 'idle', unread: false, lastTurnAt: null });
     const items = await h.cmd<unknown[]>({ type: 'get_transcript', chatId: h.chat('Quiet').id, afterSeq: 0 });
     expect(items).toEqual([]);
+  });
+});
+
+describe('what the user hears', () => {
+  const notifies = (title: string) => h.events.filter((e) => e.type === 'notify' && e.title === title);
+
+  it('a permission request notifies once', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    const hold = gate();
+    h.scripts.set('Chat', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+    // As the Claude adapter reports it: the state first, then the request.
+    h.proc('Chat').emit({ type: 'state', state: 'needs_permission' });
+    h.proc('Chat').emit({ type: 'item', item: { type: 'permission_request', requestId: 'p1', tool: 'Bash', input: {} } });
+    expect(notifies('Chat needs permission')).toHaveLength(1);
+    hold.open();
+  });
+
+  it('a turn that ends without text answers the asker with a note from the app', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Quiet: 'Gemini' });
+    h.scripts.set('Quiet', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'e1', name: 'edit_file', input: {}, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'error', text: 'Refused edit_file: this chat reads only.' } });
+      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'e1', ok: false, text: 'user denied permission' } });
+      return '';
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Quiet', message: 'add a line' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker result')).toBe('Quiet ended its turn without a reply (last step: edit_file was refused).');
+  });
+
+  it('only turns the user started mark a chat unread and notify, also for a chat another chat manages', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
+    h.scripts.set('Lead', async (_p, ctx) => {
+      await ctx.call('open_chat', { name: 'Kid', account: 'Claude Personal', purpose: 'helps', reason: 'new job' });
+      return (await ctx.call('ask', { chat: 'Helper', message: 'q' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(resultOf('Lead'), 'Lead result');
+    await h.waitFor(() => h.chat('Lead').state === 'finished_unread', 'Lead finished');
+    // Helper answered a chat, not the user.
+    expect(h.chat('Helper')).toMatchObject({ unread: false, state: 'idle' });
+    expect(notifies('Helper finished')).toEqual([]);
+    expect(notifies('Lead finished')).toHaveLength(1);
+    // The user writes to the managed chat: its end notifies.
+    await h.waitFor(() => h.chat('Kid')?.state === 'idle', 'Kid started');
+    await h.cmd({ type: 'send', chatId: h.chat('Kid').id, text: 'hello' });
+    await h.waitFor(() => h.chat('Kid').state === 'finished_unread', 'Kid finished');
+    expect(notifies('Kid finished')).toHaveLength(1);
+  });
+
+  it('the user writing into a turn that answers a chat makes it a turn for the user', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Helper', async () => {
+      await hold.promise;
+      return 'helped';
+    });
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Helper', message: 'q' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(() => h.chat('Helper').state === 'working', 'Helper working');
+    await h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'also tell me' });
+    hold.open();
+    await h.waitFor(() => h.chat('Helper').state === 'finished_unread', 'Helper finished for the user');
+    expect(h.chat('Helper').unread).toBe(true);
+    expect(notifies('Helper finished')).toHaveLength(1);
+  });
+
+  it('an empty turn never names a step from an earlier, crashed turn', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Quiet: 'Claude Personal' });
+    h.scripts.set('Quiet', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'b1', name: 'Bash', input: {}, subagentOf: null } });
+      ctx.emit({ type: 'exit', code: 1, error: 'boom' });
+      return new Promise<string>(() => {});
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Quiet').id, text: 'run it' });
+    await h.waitFor(() => h.chat('Quiet').state === 'crashed', 'Quiet crashed');
+    h.scripts.set('Quiet', () => '');
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Quiet', message: 'anything?' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker result')).toBe('Quiet ended its turn without a reply.');
+  });
+
+  it('a message from the user to a chat that waits on another chat goes in at once', async () => {
+    h = await startHarness({ askWaitMs: 10_000 });
+    await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
+    const slow = gate();
+    let answer: string | null = null;
+    h.scripts.set('Slow', async () => {
+      await slow.promise;
+      return 'slow answer';
+    });
+    h.scripts.set('Asker', async (p, ctx) => {
+      if (p.startsWith('[Answer to your ask')) return 'read it';
+      answer = (await ctx.call('ask', { chat: 'Slow', message: 'q' })).text;
+      return 'asked';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.chat('Asker').state === 'waiting_for_chat', 'Asker waiting');
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'also check the README' });
+    // Its waiting call becomes a ticket, so the CLI takes the message now.
+    await h.waitFor(() => answer, 'the waiting call returned');
+    expect(answer).toContain('Ticket');
+    expect(h.proc('Asker').sentNow).toEqual(['also check the README']);
+    slow.open();
+    const late = await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker')[1], 'Asker woken by the answer');
+    expect(late.prompt).toContain('slow answer');
+  });
+
+  it('a reason is required on ask, tell and open_chat, and kept on the message', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
+    const replies: { text: string; isError: boolean }[] = [];
+    h.scripts.set('Lead', async (_p, ctx) => {
+      replies.push(await ctx.call('ask', { chat: 'Helper', message: 'q', reason: undefined }));
+      replies.push(await ctx.call('tell', { chat: 'Helper', message: 'fyi', reason: undefined }));
+      replies.push(await ctx.call('ask', { chat: 'Helper', message: 'q2', reason: 'it read the parser yesterday' }));
+      replies.push(await ctx.call('tell', { chat: 'Helper', message: 'fyi2', reason: 'it owns the parser' }));
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(resultOf('Lead'), 'Lead result');
+    expect(replies.slice(0, 2).map((r) => r.isError)).toEqual([true, true]);
+    expect(replies[0]!.text).toContain('reason');
+    const sent = h.engine.snapshot().messages.filter((m) => m.kind === 'ask' || m.kind === 'tell');
+    expect(sent.map((m) => [m.text, m.reason])).toEqual([
+      ['q2', 'it read the parser yesterday'],
+      ['fyi2', 'it owns the parser'],
+    ]);
+  });
+});
+
+describe('after a restart', () => {
+  it('limits are kept with their time, and Gemini says it reports none', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+    h.proc('Chat').emit({ type: 'limits', fiveHour: { usedPct: 12, resetsAt: '2026-12-18T03:00:00Z' }, weekly: null });
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    const limits = h.engine.snapshot().limits;
+    expect(limits.find((l) => l.accountId === h.account('Claude Work').id)).toMatchObject({ fiveHour: { usedPct: 12 }, reported: true });
+    expect(limits.find((l) => l.accountId === h.account('Gemini').id)).toMatchObject({ fiveHour: null, weekly: null, reported: false });
+  });
+
+  it('a turn cut by quitting leaves a note and shows as finished; a lost ask is noted by the app', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
+    const never = gate();
+    h.scripts.set('Busy', async () => {
+      await never.promise;
+      return 'never';
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Busy', message: 'q' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.status === 'queued'), 'ask queued');
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(h.chat('Busy')).toMatchObject({ state: 'finished_unread', unread: true });
+    const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
+    expect(items.at(-1)).toEqual({ type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
+    const lost = h.engine.snapshot().messages.find((m) => m.kind === 'note' && m.to === h.chat('Asker').id);
+    expect(lost?.from).toBe('app');
+  });
+
+  it('a chat that was only starting when the app quit gets no note', async () => {
+    h = await startHarness();
+    await h.setup({ Fresh: 'Claude Work' });
+    const dataDir = h.dataDir;
+    await h.close(true);
+    const store = new Store(dataDir);
+    const fresh = store.listChats().find((c) => c.name === 'Fresh')!;
+    store.putChat({ ...fresh, state: 'starting' });
+    store.close();
+    h = await startHarness({ dataDir });
+    expect(h.chat('Fresh')).toMatchObject({ state: 'idle', unread: false });
+    expect(await h.cmd({ type: 'get_transcript', chatId: h.chat('Fresh').id, afterSeq: 0 })).toEqual([]);
   });
 });

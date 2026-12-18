@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { fstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { dropClaudeCodeVars } from './adapters/common.js';
 
 export interface LockHolder {
   pid: number;
@@ -90,9 +91,11 @@ export function acquireLock(dataDir: string): LockResult {
 }
 
 // Chats must not inherit settings meant for the engine's own runtime: the window runs the engine with
-// Electron's Node, and a chat's `npm run app` would otherwise start Electron as plain Node.
+// Electron's Node, and a chat's `npm run app` would otherwise start Electron as plain Node. Nor the markers of a
+// Claude Code session the app was started from.
 export function cleanEnv(env: NodeJS.ProcessEnv): void {
   delete env.ELECTRON_RUN_AS_NODE;
+  dropClaudeCodeVars(env);
 }
 
 // When stdin is a pipe from the app, the engine ends with it: the app closed or was killed.

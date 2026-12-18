@@ -236,6 +236,7 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
   const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
   const [task, setTask] = useState<Id>('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false); // one Continue at a time: a second click must not make a second chat
   const tasks = model.tasks.filter((t) => t.projectId === proj && t.status === 'open');
 
   useEffect(() => {
@@ -255,7 +256,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
 
   const chosen = list?.find((x) => x.sessionId === pick);
   const submit = async () => {
-    if (!chosen || !proj) return;
+    if (!chosen || !proj || busy) return;
+    setBusy(true);
     setError('');
     try {
       const chat = await run({ type: 'continue_chat', accountId, sessionId: chosen.sessionId, projectId: proj, taskId: task || null });
@@ -264,6 +266,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
       if (id) onOpened(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -291,13 +295,25 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           {list === null && <p className="note" style={{ padding: '8px 9px' }}>Reading the chats on this Mac…</p>}
           {list?.length === 0 && !error && <p className="note" style={{ padding: '8px 9px' }}>No chats for this account on this Mac.</p>}
           {list?.map((x) => (
-            <button key={x.sessionId} type="button" role="option" aria-pressed={pick === x.sessionId} aria-selected={pick === x.sessionId} onClick={() => setPick(x.sessionId)}>
+            <button
+              key={x.sessionId}
+              type="button"
+              role="option"
+              disabled={!!x.inAppChat}
+              aria-pressed={pick === x.sessionId}
+              aria-selected={pick === x.sessionId}
+              onClick={() => setPick(x.sessionId)}
+            >
               <strong>{x.title}</strong>
               <span>
                 <code>{shortPath(x.cwd)}</code>
                 {x.model && <span>{model.account(accountId).models.find((m) => m.id === x.model)?.label ?? x.model}</span>}
                 <span>{ago(x.lastUsedAt, model.now)}</span>
-                {x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>}
+                {x.inAppChat ? (
+                  <span className="tag">In the app: {x.inAppChat}</span>
+                ) : (
+                  x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>
+                )}
               </span>
             </button>
           ))}
@@ -335,8 +351,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           <button type="button" className="btn" onClick={() => ref.current?.close()}>
             Cancel
           </button>
-          <button className="btn main" disabled={!chosen || !proj}>
-            Continue here
+          <button className="btn main" disabled={!chosen || !proj || busy}>
+            {busy ? 'Continuing…' : 'Continue here'}
           </button>
         </div>
       </form>

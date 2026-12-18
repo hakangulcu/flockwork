@@ -33,10 +33,17 @@ describe('the data folder lock', () => {
 });
 
 describe('the environment chats inherit', () => {
-  it('does not carry ELECTRON_RUN_AS_NODE', () => {
-    const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin' };
+  it("does not carry ELECTRON_RUN_AS_NODE, nor a parent Claude Code session's variables", () => {
+    const env: NodeJS.ProcessEnv = {
+      ELECTRON_RUN_AS_NODE: '1',
+      PATH: '/usr/bin',
+      CLAUDECODE: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_CODE_USER_EMAIL: 'someone@example.com',
+      CLAUDE_CONFIG_DIR: '/x',
+    };
     cleanEnv(env);
-    expect(env).toEqual({ PATH: '/usr/bin' });
+    expect(env).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/x' });
   });
 });
 

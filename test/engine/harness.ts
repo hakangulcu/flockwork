@@ -8,8 +8,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Account, Chat, EngineEvent, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, StartOptions } from '../../src/engine/adapters/types.js';
+import type { Account, Chat, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
 import type { AccountEntry } from '../../src/engine/accounts.js';
 import { Engine } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -82,6 +82,8 @@ export class FakeProcess implements ChatProcess {
       cwd: this.options.cwd,
       emit: (e) => this.emit(e),
       call: async (tool, args = {}) => {
+        // ask, tell and open_chat need a reason: tests about other things get one unless they pass the key.
+        if (['ask', 'tell', 'open_chat'].includes(tool) && !('reason' in args)) args = { ...args, reason: 'test' };
         const r = (await (await this.mcp()).callTool({ name: tool, arguments: args }, undefined, { timeout: 30_000 })) as {
           content: { type: string; text: string }[];
           isError?: boolean;
@@ -94,7 +96,11 @@ export class FakeProcess implements ChatProcess {
       .then(() => script(text, ctx))
       .then((result) => {
         turn.result = result;
-        this.emit({ type: 'turn_end', resultText: result, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+        this.emit({
+          type: 'turn_end',
+          resultText: result,
+          usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000, ...this.fake.turnUsage },
+        });
         this.inTurn = false;
       })
       .catch((err: unknown) => {
@@ -132,7 +138,15 @@ export class FakeAdapter implements Adapter {
   readonly started: { name: string; options: StartOptions }[] = [];
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
+  probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
+  existing: ExistingChat[] = []; // what listExisting returns
+  turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports
+  // Model labels and context windows as the account's CLI reports them (Claude Personal's CLI adds versions).
+  probeModel = (account: Account, id: string): { label: string; contextWindow: number | null } => ({
+    label: account.configDir ? `${id} 5.5` : id,
+    contextWindow: 1000,
+  });
 
   constructor(
     readonly provider: Provider,
@@ -140,12 +154,13 @@ export class FakeAdapter implements Adapter {
     readonly turns: Turn[],
   ) {}
 
-  async probe(): Promise<AccountProbe> {
+  async probe(account: Account): Promise<AccountProbe> {
+    if (this.probeGate) await this.probeGate;
     const models = this.provider === 'claude' ? ['sonnet', 'haiku'] : ['gemini-neon'];
     return {
       signedIn: true,
       plan: 'max',
-      models: models.map((id) => ({ id, label: id, efforts: ['low', 'medium', 'high'], contextWindow: 1000 })),
+      models: models.map((id) => ({ id, efforts: ['low', 'medium', 'high'], ...this.probeModel(account, id) })),
       cliVersion: '1.0.0',
       testedVersion: true,
     };
@@ -160,8 +175,8 @@ export class FakeAdapter implements Adapter {
     return p;
   }
 
-  async listExisting(_account: Account) {
-    return [];
+  async listExisting(account: Account) {
+    return this.existing.filter((e) => e.accountId === account.id);
   }
 }
 
