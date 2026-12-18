@@ -116,7 +116,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   another, so a Gemini chat needs it to work in parallel. Its CLI may cut a result above 10 KB: answers that do not fit
   come as messages in the same turn, and the result says so.
 - **From a task's branch to its base.** When the coder is idle and everything is committed, the task's panel offers the
-  next step; only you can press it, no chat can. In a project without a remote, **Merge into main** moves the base to
+  next step; only you can press it, no chat can. It lists the commits and files that would come in, and a click on a file
+  shows its diff. In a project without a remote, **Merge into main** moves the base to
   the task's branch by fast-forward. If the base went on since, it moves to a merge commit of both, which the app makes
   without touching any file: the task's worktree stays as it is, and the hooks `pre-merge-commit`, `prepare-commit-msg`
   and `commit-msg` do not run. A conflict is resolved in the task's worktree, by the coder if you ask it. Your own
@@ -124,6 +125,12 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   half-way, the app takes nothing back: it names the files that are there already, and Merge again finishes. In a
   project with a remote, **Push branch** pushes the task's branch only, never by force, and shows the GitHub page that
   starts a pull request; the app opens none.
+- **A chat as its terminal.** A click on a chat opens its terminal: what it writes, thinks, runs and changes, as it
+  happens. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and `/resume` work there with the keyboard, and Esc stops
+  the chat. **Chat** in the header shows the messages only. The app draws this itself; the CLIs run without a terminal.
+- **`!command`** runs a command in the chat's folder with your login shell, as you, also while the chat works. Only you can
+  start one, in the app's window. It starts no turn: the chat reads the command and its output in front of its next turn, long
+  output cut in the middle. Esc ends it with everything it started; so do quitting, removing the chat and finishing the task.
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.

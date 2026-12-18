@@ -6,6 +6,7 @@ import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
+import { demoChanges, demoDiff } from './merge';
 
 const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
 
@@ -74,7 +75,7 @@ export class DemoEngine implements Connection {
   private merge(taskId: Id): MergeState {
     const t = this.app.tasks.find((k) => k.id === taskId);
     if (!t?.branch) throw new Error('No such task, or it has no branch.');
-    const shared = { branch: t.branch, at: { head: 'a1', base: 'b2' }, commits: 3, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+    const shared = { branch: t.branch, at: { head: 'a1', base: 'b2' }, commits: demoChanges(t.branch).commitCount, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
     const first: MergeState =
       t.projectId === 'p-docs'
         ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }
@@ -292,6 +293,10 @@ export class DemoEngine implements Connection {
       }
       case 'get_merge':
         return this.merge(body.taskId);
+      case 'get_merge_changes':
+        return demoChanges(this.merge(body.taskId).branch);
+      case 'get_merge_diff':
+        return demoDiff(this.merge(body.taskId).branch, body.path);
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);

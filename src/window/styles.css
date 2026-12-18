@@ -192,6 +192,9 @@ label small{display:block;font-size:12px;margin-top:3px}
 .note code{font:11.5px var(--mono)}
 .permit.ask pre{font:11px/1.4 var(--mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;background:var(--bg2,rgba(0,0,0,.04));padding:6px 8px;border-radius:6px;margin-top:4px}
 .result .offer{margin-top:8px;border-top:1px solid var(--line,rgba(0,0,0,.1));padding-top:8px}.result .offer ul{margin:6px 0 8px 16px;font-size:12px}.result .offer code{font:11.5px var(--mono)}.btn.danger{color:#fff;background:var(--bad);border-color:var(--bad)}
+.brings{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}.brings ul{list-style:none;margin:2px 0 6px;padding:0;font-size:12px}.brings .cs li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.brings .cs li:before{content:'• ';color:var(--soft)}
+.mf{display:flex;align-items:center;gap:6px;width:calc(100% + 12px);min-height:22px;margin:0 -6px;padding:1px 6px;border-radius:4px;font:11.5px var(--mono);text-align:left;white-space:nowrap}.mf:hover{background:var(--hover)}.mf .p{flex:1;display:flex;min-width:0}.mf .p span{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;direction:rtl;color:var(--soft)}.mf .p b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400}.mf em{font-style:normal;color:var(--soft)}
+.brings .diff{margin:2px 0 8px}.brings .more{margin:0}
 
 /* the full-size chat view */
 .cv{flex:1;display:flex;flex-direction:column;min-width:0;position:relative;background:var(--bg)}

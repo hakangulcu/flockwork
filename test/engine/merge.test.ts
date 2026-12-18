@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { abortMerge, compareLink, mergeState, mergeTask, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
+import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
 import { makeWorktree } from '../../src/engine/worktrees.js';
 import { git, makeRepo } from './harness.js';
 
@@ -281,6 +281,83 @@ describe('without a remote', () => {
     hook('post-merge', 'sleep 30'); // the base has moved by then
     await merge({ limits: { write: 1_000 } });
     expect([(await mergeState(t)).step, clean(repo)]).toEqual(['landed', true]);
+  });
+});
+
+describe('what the user sees before the click', () => {
+  it("lists the task's own changes although the base went on, reads their diffs, runs no tool and writes nothing", async () => {
+    const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`);
+    const text = (l: string[]) => `${l.join('\n')}\n`;
+    for (const f of ['both.txt', 'old name.txt', 'picked.txt']) write(repo, f, text(lines));
+    write(repo, 'gone.txt', 'one\ntwo\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'start');
+    await start('x');
+    const wt = t.worktreePath;
+    write(wt, 'both.txt', text(lines.with(1, 'task')));
+    write(wt, 'picked.txt', text(lines.with(1, 'on both branches')));
+    git(wt, 'mv', 'old name.txt', 'ağaç evi\n.txt');
+    write(wt, 'ağaç evi\n.txt', text([...lines, 'more']));
+    git(wt, 'rm', '-q', 'gone.txt');
+    write(wt, 'gone.txt/inside.txt', 'a file became a folder\n');
+    write(wt, 'logo.png', '\0\x01');
+    write(wt, 'long.txt', `${'x'.repeat(2100)}\n`.repeat(3000));
+    git(wt, 'add', '.');
+    git(wt, 'commit', '-q', '-m', 'the work');
+    for (let i = 1; i <= 6; i++) git(wt, 'commit', '-q', '--allow-empty', '-m', `step ${i}`);
+    write(wt, 'uncommitted.txt', 'not in the merge\n');
+    write(repo, 'both.txt', text(lines.with(18, 'base')));
+    write(repo, 'picked.txt', text(lines.with(1, 'on both branches')));
+    commit(repo, 'theirs.txt');
+    git(repo, 'commit', '-qam', 'the base goes on');
+
+    const marker = path.join(root, 'a-tool-ran');
+    const tool = path.join(root, 'tool');
+    writeFileSync(tool, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    for (const key of ['diff.external', 'diff.mine.command', 'diff.mine.textconv']) git(repo, 'config', key, tool);
+    git(repo, 'config', 'color.ui', 'always');
+    writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.txt diff=mine\n');
+    const all = () => git(repo, 'count-objects', '-v') + git(repo, 'for-each-ref') + status(repo) + status(wt);
+    const before = all();
+
+    const shown = { head: at(t.branch), base: at('main') };
+    const c = (await mergeChanges(t, shown))!;
+    expect(c).toMatchObject({ commits: ['step 6', 'step 5', 'step 4', 'step 3', 'step 2'], commitCount: 7, fileCount: 6 });
+    expect(Object.fromEntries(c.files.map(({ path: p, ...f }) => [p, f]))).toEqual({
+      'ağaç evi\n.txt': { kind: 'renamed', from: 'old name.txt', lines: { added: 1, removed: 0 } },
+      'both.txt': { kind: 'changed', from: null, lines: { added: 1, removed: 1 } },
+      'gone.txt': { kind: 'deleted', from: null, lines: { added: 0, removed: 2 } },
+      'gone.txt/inside.txt': { kind: 'new', from: null, lines: { added: 1, removed: 0 } },
+      'logo.png': { kind: 'new', from: null, lines: null },
+      'long.txt': { kind: 'new', from: null, lines: { added: 3000, removed: 0 } },
+    });
+    const diff = async (file: string) => (await mergeDiff(t, shown, file))!;
+    expect(await diff('both.txt')).toEqual({ path: 'both.txt', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: [' line 0', '-line 1', '+task', ' line 2', ' line 3', ' line 4'] }] });
+    expect((await diff('ağaç evi\n.txt')).hunks).toEqual([{ oldStart: 18, newStart: 18, lines: [' line 17', ' line 18', ' line 19', '+more'] }]);
+    expect((await diff('gone.txt')).hunks).toEqual([{ oldStart: 1, newStart: 0, lines: ['-one', '-two'] }]);
+    expect(await diff('gone.txt/inside.txt')).toMatchObject({ created: true, hunks: [{ lines: ['+a file became a folder'] }] });
+    const long = await diff('long.txt');
+    expect([long.truncated, long.hunks[0]!.lines.length, long.hunks[0]!.lines[0]!.length < 2100]).toEqual([true, 2000, true]);
+    for (const other of ['theirs.txt', 'uncommitted.txt', 'README.md', '../repo/both.txt']) await expect(diff(other), other).rejects.toThrow('is not one of the files that task/x changes');
+    expect([existsSync(marker), all()]).toEqual([false, before]);
+
+    commit(repo, 'later.txt');
+    expect([await mergeChanges(t, shown), await mergeDiff(t, shown, 'both.txt')]).toEqual([null, null]);
+  });
+
+  it('compares a push with the base as last fetched, and shows what the branch changed when the two conflict', async () => {
+    await start('x', true);
+    commit(t.worktreePath, 'README.md', 'task\n');
+    commit(repo, 'local.txt'); // on main here, not on origin
+    const look = async () => mergeChanges(t, (await mergeState(t)).at);
+    await push();
+    commit(t.worktreePath, 'a.txt');
+    expect(await look()).toMatchObject({ commits: ['add a.txt', 'add README.md'], files: [{ path: 'README.md' }, { path: 'a.txt' }] });
+    git(repo, 'reset', '-q', '--hard', 'origin/main');
+    commit(repo, 'README.md', 'base\n');
+    git(repo, 'push', '-q', 'origin', 'main');
+    expect(await mergeState(t)).toMatchObject({ step: 'ready', conflicts: ['README.md'] });
+    expect(await look()).toMatchObject({ commitCount: 2, files: [{ path: 'README.md', lines: { added: 1, removed: 1 } }, { path: 'a.txt' }] });
   });
 });
 

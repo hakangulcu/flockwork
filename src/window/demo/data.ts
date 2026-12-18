@@ -11,6 +11,7 @@ import {
   type Effort,
   type EngineEvent,
   type ExistingChat,
+  type FileDiff,
   type Id,
   type Message,
   type MessageKind,
@@ -22,6 +23,7 @@ import {
   type TranscriptItem,
 } from '../../shared/protocol';
 import { SKEPTIC_ANSWER, SKEPTIC_ASK, SKEPTIC_SUMMARY } from './exchange';
+import { demoDiff } from './merge';
 
 const MIN = 60_000;
 const HOME = '/Users/demo';
@@ -387,7 +389,7 @@ export function makeDemo(now = Date.now()): DemoData {
     input,
     subagentOf,
   });
-  const done = (callId: string, text = 'ok'): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text });
+  const done = (callId: string, text = 'ok', diffs?: FileDiff[]): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text, ...(diffs && { diffs }) });
   const sub = (callId: string, status: 'started' | 'progress' | 'done', description: string): TranscriptItem => ({
     type: 'subagent',
     callId,
@@ -429,7 +431,13 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-fix', 45, you('Totals are off by a cent when a coupon is applied. Find out why and fix it.'));
   say('c-fix', 12, me('The Coder fixed it. I gave the second bug to the same chat, because it had already read those files. The review goes to a fresh chat.'), end());
   say('c-fix', 1, me('Reading the review.'));
-  say('c-code', 38, from('c-fix', 'Keep the coupon discount per line. Write a failing test first.'), me('Done, with a test.'), end());
+  say('c-code', 38, from('c-fix', 'Keep the coupon discount per line. Write a failing test first.'), tool('k1', 'Bash', { command: 'npm test -- totals' }), {
+    type: 'tool_result',
+    callId: 'k1',
+    ok: false,
+    text: ['FAIL  test/totals.test.ts', '  coupon on two lines: expected 18.49, got 18.50', ...Array.from({ length: 12 }, (_, i) => `  ok ${i + 1}`), 'Tests: 1 failed, 12 passed'].join('\n'),
+  });
+  say('c-code', 34, tool('k2', 'Edit', { file_path: 'src/checkout/totals.ts' }), done('k2', 'updated', [demoDiff('task/fix-checkout-totals', 'src/checkout/totals.ts')]), me('Done, with a test.'), end());
   say('c-code', 14, from('c-fix', 'Also round per line, not per order. Same place in the code.'));
   say('c-code', 2, me('Same files, so I only changed two lines. I need your permission to run the tests.'), {
     type: 'permission_request',
