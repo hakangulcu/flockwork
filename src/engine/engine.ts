@@ -292,6 +292,8 @@ export class Engine {
     for (const chat of this.store.listChats()) {
       chat.removedAt ??= null; // chats stored before Remove lack it
       if (chat.removedAt || this.removedProjects.has(chat.projectId)) {
+        chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
+        chat.stoppedAt ??= new Date(this.now()).toISOString();
         this.removed.set(chat.id, chat);
         continue;
       }
@@ -370,8 +372,10 @@ export class Engine {
 
   /* ---------- wiring ---------- */
 
-  // Ends a CLI that an engine which died left running, unless its pid belongs to another process by now.
-  private async endLeftover({ chatId, pid, startedAt }: ChatPid): Promise<void> {
+  // Ends a CLI that an engine which died left running, unless its pid belongs to another process by now. One whose engine
+  // still lives is that engine's: this data is a copy of its data.
+  private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<void> {
+    if ((await processStart(engine.pid)) === engine.startedAt) return;
     if ((await processStart(pid)) === startedAt) {
       this.log(`ending the CLI of ${chatId} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
@@ -616,8 +620,10 @@ export class Engine {
 
   // Kept on disk, so the next engine can end this CLI if this one dies.
   private async rememberProcess(chatId: Id, proc: ChatProcess): Promise<void> {
-    const startedAt = proc.pid && (await processStart(proc.pid));
-    if (startedAt && !this.closing && this.runtimes.get(chatId)?.proc === proc) this.store.putProcess({ chatId, pid: proc.pid!, startedAt });
+    if (!proc.pid) return;
+    const [startedAt, engineStart] = await Promise.all([processStart(proc.pid), processStart(process.pid)]);
+    if (!startedAt || !engineStart || this.closing || this.runtimes.get(chatId)?.proc !== proc) return;
+    this.store.putProcess({ chatId, pid: proc.pid, startedAt, engine: { pid: process.pid, startedAt: engineStart } });
   }
 
   /* ---------- records ---------- */
