@@ -291,13 +291,25 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           {list === null && <p className="note" style={{ padding: '8px 9px' }}>Reading the chats on this Mac…</p>}
           {list?.length === 0 && !error && <p className="note" style={{ padding: '8px 9px' }}>No chats for this account on this Mac.</p>}
           {list?.map((x) => (
-            <button key={x.sessionId} type="button" role="option" aria-pressed={pick === x.sessionId} aria-selected={pick === x.sessionId} onClick={() => setPick(x.sessionId)}>
+            <button
+              key={x.sessionId}
+              type="button"
+              role="option"
+              disabled={!!x.inAppChat}
+              aria-pressed={pick === x.sessionId}
+              aria-selected={pick === x.sessionId}
+              onClick={() => setPick(x.sessionId)}
+            >
               <strong>{x.title}</strong>
               <span>
                 <code>{shortPath(x.cwd)}</code>
                 {x.model && <span>{model.account(accountId).models.find((m) => m.id === x.model)?.label ?? x.model}</span>}
                 <span>{ago(x.lastUsedAt, model.now)}</span>
-                {x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>}
+                {x.inAppChat ? (
+                  <span className="tag">In the app: {x.inAppChat}</span>
+                ) : (
+                  x.openElsewhere && <span className="tag ro2">Open elsewhere: read only</span>
+                )}
               </span>
             </button>
           ))}

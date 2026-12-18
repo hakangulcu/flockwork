@@ -37,11 +37,14 @@ export interface LimitWindow {
   resetsAt: IsoTime | null;
 }
 
+// The last limits an account's CLI reported, kept across restarts: updatedAt says as of when.
+// A null window is one the CLI does not report (Claude Personal reports no five-hour window).
 export interface AccountLimits {
   accountId: Id;
   fiveHour: LimitWindow | null;
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
+  reported?: boolean; // false: this account's CLI reports no limits at all (agy)
 }
 
 /* ---------- projects and tasks ---------- */
@@ -145,7 +148,7 @@ export type MessageKind = 'ask' | 'answer' | 'tell' | 'open_chat' | 'new_task' |
 
 export interface Message {
   id: Id;
-  from: Id | 'user';
+  from: Id | 'user' | 'app'; // 'app': a note the app writes, e.g. that an ask was lost when it quit
   to: Id | 'user';
   kind: MessageKind;
   text: string;
@@ -174,7 +177,8 @@ export type TranscriptItem =
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null }
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null } // costUsd: this turn's
+  | { type: 'note'; text: string } // from the app, e.g. that a turn was cut when the app quit
   | { type: 'error'; text: string };
 
 export interface UserQuestion {
@@ -214,6 +218,7 @@ export interface ExistingChat {
   model: string | null;
   lastUsedAt: IsoTime;
   openElsewhere: boolean;
+  inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */

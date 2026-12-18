@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type {
   Account,
+  AccountLimits,
   Chat,
   Id,
   Message,
@@ -43,6 +44,10 @@ const MIGRATIONS: string[] = [
     item TEXT NOT NULL,
     PRIMARY KEY (chat_id, seq)
   );
+  `,
+  // The last limits each account reported, so a restart shows them "as of" their time.
+  `
+  CREATE TABLE limits (account_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
 ];
 
@@ -190,6 +195,16 @@ export class Store {
       .run(a, b);
     const row = this.db.prepare('SELECT round_trips FROM pairs WHERE a = ? AND b = ?').get(a, b) as Row;
     return { a, b, roundTrips: Number(row.round_trips) };
+  }
+
+  /* account limits */
+
+  listLimits(): AccountLimits[] {
+    return (this.db.prepare('SELECT data FROM limits').all() as Row[]).map((r) => parse<AccountLimits>(r)!);
+  }
+
+  putLimits(limits: AccountLimits): void {
+    this.db.prepare('INSERT OR REPLACE INTO limits (account_id, data) VALUES (?, ?)').run(limits.accountId, JSON.stringify(limits));
   }
 
   /* rules */

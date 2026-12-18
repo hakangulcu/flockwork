@@ -45,6 +45,18 @@ export function expandHome(p: string, home: string = os.homedir()): string {
   return p;
 }
 
+// Drops the variables a parent Claude Code session sets (CLAUDECODE, CLAUDE_CODE_*): a chat or probe started from an
+// engine that runs inside one would otherwise take that session's settings. CLAUDE_CONFIG_DIR is the account's, kept.
+export function dropClaudeCodeVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  for (const key of Object.keys(env)) if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_')) delete env[key];
+  return env;
+}
+
+// A copy of the engine's environment for a chat or probe.
+export function chatEnv(): NodeJS.ProcessEnv {
+  return dropClaudeCodeVars({ ...process.env });
+}
+
 // Runs a short CLI command and returns its stdout. Rejects on a non-zero exit or a timeout.
 export function runCommand(
   command: string,

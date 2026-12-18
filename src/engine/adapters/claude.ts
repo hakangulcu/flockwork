@@ -21,7 +21,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, expandHome, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
 import {
   TOOL_TIMEOUT_MS,
   type AccountProbe,
@@ -131,10 +131,7 @@ function cliPermissionMode(mode: PermissionMode): string {
 }
 
 export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  // Markers of a parent Claude Code session (when the engine itself runs inside one).
-  delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
+  const env = chatEnv();
   if (account.configDir) env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
   else delete env.CLAUDE_CONFIG_DIR; // the account that runs on ~/.claude
   if (!(Number(env.MCP_TOOL_TIMEOUT) >= TOOL_TIMEOUT_MS)) env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
@@ -173,11 +170,19 @@ function initializeOnly(command: string, commandArgs: string[], env: NodeJS.Proc
   });
 }
 
+// Some CLIs name a model "Sonnet" and give the version only in the description ("Sonnet 5.5 · Most efficient…"),
+// others name it "Sonnet 5.5": the description's first part is the label when it starts with the name.
+function modelLabel(m: Json): string {
+  const name = String(m.displayName ?? m.value);
+  const head = typeof m.description === 'string' ? m.description.split(' · ')[0]!.trim() : '';
+  return head.length > name.length && head.startsWith(name) && m.description.includes(' · ') ? head : name;
+}
+
 function toModelInfo(m: Json): ModelInfo {
   const levels: unknown[] = m.supportsEffort === false ? [] : (m.supportedEffortLevels ?? []);
   return {
     id: String(m.value),
-    label: String(m.displayName ?? m.value),
+    label: modelLabel(m),
     efforts: levels.filter((e): e is Effort => EFFORTS.includes(e as Effort)),
     contextWindow: null, // the CLI reports it per turn (modelUsage), not in the model list
   };
@@ -248,6 +253,7 @@ class ClaudeChat implements ChatProcess {
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private lastModel: string | null = null;
   private lastContextTokens: number | null = null;
+  private costSoFar = 0; // the last total_cost_usd of this process
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
   private turnOpen = false; // between prompt() and its one turn_end
   private interrupted = false;
@@ -512,7 +518,12 @@ class ClaudeChat implements ChatProcess {
     this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
     this.turn.output = add(this.turn.output, u.output_tokens);
     this.turn.cacheRead = add(this.turn.cacheRead, u.cache_read_input_tokens);
-    this.turn.cost = add(this.turn.cost, m.total_cost_usd);
+    // total_cost_usd is the process's running total, not this result's cost.
+    const total = num(m.total_cost_usd);
+    if (total !== null) {
+      this.turn.cost = (this.turn.cost ?? 0) + Math.max(0, total - this.costSoFar);
+      this.costSoFar = total;
+    }
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const resultText = typeof m.result === 'string' ? m.result : '';
     if (m.is_error) {

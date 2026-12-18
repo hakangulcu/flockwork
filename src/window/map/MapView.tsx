@@ -55,7 +55,7 @@ export function mapInput(model: Model, view: string): MapInput {
 export function mapMessages(model: Model): MM[] {
   return model.messages
     .map((msg, order) => ({ id: msg.id, a: msg.from, b: msg.to, order, msg }))
-    .filter((m) => m.a !== 'user' && m.b !== 'user');
+    .filter((m) => m.a !== 'user' && m.b !== 'user' && m.a !== 'app');
 }
 
 export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number }) {

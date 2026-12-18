@@ -61,6 +61,7 @@ interface AskRec {
   messageId: Id;
   question: boolean; // a circle question: answered by the receiver asking back, or by the end of its turn
   silent: boolean; // carries an answer back into a circle: its result is no new answer and no round trip
+  resumes: AskRec | null; // a circle question: the receiver's ask it turned into a ticket, which the answering call waits on again
   call: { resolve: (r: ToolResult) => void } | null; // the asker's live tool call; null = a ticket
   timer: NodeJS.Timeout | null;
   done: boolean;
@@ -72,6 +73,11 @@ interface Delivery {
   waiter: AskRec | null; // answered by the turn this delivery starts
   messageId: Id | null;
 }
+
+// Whom a turn works for. 'user': the user started it or wrote during it. 'own': the answer to one of the chat's own
+// tickets woke it, so it goes on with its own job. 'chat': it answers or takes a message from another chat.
+type TurnFor = 'user' | 'own' | 'chat';
+const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter || d.messageId ? 'chat' : 'own');
 
 interface Runtime {
   token: string;
@@ -86,6 +92,9 @@ interface Runtime {
   limit: { resetsAt: string | null; timer: NodeJS.Timeout | null } | null; // its account hit its limit
   unsubscribe: (() => void) | null;
   inTurn: boolean;
+  turnFor: TurnFor;
+  lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
+  toolNames: Map<string, string>; // callId -> tool name, this turn
   turnWaiters: AskRec[];
   queue: Delivery[];
   outgoing: AskRec[]; // this chat's asks that are not answered yet
@@ -167,10 +176,19 @@ export class Engine {
       this.tasks.set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
+    for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId)) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
-      // A limit's reset time lives in memory only: the next turn finds out again.
-      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you', 'account_limit'].includes(chat.state)) {
+      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
+        // Its turn was cut when the app quit: say so where the user looks.
+        this.store.appendTranscript(chat.id, new Date(this.now()).toISOString(), {
+          type: 'note',
+          text: 'Stopped when the app quit; your last message may not have been handled.',
+        });
+        chat.state = 'finished_unread';
+        chat.unread = true;
+      } else if (chat.state === 'account_limit') {
+        // A limit's reset time lives in memory only: the next turn finds out again.
         chat.state = 'idle';
       }
       chat.waitingFor = null;
@@ -188,7 +206,7 @@ export class Engine {
       const what = m.kind === 'ask' ? `Your ask to ${to}` : `Your message to ${to}`;
       this.store.putMessage({
         id: randomUUID(),
-        from: m.to,
+        from: 'app',
         to: m.from,
         kind: 'note',
         text: `${what} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`,
@@ -242,16 +260,50 @@ export class Engine {
           this.log(`${account.name}: probe failed: ${String(err)}`);
           account.signedIn = false;
         }
-        this.emit({ type: 'account', account });
       }),
     );
+    this.unifyModelLabels();
+    for (const account of this.accounts.values()) {
+      this.fillContextWindows(account);
+      this.emit({ type: 'account', account });
+    }
+  }
+
+  // One label per model id: CLIs of different accounts name the same model "Sonnet" or "Sonnet 5.5".
+  // The fullest label wins when the others are its start; labels that differ otherwise stay.
+  private unifyModelLabels(): void {
+    const labels = new Map<string, string[]>();
+    for (const a of this.accounts.values()) for (const m of a.models) labels.set(m.id, [...(labels.get(m.id) ?? []), m.label]);
+    for (const a of this.accounts.values()) {
+      for (const m of a.models) {
+        const all = labels.get(m.id)!;
+        const full = all.reduce((x, y) => (y.length > x.length ? y : x));
+        if (all.every((l) => full.toLowerCase().startsWith(l.toLowerCase()))) m.label = full;
+      }
+    }
+  }
+
+  // The CLIs do not list context windows; each turn reports its model's. A chat keeps the last one it saw.
+  private fillContextWindows(account: Account, model?: string, window?: number): boolean {
+    let changed = false;
+    for (const m of account.models) {
+      const seen =
+        m.id === model
+          ? window
+          : [...this.chats.values()].find((c) => c.accountId === account.id && c.model === m.id && c.contextWindow)?.contextWindow;
+      if (seen && m.contextWindow !== seen && (m.id === model || m.contextWindow === null)) {
+        m.contextWindow = seen;
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   snapshot(): AppState {
     return {
       protocolVersion: PROTOCOL_VERSION,
       accounts: [...this.accounts.values()],
-      limits: [...this.limits.values()],
+      limits: this.allLimits(),
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
       chats: [...this.chats.values()],
@@ -260,6 +312,16 @@ export class Engine {
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
     };
+  }
+
+  // The last limits each account reported; an account whose CLI reports none says so.
+  private allLimits(): AccountLimits[] {
+    return [...this.accounts.values()].flatMap((a): AccountLimits[] => {
+      const known = this.limits.get(a.id);
+      if (known) return [known];
+      if (a.provider === 'gemini') return [{ accountId: a.id, fiveHour: null, weekly: null, updatedAt: this.iso(), reported: false }];
+      return [];
+    });
   }
 
   // Ends every chat process, also those still starting; the sessions can be continued after the next start.
@@ -372,6 +434,9 @@ export class Engine {
         limit: null,
         unsubscribe: null,
         inTurn: false,
+        turnFor: 'chat',
+        lastStep: null,
+        toolNames: new Map(),
         turnWaiters: [],
         queue: [],
         outgoing: [],
@@ -523,9 +588,22 @@ export class Engine {
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         this.transcript(chatId, event.item);
+        if (event.item.type === 'tool_call') {
+          r.toolNames.set(event.item.callId, event.item.name);
+          r.lastStep = { name: event.item.name, ok: null, refused: false };
+        } else if (event.item.type === 'tool_result') {
+          const name = r.toolNames.get(event.item.callId);
+          if (name) {
+            const refused = r.lastStep?.name === name && r.lastStep.refused;
+            r.lastStep = { name, ok: event.item.ok, refused: refused || (!event.item.ok && /\b(denied|refused|not allowed)\b/i.test(event.item.text)) };
+          }
+        } else if (event.item.type === 'error' && r.lastStep && event.item.text.startsWith(`Refused ${r.lastStep.name}`)) {
+          r.lastStep.refused = true;
+        }
         if (event.item.type === 'permission_request') {
           r.permissionRequests.add(event.item.requestId);
-          this.showPermission(chat, r);
+          // The adapters report the state first, which shows it already: one notification, not two.
+          if (!r.needsPermission) this.showPermission(chat, r);
         } else if (event.item.type === 'question') {
           r.userQuestions.set(event.item.requestId, event.item.questions);
           // An open permission request shows first; the question shows once it is answered.
@@ -574,8 +652,9 @@ export class Engine {
         }
         return;
       case 'limits': {
-        const limits: AccountLimits = { accountId: chat.accountId, fiveHour: event.fiveHour, weekly: event.weekly, updatedAt: this.iso() };
+        const limits: AccountLimits = { accountId: chat.accountId, fiveHour: event.fiveHour, weekly: event.weekly, updatedAt: this.iso(), reported: true };
         this.limits.set(chat.accountId, limits);
+        this.store.putLimits(limits);
         this.emit({ type: 'limits', limits });
         return;
       }
@@ -612,12 +691,22 @@ export class Engine {
     chat.lastTurnAt = new Date(at).toISOString();
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
     if (contextTokens != null) chat.contextTokens = contextTokens;
-    if (contextWindow != null) chat.contextWindow = contextWindow;
+    if (contextWindow != null) {
+      chat.contextWindow = contextWindow;
+      const account = this.accountOf(chat);
+      if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
+    }
+    // Only a turn for the user (or a top-level chat going on with its own job) is news for the user.
+    const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && !chat.parentId);
     const limited = this.limitText(chat) !== null;
-    chat.state = limited ? 'account_limit' : 'finished_unread';
+    chat.state = limited ? 'account_limit' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = null;
-    chat.unread = true;
+    if (forUser) chat.unread = true;
     this.saveChat(chat);
+    // A turn with no text gives the asker a note from the app, not an empty answer.
+    const answer = resultText.trim() ? resultText : this.noReplyText(chat, r);
+    r.lastStep = null;
+    r.toolNames.clear();
 
     // The turn's result answers every ask it was started for, and any circle question
     // the chat ended its turn without asking back.
@@ -626,11 +715,18 @@ export class Engine {
     r.questions = [];
     // An asker that gets this result in a live call needs no ticket wake with the same text.
     const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
-    for (const rec of answered) this.answerAsk(rec, chat, resultText, !(rec.call === null && live.has(rec.from)));
+    for (const rec of answered) this.answerAsk(rec, chat, answer, !(rec.call === null && live.has(rec.from)));
 
     if (limited) return; // nothing new starts on it until the limit clears
-    if (!chat.parentId) this.notify(chat, `${chat.name} finished`, resultText.slice(0, 200));
+    if (forUser) this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
     this.drain(chat.id);
+  }
+
+  private noReplyText(chat: Chat, r: Runtime): string {
+    const step = r.lastStep;
+    if (!step) return `${chat.name} ended its turn without a reply.`;
+    const how = step.refused ? 'was refused' : step.ok === false ? 'failed' : step.ok === null ? 'did not finish' : 'ran';
+    return `${chat.name} ended its turn without a reply (last step: ${step.name} ${how}).`;
   }
 
   /* ---------- permission requests ---------- */
@@ -747,6 +843,7 @@ export class Engine {
 
   private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
     r.inTurn = true;
+    r.turnFor = turnFor(d);
     r.turnWaiters = d.waiter ? [d.waiter] : [];
     this.setMessageStatus(d.messageId, 'delivered');
     let text = d.text;
@@ -853,6 +950,7 @@ export class Engine {
       messageId,
       question: opts.question ?? false,
       silent: opts.silent ?? false,
+      resumes: null,
       call: null,
       timer: null,
       done: false,
@@ -1062,10 +1160,20 @@ export class Engine {
       const left = (w: AccountLimits['fiveHour'] | undefined) => (w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : null);
       return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly) };
     });
-    return { text: JSON.stringify({ chats, limitsLeft }, null, 1) };
+    // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
+    const tasks = [...this.tasks.values()]
+      .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        status: this.finishing.has(t.id) ? 'finishing' : t.status,
+        branch: t.branch,
+        coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
+      }));
+    return { text: JSON.stringify({ chats, limitsLeft, tasks }, null, 1) };
   }
 
-  async toolAsk(chatId: Id, args: { chat: string; message: string; reason?: string }, signal?: AbortSignal): Promise<ToolResult> {
+  async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string }, signal?: AbortSignal): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
     const refused = this.refuseIfLimited(caller, target, 'ask', args.message);
@@ -1083,7 +1191,7 @@ export class Engine {
         text: args.message,
         replyTo: question.messageId,
         status: 'delivered',
-        reason: args.reason ?? null,
+        reason: args.reason,
       });
       this.finishAsk(question);
       this.setMessageStatus(question.messageId, 'answered');
@@ -1093,10 +1201,10 @@ export class Engine {
       if (live) {
         // The target is still in the turn that asked: its call returns the answer, and the end of that turn answers the caller.
         this.resolveCall(question, { text: args.message });
-        // The caller's own ask that this turn answers (it became a ticket when the question came) waits in this call again,
-        // so that ask gets exactly one answer.
-        const ticketed = tr.turnWaiters.find((a) => a.from === caller.id && !a.call && !a.done);
-        if (ticketed) return this.attachCall(ticketed, signal);
+        // The caller's own ask that the question turned into a ticket waits in this call again, also when it went to
+        // another chat of the circle: the caller gets that ask's answer, and that ask gets exactly one answer.
+        const ticketed = question.resumes;
+        if (ticketed && !ticketed.call && !ticketed.done) return this.attachCall(ticketed, signal);
         const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
         tr.turnWaiters.push(rec);
         return result;
@@ -1112,7 +1220,7 @@ export class Engine {
       kind: 'ask',
       text: args.message,
       status: 'queued',
-      reason: args.reason ?? null,
+      reason: args.reason,
     });
 
     // The target waits, directly or through a chain, on the caller: queueing would lock both.
@@ -1121,6 +1229,7 @@ export class Engine {
       const waiting = tr.outgoing.find((a) => a.call && (a.to === caller.id || this.waitsOn(a.to, caller.id)));
       if (waiting) {
         const { rec, result } = this.openAsk(caller, target, message.id, { question: true, signal });
+        rec.resumes = waiting;
         tr.questions.push(rec);
         this.setMessageStatus(message.id, 'delivered');
         const waitedOn = this.chats.get(waiting.to)?.name ?? waiting.to;
@@ -1139,12 +1248,12 @@ export class Engine {
     return result;
   }
 
-  async toolTell(chatId: Id, args: { chat: string; message: string }): Promise<ToolResult> {
+  async toolTell(chatId: Id, args: { chat: string; message: string; reason: string }): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
     const refused = this.refuseIfLimited(caller, target, 'tell', args.message);
     if (refused) return refused;
-    const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued' });
+    const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason });
     const how = this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: null, messageId: message.id });
     return {
       text: how === 'delivered' ? `Delivered to "${target.name}".` : `"${target.name}" is busy: it gets your message when its turn ends.`,
@@ -1163,10 +1272,13 @@ export class Engine {
       asksUserFirst?: string;
       reason: string;
       coder?: boolean;
+      taskId?: string;
     },
   ): ToolResult {
     const caller = this.caller(chatId);
-    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const task = args.taskId ? this.taskOf(caller, args.taskId) : caller.taskId ? this.tasks.get(caller.taskId) : undefined;
+    // The rules of the task the chat opens in hold for it.
+    const rules = this.rulesFor(caller.projectId, task?.id ?? null);
     const names = [...this.accounts.values()].map((a) => a.name).join(', ');
     let account: Account | undefined;
     if (args.account) {
@@ -1180,11 +1292,10 @@ export class Engine {
     const refusal = accountRefusal(rules, account);
     if (refusal) throw new ToolError(`Refused: ${refusal}.`);
     this.assertRunnable(account, (m) => new ToolError(m));
-    const task = caller.taskId ? this.tasks.get(caller.taskId) : undefined;
     const closed = task && this.taskClosed(task);
     if (closed) throw new ToolError(closed);
     if (args.coder) {
-      if (!task) throw new ToolError('Refused: only a chat in a task can be its coder, and you are not in a task.');
+      if (!task) throw new ToolError('Refused: only a chat in a task can be its coder. Name the task with taskId (list_chats lists them).');
       try {
         this.assertCanCode(task);
       } catch (err) {
@@ -1214,14 +1325,14 @@ export class Engine {
       name: args.name.trim(),
       accountId: account.id,
       projectId: caller.projectId,
-      taskId: caller.taskId,
+      taskId: task?.id ?? null,
       parentId: caller.id,
       isCoder: !!args.coder,
       model,
       effort: args.effort ?? defaultEffort,
       permissionMode: caller.permissionMode,
-      // Chats in a task work in its worktree: the coder writes there, the others read it.
-      cwd: task?.worktreePath ?? caller.cwd,
+      // Chats in a task work in its worktree: the coder writes there, the others read it. Others work in the project.
+      cwd: task ? task.worktreePath! : this.projects.get(caller.projectId)!.repoPath,
       sessionId: null,
       card,
       openReason: args.reason,
@@ -1232,7 +1343,19 @@ export class Engine {
     }
     this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, status: 'delivered' });
     this.ensureProcess(chat);
-    return { text: `Opened "${chat.name}" (id ${chat.id}) on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
+    const where = task ? ` in task "${task.name}"` : '';
+    return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
+  }
+
+  // A task of the caller's project, by id or name, that chats can be opened in.
+  private taskOf(caller: Chat, ref: string): Task {
+    const wanted = ref.trim().toLowerCase();
+    const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId);
+    const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => t.name.toLowerCase() === wanted);
+    if (!task) throw new ToolError(`No task "${ref}" in your project. list_chats lists the tasks.`);
+    if (task.status === 'suggested') throw new ToolError(`Task "${task.name}" is not started yet: the user starts it from the map.`);
+    if (task.status !== 'open') throw new ToolError(`Task "${task.name}" is ${task.status}: open chats in an open task.`);
+    return task;
   }
 
   toolNewTask(chatId: Id, args: { name: string; reason: string }): ToolResult {
@@ -1466,7 +1589,14 @@ export class Engine {
     return false;
   }
 
+  // The rules hold for every chat in their scope, whoever opens or writes to it: the same refusal the tools give.
+  private assertAllowed(projectId: Id, taskId: Id | null, account: Account): void {
+    const refusal = accountRefusal(this.rulesFor(projectId, taskId), account);
+    if (refusal) throw new Error(`Refused: ${refusal}.`);
+  }
+
   private async userSend(chat: Chat, text: string): Promise<void> {
+    this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
     if (await this.stillOpenElsewhere(chat)) {
       throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
     }
@@ -1490,7 +1620,7 @@ export class Engine {
     const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'delivered' });
     if (chat.parentId && this.chats.has(chat.parentId)) {
       // Its master reads this on its next turn, without being woken.
-      this.newMessage({ from: 'user', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
+      this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
     }
     const d: Delivery = { text, from: 'user', waiter: null, messageId: message.id };
     if (!r.proc) {
@@ -1498,10 +1628,18 @@ export class Engine {
       this.ensureProcess(chat);
     } else if (r.inTurn) {
       this.transcript(chat.id, { type: 'user_text', text, from: 'user' });
+      r.turnFor = 'user';
       r.proc.sendNow(text);
+      // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
+      for (const rec of [...r.outgoing]) this.ticket(rec);
     } else {
       this.startTurn(chat, r, d);
     }
+  }
+
+  // The app chat that holds this session of this account, if any.
+  private holder(accountId: Id, sessionId: string): Chat | undefined {
+    return [...this.chats.values()].find((c) => c.accountId === accountId && c.sessionId === sessionId);
   }
 
   private async stopChat(chat: Chat): Promise<void> {
@@ -1628,7 +1766,20 @@ export class Engine {
         this.starting.add(task.id);
         try {
           // A failure leaves it suggested, with nothing made.
-          return { ...(await this.startTask({ ...task, log: [...task.log] })) };
+          const started = await this.startTask({ ...task, log: [...task.log] });
+          if (started.suggestedBy && this.chats.has(started.suggestedBy)) {
+            // The chat that suggested it reads this on its next turn, without being woken: it can staff the task now.
+            this.newMessage({
+              from: 'app',
+              to: started.suggestedBy,
+              kind: 'note',
+              text:
+                `The user started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
+                'You can open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
+              status: 'queued',
+            });
+          }
+          return { ...started };
         } finally {
           this.starting.delete(task.id);
         }
@@ -1643,7 +1794,7 @@ export class Engine {
         this.saveTask(task);
         if (task.suggestedBy && this.chats.has(task.suggestedBy)) {
           // The chat that suggested it reads this on its next turn, without being woken.
-          this.newMessage({ from: 'user', to: task.suggestedBy, kind: 'note', text: `The user dismissed the task you suggested, "${task.name}".`, status: 'queued' });
+          this.newMessage({ from: 'app', to: task.suggestedBy, kind: 'note', text: `The user dismissed the task you suggested, "${task.name}".`, status: 'queued' });
         }
         return { ...task };
       }
@@ -1657,6 +1808,7 @@ export class Engine {
         if (!project) throw new Error(`No project ${cmd.projectId}`);
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
+        this.assertAllowed(project.id, cmd.taskId, account);
         this.assertRunnable(account);
         const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
         if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
@@ -1769,7 +1921,8 @@ export class Engine {
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
-        return adapter.listExisting(account);
+        // A session an app chat holds is marked: continuing it again would make two chats on one session.
+        return (await adapter.listExisting(account)).map((e) => ({ ...e, inAppChat: this.holder(account.id, e.sessionId)?.name ?? null }));
       }
       case 'continue_chat': {
         const account = this.accounts.get(cmd.accountId);
@@ -1778,6 +1931,9 @@ export class Engine {
         if (!project) throw new Error(`No project ${cmd.projectId}`);
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+        this.assertAllowed(project.id, cmd.taskId, account);
+        const holder = this.holder(account.id, cmd.sessionId);
+        if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
         if (cmd.taskId) {
           const task = this.tasks.get(cmd.taskId);
           if (!task || task.status !== 'open') throw new Error(`Continue chats in an open task.`);

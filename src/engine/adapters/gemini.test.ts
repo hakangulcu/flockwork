@@ -170,6 +170,33 @@ describe('gemini adapter', () => {
     expect(events.some((e) => e.type === 'state' && e.state === 'needs_permission')).toBe(false);
   });
 
+  it('a shell command that exits nonzero is a failed tool result, though agy says completed', async () => {
+    const run = (id: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', title: 'Run', status: 'pending', rawInput: { CommandLine: 'touch x' } } });
+    const text = (t: string) => [{ type: 'content', content: { type: 'text', text: t } }];
+    const { start } = setup({
+      turns: [
+        [
+          run('s1'),
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', content: text('Command exited with code 1.\n\nCommand output:\ntouch: x: Operation not permitted') } },
+          run('s2'),
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 's2', status: 'completed', rawOutput: { exitCode: 2 }, content: text('no such file') } },
+          run('s3'),
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 's3', status: 'completed', content: text('Command exited with code 0.\n\nCommand output:\nok') } },
+        ],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Run it');
+    await waitFor((e) => e.type === 'turn_end');
+    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [[e.item.callId, e.item.ok]] : []));
+    expect(results).toEqual([
+      ['s1', false],
+      ['s2', false],
+      ['s3', true],
+    ]);
+  });
+
   it('ends a prompt with one turn_end that covers a message sent during it, one prompt open at a time', async () => {
     const { start, requests, records } = setup({
       turns: [

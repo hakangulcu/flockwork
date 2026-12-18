@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
+import { claudeEnv, createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
@@ -276,7 +276,8 @@ describe('claude adapter', () => {
       turns: [
         // The CLI takes the second message only after this turn's last model call: it runs a turn of its own.
         [{ echo: true }, assistant([{ type: 'text', text: 'one' }]), { waitUsers: 2 }, result({ result: 'one', usage, total_cost_usd: 0.5 })],
-        [{ echo: true }, assistant([{ type: 'text', text: 'two' }]), result({ result: 'two', usage, total_cost_usd: 0.25 })],
+        // total_cost_usd is the process's running total (0.5, then 0.75): the prompt cost 0.75.
+        [{ echo: true }, assistant([{ type: 'text', text: 'two' }]), result({ result: 'two', usage, total_cost_usd: 0.75 })],
       ],
     });
     const chat = await start();
@@ -350,17 +351,38 @@ describe('claude adapter', () => {
     expect(await stop.waitFor((e) => e.type === 'exit')).toMatchObject({ error: null });
   });
 
+  it('costs each turn from the running total the CLI reports', async () => {
+    const { start } = setup({ turns: [[result({ total_cost_usd: 0.01 })], [result({ total_cost_usd: 0.03 })]] });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('One');
+    await waitFor((e) => e.type === 'turn_end');
+    chat.prompt('Two');
+    await waitFor((e) => e.type === 'turn_end' && events.filter((x) => x.type === 'turn_end').length === 2);
+    const costs = events.filter((e) => e.type === 'turn_end').map((e) => (e as { usage: { costUsd: number } }).usage.costUsd);
+    expect(costs.map((c) => Math.round(c * 1000) / 1000)).toEqual([0.01, 0.02]);
+  });
+
   it('probes the account without a model call', async () => {
     const signedIn = setup({
       init: {
         account: { email: 'someone@example.com', subscriptionType: 'Claude Max' },
-        models: [{ value: 'haiku', displayName: 'Haiku', supportsEffort: true, supportedEffortLevels: ['low', 'high', 'turbo'] }],
+        models: [
+          { value: 'haiku', displayName: 'Haiku', supportsEffort: true, supportedEffortLevels: ['low', 'high', 'turbo'] },
+          // Some accounts' CLIs give the version only in the description.
+          { value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.5 · Most efficient for simpler tasks' },
+          { value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.5 · For complex work' },
+        ],
       },
     });
     expect(await signedIn.adapter.probe(account('claude'))).toEqual({
       signedIn: true,
       plan: 'Claude Max',
-      models: [{ id: 'haiku', label: 'Haiku', efforts: ['low', 'high'], contextWindow: null }],
+      models: [
+        { id: 'haiku', label: 'Haiku', efforts: ['low', 'high'], contextWindow: null },
+        { id: 'sonnet', label: 'Sonnet 5.5', efforts: [], contextWindow: null },
+        { id: 'default', label: 'Default (recommended)', efforts: [], contextWindow: null },
+      ],
       cliVersion: '2.1.352',
       testedVersion: true,
     });
@@ -433,5 +455,19 @@ describe('claude adapter', () => {
     const personalChats = await adapter.listExisting(account('claude', '~/.claude-personal'));
     expect(personalChats.map((c) => [c.sessionId, c.title])).toEqual([['personal', 'personal chat']]);
     await own.stop();
+  });
+
+  it("never passes a parent Claude Code session's variables to a chat", () => {
+    const keep = { ...process.env };
+    process.env.CLAUDECODE = '1';
+    process.env.CLAUDE_CODE_SESSION_ID = 'parent';
+    process.env.CLAUDE_CODE_ACCOUNT_UUID = 'parent-account';
+    try {
+      const env = claudeEnv({ ...account('claude'), configDir: '/x/.claude-personal' }, '/home/u');
+      expect(Object.keys(env).filter((k) => k === 'CLAUDECODE' || k.startsWith('CLAUDE_CODE_'))).toEqual([]);
+      expect(env.CLAUDE_CONFIG_DIR).toBe('/x/.claude-personal');
+    } finally {
+      process.env = keep;
+    }
   });
 });

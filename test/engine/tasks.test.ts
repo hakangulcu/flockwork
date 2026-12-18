@@ -465,3 +465,42 @@ describe('suggested tasks', () => {
     expect(next).toContain('The user dismissed the task you suggested, "Not wanted".');
   });
 });
+
+describe('a shared master staffs a task', () => {
+  it('suggests it, hears that it started, and opens a coder and a reviewer in it', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const replies: Record<string, { text: string; isError: boolean }> = {};
+    const master: Script = async (p, ctx) => {
+      if (!p.includes('[Note from the app]')) {
+        await ctx.call('new_task', { name: 'Small fix', reason: 'A coding job' });
+        return 'suggested; waiting for the user to start it';
+      }
+      const id = /task id ([0-9a-f-]{36})/.exec(p)![1]!;
+      const tasks = (JSON.parse((await ctx.call('list_chats')).text) as { tasks: { id: string; name: string; status: string; coder: string | null }[] }).tasks;
+      replies.listed = { text: JSON.stringify(tasks), isError: false };
+      replies.coder = await ctx.call('open_chat', { name: 'Coder', account: 'Claude Personal', model: 'sonnet', effort: 'low', purpose: 'writes the fix', reason: 'the task needs its coder', coder: true, taskId: id });
+      replies.reviewer = await ctx.call('open_chat', { name: 'Reviewer', account: 'Claude Personal', model: 'haiku', purpose: 'reviews', reason: 'fresh eyes', taskId: id });
+      replies.other = await ctx.call('open_chat', { name: 'Elsewhere', account: 'Claude Personal', purpose: 'x', reason: 'y', taskId: 'no-such-task' });
+      return 'staffed';
+    };
+    await turn('Master', master);
+    const suggested = h.engine.snapshot().tasks[0]!;
+    const started = await h.cmd<Task>({ type: 'start_suggested_task', taskId: suggested.id });
+    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I started the task. Go on.' });
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Master')[1]?.result, 'Master staffed it');
+
+    expect(h.turns.filter((t) => t.chat === 'Master')[1]!.prompt).toContain(
+      `[Note from the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
+    );
+    expect(JSON.parse(replies.listed!.text)).toEqual([{ id: started.id, name: 'Small fix', status: 'open', branch: 'task/small-fix', coder: null }]);
+    expect(replies.coder!.isError).toBe(false);
+    expect(replies.reviewer!.isError).toBe(false);
+    expect(replies.other).toMatchObject({ isError: true, text: 'No task "no-such-task" in your project. list_chats lists the tasks.' });
+    await h.waitFor(() => startedWith('Coder') && startedWith('Reviewer'), 'team started');
+    expect(startedWith('Coder')).toMatchObject({ cwd: started.worktreePath, readOnly: false });
+    expect(startedWith('Reviewer')).toMatchObject({ cwd: started.worktreePath, readOnly: true });
+    expect(h.chat('Coder')).toMatchObject({ taskId: started.id, parentId: h.chat('Master').id, isCoder: true });
+    expect(task(started.id).coderChatId).toBe(h.chat('Coder').id);
+  });
+});
