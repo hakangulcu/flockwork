@@ -179,7 +179,7 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId)) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
-      if (['starting', 'working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
+      if (['working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
         // Its turn was cut when the app quit: say so where the user looks.
         this.store.appendTranscript(chat.id, new Date(this.now()).toISOString(), {
           type: 'note',
@@ -187,8 +187,8 @@ export class Engine {
         });
         chat.state = 'finished_unread';
         chat.unread = true;
-      } else if (chat.state === 'account_limit') {
-        // A limit's reset time lives in memory only: the next turn finds out again.
+      } else if (chat.state === 'account_limit' || chat.state === 'starting') {
+        // A limit's reset time lives in memory only: the next turn finds out again. A start had no turn yet.
         chat.state = 'idle';
       }
       chat.waitingFor = null;
@@ -260,13 +260,15 @@ export class Engine {
           this.log(`${account.name}: probe failed: ${String(err)}`);
           account.signedIn = false;
         }
+        // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
+        const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
+        this.unifyModelLabels();
+        this.fillContextWindows(account);
+        for (const a of this.accounts.values()) {
+          if (a === account || before.get(a.id) !== a.models.map((m) => m.label).join('\n')) this.emit({ type: 'account', account: a });
+        }
       }),
     );
-    this.unifyModelLabels();
-    for (const account of this.accounts.values()) {
-      this.fillContextWindows(account);
-      this.emit({ type: 'account', account });
-    }
   }
 
   // One label per model id: CLIs of different accounts name the same model "Sonnet" or "Sonnet 5.5".
@@ -669,6 +671,8 @@ export class Engine {
         r.unsubscribe = null;
         r.proc = null;
         r.inTurn = false;
+        r.lastStep = null;
+        r.toolNames.clear();
         this.clearPermissions(r);
         if (r.stopping) return;
         for (const rec of [...r.outgoing]) this.cancelAsk(rec);
@@ -844,6 +848,8 @@ export class Engine {
   private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
     r.inTurn = true;
     r.turnFor = turnFor(d);
+    r.lastStep = null;
+    r.toolNames.clear();
     r.turnWaiters = d.waiter ? [d.waiter] : [];
     this.setMessageStatus(d.messageId, 'delivered');
     let text = d.text;
@@ -1117,6 +1123,9 @@ export class Engine {
     if (target.id === caller.id) throw new ToolError('That is you.');
     const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
+    // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
+    const own = accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
+    if (own) throw new ToolError(`Refused: "${target.name}" may not run under its own rules: ${own}.`);
     if (await this.stillOpenElsewhere(target)) {
       throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
     }
@@ -1589,14 +1598,14 @@ export class Engine {
     return false;
   }
 
-  // The rules hold for every chat in their scope, whoever opens or writes to it: the same refusal the tools give.
+  // A rule holds for the chat wherever it lives: the rules of its own project and task, whoever opens or writes to it
+  // (the user here; another chat in reachable(), which also checks the caller's rules). The same refusal the tools give.
   private assertAllowed(projectId: Id, taskId: Id | null, account: Account): void {
     const refusal = accountRefusal(this.rulesFor(projectId, taskId), account);
     if (refusal) throw new Error(`Refused: ${refusal}.`);
   }
 
   private async userSend(chat: Chat, text: string): Promise<void> {
-    this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
     if (await this.stillOpenElsewhere(chat)) {
       throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
     }
@@ -1611,6 +1620,8 @@ export class Engine {
       else this.answerUserQuestion(chat, r, requestId, null, text, `The user answered in their own words: ${text}`);
       return;
     }
+    // Answering it, like answering a permission request, is always allowed; new work is not.
+    this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
     if (!r.proc && !existsSync(chat.cwd)) {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
     }
@@ -1942,8 +1953,11 @@ export class Engine {
         }
         const existing = (await adapter.listExisting(account)).find((e) => e.sessionId === cmd.sessionId);
         if (!existing) throw new Error(`No chat ${cmd.sessionId} on ${account.name}`);
+        // Again after the wait: a second Continue of the same session may have made its chat meanwhile.
+        const taken = this.holder(account.id, cmd.sessionId);
+        if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
         // No process yet: it starts with the session on its first message.
-        return this.createChat({
+        const chat = this.createChat({
           name: existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`,
           accountId: account.id,
           projectId: project.id,
@@ -1960,6 +1974,10 @@ export class Engine {
           openReason: null,
           openElsewhere: existing.openElsewhere,
         });
+        if (!existing.model) {
+          this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
+        }
+        return chat;
       }
     }
   }

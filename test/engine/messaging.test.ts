@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -376,6 +377,40 @@ describe('what the user hears', () => {
     expect(notifies('Kid finished')).toHaveLength(1);
   });
 
+  it('the user writing into a turn that answers a chat makes it a turn for the user', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Helper', async () => {
+      await hold.promise;
+      return 'helped';
+    });
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Helper', message: 'q' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(() => h.chat('Helper').state === 'working', 'Helper working');
+    await h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'also tell me' });
+    hold.open();
+    await h.waitFor(() => h.chat('Helper').state === 'finished_unread', 'Helper finished for the user');
+    expect(h.chat('Helper').unread).toBe(true);
+    expect(notifies('Helper finished')).toHaveLength(1);
+  });
+
+  it('an empty turn never names a step from an earlier, crashed turn', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Quiet: 'Claude Personal' });
+    h.scripts.set('Quiet', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'b1', name: 'Bash', input: {}, subagentOf: null } });
+      ctx.emit({ type: 'exit', code: 1, error: 'boom' });
+      return new Promise<string>(() => {});
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Quiet').id, text: 'run it' });
+    await h.waitFor(() => h.chat('Quiet').state === 'crashed', 'Quiet crashed');
+    h.scripts.set('Quiet', () => '');
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Quiet', message: 'anything?' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker result')).toBe('Quiet ended its turn without a reply.');
+  });
+
   it('a message from the user to a chat that waits on another chat goes in at once', async () => {
     h = await startHarness({ askWaitMs: 10_000 });
     await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
@@ -459,5 +494,19 @@ describe('after a restart', () => {
     expect(items.at(-1)).toEqual({ type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
     const lost = h.engine.snapshot().messages.find((m) => m.kind === 'note' && m.to === h.chat('Asker').id);
     expect(lost?.from).toBe('app');
+  });
+
+  it('a chat that was only starting when the app quit gets no note', async () => {
+    h = await startHarness();
+    await h.setup({ Fresh: 'Claude Work' });
+    const dataDir = h.dataDir;
+    await h.close(true);
+    const store = new Store(dataDir);
+    const fresh = store.listChats().find((c) => c.name === 'Fresh')!;
+    store.putChat({ ...fresh, state: 'starting' });
+    store.close();
+    h = await startHarness({ dataDir });
+    expect(h.chat('Fresh')).toMatchObject({ state: 'idle', unread: false });
+    expect(await h.cmd({ type: 'get_transcript', chatId: h.chat('Fresh').id, afterSeq: 0 })).toEqual([]);
   });
 });

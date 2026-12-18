@@ -138,6 +138,7 @@ export class FakeAdapter implements Adapter {
   readonly started: { name: string; options: StartOptions }[] = [];
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
+  probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
   existing: ExistingChat[] = []; // what listExisting returns
   turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports
@@ -154,6 +155,7 @@ export class FakeAdapter implements Adapter {
   ) {}
 
   async probe(account: Account): Promise<AccountProbe> {
+    if (this.probeGate) await this.probeGate;
     const models = this.provider === 'claude' ? ['sonnet', 'haiku'] : ['gemini-neon'];
     return {
       signedIn: true,
