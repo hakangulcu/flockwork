@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /* ---------- basics ---------- */
 
@@ -210,8 +210,13 @@ export interface Message {
   replyTo: Id | null; // for 'answer'
   status: 'queued' | 'delivered' | 'answered' | 'failed';
   reason: string | null; // open_chat and new_task: why; ask: why this chat
+  // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
+  summary?: string | null;
   at: IsoTime;
 }
+
+// A message's summary as the chat that gets it reads it: the line after "[From chat …]".
+export const USER_LINE = 'For the user: ';
 
 export interface PairCount {
   a: Id; // a < b
