@@ -241,6 +241,14 @@ describe('the full-size chat view', () => {
 
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);
+    // Commands that would take the chat out of the app's hands, by any of their names, and the CLI's internal ones.
+    for (const text of ['/goal tests pass', '/loop 5m /compact', '/proactive', '/fast', '/advisor', '/output-style', '/usage-credits', '/plan', '/allowed-tools', '/__remote-workflow']) {
+      await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text }), text).rejects.toThrow('does not run in the app.');
+    }
+    // A command the CLI lists under a new name with a refused alias is refused by its new name too.
+    h.proc('A').emit({ type: 'commands', commands: [...['compact', 'review'].map(command), { ...command('fresh-start'), aliases: ['clear'] }] });
+    expect(h.chat('A').commands.map((c) => c.name)).toEqual(['compact', 'review']);
+    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/fresh-start' })).rejects.toThrow('/fresh-start does not run in the app. It would start a conversation');
     // While it asks the user, text is the answer; one of its commands is not.
     const question = { question: 'Which format?', header: '', options: [{ label: 'ISO', description: '' }], multiSelect: false };
     h.proc('A').emit({ type: 'item', item: { type: 'question', requestId: 'q1', questions: [question] } });

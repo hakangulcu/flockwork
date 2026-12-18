@@ -25,7 +25,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
-import { commandRefusal, usableCommands } from './commands.js';
+import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
@@ -86,6 +86,7 @@ const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter
 
 interface Runtime {
   token: string;
+  refusedCommands: ReadonlyMap<string, string>; // the CLI's own names for commands the app refuses
   proc: ChatProcess | null;
   starting: boolean;
   startGen: number; // a stop or shutdown bumps it, so a start still in flight is not used
@@ -436,6 +437,7 @@ export class Engine {
     if (!r) {
       r = {
         token: randomBytes(24).toString('hex'),
+        refusedCommands: new Map(),
         proc: null,
         starting: false,
         startGen: 0,
@@ -666,6 +668,7 @@ export class Engine {
         }
         return;
       case 'commands': {
+        r.refusedCommands = refusals(event.commands);
         const commands = usableCommands(event.commands);
         if (JSON.stringify(commands) !== JSON.stringify(chat.commands)) {
           chat.commands = commands;
@@ -1643,7 +1646,7 @@ export class Engine {
     }
     const done = this.doneText(chat);
     if (done) throw new Error(done);
-    const refused = commandRefusal(text);
+    const refused = commandRefusal(text, this.runtime(chat.id).refusedCommands);
     if (refused) throw new Error(refused);
     if (!text.trim() && !pasted.length) throw new Error('Write a message or add an image.');
     const r = this.runtime(chat.id);

@@ -252,7 +252,8 @@ function toCommands(list: unknown): SlashCommand[] | null {
       if (typeof c.descriptionEnding === 'string' && c.descriptionEnding && description.endsWith(c.descriptionEnding)) {
         description = description.slice(0, -c.descriptionEnding.length);
       }
-      return { name: c.name, description, hint: typeof c.argumentHint === 'string' ? c.argumentHint : '' };
+      const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a: unknown): a is string => typeof a === 'string' && a !== '') : [];
+      return { name: c.name, description, hint: typeof c.argumentHint === 'string' ? c.argumentHint : '', ...(aliases.length ? { aliases } : {}) };
     });
 }
 
@@ -577,10 +578,11 @@ class ClaudeChat implements ChatProcess {
   private onSystem(m: Json): void {
     if (m.subtype === 'commands_changed') return this.setCommands(toCommands(m.commands));
     if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
-      // Names only: keep the descriptions already known.
-      const known = new Map(this.commands.map((c) => [c.name, c]));
+      // Names only (some of them aliases): keep what is already known about each command, once.
+      const known = new Map(this.commands.flatMap((c) => [c.name, ...(c.aliases ?? [])].map((n) => [n, c] as const)));
       const names = (m.slash_commands as unknown[]).filter((n): n is string => typeof n === 'string' && n !== '');
-      return this.setCommands(names.map((name) => known.get(name) ?? { name, description: '', hint: '' }));
+      const list = names.map((name) => known.get(name) ?? { name, description: '', hint: '' });
+      return this.setCommands(list.filter((c, i) => list.findIndex((x) => x.name === c.name) === i));
     }
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);

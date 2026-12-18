@@ -151,6 +151,7 @@ export interface SlashCommand {
   name: string; // without the slash
   description: string; // '' when the CLI gives none
   hint: string; // what goes after the name, '' when none
+  aliases?: string[]; // other names the CLI takes for it
 }
 
 /* ---------- messages between chats: the map and the Messages log ---------- */
@@ -202,7 +203,6 @@ export interface ImageRef {
 
 // Images larger than this are not kept or sent: the model takes at most 5 MB of base64 per image (3.75 MB of image).
 export const IMAGE_MAX_BYTES = (5 * 1024 * 1024 * 3) / 4;
-export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 // The image type its first bytes show (PNG, JPEG, GIF or WebP), or null: never the file name or a claimed type.
 export function imageTypeOf(head: Uint8Array): string | null {
