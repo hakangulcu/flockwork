@@ -39,7 +39,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, killTree, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
@@ -57,7 +57,7 @@ export interface GeminiAdapterOptions {
   command?: string; // default: `agy` on PATH, else ~/.local/bin/agy
   commandArgs?: string[]; // put before agy's own arguments (tests run a fake agent through node)
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
-  stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 3 s)
+  stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
 }
 
 type Json = Record<string, any>;
@@ -68,7 +68,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   const commandArgs = options.commandArgs ?? [];
   const command = () => findCli(options.command ?? 'agy'); // looked up on every use: an install is found without a restart
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const stopGraceMs = options.stopGraceMs ?? 3_000;
+  const stopGraceMs = options.stopGraceMs ?? 1_000;
 
   return {
     provider: 'gemini',
@@ -133,7 +133,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
           return await withTimeout(listSessions(connection, account.id), timeoutMs, 'agy session/list');
         } finally {
           connection.close();
-          await stopProcessGroup(child, 1_000);
+          await stopProcess(child, 1_000);
         }
       });
     },
@@ -346,6 +346,10 @@ class GeminiChat implements ChatProcess {
     return this.options.readOnly ? 'default' : agyMode(this.permissionMode);
   }
 
+  get pid(): number | null {
+    return this.child.pid ?? null;
+  }
+
   on(listener: (event: ChatProcessEvent) => void): () => void {
     return this.hub.on(listener);
   }
@@ -434,9 +438,10 @@ class GeminiChat implements ChatProcess {
   async stop(): Promise<void> {
     this.stopping = true;
     this.queued = [];
-    if (this.inTurn && !this.exited) await this.interrupt().catch(() => []);
-    this.connection.close();
-    await stopProcessGroup(this.child, this.stopGraceMs);
+    await stopProcess(this.child, this.stopGraceMs, async () => {
+      if (this.inTurn && !this.exited) await this.interrupt().catch(() => []);
+      this.connection.close();
+    });
   }
 
   async kill(): Promise<void> {
