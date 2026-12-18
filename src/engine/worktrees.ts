@@ -255,6 +255,9 @@ export interface SetupRun {
   stop(why: string): void; // stops it and everything it started (SIGTERM, SIGKILL after a grace); `why` heads its result
   running(): boolean; // a process of its group still runs, also after the shell ended
   kill(): void; // SIGKILL to its whole group now
+  // Stops it and waits until no process of its group is left: SIGTERM, the grace, then SIGKILL.
+  end(why: string): Promise<void>;
+  gone: Promise<void>; // no process of its group is left (polled once the shell has ended)
 }
 
 export const SETUP_GRACE_MS = SETUP_KILL_GRACE_MS;
@@ -317,7 +320,28 @@ export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT
       return false; // no process of the group is left
     }
   };
-  return { done, stop: (why) => stop(why), running: () => signal(0), kill: () => void signal('SIGKILL') };
+  const running = () => signal(0);
+  const until = async (ms: number) => {
+    const end = Date.now() + ms;
+    while (running() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  };
+  // Children can outlive the shell (one that ignores SIGTERM waits for the SIGKILL): the group is watched until it is gone.
+  const gone = done.then(async () => {
+    while (running()) await new Promise((r) => setTimeout(r, 200).unref());
+  });
+  return {
+    done,
+    gone,
+    stop: (why) => stop(why),
+    running,
+    kill: () => void signal('SIGKILL'),
+    end: async (why) => {
+      stop(why);
+      await until(SETUP_KILL_GRACE_MS);
+      signal('SIGKILL');
+      await until(1_000);
+    },
+  };
 }
 
 /* ---------- worktrees of a repository ---------- */

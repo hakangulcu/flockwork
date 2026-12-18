@@ -38,7 +38,6 @@ import {
   nestedWorktrees,
   real,
   runSetup,
-  SETUP_GRACE_MS,
   worktreesRoot,
   type SetupRun,
 } from './worktrees.js';
@@ -130,7 +129,8 @@ export class Engine {
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
   private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
-  private readonly setups = new Map<Id, Pick<SetupRun, 'stop' | 'running' | 'kill'> & { done: Promise<void>; command: string }>(); // its chats start after it
+  // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
+  private readonly setups = new Map<Id, Pick<SetupRun, 'end'> & { done: Promise<void>; command: string }>();
   private readonly starting = new Set<Id>(); // suggested tasks whose worktree is being made
   private readonly finishing = new Set<Id>(); // tasks whose Finish runs: nothing starts in them meanwhile
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
@@ -266,7 +266,7 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
-    await this.stopSetups();
+    const setupsStopped = this.stopSetups(); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -300,6 +300,7 @@ export class Engine {
         if (stopped === undefined) this.log(`${id} did not stop within ${this.stopTimeoutMs} ms; moving on`);
       }),
     );
+    await setupsStopped;
   }
 
   // The promise's value, or undefined when it takes longer than stopTimeoutMs.
@@ -1180,6 +1181,8 @@ export class Engine {
     if (refusal) throw new ToolError(`Refused: ${refusal}.`);
     this.assertRunnable(account, (m) => new ToolError(m));
     const task = caller.taskId ? this.tasks.get(caller.taskId) : undefined;
+    const closed = task && this.taskClosed(task);
+    if (closed) throw new ToolError(closed);
     if (args.coder) {
       if (!task) throw new ToolError('Refused: only a chat in a task can be its coder, and you are not in a task.');
       try {
@@ -1249,12 +1252,7 @@ export class Engine {
   // On quit: SIGTERM to every running setup's process group, a grace to end, then SIGKILL to what is left,
   // so nothing a setup started outlives the app.
   private async stopSetups(): Promise<void> {
-    const runs = [...this.setups.values()];
-    if (!runs.length) return;
-    for (const s of runs) s.stop(`Stopped the setup command "${s.command}": the app closed.`);
-    const end = Date.now() + SETUP_GRACE_MS;
-    while (runs.some((s) => s.running()) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-    for (const s of runs) s.kill();
+    await Promise.all([...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)));
   }
 
   private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
@@ -1334,8 +1332,11 @@ export class Engine {
       },
       (err: unknown) => this.log(`setup of "${task.name}" failed: ${String(err)}`),
     );
-    this.setups.set(task.id, { done, stop: run.stop, running: run.running, kill: run.kill, command });
-    void done.finally(() => this.setups.delete(task.id));
+    const entry = { done, end: run.end, command };
+    this.setups.set(task.id, entry);
+    void run.gone.finally(() => {
+      if (this.setups.get(task.id) === entry) this.setups.delete(task.id);
+    });
   }
 
   // Where the task's code really is, after a turn of its coder. One check at a time per task.
@@ -1387,7 +1388,8 @@ export class Engine {
   private async runFinish(task: Task, deleteIgnored?: string[]): Promise<FinishResult> {
     const setup = this.setups.get(task.id);
     if (setup) {
-      setup.stop(`Stopped the setup command "${setup.command}": the task was finished.`);
+      // Nothing it started may still run in the worktree when it is removed.
+      await setup.end(`Stopped the setup command "${setup.command}": the task was finished.`);
       await setup.done;
     }
     await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && c.state !== 'stopped').map((c) => this.stopChat(c)));

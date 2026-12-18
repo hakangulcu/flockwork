@@ -359,18 +359,52 @@ describe('task worktrees', () => {
     expect(readFileSync(path.join(h.repo, 'local.cfg'), 'utf8')).toBe('mine\n');
   });
 
-  it('closing the app stops a setup command with everything it started, also children that ignore SIGTERM', async () => {
-    h = await startHarness();
-    const { projectId } = await h.setup({});
-    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: "(trap '' TERM; sleep 30) & echo $! > child.pid; wait", copyFiles: [] });
-    const t = await create(projectId, 'Stubborn setup');
-    const pidFile = path.join(t.worktreePath!, 'child.pid');
+  // A setup whose child ignores SIGTERM and outlives the shell; the child's pid is written outside the worktree.
+  const stubbornSetup = async (projectId: Id, name: string) => {
+    const pidFile = path.join(h.dataDir, `${slugOf(name)}.pid`);
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `(trap '' TERM; sleep 30) & echo $! > '${pidFile}'; wait`, copyFiles: [] });
+    const t = await create(projectId, name);
     await h.waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim(), 'setup child started');
-    const child = Number(readFileSync(pidFile, 'utf8'));
+    return { t, child: Number(readFileSync(pidFile, 'utf8')) };
+  };
+  const slugOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+  it('closing the app stops a setup command with everything it started, also children that ignore SIGTERM, while chats stop', async () => {
+    h = await startHarness({ stopTimeoutMs: 1_000 });
+    const { projectId } = await h.setup({ Hung: 'Claude Work' });
+    const { child } = await stubbornSetup(projectId, 'Stubborn setup');
+    await turn('Hung', () => 'started');
+    h.proc('Hung').stop = () => new Promise(() => {}); // a chat whose stop never ends
     const closing = h;
     h = undefined as unknown as Harness;
+    const began = Date.now();
     await closing.close();
+    // The setup's grace (3 s) and the hung chat's stop (1 s) run side by side, inside the app's 8 s.
+    expect(Date.now() - began).toBeLessThan(3_700);
     expect(alive(child)).toBe(false);
+  });
+
+  it('Finish removes the worktree only after everything its setup started is gone', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const { t, child } = await stubbornSetup(projectId, 'Stubborn finish');
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    expect(alive(child)).toBe(false);
+    expect(r.removed).toBe(true);
+  });
+
+  it('a chat in a done task cannot open chats with its tools', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const t = await create(projectId, 'Closed');
+    await openChat(projectId, t.id, 'Coder', true);
+    await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
+    writeFileSync(path.join(t.worktreePath!, 'keep.txt'), 'kept\n');
+    await h.cmd({ type: 'finish_task', taskId: t.id });
+    expect(() => h.engine.toolOpenChat(h.chat('Coder').id, { name: 'Late helper', account: 'Claude Work', purpose: 'help', reason: 'late' })).toThrow(
+      'Task "Closed" is done.',
+    );
+    expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Coder']);
   });
 
   it('Finish stops a setup command that still runs instead of waiting for it', async () => {
