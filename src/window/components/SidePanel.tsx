@@ -287,7 +287,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             {b.items.length ? ':' : '.'}
           </p>
           {b.items.length > 0 && (
-            <ul>
+            <ul style={{ maxHeight: 220, overflowY: 'auto' }}>
               {b.items.map((x) => (
                 <li key={x}>
                   <code>{x}</code>

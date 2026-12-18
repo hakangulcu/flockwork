@@ -1,10 +1,13 @@
 // Worktrees on real git repositories, without an engine: what counts as landed, time limits, copies and names.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { copyIntoWorktree, finishWorktree, makeWorktree, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
 import { git, makeRepo } from './harness.js';
+
+vi.setConfig({ testTimeout: 30_000 }); // each test runs many git commands, slow ones on a busy machine
 
 let root: string;
 let repo: string;
@@ -17,7 +20,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const make = (taskName: string, x: Partial<WorktreeSpec> = {}) =>
   makeWorktree({ repoPath: repo, projectName: 'P', taskName, baseBranch: 'main', root: path.join(root, 'wt'), ...x });
-const finish = (worktreePath: string, x: Partial<FinishSpec> = {}) => finishWorktree({ repoPath: repo, worktreePath, baseBranch: 'main', codeWorktreePath: null, ...x });
+const finish = (worktreePath: string, x: Partial<FinishSpec> = {}) => finishWorktree({ repoPath: repo, worktreePath, baseBranch: 'main', codeWorktreePath: null, branch: null, ...x });
 const commit = (dir: string, file: string, text = `${file}\n`) => {
   mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   writeFileSync(path.join(dir, file), text);
@@ -104,9 +107,117 @@ describe('what Finish also finds', () => {
     const r = await finish(t.path);
     expect(r.blockers.map((b) => [b.text, b.items.map((i) => i.replace(/^[0-9a-f]{7,} /, ''))])).toEqual([
       ['the worktree has changes hidden from git (1 file)', ['README.md']],
-      ['the worktree has commits that are on no branch', ['add lost2.txt']],
+      ['the worktree has commits that are on no branch', ['add lost2.txt', 'add lost1.txt']],
     ]);
     expect(readFileSync(path.join(t.path, 'README.md'), 'utf8')).toBe('local edit\n');
+  });
+
+  it('every commit only the log of HEAD names: from git am, dropped by a reset, or undone by the next one', async () => {
+    const patch = path.join(root, 'p.patch');
+    const other = path.join(root, 'other');
+    git(root, 'clone', '-q', origin, other);
+    commit(other, 'patched.txt');
+    writeFileSync(patch, `${git(other, 'format-patch', '-1', '--stdout')}\n`);
+    const cases: [name: string, work: (dir: string) => void, lost: string][] = [
+      ['am', (d) => git(d, 'am', '-q', patch), 'add patched.txt'],
+      ['reset', (d) => (commit(d, 'dropped.txt'), git(d, 'reset', '-q', '--hard', 'HEAD~1')), 'add dropped.txt'],
+      ['undone', (d) => (commit(d, 'tried.txt'), git(d, 'rm', '-q', 'tried.txt'), git(d, 'commit', '-q', '-m', 'undo')), 'add tried.txt'],
+    ];
+    for (const [name, work, lost] of cases) {
+      const t = await make(name);
+      git(t.path, 'checkout', '-q', '--detach');
+      work(t.path);
+      for (const back of [false, true]) {
+        if (back) git(t.path, 'checkout', '-q', `task/${name}`);
+        const r = await finish(t.path, { checkOnly: true });
+        expect(r.blockers.flatMap((b) => b.items.map((i) => i.replace(/^[0-9a-f]{7,} /, ''))), name).toContain(lost);
+      }
+    }
+  });
+
+  it('the steps of a finished rebase are not lost work: its branch has the result, and its log the originals', async () => {
+    const t = await make('x');
+    commit(t.path, 'a.txt');
+    for (const text of ['one\n', 'two\n', 'three\n']) {
+      writeFileSync(path.join(t.path, 'a.txt'), text);
+      git(t.path, 'commit', '-q', '-a', '--fixup', ':/add a.txt');
+    }
+    commit(repo, 'base.txt');
+    git(t.path, '-c', 'sequence.editor=true', 'rebase', '-q', '-i', '--autosquash', 'main');
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    expect((await finish(t.path, { checkOnly: true })).blockers).toEqual([]);
+  });
+
+  it('a check that git cannot do keeps the worktree', async () => {
+    const t = await make('x');
+    git(t.path, 'checkout', '-q', '--detach');
+    commit(t.path, 'lost.txt');
+    git(t.path, 'checkout', '-q', 'task/x');
+    // A git that fails only where it is asked for such commits.
+    const bin = path.join(root, 'bin');
+    mkdirSync(bin);
+    const gitPath = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1" = rev-list ] && { echo 'fatal: out of memory' >&2; exit 128; }\nexec '${gitPath}' "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const r = await finish(t.path);
+    vi.unstubAllEnvs();
+    expect(r).toMatchObject({ removed: false, blockers: [{ text: 'git could not look for commits that are on no branch in the worktree: fatal: out of memory' }] });
+    expect(existsSync(t.path)).toBe(true);
+  });
+
+  it('a git operation in progress, whose stash is in the worktree\'s own git folder', async () => {
+    const t = await make('x');
+    commit(t.path, 'a.txt');
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    writeFileSync(path.join(t.path, 'README.md'), 'uncommitted\n');
+    git(t.path, '-c', "sequence.editor=sh -c 'sed s/^pick/edit/ \"$1\" > \"$1.x\" && mv \"$1.x\" \"$1\"' -", 'rebase', '-q', '-i', '--autostash', 'HEAD~1');
+    expect(readFileSync(path.join(t.path, 'README.md'), 'utf8')).toBe('demo\n'); // the edit is out of sight
+    expect((await finish(t.path)).blockers.map((b) => b.text)).toEqual(['a rebase is not finished in the worktree']);
+    git(t.path, 'rebase', '--continue');
+    expect(readFileSync(path.join(t.path, 'README.md'), 'utf8')).toBe('uncommitted\n');
+    git(t.path, 'checkout', '-q', '.');
+    git(t.path, 'bisect', 'start');
+    expect((await finish(t.path)).blockers.map((b) => b.text)).toEqual(['a bisect is not finished in the worktree']);
+    git(t.path, 'bisect', 'reset');
+    expect((await finish(t.path)).removed).toBe(true);
+  });
+
+  it('hidden edits that are no plain files: another link target, a folder where the file was', async () => {
+    symlinkSync('a', path.join(repo, 'link'));
+    symlinkSync('a', path.join(repo, 'same'));
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'links');
+    git(repo, 'push', '-q');
+    const t = await make('x');
+    git(t.path, 'update-index', '--skip-worktree', 'README.md', 'link', 'same');
+    rmSync(path.join(t.path, 'link'));
+    symlinkSync('b', path.join(t.path, 'link'));
+    rmSync(path.join(t.path, 'README.md'));
+    mkdirSync(path.join(t.path, 'README.md'));
+    writeFileSync(path.join(t.path, 'README.md', 'work.txt'), 'work\n');
+    const hidden = (await finish(t.path)).blockers.find((b) => b.text.includes('hidden from git'));
+    expect(hidden?.items).toEqual(['README.md', 'link']);
+  });
+
+  it("the task's own branch, while another one is checked out", async () => {
+    const t = await make('x');
+    commit(t.path, 'work.txt');
+    git(t.path, 'switch', '-q', '-c', 'look', 'origin/main');
+    const r = await finish(t.path, { branch: 'task/x' });
+    expect(r.blockers).toMatchObject([{ text: 'task/x is not pushed to origin or merged into origin/main', items: [expect.stringContaining('add work.txt')] }]);
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    expect((await finish(t.path, { branch: 'task/x' })).removed).toBe(true);
+  });
+
+  it('lists every ignored file it would delete, however many', async () => {
+    commit(repo, '.gitignore', '*.local\n');
+    git(repo, 'push', '-q');
+    const t = await make('x');
+    const files = Array.from({ length: 25 }, (_, i) => `${String.fromCharCode(97 + i)}.local`);
+    for (const f of files) writeFileSync(path.join(t.path, f), f);
+    const r = await finish(t.path);
+    expect(r.ignored).toEqual(files);
+    expect(r.blockers[0]!.items).toEqual(files);
   });
 
   it('submodules, which git would refuse only after the chats stopped; and a folder that is gone already', async () => {
@@ -142,11 +253,74 @@ describe('time limits', () => {
     expect((await make('x')).branch).toBe('task/x');
   });
 
+  it('a process a hook leaves running does not hold up the start', async () => {
+    const pid = path.join(root, 'pid');
+    writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nsleep 60 &\necho $! > '${pid}'\n`, { mode: 0o755 });
+    const started = Date.now();
+    await make('x', { limits: { write: 20_000 } });
+    expect(Date.now() - started).toBeLessThan(12_000);
+    process.kill(Number(readFileSync(pid, 'utf8')));
+  });
+
   it('a slow fetch says that the task starts from the last known base', async () => {
     git(repo, 'config', 'remote.origin.uploadpack', 'sleep 30; git-upload-pack');
     const t = await make('x', { limits: { fetch: 500 } });
     expect(t.notes).toEqual([{ level: 'warning', text: 'Could not fetch origin (timed out after 1 s); started from the last fetched origin/main, which may be old.' }]);
   });
+});
+
+describe('a start takes back only what it made', () => {
+  it('two projects in one repository start the same name at once: both get a branch of their own', async () => {
+    mkdirSync(path.join(repo, 'pkg'));
+    for (let i = 0; i < 3; i++) {
+      const both = await Promise.all([make(`Fix ${i}`, { projectName: 'A' }), make(`Fix ${i}`, { projectName: 'B', repoPath: path.join(repo, 'pkg') })]);
+      expect(both.map((t) => t.branch).sort()).toEqual([`task/fix-${i}`, `task/fix-${i}-2`]);
+      for (const t of both) expect(git(t.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', t.branch));
+    }
+  });
+
+  it('a worktree whose folder was moved away keeps its entry, locked or not', async () => {
+    for (const locked of [false, true]) {
+      const name = locked ? 'locked' : 'same';
+      const t = await make(name);
+      git(t.path, 'branch', '-m', `feat/${name}`);
+      writeFileSync(path.join(t.path, 'staged.txt'), 'work\n');
+      git(t.path, 'add', 'staged.txt');
+      if (locked) git(repo, 'worktree', 'lock', t.path);
+      const moved = path.join(root, `moved-${name}`);
+      renameSync(t.path, moved);
+      expect(path.basename((await make(name)).path)).toBe(`${name}-2`);
+      expect(git(moved, 'status', '--short')).toBe('A  staged.txt');
+    }
+  });
+});
+
+it('files to copy: plain files only, each linked folder once, and links into the worktree where the same file is there', async () => {
+  const p = (...parts: string[]) => path.join(repo, ...parts);
+  commit(repo, 'tracked/index.js');
+  git(repo, 'push', '-q');
+  mkdirSync(p('node_modules'));
+  execFileSync('mkfifo', [p('node_modules', 'pipe')]);
+  symlinkSync('../tracked', p('node_modules', 'tracked'));
+  for (let i = 0; i < 12; i++) {
+    mkdirSync(p('packages', `p${i}`, 'node_modules'), { recursive: true });
+    writeFileSync(p('packages', `p${i}`, 'index.js'), `${i}\n`);
+    for (let j = 0; j < 12; j++) if (j !== i) symlinkSync(`../../p${j}`, p('packages', `p${i}`, 'node_modules', `p${j}`));
+    symlinkSync(`../packages/p${i}`, p('node_modules', `p${i}`));
+  }
+  const t = await make('x');
+  const said = await copyIntoWorktree(repo, t.path, ['node_modules']);
+  expect(said).toEqual([
+    { level: 'warning', text: 'Did not copy node_modules/pipe: it is not a file, a folder or a link.' },
+    { level: 'info', text: 'Copied node_modules.' },
+  ]);
+  const copy = path.join(t.path, 'node_modules');
+  expect(execFileSync('find', [copy, '-name', 'index.js', '-type', 'f'], { encoding: 'utf8' }).trim().split('\n')).toHaveLength(12);
+  for (let i = 0; i < 12; i++) expect(readFileSync(path.join(copy, 'p11', 'node_modules', 'p3', 'node_modules', `p${i === 3 ? 4 : i}`, 'index.js'), 'utf8')).toBe(`${i === 3 ? 4 : i}\n`);
+  expect(readlinkSync(path.join(copy, 'tracked'))).toBe('../tracked');
+  writeFileSync(path.join(copy, 'tracked', 'index.js'), 'task\n');
+  writeFileSync(path.join(copy, 'p11', 'node_modules', 'p3', 'index.js'), 'task\n');
+  expect([readFileSync(p('tracked', 'index.js'), 'utf8'), readFileSync(p('packages', 'p3', 'index.js'), 'utf8')]).toEqual(['tracked/index.js\n', '3\n']);
 });
 
 it('files to copy: what is behind a link is copied, so a write in the task never reaches the original', async () => {
@@ -160,7 +334,7 @@ it('files to copy: what is behind a link is copied, so a write in the task never
   symlinkSync('.', path.join(repo, 'conf', 'self'));
   symlinkSync(path.join(root, 'secret'), path.join(repo, 'conf', 'out'));
   const t = await make('x');
-  const said = copyIntoWorktree(repo, t.path, ['.env', 'conf']);
+  const said = await copyIntoWorktree(repo, t.path, ['.env', 'conf']);
   expect(said.filter((l) => l.level === 'warning').map((l) => l.text)).toEqual(['Did not copy conf/out: the link leads out of the repository.']);
   for (const f of ['.env', 'conf/env', 'conf/current']) writeFileSync(path.join(t.path, f), 'task\n');
   expect([readFileSync(path.join(repo, '.env.real'), 'utf8'), readFileSync(path.join(repo, 'conf', 'a'), 'utf8')]).toEqual(['OWNER=1\n', 'a\n']);

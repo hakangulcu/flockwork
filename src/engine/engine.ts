@@ -2325,10 +2325,12 @@ export class Engine {
       this.knownNested.set(task.id, []);
       for (const n of made.notes) this.taskLog(task, n.level, n.text);
       this.taskLog(task, 'info', `Made ${made.branch} from ${made.startPoint} in ${made.path}.`);
+      const copying = !project.removedAt;
+      if (copying) for (const n of await copyIntoWorktree(project.repoPath, made.path, project.copyFiles, this.quitting.signal)) this.taskLog(task, n.level, n.text);
       if (project.removedAt) {
         // Removed while git worked: the worktree stays on its task, which comes back with the project.
         const skipped = [
-          project.copyFiles.length ? `its files (${project.copyFiles.join(', ')}) were not copied` : '',
+          !copying && project.copyFiles.length ? `its files (${project.copyFiles.join(', ')}) were not copied` : '',
           project.setupCommand?.trim() ? `its setup command "${project.setupCommand.trim()}" did not run` : '',
         ].filter(Boolean);
         if (skipped.length) this.taskLog(task, 'warning', `The project was removed from the app while this worktree was made: ${skipped.join(' and ')}.`);
@@ -2336,7 +2338,6 @@ export class Engine {
         this.saveTask(task);
         this.project(project.id); // throws
       }
-      for (const n of copyIntoWorktree(project.repoPath, made.path, project.copyFiles)) this.taskLog(task, n.level, n.text);
       this.tasks.set(task.id, task);
       this.saveTask(task);
       if (project.setupCommand?.trim()) this.startSetup(task, project.setupCommand.trim(), made.path);
@@ -2452,6 +2453,7 @@ export class Engine {
       worktreePath: task.worktreePath,
       baseBranch: task.baseBranch,
       codeWorktreePath: task.codeWorktreePath,
+      branch: task.branch,
       signal: this.quitting.signal,
       ...opts,
     });

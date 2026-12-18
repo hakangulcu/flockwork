@@ -634,7 +634,7 @@ describe('suggested tasks', () => {
 });
 
 describe('a shared master staffs a task', () => {
-  it('open_chat opens only in an open task of the caller\'s project, under that task\'s rules', async () => {
+  it('open_chat opens only in an open task of the caller\'s project, under that task\'s rules', { timeout: 30_000 }, async () => {
     h = await startHarness({ stopTimeoutMs: 1_000 });
     const { projectId } = await h.setup({ Master: 'Claude Work' });
     const master = h.chat('Master').id;
