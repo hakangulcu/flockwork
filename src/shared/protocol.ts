@@ -35,8 +35,8 @@ export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir
   const rescan = 'then press Rescan in Setup';
   if (a.installed === false) {
     return claude
-      ? { what: 'claude (Claude Code) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
-      : { what: 'agy (the Antigravity CLI) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
+      ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
+      : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
   }
   if (a.signedIn === false) {
     const run = claude ? `${a.configDir ? `CLAUDE_CONFIG_DIR=${a.configDir} ` : ''}claude` : 'agy';

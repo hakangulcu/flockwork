@@ -352,7 +352,7 @@ describe('accounts', () => {
     expect(accounts.find((a) => a.name === 'Claude Personal')).toMatchObject({ installed: false, signedIn: false, cliVersion: null });
     const open = (account: string, name: string) =>
       h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
-    await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: claude (Claude Code) is not installed.');
+    await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: Claude Code (claude) is not installed.');
     await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. In a terminal run `agy` and sign in');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
     expect(h.gemini.started).toEqual([]);
@@ -366,8 +366,8 @@ describe('accounts', () => {
 
     // A crashed chat on that account restarts only once its CLI is back.
     h.proc('Helper').emit({ type: 'exit', code: 1, error: 'boom' });
-    await expect(h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'hi' })).rejects.toThrow('claude (Claude Code) is not installed');
-    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id })).rejects.toThrow('claude (Claude Code) is not installed');
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'hi' })).rejects.toThrow('Claude Code (claude) is not installed');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id })).rejects.toThrow('Claude Code (claude) is not installed');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
     h.claude.probeAs = {};
     await h.cmd({ type: 'rescan_accounts' });

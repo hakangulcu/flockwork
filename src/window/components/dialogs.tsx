@@ -171,7 +171,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened,
             </button>
           </div>
         )}
-        <label>
+        <label className="w">
           Where
           <select
             value={where}
