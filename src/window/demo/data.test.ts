@@ -14,6 +14,7 @@ const T = Date.parse('2026-12-17T12:00:00Z');
 describe.each([
   ['demo data', makeDemo(T)],
   ['demo data with the busy project', withCrowd(makeDemo(T), T)],
+  ['demo data with the busy project in a task', withCrowd(makeDemo(T), T, true)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;

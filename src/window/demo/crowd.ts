@@ -10,7 +10,8 @@ const REPO = '/Users/demo/code/mobile-app';
 const P2 = 'p-settings';
 const REPO2 = '/Users/demo/code/settings-app';
 
-export function withCrowd(data: DemoData, now = Date.now()): DemoData {
+// `inTask`: the busy project's fifteen chats work in a task instead of as shared chats.
+export function withCrowd(data: DemoData, now = Date.now(), inTask = false): DemoData {
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
@@ -74,8 +75,9 @@ export function withCrowd(data: DemoData, now = Date.now()): DemoData {
     ['m-pay', 'Payments screen'],
     ['m-i18n', 'Translations'],
   ];
-  const inTask = { taskId: task.id, cwd: task.worktreePath!, projectId: P2 };
-  const chats: Chat[] = [
+  const inSettings = { taskId: task.id, cwd: task.worktreePath!, projectId: P2 };
+  const release: Task = { ...task, id: 't-release', projectId: P, name: 'Release 2.0', branch: 'task/release-2', codeBranch: 'task/release-2', coderChatId: null, worktreePath: '/Users/demo/.orchestrator/worktrees/mobile-app/release-2', codeWorktreePath: null };
+  const all: Chat[] = [
     chat('m-master', 'Release master', 'W', null, 'working', { model: 'sonnet-5.5' }),
     ...helpers.map(([id, name], i) => chat(id, name, 'W', 'm-master', i === 2 ? 'finished_unread' : i === 5 ? 'working' : 'idle', { unread: i === 2 })),
     chat('m-scout', 'Gemini scout', 'G', null, 'idle'),
@@ -84,12 +86,13 @@ export function withCrowd(data: DemoData, now = Date.now()): DemoData {
     chat('m-expert', 'Expert', 'P', null, 'working'),
     chat('m-rule', 'Rule check', 'W', null, 'idle'),
     chat('m-old', 'Old question', 'P', null, 'stopped'),
-    chat('m-lead', 'Settings lead', 'P', null, 'idle', { ...inTask, model: 'opus-5.5', effort: 'high' }),
-    chat('m-screens', 'Screens', 'P', 'm-lead', 'needs_permission', { ...inTask, isCoder: true, permissionMode: 'manual' }),
-    chat('m-copy', 'Copy review', 'G', 'm-lead', 'idle', inTask),
-    chat('m-icons', 'Icons', 'W', 'm-screens', 'idle', inTask),
-    chat('m-tests', 'Tests', 'W', 'm-screens', 'finished_unread', { ...inTask, unread: true }),
+    chat('m-lead', 'Settings lead', 'P', null, 'idle', { ...inSettings, model: 'opus-5.5', effort: 'high' }),
+    chat('m-screens', 'Screens', 'P', 'm-lead', 'needs_permission', { ...inSettings, isCoder: true, permissionMode: 'manual' }),
+    chat('m-copy', 'Copy review', 'G', 'm-lead', 'idle', inSettings),
+    chat('m-icons', 'Icons', 'W', 'm-screens', 'idle', inSettings),
+    chat('m-tests', 'Tests', 'W', 'm-screens', 'finished_unread', { ...inSettings, unread: true }),
   ];
+  const chats = inTask ? all.map((c) => (c.projectId === P ? { ...c, taskId: release.id, cwd: release.worktreePath! } : c)) : all;
 
   let n = 0;
   const msg = (from: Id, to: Id, kind: MessageKind, text: string, min: number, reason: string | null = null): Message => ({
@@ -191,7 +194,7 @@ export function withCrowd(data: DemoData, now = Date.now()): DemoData {
       { id: P, name: 'Mobile app', repoPath: REPO, baseBranch: 'main', setupCommand: null, copyFiles: [] },
       { id: P2, name: 'Settings app', repoPath: REPO2, baseBranch: 'main', setupCommand: null, copyFiles: [] },
     ],
-    tasks: [...app.tasks, task],
+    tasks: [...app.tasks, task, ...(inTask ? [release] : [])],
     chats: [...app.chats, ...chats],
     messages: [...app.messages, ...messages].sort((a, b) => a.at.localeCompare(b.at)),
     pairs: [...app.pairs, ...pairs],

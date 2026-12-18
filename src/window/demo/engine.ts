@@ -18,13 +18,13 @@ export class DemoEngine implements Connection {
   private readonly data: DemoData;
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
-  // `crowd`: add a busy project, to try the map with many chats.
+  // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task).
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd = false,
+    crowd: false | 'shared' | 'task' = false,
   ) {
-    this.data = crowd ? withCrowd(makeDemo()) : makeDemo();
+    this.data = crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
