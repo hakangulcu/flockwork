@@ -108,7 +108,7 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   a question the Auto chat asked, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
 - **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
   CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
-  CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
+  CLI gave up on also comes as a message. A chat that ends its turn on a ticket has not finished: who
   asked it gets one answer, with all its replies, once the ticket's answer came and the chat went on with it. A chat
   that gives no sign holds nobody: the asker gets the replies so far, with a line that names it.
 - **Several chats at once.** With `ask_many` a chat asks several chats in one call: all start at the same time and the
@@ -127,6 +127,11 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.
+- **Nothing is lost.** A message counts as delivered once a turn of the chat has read it. What waits when you stop a chat
+  or quit, or when a chat or the app crashes, goes in front of the chat's next turn; nothing starts by itself, and the
+  card says how many messages wait. A message sent into a turn that died comes again: rather twice than never.
+- **Account limits.** When a limit resets you get one notification that names the chats with work waiting. Gemini does
+  not say when a limit resets: a chat with work waiting tries again every 5 minutes.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI

@@ -77,7 +77,8 @@ describe('the engine process', () => {
 
   const run = (dataDir: string, stdin: 'pipe' | 'ignore') => {
     const p = spawn(process.execPath, [main], {
-      env: { ...process.env, HOME: home, ORCHESTRATOR_DATA_DIR: dataDir },
+      // Without the real CLIs: the engine would start them, and they write into this home after it has ended.
+      env: { ...process.env, PATH: '/usr/bin:/bin', HOME: home, ORCHESTRATOR_DATA_DIR: dataDir },
       stdio: [stdin, 'pipe', 'pipe'],
     });
     started.push(p);

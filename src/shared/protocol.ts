@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /* ---------- basics ---------- */
 
@@ -258,13 +258,15 @@ export interface Message {
   kind: MessageKind;
   text: string;
   replyTo: Id | null; // for 'answer'
-  status: 'queued' | 'delivered' | 'answered' | 'failed';
+  status: 'queued' | 'delivered' | 'answered' | 'failed' | 'dropped'; // dropped: never read, and no failure: newer news replaced it, or an older version left it
   reason: string | null; // open_chat and new_task: why; ask and tell: why this chat
   // Why it has its status: why it failed, or was held back. Null: it failed and the cause is not known; missing: nothing
   // to say, or a message from before version 5, which kept a failure's cause in `reason`.
   statusReason?: string | null;
   // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
   summary?: string | null;
+  images?: ImageRef[]; // from the user: pasted with it
+  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click)
   at: IsoTime;
 }
 

@@ -507,7 +507,10 @@ export class Model {
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
-    const info: ChatInfo = { doing: this.doing(c, items, open[0] ?? null, asks[0] ?? null), subs: [...subsMap.values()], open, asks, jobs };
+    // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
+    const waits = this.offline || isRunning(c) ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
+    const doing = this.doing(c, items, open[0] ?? null, asks[0] ?? null);
+    const info: ChatInfo = { doing: waits ? `${waits} message${waits > 1 ? 's wait' : ' waits'} · ${doing}` : doing, subs: [...subsMap.values()], open, asks, jobs };
     this.info.set(c.id, info);
     return info;
   }

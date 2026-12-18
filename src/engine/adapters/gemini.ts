@@ -281,12 +281,14 @@ class GeminiChat implements ChatProcess {
   private replaying = false;
   private inTurn = false;
   private queued: Queued[] = []; // sent during the turn, not given to agy yet
+  private unseen: string[] = []; // given to agy since the model's last word
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
   private sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
   private limitHit = false;
+  private error: string | null = null; // of a prompt of this turn: what was sent into it may be unread
   private text = { kind: '' as '' | 'assistant_text' | 'thinking', id: '', value: '' };
   // The turn's last texts with no tool call between them (the app's tell aside).
   private lastTexts: string[] = [];
@@ -402,6 +404,8 @@ class GeminiChat implements ChatProcess {
     this.refusalSaid = false;
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
+    this.error = null;
+    this.unseen = [];
     this.setState('working');
     void this.send({ text, images });
   }
@@ -450,7 +454,7 @@ class GeminiChat implements ChatProcess {
 
   async interrupt(): Promise<string[]> {
     if (!this.inTurn) return [];
-    const unread = this.queued.filter((q) => !q.byApp).map((q) => q.text);
+    const unread = [...this.unseen, ...this.queued.filter((q) => !q.byApp).map((q) => q.text)];
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
@@ -507,6 +511,7 @@ class GeminiChat implements ChatProcess {
       if (withInstructions) this.instructionsPending = true; // agy has not taken them
       this.flushText();
       const message = error instanceof Error ? error.message : String(error);
+      this.error = message;
       this.limitHit = /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(message);
       if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
       this.queued = [];
@@ -537,7 +542,7 @@ class GeminiChat implements ChatProcess {
     };
     const texts = [...this.kept, ...this.lastTexts];
     const earlier = this.sentDuring ? texts.slice(0, -1).join('\n\n') : '';
-    this.hub.emit({ type: 'turn_end', resultText: texts.at(-1) ?? '', ...(earlier ? { earlierText: earlier } : {}), usage });
+    this.hub.emit({ type: 'turn_end', resultText: texts.at(-1) ?? '', ...(earlier ? { earlierText: earlier } : {}), ...(this.error ? { error: this.error } : {}), usage });
     if (!this.inTurn) this.setState('idle'); // a listener may already have started the next prompt
   }
 
@@ -548,6 +553,7 @@ class GeminiChat implements ChatProcess {
     while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
     const run = this.queued.splice(0, n || 1);
     this.sentDuring = true;
+    this.unseen.push(...run.filter((q) => !q.byApp).map((q) => q.text));
     return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
   }
 
@@ -624,6 +630,11 @@ class GeminiChat implements ChatProcess {
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
+    // Not an update of a tool call: that is agy saying what the tool did.
+    if (/^agent_|^tool_call$/.test(u.sessionUpdate)) {
+      this.unseen = [];
+      this.hub.emit({ type: 'works' });
+    }
     if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
