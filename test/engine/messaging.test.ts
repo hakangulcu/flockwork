@@ -642,6 +642,26 @@ describe('what the user hears', () => {
       ['fyi2', 'it owns the parser'],
     ]);
   });
+
+  it('the line for the user is kept on the message and reaches the other chat; a call without one still works', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Helper: 'Claude Personal' });
+    h.scripts.set('Helper', (p) => p);
+    const replies: { text: string; isError: boolean }[] = [];
+    h.scripts.set('Lead', async (_p, ctx) => {
+      replies.push(await ctx.call('ask', { chat: 'Helper', message: 'q1', summary: ' Ayrıştırıcıyı\n kontrol et ' }));
+      for (const odd of [{}, { summary: '' }, { summary: 7 }]) replies.push(await ctx.call('ask', { chat: 'Helper', message: 'q2', ...odd }));
+      replies.push(await ctx.call('open_chat', { name: 'New', account: 'Claude Work', purpose: 'reads logs', summary: 'Günlükleri oku' }));
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(resultOf('Lead'), 'Lead result');
+    expect(replies.map((r) => r.isError)).toEqual([false, false, false, false, false]);
+    const head = '[From chat "Lead", project Demo, account Claude Work]\n';
+    expect(replies.slice(0, 4).map((r) => r.text)).toEqual([`${head}For the user: Ayrıştırıcıyı kontrol et\nq1`, ...Array(3).fill(`${head}q2`)]);
+    const sent = h.engine.snapshot().messages.filter((m) => m.kind === 'ask' || m.kind === 'open_chat');
+    expect(sent.map((m) => m.summary ?? null)).toEqual(['Ayrıştırıcıyı kontrol et', null, null, null, 'Günlükleri oku']);
+  });
 });
 
 describe('after a restart', () => {

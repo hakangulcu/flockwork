@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import {
   PROTOCOL_VERSION,
+  USER_LINE,
   accountProblem,
   type Account,
   type AccountLimits,
@@ -263,7 +264,7 @@ export class Engine {
             ? { id: randomUUID(), from: from.id, to: to.id, messageId: m.id, question: false, silent: false, resumes: null, call: null, timer: null, done: false }
             : null;
         if (waiter) this.runtime(from.id).outgoing.push(waiter);
-        this.runtime(to.id).queue.push({ text: `${this.header(from)}\n${m.text}`, from: from.id, waiter, messageId: m.id, restored: true });
+        this.runtime(to.id).queue.push({ text: this.letter(from, m.text, m.summary), from: from.id, waiter, messageId: m.id, restored: true });
         continue;
       }
       this.store.putMessage({ ...m, status: 'failed' });
@@ -624,6 +625,11 @@ export class Engine {
     const project = (this.projects.get(from.projectId) ?? this.removedProjects.get(from.projectId))?.name ?? 'unknown';
     const account = this.accounts.get(from.accountId)?.name ?? 'unknown';
     return `[From chat "${from.name}", project ${project}, account ${account}]`;
+  }
+
+  // A message as the other chat reads it: who it is from, the sender's line for the user, the text.
+  private letter(from: Chat, text: string, summary?: string | null): string {
+    return `${this.header(from)}\n${summary ? `${USER_LINE}${summary}\n` : ''}${text}`;
   }
 
   rulesFor(projectId: Id, taskId: Id | null): MergedRules {
@@ -1278,10 +1284,10 @@ export class Engine {
   }
 
   // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
-  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', text: string): ToolResult | null {
+  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; summary?: string | null }): ToolResult | null {
     const limit = this.doneText(target) ?? this.limitText(target);
     if (!limit) return null;
-    this.newMessage({ from: caller.id, to: target.id, kind, text, status: 'failed', reason: limit });
+    this.newMessage({ from: caller.id, to: target.id, kind, text: args.message, summary: args.summary, status: 'failed', reason: limit });
     return { text: limit, isError: true };
   }
 
@@ -1412,10 +1418,10 @@ export class Engine {
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
   }
 
-  async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string }, signal?: AbortSignal): Promise<ToolResult> {
+  async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string; summary?: string | null }, signal?: AbortSignal): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
-    const refused = this.refuseIfLimited(caller, target, 'ask', args.message);
+    const refused = this.refuseIfLimited(caller, target, 'ask', args);
     if (refused) return refused;
     const tr = this.runtime(target.id);
 
@@ -1431,6 +1437,7 @@ export class Engine {
         replyTo: question.messageId,
         status: 'delivered',
         reason: args.reason,
+        summary: args.summary,
       });
       this.finishAsk(question);
       this.setMessageStatus(question.messageId, 'answered');
@@ -1449,7 +1456,7 @@ export class Engine {
         return result;
       }
       const { rec, result } = this.openAsk(caller, target, answer.id, { silent: true, signal });
-      this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: null });
+      this.deliver(target, { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: null });
       return result;
     }
 
@@ -1460,6 +1467,7 @@ export class Engine {
       text: args.message,
       status: 'queued',
       reason: args.reason,
+      summary: args.summary,
     });
 
     // The target waits, directly or through a chain, on the caller: queueing would lock both.
@@ -1480,7 +1488,7 @@ export class Engine {
             : `"${caller.name}" needs this from you before your ask to "${waitedOn}" can be answered`;
         this.resolveCall(waiting, {
           text:
-            `${need}:\n${args.message}\n\n` +
+            `${need}:\n${args.summary ? `${USER_LINE}${args.summary}\n` : ''}${args.message}\n\n` +
             `Answer with ask(chat: "${caller.name}", message: ...): that call then returns the answer to your ask to "${waitedOn}".`,
         });
         return result;
@@ -1488,14 +1496,14 @@ export class Engine {
     }
 
     const { rec, result } = this.openAsk(caller, target, message.id, { signal });
-    this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: rec, messageId: message.id });
+    this.deliver(target, { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: message.id });
     return result;
   }
 
-  async toolTell(chatId: Id, args: { chat: string; message: string; reason: string }): Promise<ToolResult> {
+  async toolTell(chatId: Id, args: { chat: string; message: string; reason: string; summary?: string | null }): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const target = await this.reachable(caller, args.chat);
-    const refused = this.refuseIfLimited(caller, target, 'tell', args.message);
+    const refused = this.refuseIfLimited(caller, target, 'tell', args);
     if (refused) return refused;
     // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
     // another paid turn with the same news. Kept in the log, delivered to no one.
@@ -1507,17 +1515,18 @@ export class Engine {
         to: target.id,
         kind: 'tell',
         text: args.message,
+        summary: args.summary,
         status: 'failed',
         reason: `Not delivered: this turn of "${caller.name}" answers the ask of "${target.name}", and its reply goes back as the answer.`,
       });
       // If the turn ends without answering (a crash, a limit, a stop), the tell goes after all.
-      (answering.held ??= []).push({ text: `${this.header(caller)}\n${args.message}`, messageId: held.id });
+      (answering.held ??= []).push({ text: this.letter(caller, args.message, args.summary), messageId: held.id });
       return {
         text: `Not sent: "${target.name}" asked you, and the reply you end this turn with goes back to it as the answer. Put everything in that reply.`,
       };
     }
-    const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason });
-    const how = this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: null, messageId: message.id });
+    const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
+    const how = this.deliver(target, { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id });
     return {
       text:
         how === 'delivered'
@@ -1539,6 +1548,7 @@ export class Engine {
       sendMe?: string;
       asksUserFirst?: string;
       reason: string;
+      summary?: string | null;
       coder?: boolean;
       taskId?: string;
     },
@@ -1609,7 +1619,7 @@ export class Engine {
       task.coderChatId = chat.id;
       this.saveTask(task);
     }
-    this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, status: 'delivered' });
+    this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, summary: args.summary, status: 'delivered' });
     this.ensureProcess(chat);
     const where = task ? ` in task "${task.name}"` : '';
     return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
