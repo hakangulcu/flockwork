@@ -86,6 +86,7 @@ export type ChatProcessEvent =
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; usage: TurnUsage }
+  | { type: 'works' } // the model answers or calls a tool: it has read what this turn was given (not for errors and limits)
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
   | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run

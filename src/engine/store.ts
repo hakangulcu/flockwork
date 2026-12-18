@@ -63,6 +63,11 @@ const MIGRATIONS: string[] = [
     engine_started_at TEXT NOT NULL
   );
   `,
+  // From here on 'queued' means that the chat will read it. Older versions never sent these again after a quit.
+  `
+  UPDATE messages SET status = 'dropped', data = json_set(data, '$.status', 'dropped')
+    WHERE status = 'queued' AND kind NOT IN ('ask', 'tell', 'note');
+  `,
 ];
 
 export function scopeKey(scope: RuleScope): string {
@@ -84,6 +89,7 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
+  private inAtomic = false;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
@@ -113,6 +119,20 @@ export class Store {
 
   close(): void {
     this.db.close();
+  }
+
+  // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
+  // the engine's memory keeps what was done before it.
+  atomic<T>(write: () => T): T {
+    if (this.inAtomic) return write();
+    this.db.exec('BEGIN');
+    this.inAtomic = true;
+    try {
+      return write();
+    } finally {
+      this.inAtomic = false;
+      this.db.exec('COMMIT');
+    }
   }
 
   /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */

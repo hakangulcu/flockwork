@@ -88,7 +88,7 @@ describe('gemini adapter', () => {
       ],
     });
     const chat = await start();
-    const { events, waitFor } = recorder(chat);
+    const { events, waitFor, works } = recorder(chat);
 
     expect(requests('session/new')).toEqual([
       { cwd: expect.any(String), mcpServers: [{ type: 'http', name: 'orch', url: MCP.url, headers: [{ name: 'Authorization', value: 'Bearer t' }] }] },
@@ -132,6 +132,7 @@ describe('gemini adapter', () => {
       },
       { type: 'state', state: 'idle' },
     ]);
+    expect(works()).toBeGreaterThan(0);
   });
 
   it('continues a session with session/load, without the replay, and allows by itself in auto mode', async () => {
@@ -422,10 +423,11 @@ describe('gemini adapter', () => {
   it('reports an account limit before the turn ends', async () => {
     const { start } = setup({ turns: [[{ fail: 'Resource exhausted: quota for Gemini models reached' }]] });
     const chat = await start();
-    const { events, waitFor } = recorder(chat);
+    const { events, waitFor, works } = recorder(chat);
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
+    expect(works()).toBe(0); // the model has not read the prompt
   });
 
   it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {

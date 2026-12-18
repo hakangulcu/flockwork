@@ -218,7 +218,7 @@ export interface Message {
   kind: MessageKind;
   text: string;
   replyTo: Id | null; // for 'answer'
-  status: 'queued' | 'delivered' | 'answered' | 'failed' | 'replaced'; // replaced: a note of the app that newer news made pointless unread
+  status: 'queued' | 'delivered' | 'answered' | 'failed' | 'dropped'; // dropped: never read, and no failure: newer news replaced it, or an older version left it
   reason: string | null; // open_chat and new_task: why; ask and tell: why this chat
   // Why it has its status: why it failed, or was held back. Null: it failed and the cause is not known; missing: nothing
   // to say, or a message from before version 5, which kept a failure's cause in `reason`.

@@ -45,6 +45,7 @@ export class FakeProcess implements ChatProcess {
   private sessionSent = false;
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
+  private works = false; // no limit or error came first in this turn
   private turnNo = 0; // an interrupted turn's script may still run: what it returns is dropped
   stopCalls = 0;
   killCalls = 0;
@@ -58,6 +59,7 @@ export class FakeProcess implements ChatProcess {
   ) {}
 
   emit(e: ChatProcessEvent): void {
+    if (e.type === 'account_limit' || (e.type === 'item' && e.item.type === 'error')) this.works = false;
     for (const l of this.listeners) l(e);
   }
 
@@ -75,6 +77,7 @@ export class FakeProcess implements ChatProcess {
   prompt(text: string, images?: PromptImage[]): void {
     if (this.inTurn) throw new Error(`${this.name}: prompt() during a turn`);
     this.inTurn = true;
+    this.works = !this.fake.silent;
     const no = ++this.turnNo;
     if (!this.sessionSent) {
       this.sessionSent = true;
@@ -100,7 +103,11 @@ export class FakeProcess implements ChatProcess {
     };
     const script = this.fake.scripts.get(this.name) ?? ((p: string) => `done: ${p}`);
     void Promise.resolve()
-      .then(() => script(text, ctx))
+      .then(() => {
+        const result = script(text, ctx);
+        if (this.works) this.emit({ type: 'works' });
+        return result;
+      })
       .then((result) => {
         if (no !== this.turnNo) return;
         turn.result = result;
@@ -165,6 +172,7 @@ export class FakeAdapter implements Adapter {
   readonly started: { name: string; options: StartOptions }[] = [];
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
+  silent = false; // the CLIs take a prompt and give no sign of work on it
   pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';

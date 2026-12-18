@@ -17,7 +17,7 @@ const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message>
 
 describe('exchanges', () => {
   it('an ask and its answer are one entry, placed by the last thing that happened', () => {
-    const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' }), msg('n', 'note', 6, { status: 'replaced' })]);
+    const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' }), msg('n', 'note', 6, { status: 'dropped' })]);
     expect(list.map((e) => [e.id, e.ask?.id, e.answer?.id, e.state])).toEqual([
       ['q1', 'q1', 'a1', 'answered'],
       ['q3', 'q3', undefined, 'failed'],

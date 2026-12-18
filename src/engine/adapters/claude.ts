@@ -558,6 +558,7 @@ class ClaudeChat implements ChatProcess {
   private onAssistant(m: Json): void {
     if (this.state === 'idle') this.setState('working'); // a queued message started a new turn
     const message = m.message ?? {};
+    if (message.model !== '<synthetic>') this.emit({ type: 'works' }); // that is the CLI's own text: an error, a limit
     const parent: string | null = m.parent_tool_use_id ?? null;
     if (!parent) {
       if (typeof message.model === 'string' && message.model !== '<synthetic>') this.lastModel = message.model;

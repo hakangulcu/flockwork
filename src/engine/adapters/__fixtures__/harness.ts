@@ -42,8 +42,10 @@ export function account(provider: 'claude' | 'gemini', configDir: string | null 
 
 export function recorder(chat: ChatProcess) {
   const events: ChatProcessEvent[] = [];
+  let works = 0;
   chat.on((e) => {
-    if (e.type !== 'alive') events.push(e); // one per line of the CLI: noise here
+    if (e.type === 'works') works++;
+    else if (e.type !== 'alive') events.push(e); // one per line of the CLI: noise here
   });
   const waitFor = async (match: (e: ChatProcessEvent) => boolean, timeoutMs = 10_000): Promise<ChatProcessEvent> => {
     const started = Date.now();
@@ -54,7 +56,7 @@ export function recorder(chat: ChatProcess) {
       await new Promise((r) => setTimeout(r, 10));
     }
   };
-  return { events, waitFor };
+  return { events, waitFor, works: () => works };
 }
 
 // A stand-in for the engine's image store: keeps what it was given, refuses images over `maxBytes`.

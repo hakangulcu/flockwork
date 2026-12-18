@@ -580,6 +580,7 @@ class GeminiChat implements ChatProcess {
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
+    if (/^(agent_|tool_call)/.test(u.sessionUpdate)) this.hub.emit({ type: 'works' });
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);

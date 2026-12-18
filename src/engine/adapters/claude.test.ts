@@ -96,7 +96,7 @@ describe('claude adapter', () => {
       ],
     });
     const chat = await start();
-    const { events, waitFor } = recorder(chat);
+    const { events, waitFor, works } = recorder(chat);
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
 
@@ -132,6 +132,7 @@ describe('claude adapter', () => {
       },
       { type: 'state', state: 'idle' },
     ]);
+    expect(works()).toBeGreaterThan(0);
   });
 
   it('starts a new chat or resumes one with the account config folder and the app MCP server', async () => {
@@ -260,17 +261,19 @@ describe('claude adapter', () => {
       turns: [
         [
           { out: { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1797555000 } } },
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'You have hit your limit' }] } } },
           result({ is_error: true, result: 'You have hit your limit', subtype: 'error_during_execution' }),
         ],
       ],
     });
     const chat = await start();
-    const { events, waitFor } = recorder(chat);
+    const { events, waitFor, works } = recorder(chat);
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
     expect(events.at(-3)).toEqual({ type: 'account_limit', resetsAt: new Date(1797555000_000).toISOString() });
+    expect(works()).toBe(0); // the model has not read the prompt
   });
 
   it('ends a prompt with one turn_end, also when a message sent during it makes the CLI run another turn', async () => {
