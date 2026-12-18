@@ -59,6 +59,8 @@ export interface StartOptions {
   instructions: string;
   // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
   mcp: { name: string; url: string; headers: Record<string, string> };
+  // Claude: run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
+  screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
   // null when it is not kept (too large, an unknown type): the adapter then says so in the result text.
   saveImage(mimeType: string, base64: string): ImageRef | null; // the engine reads the type from the bytes
@@ -95,11 +97,30 @@ export type ChatProcessEvent =
   | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run
   | { type: 'commands'; commands: SlashCommand[] } // the chat's slash commands, whenever the CLI reports them
   | { type: 'image_input'; supported: boolean } // whether prompts may carry images (Gemini: as agy advertises)
-  | { type: 'exit'; code: number | null; error: string | null }; // without a stop() call this means crashed
+  // byUser: the user ended it on its screen (/exit); else, without a stop() call, this means crashed
+  | { type: 'exit'; code: number | null; error: string | null; byUser?: boolean }
+  // Only a CLI with a screen of its own sends these, as the user can use it there without the app:
+  // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
+  // went on by itself, e.g. because a background task ended.
+  | { type: 'typed'; text: string | null }
+  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn
+  | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
+  | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
+
+// The terminal a CLI draws on. Only the user's window reads it or types into it: no tool and no other chat.
+export interface ChatScreen {
+  readonly size: { cols: number; rows: number };
+  readonly text: string; // all a terminal needs to show it as it is now
+  onData(listener: (data: string) => void): void; // what is drawn from now on
+  type(data: string): void; // the user's keys and pastes
+  resize(cols: number, rows: number): void;
+  repaint(): void; // draws it again when `text` may lack something: its oldest part is not kept for ever
+}
 
 export interface ChatProcess {
   readonly provider: Provider;
   readonly pid: number | null;
+  readonly screen?: ChatScreen;
   // Start a turn. The core calls it only when the chat is not in a turn.
   prompt(text: string, images?: PromptImage[]): void;
   // A message while a turn runs, from the user or another chat: part of that turn, read at the CLI's next step (Claude:
@@ -109,9 +130,11 @@ export interface ChatProcess {
   // The user's answer to a 'question' item: question text -> answer. Null refuses the question (the user skipped it,
   // or it could not be read); `note` then says why or holds the user's own words.
   answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void;
-  setModel(model: string): Promise<void>;
-  setEffort(effort: Effort): Promise<void>;
-  setPermissionMode(mode: PermissionMode): Promise<void>;
+  // 'restart': this CLI takes it only when it starts. The engine then ends it and continues the session, once canRestart().
+  setModel(model: string): Promise<void | 'restart'>;
+  setEffort(effort: Effort): Promise<void | 'restart'>;
+  setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
+  canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
   // End the turn, the process and everything it runs; the session can be continued later. Resolves when all is gone.

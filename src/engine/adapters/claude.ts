@@ -1,4 +1,5 @@
-// The Claude adapter: drives the installed `claude` CLI in stream-json mode, one process per chat.
+// The Claude adapter: one `claude` process per chat, the one the user has installed. A chat has a screen of its own
+// (claude-screen.ts), or runs without one: then this file drives it in stream-json mode.
 //
 // How the CLI behaves (claude 2.1.352, checked live):
 // - `--permission-prompt-tool stdio` makes every permission question arrive as a `can_use_tool`
@@ -29,14 +30,17 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, num, ownPids, parseLine, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
+import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
+import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
+import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
   type Adapter,
@@ -66,7 +70,7 @@ export interface ClaudeAdapterOptions {
   command?: string; // default: `claude` on PATH, else ~/.local/bin/claude
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
-  configDir?: string; // a folder of this adapter's own for the chats' MCP config files; emptied when the adapter is made
+  configDir?: string; // a folder of this adapter's own for the chats' config files; emptied when the adapter is made
   stopGraceMs?: number; // stop(): how long the CLI may take to end by itself before it is killed (default 1 s)
 }
 
@@ -79,6 +83,56 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   if (options.configDir) rmSync(options.configDir, { recursive: true, force: true });
   // Looked up on every use: a CLI installed while the app runs is found without a restart.
   const findCommand = () => findCli(options.command ?? 'claude', home);
+  const newDir = () => {
+    if (options.configDir) mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
+    return mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-')); // only the user can read it
+  };
+  const hooks = new HookServer();
+  // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.
+  const commandLists = new Map<string, Promise<SlashCommand[]>>();
+
+  async function startOnScreen(command: string, o: StartOptions, size: { cols: number; rows: number }): Promise<ChatProcess> {
+    const { spawn: spawnPty } = loadPty();
+    const sessionId = o.resumeSessionId ?? randomUUID();
+    const env: NodeJS.ProcessEnv = { ...claudeEnv(o.account, home), ...SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
+    const configRoot = env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
+    const dir = newDir();
+    const url = await hooks.url();
+    let chat: ScreenChat | undefined;
+    const { secret, remove } = hooks.add((call) => (chat ? chat.onHook(call) : call.reply()));
+    const onExit = () => {
+      remove();
+      rmSync(dir, { recursive: true, force: true });
+    };
+    try {
+      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot));
+      const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
+      const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
+      const key = `${configRoot}\n${o.cwd}`;
+      chat = new ScreenChat({
+        pty,
+        sessionId,
+        resumed: !!o.resumeSessionId,
+        configRoot,
+        dir,
+        permissionMode: o.permissionMode,
+        costSoFar: o.resumeSessionId ? (o.sessionCostUsd ?? 0) : 0,
+        stopGraceMs: options.stopGraceMs ?? 1_000,
+        saveImage: o.saveImage,
+        commands: () => {
+          const list = commandLists.get(key) ?? initializeOnly(command, commandArgs, claudeEnv(o.account, home), o.cwd).then((r) => toCommands(r.commands) ?? []);
+          commandLists.set(key, list);
+          list.catch(() => commandLists.delete(key));
+          return list;
+        },
+        onExit,
+      });
+      return chat;
+    } catch (err) {
+      onExit();
+      throw err;
+    }
+  }
 
   return {
     provider: 'claude',
@@ -108,6 +162,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     async start(startOptions) {
       const command = findCommand();
       if (!command) throw new Error(CLAUDE_MISSING);
+      if (startOptions.screen) return startOnScreen(command, startOptions, startOptions.screen);
       const sessionId = startOptions.resumeSessionId ?? randomUUID();
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
       const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
@@ -134,7 +189,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   };
 }
 
-// Asks a short-lived CLI for its `initialize` answer: account, plan and models. No model call;
+// Asks a short-lived CLI for its `initialize` answer: account, plan, models and commands. No model call;
 // --no-session-persistence keeps it out of the chat list.
 function initializeOnly(command: string, commandArgs: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Json> {
   return new Promise((resolve, reject) => {

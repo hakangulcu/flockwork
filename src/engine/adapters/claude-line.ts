@@ -36,10 +36,15 @@ export class InputLine {
     return this.state === 'empty' && this.stash === null;
   }
 
-  // What is known to be in it now: nothing after a prompt of the user's went out, or a prompt the CLI gave back.
+  // What is known to be in it now.
   set(text: string): void {
     this.text = text;
     this.lost = this.overlay = false;
+  }
+
+  // A prompt of the user's went out: whatever hid the line is closed.
+  sent(): void {
+    if (this.lost || this.overlay) this.set('');
   }
 
   push(data: string): void {
@@ -59,6 +64,7 @@ export class InputLine {
   }
 
   private press(key: string): void {
+    if (this.menuOpen()) return; // a draft stays under it
     if (key === '\x03') return this.set(''); // Ctrl+C clears the line and closes what is over it
     if (this.overlay) {
       if (key === '\x0f' || key === '\x1b' || key === 'q') this.overlay = false;
@@ -67,7 +73,7 @@ export class InputLine {
     switch (key) {
       case '\r':
         if (this.text.endsWith('\\')) this.text = `${this.text.slice(0, -1)}\n`;
-        else if (!this.lost || this.menuOpen()) this.text = '';
+        else if (!this.lost) this.text = '';
         return;
       case '\n':
       case '\x1b\r':
@@ -87,7 +93,7 @@ export class InputLine {
         [this.text, this.stash] = this.text ? [this.stash ?? '', this.text] : [this.stash ?? '', null];
         return;
       case '\x0f':
-        this.overlay = !this.menuOpen();
+        this.overlay = true;
         return;
       case '\x07': // an editor
       case '\x0e':
@@ -97,7 +103,7 @@ export class InputLine {
       case '\x1b[B':
       case '\x1bOA':
       case '\x1bOB':
-        if (!this.menuOpen()) this.lost = true;
+        this.lost = true;
         return;
     }
     if (key === '?' && !this.text) return; // shows the shortcuts

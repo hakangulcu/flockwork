@@ -1,6 +1,6 @@
 // Small helpers shared by the Claude and Gemini adapters.
 
-import { execFile, type ChildProcess } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -178,9 +178,18 @@ async function processTree(root: number): Promise<Tree> {
 
 const INTERRUPT_WAIT_MS = 500;
 
+// What ending a CLI needs of it: a ChildProcess has it.
+export interface Stoppable {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly stdin: { end(): void } | null;
+  once(event: 'exit', listener: () => void): unknown;
+}
+
 // Ends a CLI started with `detached: true`, and everything it runs: `interrupt` ends its turn and the command in it, then
 // its stdin closes and it may end by itself; after graceMs killTree ends it. What it leaves running is killed too.
-export async function stopProcess(child: ChildProcess, graceMs: number, interrupt?: () => Promise<unknown>): Promise<void> {
+export async function stopProcess(child: Stoppable, graceMs: number, interrupt?: () => Promise<unknown>): Promise<void> {
   if (!child.pid) return;
   const running = child.exitCode === null && child.signalCode === null;
   const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
