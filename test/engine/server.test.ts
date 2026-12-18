@@ -122,7 +122,7 @@ describe('the chats MCP server', () => {
     expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
     // Claude's CLI runs only the marked calls of one step side by side: two asks must start together.
-    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'tell']);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'ask_many', 'tell']);
   });
 
   it("a chat's token cannot act as another chat", async () => {
@@ -299,6 +299,7 @@ describe('removing chats', () => {
     for (const name of ['Gone', 'Stopped', 'With its project']) {
       h.scripts.set(name, async (_p, ctx) => {
         const answer = ctx.call('ask', { chat: 'Busy', message: `question from ${name}` });
+        answer.catch(() => {}); // the removal can end it before the tell below returns
         await h.waitFor(() => sent(`question from ${name}`)?.status === 'queued', `${name} asked`);
         await ctx.call('tell', { chat: 'Busy', message: `news from ${name}` }); // behind the question in Busy's queue
         return (await answer).text;

@@ -3,9 +3,15 @@
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+// A tool call's arguments: agy wraps those of an MCP tool.
+export function toolArgs(input: unknown): Record<string, unknown> {
+  const i = (input ?? {}) as Record<string, unknown>;
+  return typeof i.ToolName === 'string' && i.Arguments && typeof i.Arguments === 'object' ? (i.Arguments as Record<string, unknown>) : i;
+}
+
 // `line` shortens a message's summary to one line (the window also drops its Markdown signs).
 export function describeTool(name: string, input: unknown, line: (text: string) => string = oneLine): string {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = toolArgs(input);
   // Claude's names, then agy's.
   if (name === 'Bash' || name === 'run_command') {
     const command = i.command ?? i.CommandLine;
@@ -17,11 +23,16 @@ export function describeTool(name: string, input: unknown, line: (text: string) 
   if (name === 'Task' || name === 'Agent') return 'Running a subagent';
   const wants = typeof i.summary === 'string' ? line(i.summary) : '';
   const about = wants && `: ${wants}`;
-  const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/^[0-9a-f-]{36}$/.test(known) ? known : other) + about;
+  const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/\b[0-9a-f-]{36}\b/.test(known) ? known : other) + about;
   if (name.endsWith('__ask')) return `Asking ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__ask_many')) {
+    const asked = Array.isArray(i.asks) ? (i.asks as ({ chat?: unknown } | null)[]).map((a) => a?.chat) : [];
+    return `Asking ${who(asked.join(', ') || null, 'several chats')}`;
+  }
   if (name.endsWith('__tell')) return `Writing to ${who(i.chat, 'another chat')}`;
   if (name.endsWith('__open_chat')) return `Opening ${who(i.name, 'a chat')}`;
   if (name.endsWith('__interrupt')) return `Interrupting ${who(i.chat, 'another chat')}`;
+  if (name.endsWith('__list_chats')) return 'Looking up the other chats';
   if (name.startsWith('mcp__')) return `Using ${name.split('__')[1] ?? name}`;
   return `Using ${name}`;
 }
