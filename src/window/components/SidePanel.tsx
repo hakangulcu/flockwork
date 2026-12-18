@@ -134,7 +134,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
           <Close onClose={onClose} />
         </div>
         <p>
-          {model.label(c)}
+          {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
         </p>

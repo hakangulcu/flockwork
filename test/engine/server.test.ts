@@ -254,6 +254,7 @@ describe('removing chats', () => {
     });
     h.scripts.set('Teller', async (_p, ctx) => (await ctx.call('tell', { chat: 'Busy', message: 'for later' })).text);
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.holdForUser('Busy');
     await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
     const queued = () => h.engine.snapshot().messages.find((m) => m.text === 'for later');
     await h.waitFor(() => queued()?.status === 'queued', 'tell queued');
@@ -279,6 +280,7 @@ describe('removing chats', () => {
       return 'ok';
     });
     await h.cmd({ type: 'send', chatId: busy, text: 'long job' });
+    await h.holdForUser('Busy');
     const sent = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
     for (const name of ['Gone', 'Stopped', 'With its project']) {
       h.scripts.set(name, async (_p, ctx) => {
@@ -700,11 +702,12 @@ describe('restart', () => {
     h.scripts.set('Teller', async (p, ctx) => {
       if (p !== 'go') return 'ok';
       await ctx.call('tell', { chat: 'Asker', message: 'fyi, done earlier' }); // delivered: Asker is free
-      await ctx.call('tell', { chat: 'Busy', message: 'ready when you are' }); // queued: Busy is in its long job
+      await ctx.call('tell', { chat: 'Busy', message: 'ready when you are' }); // queued: Busy waits for the user in its long job
       await ctx.call('ask', { chat: 'Slow', message: 'cut me' }).catch(() => null); // delivered, then cut by the quit
       return 'told';
     });
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.holdForUser('Busy');
     await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
     await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'cut me'), 'Teller asked Slow');
     await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.result), 'Asker took the tell');

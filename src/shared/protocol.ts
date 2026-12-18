@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /* ---------- basics ---------- */
 
@@ -170,6 +170,11 @@ export interface Chat {
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
   waitingFor: Id | null; // set while state is 'waiting_for_chat'
+  // What it does in its turn and since when ("Running npm test", "Thinking"); null between turns. Not kept on disk.
+  step: { text: string; since: IsoTime } | null;
+  // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn,
+  // or waits for a chat, the user or its account.
+  quietSince: IsoTime | null;
   card: ChatCard;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -199,7 +204,7 @@ export interface SlashCommand {
 
 /* ---------- messages between chats: the map and the Messages log ---------- */
 
-export type MessageKind = 'ask' | 'answer' | 'tell' | 'open_chat' | 'new_task' | 'user' | 'note';
+export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note';
 
 export interface Message {
   id: Id;
@@ -434,5 +439,5 @@ export interface EngineReady {
 
 /* ---------- the tools every chat gets from the app's MCP server ---------- */
 
-export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'open_chat', 'new_task'] as const;
+export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];

@@ -17,7 +17,7 @@ export interface InstructionsInput {
 // The tools' arguments, for Gemini: agy otherwise reads the tools' schema files (and looks for an instructions file
 // that does not exist) before its first call. Kept in step with mcp.ts by a test. "?" marks an optional argument.
 export const TOOL_SIGNATURES =
-  'list_chats {}; ask {chat, message, reason, summary}; tell {chat, message, reason, summary}; ' +
+  'list_chats {}; ask {chat, message, reason, summary}; tell {chat, message, reason, summary}; interrupt {chat, reason}; ' +
   'open_chat {name, purpose, reason, summary, account?, model?, effort?, sendMe?, asksUserFirst?, coder?, taskId?}; new_task {name, reason, startNow?}';
 
 // The user's own CLAUDE.md or AGENTS.md may say to hand coding to subagents: in the app that would let a reading chat
@@ -36,7 +36,7 @@ export function buildInstructions(i: InstructionsInput): string {
     `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Orchestrator (${where}).`,
     i.parent ? `"${i.parent.name}" opened you and manages this job.` : '',
     `The app's tools, from its MCP server "orchestrator", are ${CHAT_TOOLS.join(', ')}. Other chats, on any account or provider, are reachable only through them: ` +
-      'list_chats shows them and your project\'s tasks, ask gets an answer back, tell sends without waiting, open_chat opens a chat under you, new_task suggests a task to the user. ' +
+      'list_chats shows them and your project\'s tasks, ask gets an answer back, tell sends without waiting, interrupt ends the turn of a chat you manage that is stuck, open_chat opens a chat under you, new_task suggests a task to the user. ' +
       'ask, tell and open_chat need a reason (one line on why this chat, or why a new one) and a summary (one plain line for the user, in their language, on what you want).',
     i.account.provider === 'gemini'
       ? `Call them directly with these arguments; there is no need to read their schema files or look for other instructions first: ${TOOL_SIGNATURES}.`
@@ -46,6 +46,7 @@ export function buildInstructions(i: InstructionsInput): string {
     'When a chat asks you something, your answer is the reply you end that turn with: the app sends it back as the result of its ask. ' +
       `The user reads it too: start it with one or two plain sentences that say the result, in the language of the "${USER_LINE.trim()}" line; details after that. ` +
       'Never also send it with tell; that only wakes the asker for another paid turn with the same news. ' +
+      'Only a question that comes in the middle of your turn is answered with tell: it says so, and you then go on with your work. ' +
       'A [Note from the app] can change who manages whom (the user may hand a master role to another chat): it wins over what this text says.',
     i.task
       ? i.chat.isCoder

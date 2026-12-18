@@ -30,7 +30,8 @@ const TOOLS = {
   ask: {
     description:
       'Ask another chat in the app and get its answer back as the result of this call. Write a message that stands on its own. ' +
-      'A busy chat gets it when its current turn ends. If the answer takes long you get a ticket instead, and the answer comes later as a new message.',
+      'A busy chat reads it in the middle of its turn and answers shortly, or leaves a bigger job for its next turn. If the answer takes long you get a ticket instead, ' +
+      'and the answer comes later as a new message. If the chat gives no sign for some minutes you are told, with what it was doing.',
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The question, with everything the other chat needs'),
@@ -42,12 +43,23 @@ const TOOLS = {
     }),
   },
   tell: {
-    description: 'Send a message to another chat without waiting for an answer. A busy chat gets it when its current turn ends.',
+    description:
+      'Send a message to another chat without waiting for an answer. A busy chat reads it at its next step. ' +
+      'To a chat whose question came in the middle of your turn, it is your answer; if that question interrupted an ask of your own, the call then waits for that ask again and returns its answer.',
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
       message: z.string().min(1).describe('The message'),
       reason: z.string().min(1).describe('Why this chat, e.g. "it owns the parser" or "it asked to hear when the tests pass"'),
       summary,
+    }),
+  },
+  interrupt: {
+    description:
+      'End the current turn of a chat you manage (directly or further down), with whatever command hangs in it. The chat keeps what it knows: give it new instructions with ask afterwards. ' +
+      'For a chat that is stuck or does the wrong work, not for one that is only slow.',
+    schema: z.object({
+      chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
+      reason: z.string().min(1).describe('Why, in one line the user and the chat can read, e.g. "the tests have not ended for 15 minutes"'),
     }),
   },
   open_chat: {
@@ -110,7 +122,9 @@ async function runTool(engine: Engine, chatId: string, name: string, rawArgs: un
       case 'ask':
         return await engine.toolAsk(chatId, args, signal);
       case 'tell':
-        return await engine.toolTell(chatId, args);
+        return await engine.toolTell(chatId, args, signal);
+      case 'interrupt':
+        return await engine.toolInterrupt(chatId, args);
       case 'open_chat':
         return engine.toolOpenChat(chatId, args);
       case 'new_task':
@@ -161,12 +175,12 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
   return server;
 }
 
-// Only an ask can wait long. Claude's CLI takes progress notifications on an SSE answer; agy is not known to, and its
+// Only an ask, and a tell that goes back to waiting on one, can wait long. Claude's CLI takes progress notifications on an SSE answer; agy is not known to, and its
 // asks return a ticket before its own limit anyway.
 function streamsProgress(engine: Engine, chatId: string, message: unknown): boolean {
   const m = message as { method?: unknown; params?: { name?: unknown; _meta?: { progressToken?: unknown } } };
   return (
-    m.method === 'tools/call' && m.params?.name === 'ask' && m.params._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
+    m.method === 'tools/call' && (m.params?.name === 'ask' || m.params?.name === 'tell') && m.params._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
   );
 }
 
@@ -240,7 +254,7 @@ export async function handleMcpRequest(engine: Engine, chatId: string, req: Inco
   const calls = messages.filter((m) => m?.method === 'tools/call' && m.id !== undefined).map((m) => callKey(chatId, m.id));
   for (const key of calls) running.set(key, aborted);
   const server = buildServer(engine, chatId, aborted.signal);
-  // An ask from Claude gets an SSE answer: its headers go out at once and progress can follow. Everything else is JSON.
+  // An ask or tell from Claude gets an SSE answer: its headers go out at once and progress can follow. Everything else is JSON.
   const stream = messages.length === 1 && streamsProgress(engine, chatId, messages[0]);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !stream });
   res.on('close', () => {

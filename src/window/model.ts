@@ -17,6 +17,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
+import { describeTool as describe, span } from '../shared/describe';
 import { accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
@@ -58,6 +59,8 @@ export const STATE_DOT: Record<ChatState, string> = {
   stopped: 'paused',
 };
 
+// Nothing came from its CLI for minutes: shown like a chat that needs attention, though its master may have it in hand.
+export const isQuiet = (c: Chat) => c.quietSince !== null;
 export const needsYou = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
@@ -76,36 +79,19 @@ export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
   return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
-// How long something took, in words: "40 seconds", "4 min".
-export const span = (ms: number) => {
-  const s = Math.max(1, Math.round(ms / 1000));
-  return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
-};
+export { span };
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
 
-function basename(p: unknown): string {
-  return typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file';
-}
-
+// The note of a master that ended the chat's last turn, or null.
+const interruptedBy = (items: TranscriptItem[]): string | null => {
+  const turn = items.slice(items.findLastIndex((i) => i.type === 'user_text') + 1);
+  const note = turn.find((i) => i.type === 'note' && i.text.includes('" interrupted this turn: '));
+  return note?.type === 'note' ? note.text : null;
+};
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
-export function describeTool(name: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  if (name === 'Bash') return typeof i.command === 'string' ? `Running ${i.command}` : 'Running a command';
-  if (name === 'Read') return `Reading ${basename(i.file_path)}`;
-  if (name === 'Edit' || name === 'Write' || name === 'MultiEdit') return `Editing ${basename(i.file_path)}`;
-  if (name === 'Grep' || name === 'Glob') return 'Searching the code';
-  if (name === 'Task' || name === 'Agent') return 'Running a subagent';
-  const wants = typeof i.summary === 'string' ? preview(i.summary) : '';
-  const about = wants && `: ${wants}`;
-  const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/^[0-9a-f-]{36}$/.test(known) ? known : other) + about;
-  if (name.endsWith('__ask')) return `Asking ${who(i.chat, 'another chat')}`;
-  if (name.endsWith('__tell')) return `Writing to ${who(i.chat, 'another chat')}`;
-  if (name.endsWith('__open_chat')) return `Opening ${who(i.name, 'a chat')}`;
-  if (name.startsWith('mcp__')) return `Using ${name.split('__')[1] ?? name}`;
-  return `Using ${name}`;
-}
+export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
 export function inputText(input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
@@ -407,10 +393,18 @@ export class Model {
   }
   // The dot and the words for a chat's state; while disconnected the state is not known.
   dot(c: Chat): string {
-    return this.offline ? 'offline' : STATE_DOT[c.state];
+    return this.offline ? 'offline' : isQuiet(c) ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : STATE_LABEL[c.state];
+  }
+  // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
+  longStep(c: Chat): string | null {
+    if (this.offline) return null;
+    const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
+    const step = c.step && `${c.step.text} · ${span(ms)}`;
+    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${step ? `: ${step}` : ''}`;
+    return c.state === 'working' && ms >= MIN ? step : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];
@@ -490,6 +484,8 @@ export class Model {
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
     if (pending) return `Needs you: wants to ${pending.tool === 'Bash' ? 'run a command' : 'use ' + pending.tool}`;
+    const long = this.longStep(c);
+    if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
     const lastSaid = [...items].reverse().find((i) => i.type === 'assistant_text');
     switch (c.state) {
@@ -519,8 +515,14 @@ export class Model {
       case 'finished_unread': {
         const last = items.at(-1);
         if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return CUT_OFF;
+        const note = interruptedBy(items);
+        if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
       }
+    }
+    if (c.state !== 'working') {
+      const note = interruptedBy(items);
+      if (note) return note;
     }
     // As in the chat view's rows: a call with no result after a turn end, an app note, or in a chat that does not run is stopped.
     let ended = c.state !== 'working';
@@ -535,6 +537,8 @@ export class Model {
       }
       if (it.type === 'tool_result') results.add(it.callId);
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
+      // Its result is in and nothing came since: it thinks, whatever tool came last.
+      if (it.type === 'tool_call' && c.state === 'working' && results.has(it.callId)) return c.step?.text ?? 'Thinking';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';
