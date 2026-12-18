@@ -314,6 +314,128 @@ describe('asks between chats', () => {
   });
 });
 
+describe('several asks in one call', () => {
+  const to = (...chats: string[]) => ({ asks: chats.map((chat) => ({ chat, message: `job for ${chat}`, reason: 'test', summary: `Ask ${chat}` })) });
+
+  it('all go out at once; one that takes too long is a ticket, and its late answer still comes, once', async () => {
+    h = await startHarness({ geminiAskWaitMs: 300 });
+    await h.setup({ Lead: 'Gemini', Red: 'Claude Work', Blue: 'Gemini', Slow: 'Claude Personal' });
+    const [both, late] = [gate(), gate()];
+    h.scripts.set('Red', () => both.promise.then(() => 'red answer'));
+    h.scripts.set('Blue', () => both.promise.then(() => 'blue answer'));
+    h.scripts.set('Slow', () => late.promise.then(() => 'slow answer'));
+    h.scripts.set('Lead', async (p, ctx) => (p.includes('slow answer') ? 'has all' : (await ctx.call('ask_many', to('Red', 'Slow', 'Blue'))).text));
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    // All work before any has answered.
+    await h.waitFor(() => ['Red', 'Blue', 'Slow'].every((n) => h.turns.some((t) => t.chat === n)), 'all work');
+    both.open();
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(
+      /^Your ask to "Red" returned:\nred answer\n\nYour ask to "Slow" returned:\n"Slow" has not answered yet\. .*Ticket \w{8}.*\n\nYour ask to "Blue" returned:\nblue answer$/,
+    );
+    expect(h.chat('Lead')).toMatchObject({ state: 'waiting_for_chat', waitingFor: h.chat('Slow').id });
+    late.open();
+    expect(await h.waitFor(resultOf('Lead', 1), 'the late answer')).toBe('has all');
+    await h.waitFor(noneWaiting, 'no chat waiting');
+    const prompts = h.turns.filter((t) => t.chat === 'Lead').map((t) => t.prompt);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toMatch(/^\[Answer to your ask, ticket \w{8}\] From chat "Slow"[^]*slow answer$/);
+  });
+
+  it("answers too long for a Gemini chat's result go into its turn as messages, whole, and the result says so", async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini', Long: 'Claude Work', Short: 'Claude Personal', Huge: 'Claude Work' });
+    const [long, huge] = ['ğ'.repeat(3000), 'h'.repeat(20_000)];
+    h.scripts.set('Long', () => long);
+    h.scripts.set('Short', () => 'short answer');
+    h.scripts.set('Huge', () => huge);
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask_many', to('Huge', 'Long', 'Short'))).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    const text = await h.waitFor(resultOf('Lead'), 'Lead result');
+    expect(Buffer.byteLength(text)).toBeLessThan(10_240);
+    expect(text).toContain('The reply from "Huge" is too long for this result');
+    expect(text).toContain(`Your ask to "Long" returned:\n${long}\n\nYour ask to "Short" returned:\nshort answer`);
+    expect(h.proc('Lead').sentNow).toEqual([`Your ask to "Huge" returned:\n${huge}`]);
+    await h.waitFor(noneWaiting, 'no chat waiting');
+    expect(h.turns.filter((t) => t.chat === 'Lead')).toHaveLength(1);
+  });
+
+  it('a worker that asks the waiting lead back ends the call, and the answer brings back all the others', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini', W1: 'Claude Work', W2: 'Claude Personal' });
+    const w2 = gate();
+    h.scripts.set('W1', async (_p, ctx) => `W1 used ${(await ctx.call('ask', { chat: 'Lead', message: 'which date?' })).text}`);
+    h.scripts.set('W2', () => w2.promise.then(() => 'W2 done'));
+    h.scripts.set('Lead', async (_p, ctx) => {
+      const first = (await ctx.call('ask_many', to('W1', 'W2'))).text;
+      expect(first).toMatch(/"W1" returned:\n"W1" needs this from you[^]*which date\?[^]*"W2" returned:\n"W2" has not answered yet/);
+      w2.open();
+      return (await ctx.call('ask', { chat: 'W1', message: '3 March' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(/W1 used 3 March[^]*W2 done/);
+    await h.waitFor(noneWaiting, 'no chat waiting');
+    expect(h.turns.filter((t) => t.chat === 'Lead')).toHaveLength(1);
+  });
+
+  it('a long answer it already held does not start a lead the user stopped', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini', Huge: 'Claude Work', Slow: 'Claude Personal' });
+    h.scripts.set('Huge', () => 'h'.repeat(20_000));
+    h.scripts.set('Slow', () => new Promise(() => {}));
+    let ended = false;
+    h.scripts.set('Lead', (_p, ctx) => ctx.call('ask_many', to('Huge', 'Slow')).then(String, String).finally(() => (ended = true)));
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    await h.waitFor(() => h.chat('Huge').state === 'idle' && h.turns.some((t) => t.chat === 'Slow'), 'Huge answered');
+    const starts = h.gemini.started.length;
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Lead').id });
+    await h.waitFor(() => ended, 'the call ended');
+    expect(h.chat('Lead').state).toBe('stopped');
+    expect(h.gemini.started).toHaveLength(starts);
+  });
+
+  it('one that is refused says why, and the others still go out', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini', Off: 'Claude Work', Full: 'Claude Personal', Ok: 'Claude Work' });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Off').id });
+    h.proc('Full').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await h.waitFor(() => h.chat('Full').state === 'account_limit', 'Full at its limit');
+    h.scripts.set('Ok', () => 'ok answer');
+    let refused: unknown;
+    h.scripts.set('Lead', async (_p, ctx) => {
+      refused = await ctx.call('ask_many', to('Off', 'Nobody'));
+      const r = await ctx.call('ask_many', to('Off', 'Full', 'Nobody', 'Ok', h.chat('Ok').id, 'Lead'));
+      expect(r.isError).toBe(false);
+      return r.text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    const text = await h.waitFor(resultOf('Lead'), 'Lead result');
+    expect(text).toContain('Your ask to "Off" failed:\nRefused: the user stopped "Off".');
+    expect(text).toMatch(/Your ask to "Full" failed:\n.*limit/);
+    expect(text).toContain('Your ask to "Nobody" failed:\nNo chat named "Nobody". Use list_chats.');
+    expect(text).toContain('Your ask to "Ok" returned:\nok answer');
+    expect(text).toContain('Your ask to "Ok" failed:\nNot sent: this call already asks "Ok".');
+    expect(text).toContain('Your ask to "Lead" failed:\nThat is you.');
+    expect(h.turns.filter((t) => t.chat === 'Ok')).toHaveLength(1);
+    expect(refused).toMatchObject({ isError: true });
+  });
+
+  it('an answer in a call the CLI gave up on comes as a message', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Gemini', Fast: 'Claude Work', Slow: 'Claude Personal' });
+    const late = gate();
+    h.scripts.set('Fast', () => 'fast answer');
+    h.scripts.set('Slow', () => late.promise.then(() => 'slow answer'));
+    h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? ctx.call('ask_many', to('Fast', 'Slow'), { idleMs: 200 }).then(String, () => 'gave up') : 'read it'));
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
+    const prompts = () => h.turns.filter((t) => t.chat === 'Lead').map((t) => t.prompt).join('\n');
+    await h.waitFor(() => prompts().includes('fast answer'), 'the answer it held');
+    late.open();
+    await h.waitFor(() => prompts().includes('slow answer'), 'the late answer');
+    expect(prompts().match(/Your ask to "Fast" returned:\nfast answer/g)).toHaveLength(1);
+    expect(prompts().match(/fast answer/g)).toHaveLength(1);
+  });
+});
+
 describe('a message to a chat in a turn', () => {
   it('a question to a master that waits in ask is answered before that ask ends, in the same turn', async () => {
     h = await startHarness();

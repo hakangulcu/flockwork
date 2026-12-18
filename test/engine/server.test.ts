@@ -122,7 +122,7 @@ describe('the chats MCP server', () => {
     expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
     // Claude's CLI runs only the marked calls of one step side by side: two asks must start together.
-    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'tell']);
+    expect(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name)).toEqual(['list_chats', 'ask', 'ask_many', 'tell']);
   });
 
   it("a chat's token cannot act as another chat", async () => {

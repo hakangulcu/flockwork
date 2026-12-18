@@ -21,7 +21,17 @@ const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 // Claude's CLI (2.1.352) runs the MCP calls of one step one after another, unless a tool says it only reads: then they run
 // side by side. Without the mark a chat that asks two chats at once starts the second only when the first has answered,
 // and cannot answer a question that comes between. None of the marked tools changes files; the order of the others matters.
-const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'tell'];
+const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'ask_many', 'tell'];
+
+const askArgs = z.object({
+  chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
+  message: z.string().min(1).describe('The question, with everything the other chat needs'),
+  reason: z
+    .string()
+    .min(1)
+    .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
+  summary,
+});
 
 const TOOLS = {
   list_chats: {
@@ -37,15 +47,13 @@ const TOOLS = {
       'Ask another chat in the app and get its answer back as the result of this call. Write a message that stands on its own. ' +
       'A busy chat reads it in the middle of its turn and answers shortly, or leaves a bigger job for its next turn. If the answer takes long you get a ticket instead, ' +
       'and the answer comes later as a new message. If the chat gives no sign for some minutes you are told, with what it was doing.',
-    schema: z.object({
-      chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
-      message: z.string().min(1).describe('The question, with everything the other chat needs'),
-      reason: z
-        .string()
-        .min(1)
-        .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
-      summary,
-    }),
+    schema: askArgs,
+  },
+  ask_many: {
+    description:
+      'Ask two or more chats at the same time: every message goes out at once, and the result holds all their answers. Use it whenever several chats can work side by side, ' +
+      'instead of one ask after another. Each message stands on its own, as in ask. A chat that takes long gets a ticket in the result, and its answer comes later as a new message.',
+    schema: z.object({ asks: z.array(askArgs).min(1).describe('One entry for each chat you ask') }),
   },
   tell: {
     description:
@@ -105,6 +113,8 @@ const TOOLS = {
 // The schema a call is checked with: a summary that is missing or odd becomes null, and the window falls back to the
 // message's first line.
 function lenient(schema: z.ZodObject): z.ZodObject {
+  const { asks } = schema.shape;
+  if (asks instanceof z.ZodArray) return schema.extend({ asks: z.array(lenient(asks.element as z.ZodObject)).min(1) });
   if (!('summary' in schema.shape)) return schema;
   const line = z.unknown().transform((v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)) || null);
   return schema.extend({ summary: line.optional() });
@@ -127,6 +137,8 @@ async function runTool(engine: Engine, chatId: string, name: string, rawArgs: un
         return engine.toolListChats(chatId);
       case 'ask':
         return await engine.toolAsk(chatId, args, signal);
+      case 'ask_many':
+        return await engine.toolAskMany(chatId, args, signal);
       case 'tell':
         return await engine.toolTell(chatId, args, signal);
       case 'interrupt':
@@ -187,7 +199,7 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
 function streamsProgress(engine: Engine, chatId: string, message: unknown): boolean {
   const m = message as { method?: unknown; params?: { name?: unknown; _meta?: { progressToken?: unknown } } };
   return (
-    m.method === 'tools/call' && (m.params?.name === 'ask' || m.params?.name === 'tell') && m.params._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
+    m.method === 'tools/call' && ['ask', 'ask_many', 'tell'].includes(String(m.params?.name)) && m.params?._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
   );
 }
 

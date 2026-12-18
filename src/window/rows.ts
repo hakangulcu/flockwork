@@ -2,6 +2,7 @@
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
 import type { FileDiff, Id, ImageRef, TranscriptEvent, UserQuestion } from '../shared/protocol';
+import { toolArgs } from '../shared/describe';
 import { preview } from './markdown';
 
 export interface ToolCall {
@@ -171,10 +172,11 @@ const KEYS = ['command', 'CommandLine', 'file_path', 'filePath', 'notebook_path'
 // The call's main argument: the command, the file, the pattern, the subagent's job.
 export function mainArg(name: string, input: unknown, home = ''): string {
   if (!input || typeof input !== 'object') return typeof input === 'string' ? input : '';
-  const i = input as Record<string, unknown>;
+  const i = toolArgs(input);
   // The app's own tools: the other chat, and what it is asked in one line.
   const other = /__(ask|tell)$/.test(name) ? i.chat : name.endsWith('__open_chat') ? i.name : undefined;
   if (typeof other === 'string') return [other, typeof i.summary === 'string' ? preview(i.summary) : ''].filter(Boolean).join(': ');
+  if (name.endsWith('__ask_many') && Array.isArray(i.asks)) return i.asks.map((a) => mainArg('mcp__orchestrator__ask', a)).join('; ');
   let value = KEYS.map((k) => i[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '');
   if (value === undefined) value = Object.values(i).find((v): v is string => typeof v === 'string' && v.trim() !== '');
   if (value === undefined) return '';
