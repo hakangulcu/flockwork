@@ -143,17 +143,59 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 
 // Ends a CLI started with `detached: true`: close stdin and wait, then SIGTERM to the group after
-// graceMs, SIGKILL after twice that. Once the CLI is gone, SIGKILL whatever it left in its group.
+// graceMs, then killTree after twice that. Once the CLI is gone, SIGKILL whatever it left in its group.
 export async function stopProcessGroup(child: ChildProcess, graceMs: number): Promise<void> {
   const running = child.exitCode === null && child.signalCode === null;
   const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
   child.stdin?.end();
   const term = setTimeout(() => signalGroup(child, 'SIGTERM'), graceMs);
-  const kill = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs * 2);
+  const kill = setTimeout(() => void killTree(child, graceMs), graceMs * 2);
   await exited;
   clearTimeout(term);
   clearTimeout(kill);
   signalGroup(child, 'SIGKILL');
+}
+
+// Ends a CLI that does not stop and everything below it. Claude Code runs each Bash command in its own process group,
+// so the CLI's group alone misses them; killing the CLI first would also orphan them. From one `ps` listing: SIGTERM
+// to the CLI's group and to every group led by one of its descendants (any other descendant by pid), SIGKILL to the
+// same after graceMs unless all are gone. Never a group whose leader is not the CLI or below it.
+export async function killTree(child: ChildProcess, graceMs = 1_000): Promise<void> {
+  const root = child.pid;
+  if (!root) return;
+  const listing = await new Promise<string>((resolve) =>
+    execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout)),
+  );
+  const below = new Map<number, { pid: number; pgid: number }[]>();
+  for (const line of listing.split('\n')) {
+    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+    if (!pid || !ppid || !pgid) continue;
+    below.set(ppid, [...(below.get(ppid) ?? []), { pid, pgid }]);
+  }
+  const tree = new Map<number, number>(); // pid -> pgid, the CLI's descendants
+  for (let todo = [root]; todo.length; ) {
+    const next: number[] = [];
+    for (const p of todo) for (const c of below.get(p) ?? []) if (!tree.has(c.pid)) (tree.set(c.pid, c.pgid), next.push(c.pid));
+    todo = next;
+  }
+  const groups = new Set([root, ...[...tree.values()].filter((g) => g === root || tree.has(g))]);
+  const loners = [...tree].filter(([, g]) => !groups.has(g)).map(([p]) => p);
+  const send = (signal: NodeJS.Signals) => {
+    for (const g of groups) trySignal(-g, signal);
+    for (const p of loners) trySignal(p, signal);
+  };
+  send('SIGTERM');
+  const pids = [root, ...tree.keys()];
+  for (const until = Date.now() + graceMs; Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 50));
+  send('SIGKILL');
+}
+
+function trySignal(target: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(target, signal);
+  } catch {
+    // already gone
+  }
 }
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {

@@ -136,6 +136,11 @@ describe('task worktrees', () => {
     await expect(h.cmd({ type: 'create_project', name: 'Staging', repoPath: clone, baseBranch: 'staging' })).rejects.toThrow(
       `${clone} has no branch "staging". Branches found: main.`,
     );
+    // Many branches: the likely ones first (the usual bases, then names close to the one given), at most 10.
+    for (const b of ['develop', 'staging-old', ...Array.from({ length: 12 }, (_, i) => `aa-${String(i).padStart(2, '0')}`)]) git(clone, 'branch', b);
+    await expect(h.cmd({ type: 'create_project', name: 'Staging', repoPath: clone, baseBranch: 'staging' })).rejects.toThrow(
+      `${clone} has no branch "staging". Branches found: main, develop, staging-old, aa-00, aa-01, aa-02, aa-03, aa-04, aa-05, aa-06, and 5 more.`,
+    );
     await expect(h.cmd({ type: 'create_project', name: 'Again', repoPath: h.repo + '/', baseBranch: 'main' })).rejects.toThrow(
       `Project "Demo" already uses ${h.repo}/: open it, or pick another folder.`,
     );

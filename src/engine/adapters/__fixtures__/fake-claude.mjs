@@ -10,7 +10,8 @@
 //   { ask: { request_id, request } }  a control request; waits for the answer and records it
 //   { sleep: <ms> }            wait, so tool calls take visible time
 //   { exit: <code> }
-// stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded).
+// stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded), plus one like Claude Code's
+// Bash commands: in its own process group, ignoring SIGTERM.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -32,6 +33,8 @@ if (scenario.stubborn) {
   process.on('SIGTERM', () => record({ kind: 'sigterm' }));
   const child = spawn('sleep', ['60'], { stdio: 'ignore' });
   record({ kind: 'grandchild', pid: child.pid });
+  const bash = spawn('sh', ['-c', 'trap "" TERM; sleep 60'], { stdio: 'ignore', detached: true });
+  record({ kind: 'bash', pid: bash.pid });
 }
 
 const out = (line) => process.stdout.write(JSON.stringify(line) + '\n');

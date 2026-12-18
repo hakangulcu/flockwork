@@ -83,8 +83,31 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
     }),
   );
   if (names.has(base)) return null;
-  const list = [...names].sort();
-  return `${repo} has no branch "${base}". ${list.length ? `Branches found: ${list.slice(0, 20).join(', ')}${list.length > 20 ? ', …' : ''}.` : 'It has no branches yet: make a first commit.'}`;
+  if (!names.size) return `${repo} has no branch "${base}". It has no branches yet: make a first commit.`;
+  // The likely ones first: the usual bases, then names close to the one given, then the rest by name.
+  const want = base.toLowerCase();
+  const rank = (name: string) => {
+    const usual = USUAL_BASES.indexOf(name);
+    if (usual >= 0) return usual;
+    const n = name.toLowerCase();
+    return n.includes(want) || want.includes(n) || editDistance(n, want) <= 2 ? USUAL_BASES.length : USUAL_BASES.length + 1;
+  };
+  const list = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const more = list.length - SHOWN_BRANCHES;
+  return `${repo} has no branch "${base}". Branches found: ${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
+}
+
+const USUAL_BASES = ['main', 'master', 'staging', 'develop', 'dev'];
+const SHOWN_BRANCHES = 10;
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length]!;
 }
 
 // Null when `file` (a path in the project's files to copy) may be copied from `repo`; otherwise why not.

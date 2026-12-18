@@ -312,17 +312,23 @@ describe('claude adapter', () => {
     expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ resultText: 'Hello' });
   });
 
-  it('stop() ends the CLI and its children, also when the CLI ignores SIGTERM', async () => {
-    const { start, records } = setup({ stubborn: true }, tempDir(), { stopGraceMs: 200 });
-    const chat = await start();
-    const { waitFor } = recorder(chat);
-    await waitFor(() => records().some((r) => r.kind === 'grandchild'));
-    const grandchild: number = records().find((r) => r.kind === 'grandchild').pid;
-    await chat.stop();
-    for (let i = 0; i < 50 && isPidAlive(grandchild); i++) await new Promise((r) => setTimeout(r, 20));
-    expect(isPidAlive(grandchild)).toBe(false);
-    expect(await waitFor((e) => e.type === 'exit')).toMatchObject({ error: null });
-  });
+  // Claude Code runs each Bash command in its own process group: ending the CLI's group alone would leave them running.
+  it.each(['stop', 'kill'] as const)(
+    '%s() ends the CLI and its children, also when the CLI ignores SIGTERM and a child runs in its own group',
+    async (how) => {
+      const { start, records } = setup({ stubborn: true }, tempDir(), { stopGraceMs: 200 });
+      const chat = await start();
+      const { waitFor } = recorder(chat);
+      await waitFor(() => records().some((r) => r.kind === 'bash'));
+      const children: number[] = records()
+        .filter((r) => r.kind === 'grandchild' || r.kind === 'bash')
+        .map((r) => r.pid);
+      await chat[how]();
+      for (let i = 0; i < 100 && children.some(isPidAlive); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(children.filter(isPidAlive)).toEqual([]);
+      expect(await waitFor((e) => e.type === 'exit')).toBeTruthy();
+    },
+  );
 
   it('changes model, effort and permission mode with live control requests', async () => {
     const { start, records } = setup({});
