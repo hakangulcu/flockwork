@@ -248,13 +248,22 @@ describe('task worktrees', () => {
     writeFileSync(path.join(kept.worktreePath!, 'b.txt'), 'not committed\n');
     const r1 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: kept.id });
     expect(r1.removed).toBe(false);
-    expect(r1.text).toBe(
-      `Kept the worktree at ${kept.worktreePath}: the worktree has uncommitted changes (1 file); task/unpushed is not pushed to origin or merged into origin/main. Nothing was deleted.`,
+    expect(r1.text).toMatch(
+      new RegExp(`^Kept the worktree at ${kept.worktreePath}: the worktree has uncommitted changes \\(1 file\\): b\\.txt; task/unpushed is not pushed to origin or merged into origin/main: \\w+ add a\\.txt\\. Nothing was deleted\\.`),
     );
+    expect(r1.blockers.map((b) => b.items.map((i) => i.replace(/^\w{7,} /, '')))).toEqual([['b.txt'], ['add a.txt']]);
     expect(existsSync(path.join(kept.worktreePath!, 'b.txt'))).toBe(true);
-    expect(r1.task).toMatchObject({ status: 'done', worktreePath: kept.worktreePath });
     expect(r1.ignored).toEqual([]); // other problems than ignored files: no delete offer
     expect(task(kept.id).log.at(-1)?.text).toBe(r1.text);
+    // The task is still open and its coder untouched: it can go on at once.
+    expect(r1.task).toMatchObject({ status: 'open', worktreePath: kept.worktreePath });
+    expect(h.proc('Coder').stopCalls).toBe(0);
+    expect(await turn('Coder', () => 'still here')).toBe('still here');
+
+    // "Finish anyway" closes it and keeps everything; Reopen takes it up again, with its coder.
+    const anyway = await h.cmd<FinishResult>({ type: 'finish_task', taskId: kept.id, anyway: true });
+    expect(anyway).toMatchObject({ removed: false, blockers: [], task: { status: 'done', worktreePath: kept.worktreePath } });
+    expect(readFileSync(path.join(kept.worktreePath!, 'b.txt'), 'utf8')).toBe('not committed\n');
     expect(h.chat('Coder').state).toBe('stopped');
     // A done task's chats do not start again; asks to them are answered at once.
     await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Task "Unpushed" is done.');
@@ -262,13 +271,17 @@ describe('task worktrees', () => {
     await openChat(projectId, null, 'Asker');
     expect(await turn('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'status?' })).text)).toBe('Task "Unpushed" is done.');
     expect(h.chat('Coder').state).toBe('stopped');
-    // After the user saves the work, Finish again cleans the kept worktree up.
+    expect(await h.cmd<Task>({ type: 'reopen_task', taskId: kept.id })).toMatchObject({ status: 'open', coderChatId: h.chat('Coder').id });
+    expect(await turn('Coder', () => 'back')).toBe('back');
+    // After the user saves the work, Finish again cleans the kept worktree up, also in a task that is done.
+    await h.cmd({ type: 'finish_task', taskId: kept.id, anyway: true });
     git(kept.worktreePath!, 'add', 'b.txt');
     git(kept.worktreePath!, 'commit', '--quiet', '-m', 'b');
     git(kept.worktreePath!, 'push', '--quiet', 'origin', 'task/unpushed');
     const again = await h.cmd<FinishResult>({ type: 'finish_task', taskId: kept.id });
     expect(again).toMatchObject({ removed: true, task: { status: 'done', worktreePath: null } });
     await expect(h.cmd({ type: 'finish_task', taskId: kept.id })).rejects.toThrow('already done');
+    await expect(h.cmd({ type: 'reopen_task', taskId: kept.id })).rejects.toThrow('its worktree or branch is gone. Start a new task from task/unpushed instead.');
 
     // The task branch is clean and on origin/main, but the code is on an unpushed branch in a worktree inside it.
     const sub = path.join(coded.worktreePath!, '.claude', 'worktrees', 'sub');
@@ -306,7 +319,7 @@ describe('task worktrees', () => {
     writeFileSync(path.join(edited.worktreePath!, 'scratch.txt'), 'notes\n');
     const r2 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: edited.id });
     expect(r2.removed).toBe(false);
-    expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted.`);
+    expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted. The task stays open. Its chats go on.`);
     expect(readFileSync(path.join(edited.worktreePath!, '.env'), 'utf8')).toBe('KEY=changed\n');
 
     // Caches and dependency folders are made again by tools: they do not keep a worktree; anything else ignored does.
@@ -324,13 +337,13 @@ describe('task worktrees', () => {
     const notes = await create(projectId, 'Notes');
     made(notes.worktreePath!, '.venv/bin/python', 'notes.local', 'venv'); // a file named venv is no cache folder
     const r4 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id });
-    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local, venv. Nothing was deleted.`);
+    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local, venv. Nothing was deleted. The task stays open. Its chats go on.`);
     // Only ignored files are left: the user may delete exactly those, with one click, and finish.
     expect(r4.ignored).toEqual(['notes.local', 'venv']);
-    const partly = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: ['notes.local'] });
+    const partly = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: { entries: ['notes.local'], listedAt: r4.checkedAt } });
     expect(partly).toMatchObject({ removed: false, ignored: ['notes.local', 'venv'] });
     expect(existsSync(path.join(notes.worktreePath!, 'notes.local'))).toBe(true);
-    const r5 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: ['notes.local', 'venv'] });
+    const r5 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: { entries: ['notes.local', 'venv'], listedAt: r4.checkedAt } });
     expect(r5.removed).toBe(true);
     expect(r5.text).toMatch(/ Deleted as you asked: notes\.local, venv\. Also removed: \.venv\.$/);
     expect(existsSync(notes.worktreePath!)).toBe(false);
@@ -346,6 +359,55 @@ describe('task worktrees', () => {
     expect(r.removed).toBe(false);
     expect(r.text).toContain('the worktree has uncommitted changes (1 file)');
     expect(readFileSync(path.join(t.worktreePath!, 'work.txt'), 'utf8')).toBe('mine\n');
+  });
+
+  it('an agreed delete takes nothing written into the folder after the list was shown', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), 'build/\n');
+    const t = await create(projectId, 'Build');
+    mkdirSync(path.join(t.worktreePath!, 'build'));
+    writeFileSync(path.join(t.worktreePath!, 'build', 'out'), 'x\n');
+    const finish = (r?: FinishResult) => h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id, ...(r ? { deleteIgnored: { entries: r.ignored, listedAt: r.checkedAt } } : {}) });
+    const r1 = await finish();
+    await new Promise((r) => setTimeout(r, 5));
+    writeFileSync(path.join(t.worktreePath!, 'build', 'report.md'), 'work\n');
+    const r2 = await finish(r1);
+    expect(r2).toMatchObject({ removed: false, ignored: ['build/'] });
+    expect(r2.text).toContain('some of them were written after you saw the list: build/report.md');
+    expect(readdirSync(path.join(t.worktreePath!, 'build'))).toEqual(['out', 'report.md']);
+    expect((await finish(r2)).removed).toBe(true);
+  });
+
+  it('Finish looks again after the chats stopped, and keeps what one wrote until then', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const t = await create(projectId, 'Last words');
+    await openChat(projectId, t.id, 'Coder', true);
+    await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
+    const proc = h.proc('Coder');
+    const stop = proc.stop.bind(proc);
+    proc.stop = async () => {
+      writeFileSync(path.join(t.worktreePath!, 'late.txt'), 'mine\n');
+      await stop();
+    };
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    expect(r).toMatchObject({ removed: false, blockers: [{ items: ['late.txt'] }], task: { status: 'open' } });
+    expect(r.text).toMatch(/The task stays open\. Its chats were stopped; write to one to go on\.$/);
+    expect(await turn('Coder', () => 'back')).toBe('back');
+  });
+
+  it('quitting takes back a worktree that is still being made', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const marker = path.join(h.dataDir, 'hook-runs');
+    writeFileSync(path.join(h.repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${marker}'\nsleep 30\n`, { mode: 0o755 });
+    const made = create(projectId, 'Cut short').catch((e: Error) => e.message);
+    await h.waitFor(() => existsSync(marker), 'the hook runs');
+    await h.engine.shutdown();
+    expect(await made).toContain('the app is closing');
+    expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual([]);
+    expect(git(h.repo, 'branch', '--list', 'task/*')).toBe('');
   });
 
   it('while Finish runs, nothing starts in the task and a second Finish is refused', async () => {
@@ -371,7 +433,7 @@ describe('task worktrees', () => {
     expect(h.chat('Coder').state).toBe('stopped');
   });
 
-  it('unchanged copies git does not ignore go with the worktree, and are put back when git cannot remove it', async () => {
+  it('unchanged copies git does not ignore go with the worktree, and stay in one that is locked', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});
     writeFileSync(path.join(h.repo, '.env'), 'KEY=made-up\n'); // not ignored: untracked in the worktree
@@ -384,7 +446,7 @@ describe('task worktrees', () => {
     git(h.repo, 'worktree', 'lock', locked.worktreePath!);
     const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: locked.id });
     expect(r.removed).toBe(false);
-    expect(r.text).toContain('git did not remove it');
+    expect(r.text).toContain('the worktree is locked in git');
     expect(readFileSync(path.join(locked.worktreePath!, '.env'), 'utf8')).toBe('KEY=made-up\n');
   });
 
@@ -447,7 +509,7 @@ describe('task worktrees', () => {
     await openChat(projectId, t.id, 'Coder', true);
     await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
     writeFileSync(path.join(t.worktreePath!, 'keep.txt'), 'kept\n');
-    await h.cmd({ type: 'finish_task', taskId: t.id });
+    await h.cmd({ type: 'finish_task', taskId: t.id, anyway: true });
     expect(() => h.engine.toolOpenChat(h.chat('Coder').id, { name: 'Late helper', account: 'Claude Work', purpose: 'help', reason: 'late' })).toThrow(
       'Task "Closed" is done.',
     );
@@ -593,7 +655,7 @@ describe('a shared master staffs a task', () => {
     expect(open('D', banned.id, 'Claude Personal')).not.toThrow();
     const { t: slow } = await stubbornSetupFor(projectId, 'Slow finish');
     const finishing = h.cmd({ type: 'finish_task', taskId: slow.id });
-    await new Promise((r) => setTimeout(r, 50));
+    await h.waitFor(() => h.engine.toolListChats(master).text.includes('"finishing"'), 'its checks passed');
     expect(open('E', slow.id)).toThrow('Task "Slow finish" is finishing.');
     await finishing;
     expect(h.engine.snapshot().chats.map((c) => c.name).sort()).toEqual(['D', 'Master']);

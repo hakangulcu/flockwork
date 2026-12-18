@@ -52,6 +52,7 @@ import { findRepos, listBranches } from './repos.js';
 import {
   baseBranchProblem,
   branchNameProblem,
+  canReopen,
   copyIntoWorktree,
   copyProblem,
   findCode,
@@ -61,6 +62,8 @@ import {
   real,
   runSetup,
   worktreesRoot,
+  type FinishOutcome,
+  type FinishSpec,
   type SetupRun,
 } from './worktrees.js';
 
@@ -220,11 +223,13 @@ export class Engine {
   private readonly worktreesDir: string;
   private readonly home: string;
   private readonly images: ImageStore | null;
-  private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
+  private readonly worktreeQueues = new Map<Id, Promise<unknown>>(); // worktrees are made one at a time per project: free names stay free
+  private readonly quitting = new AbortController(); // ends the git commands of tasks when the app closes
   // A task's setup command, until every process it started is gone. Its chats start once the shell ends (`done`).
   private readonly setups = new Map<Id, Pick<SetupRun, 'end'> & { done: Promise<void>; command: string }>();
   private readonly starting = new Set<Id>(); // suggested tasks whose worktree is being made
-  private readonly finishing = new Set<Id>(); // tasks whose Finish runs: nothing starts in them meanwhile
+  private readonly checking = new Set<Id>(); // tasks Finish or Reopen looks at: their chats go on meanwhile
+  private readonly finishing = new Set<Id>(); // tasks Finish is closing: nothing starts in them meanwhile
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
@@ -2257,9 +2262,13 @@ export class Engine {
   /* ---------- tasks and their worktrees ---------- */
 
   // On quit: SIGTERM to every running setup's process group, a grace to end, then SIGKILL to what is left,
-  // so nothing a setup started outlives the app.
+  // so nothing a setup started outlives the app. A worktree being made is taken back.
   private async stopSetups(): Promise<void> {
-    await Promise.all([...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)));
+    this.quitting.abort(new Error('The app is closing.'));
+    await Promise.all([
+      ...[...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)),
+      this.within(Promise.all(this.worktreeQueues.values())),
+    ]);
   }
 
   private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
@@ -2298,7 +2307,7 @@ export class Engine {
 
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
   private startTask(task: Task): Promise<Task> {
-    const run = this.worktreeQueue.then(async () => {
+    const run = (this.worktreeQueues.get(task.projectId) ?? Promise.resolve()).then(async () => {
       const project = this.project(task.projectId);
       const made = await makeWorktree({
         repoPath: project.repoPath,
@@ -2306,6 +2315,7 @@ export class Engine {
         taskName: task.name,
         baseBranch: task.baseBranch,
         root: this.worktreesDir,
+        signal: this.quitting.signal,
       });
       task.status = 'open';
       task.worktreePath = made.path;
@@ -2332,7 +2342,10 @@ export class Engine {
       if (project.setupCommand?.trim()) this.startSetup(task, project.setupCommand.trim(), made.path);
       return task;
     });
-    this.worktreeQueue = run.catch(() => {});
+    this.worktreeQueues.set(
+      task.projectId,
+      run.catch(() => {}),
+    );
     return run;
   }
 
@@ -2386,56 +2399,92 @@ export class Engine {
     return next;
   }
 
-  // Stops the task's chats, then removes its worktree only when nothing in it can be lost; marks it done either way.
-  // Nothing starts in the task while it runs, and a second Finish is refused.
-  private async finishTask(task: Task, deleteIgnored?: string[]): Promise<FinishResult> {
-    if (this.finishing.has(task.id)) throw new Error(`Task "${task.name}" is already finishing.`);
+  private assertNotFinishing(task: Task): void {
+    if (this.checking.has(task.id) || this.finishing.has(task.id)) throw new Error(`Task "${task.name}" is already finishing.`);
+  }
+
+  // Finish: checks that nothing would be lost, and only then stops the task's chats, removes its worktree and marks it
+  // done. Anything in the way leaves the task and its chats as they are. `anyway` closes it with its worktree kept.
+  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>): Promise<FinishResult> {
+    this.assertNotFinishing(task);
     if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
     if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
     // A done task whose worktree was kept can be finished again, e.g. once its branch is pushed.
-    if (task.status === 'done' && !task.worktreePath) throw new Error(`Task "${task.name}" is already done.`);
-    this.finishing.add(task.id);
+    if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Task "${task.name}" is already done.`);
+    this.checking.add(task.id);
     try {
-      return await this.runFinish(task, deleteIgnored);
+      const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true });
+      if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
+      this.finishing.add(task.id); // from here on nothing starts in it
+      const setup = this.setups.get(task.id);
+      if (setup) {
+        // Nothing it started may still run in the worktree when it is removed.
+        await setup.end(`Stopped the setup command "${setup.command}": the task was finished.`);
+        await setup.done;
+      }
+      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && c.state !== 'stopped').map((c) => this.stopChat(c)));
+      if (this.closing) throw new Error('The app is closing.');
+      // Checked again: a chat may have written something until it stopped.
+      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
+      if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
+      const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
+      if (out?.removed) {
+        task.worktreePath = null;
+        task.codeWorktreePath = null;
+      }
+      task.status = 'done';
+      this.taskLog(task, 'info', text);
+      this.saveTask(task);
+      return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
+      this.checking.delete(task.id);
       this.finishing.delete(task.id);
     }
   }
 
-  private async runFinish(task: Task, deleteIgnored?: string[]): Promise<FinishResult> {
-    const setup = this.setups.get(task.id);
-    if (setup) {
-      // Nothing it started may still run in the worktree when it is removed.
-      await setup.end(`Stopped the setup command "${setup.command}": the task was finished.`);
-      await setup.done;
-    }
-    await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && c.state !== 'stopped').map((c) => this.stopChat(c)));
+  // One look at the task's worktree, or its removal.
+  private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched'>): Promise<FinishOutcome> {
     await this.codeChecks.get(task.id);
-    const project = this.projects.get(task.projectId);
-    let removed = false;
-    let text = 'The task had no worktree.';
-    let ignored: string[] = [];
-    if (project && task.worktreePath) {
-      const out = await finishWorktree({
-        repoPath: project.repoPath,
-        worktreePath: task.worktreePath,
-        baseBranch: task.baseBranch,
-        codeWorktreePath: task.codeWorktreePath,
-        deleteIgnored,
-      });
-      removed = out.removed;
-      text = out.text;
-      ignored = out.ignored;
-      for (const w of out.warnings) this.taskLog(task, 'warning', w);
-      if (removed) {
-        task.worktreePath = null;
-        task.codeWorktreePath = null;
-      }
-    }
-    task.status = 'done';
-    this.taskLog(task, removed ? 'info' : 'warning', text);
+    const project = this.project(task.projectId);
+    if (!task.worktreePath) return { removed: false, text: 'The task had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
+    const out = await finishWorktree({
+      repoPath: project.repoPath,
+      worktreePath: task.worktreePath,
+      baseBranch: task.baseBranch,
+      codeWorktreePath: task.codeWorktreePath,
+      signal: this.quitting.signal,
+      ...opts,
+    });
+    if (this.closing) throw new Error('The app is closing.');
+    this.task(task.id); // throws when its project was removed during the check
+    for (const w of out.warnings) this.taskLog(task, 'warning', w);
+    return out;
+  }
+
+  private keptOpen(task: Task, out: FinishOutcome, chats: string): FinishResult {
+    const text = task.status === 'done' ? out.text : `${out.text} The task stays open. ${chats}`;
+    this.taskLog(task, 'warning', text);
     this.saveTask(task);
-    return { task: { ...task }, removed, text, ignored };
+    return { task: { ...task }, removed: false, text, blockers: out.blockers, ignored: out.ignored, checkedAt: out.checkedAt };
+  }
+
+  // A done task goes on where it was, while its worktree and branch are still there.
+  private async reopenTask(task: Task): Promise<Task> {
+    this.assertNotFinishing(task);
+    if (task.status !== 'done') throw new Error(`Only a done task can be reopened; "${task.name}" is ${task.status}.`);
+    const project = this.project(task.projectId);
+    this.checking.add(task.id);
+    try {
+      const there = !!task.worktreePath && !!task.branch && (await canReopen(project.repoPath, task.worktreePath, task.branch));
+      this.task(task.id); // throws when its project was removed meanwhile
+      if (!there) throw new Error(`"${task.name}" cannot be reopened: its worktree or branch is gone. Start a new task${task.branch ? ` from ${task.branch}` : ''} instead.`);
+      task.status = 'open';
+      this.taskLog(task, 'info', 'Reopened by the user. Its chats are stopped; write to one to go on.');
+      this.saveTask(task);
+      return { ...task };
+    } finally {
+      this.checking.delete(task.id);
+    }
   }
 
   /* ---------- records the window and the tools create ---------- */
@@ -3003,8 +3052,10 @@ export class Engine {
       }
       case 'finish_task': {
         const task = this.task(cmd.taskId);
-        return this.finishTask(task, cmd.deleteIgnored);
+        return this.finishTask(task, cmd);
       }
+      case 'reopen_task':
+        return this.reopenTask(this.task(cmd.taskId));
       case 'open_chat': {
         // An empty task id is not "shared": it would open the chat in the project's main checkout, outside every task.
         if (typeof cmd.taskId === 'string' && !cmd.taskId.trim()) throw new Error('The task id is empty: name a task, or none for a shared chat.');
