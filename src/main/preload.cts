@@ -1,13 +1,15 @@
 // Runs in the sandboxed window before the page. Gives the page a small, fixed API and nothing else.
 // CommonJS on purpose: sandboxed preload scripts cannot be ES modules.
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ConnectionInfo, EngineState, NewBuild, OrchestratorBridge } from './bridge.js';
+import type { ConnectionInfo, EngineState, NewBuild, NotesOff, OrchestratorBridge } from './bridge.js';
 
 // Kept in step with CHANNELS in bridge.ts (a sandboxed preload cannot import other files).
 const CH = {
   connection: 'orchestrator:connection',
   running: 'orchestrator:running',
   notify: 'orchestrator:notify',
+  needsYou: 'orchestrator:needs-you',
+  notesOff: 'orchestrator:notes-off',
   openChat: 'orchestrator:open-chat',
   engineState: 'orchestrator:engine-state',
   retryEngine: 'orchestrator:retry-engine',
@@ -29,6 +31,11 @@ const bridge: OrchestratorBridge = {
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
   setRunningCount: (n) => ipcRenderer.send(CH.running, n),
   notify: (n) => ipcRenderer.send(CH.notify, { chatId: String(n.chatId), title: String(n.title), body: String(n.body) }),
+  setNeedsYou: (chatIds) => ipcRenderer.send(CH.needsYou, chatIds.map(String)),
+  onNotesOff: (listener) => {
+    void (ipcRenderer.invoke(CH.notesOff) as Promise<NotesOff | null>).then(listener);
+    return listen<NotesOff | null>(CH.notesOff, listener);
+  },
   onOpenChat: (listener) => listen<unknown>(CH.openChat, (id) => typeof id === 'string' && listener(id)),
   onEngineState: (listener) => listen<EngineState>(CH.engineState, listener),
   retryEngine: () => ipcRenderer.send(CH.retryEngine),

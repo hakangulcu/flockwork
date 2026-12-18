@@ -4,7 +4,7 @@
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, inputText, isRunning, needsYou, shortPath } from '../model';
+import { Model, awaitsAnswer, clock, inputText, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, FromChat, PermissionCard, QuestionCard, type Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -31,7 +31,7 @@ export function ChatView(props: {
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
-  const live = isRunning(c) || needsYou(c);
+  const live = isRunning(c) || awaitsAnswer(c);
   const rows = useMemo(() => buildRows(events ?? [], live), [events, live]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(

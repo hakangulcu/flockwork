@@ -8,9 +8,10 @@ import { Log } from './components/messages';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
-import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
+import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
+import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
@@ -132,11 +133,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   );
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
+  const seen = useSeen(client.app && !offline ? client.app.chats : null, openChat);
   const model = useMemo(
-    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline) : null),
+    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen) : null),
     // tick refreshes times and warm or cold
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app, client.transcripts, client.answered, hidden, tick, offline],
+    [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
 
   const loadTranscript = useCallback(
@@ -162,7 +164,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (status !== 'open' || !app) return;
     // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
     for (const c of app.chats) {
-      if ((needsYou(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+      if ((awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
     }
   }, [app, status, client.transcripts, loadTranscript]);
 
@@ -192,6 +194,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
 
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
+
+  const needing = model?.chats.filter((c) => model.live(c) && model.needsYou(c)).map((c) => c.id) ?? [];
+  const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
+  useEffect(() => {
+    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
+  }, [bridge, needs]);
 
   // First view: the project with the most chats.
   useEffect(() => {
@@ -480,8 +488,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         view={view}
         onGo={go}
         onNeeds={() => {
-          const c = model.chats.find((x) => needsYou(x) && model.live(x));
-          if (c) open(c.id);
+          const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length]; // pressed again: the one after it
+          if (next) open(next);
         }}
         onRules={() => {
           setPanel('rules');

@@ -1,10 +1,10 @@
 // The parts around the map: project tabs, the chat tree and the status bar.
 import { useEffect, useState } from 'react';
-import type { NewBuild, OrchestratorBridge } from '../../main/bridge';
+import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, needsYou, until } from '../model';
+import { Model, clock, isRunning, limitsText, until } from '../model';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -22,7 +22,7 @@ export function TopBar(props: {
 }) {
   const { model, view } = props;
   const live = model.chats.filter((c) => model.live(c));
-  const n = live.filter(needsYou).length;
+  const n = live.filter((c) => model.needsYou(c)).length;
   return (
     <div className="bar">
       <div className="lights" aria-hidden="true">
@@ -33,7 +33,7 @@ export function TopBar(props: {
       <div className="tabs" role="tablist" aria-label="Projects">
         {[{ id: 'all', name: 'All projects' }, ...model.projects].map((p) => {
           const cs = live.filter((c) => c.projectId === p.id);
-          const q = cs.filter(needsYou).length;
+          const q = cs.filter((c) => model.needsYou(c)).length;
           return (
             <button key={p.id} className="tab" role="tab" aria-selected={view === p.id} onClick={() => props.onGo(p.id)}>
               {p.id !== 'all' && <i className={'st ' + (cs.some((c) => c.state === 'working') ? 'working' : '')} />}
@@ -125,7 +125,7 @@ export function Tree(props: {
             const l = live.filter((c) => c.projectId === p.id);
             return (
               <button key={p.id} className="tr" onClick={() => props.onGo(p.id)}>
-                <i className={'st ' + (l.some(needsYou) ? 'waiting' : l.some((c) => c.state === 'working') ? 'working' : '')} />
+                <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some((c) => c.state === 'working') ? 'working' : '')} />
                 <span className="n">{p.name}</span>
                 <span className="q">{l.length}</span>
               </button>
@@ -208,6 +208,25 @@ export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
         Restart
       </button>
       <button className="x" aria-label="Dismiss" onClick={() => setDismissed(build.id)}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+// macOS refused a notification: without this line the user would wait for one that never comes.
+export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
+  const [why, setWhy] = useState<NotesOff | null>(null);
+  const [dismissed, setDismissed] = useSession('dismissedNotesOff', false); // until the app starts again
+  useEffect(() => bridge.onNotesOff(setWhy), [bridge]);
+  if (!why || dismissed) return null;
+  return (
+    <div className="proto" role="status">
+      <span>
+        <b>macOS is not showing notifications from Orchestrator.</b>{' '}
+        {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
+      </span>
+      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(true)}>
         ×
       </button>
     </div>

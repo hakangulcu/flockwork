@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, inputText, isQuiet, jobsText, needsYou, shortPath, taskRun, tok } from '../model';
+import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok } from '../model';
 import { LABEL_W, ends, fitTransform, key, pairs, placeMap, round, routeMap, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -500,7 +500,7 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
-  const cls = 'node' + (needsYou(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}
@@ -577,12 +577,12 @@ function ChatNode(props: {
 function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
   const p = model.project(projectId)!;
   const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
-  const q = cs.filter(needsYou).length;
+  const q = cs.filter((c) => model.needsYou(c)).length;
   const row = (key: string, n: string, l: Chat[]) => {
     const w = l.filter((c) => c.state === 'working').length;
     return (
       <li key={key}>
-        <i className={'st ' + (l.some(needsYou) ? 'waiting' : w ? 'working' : '')} />
+        <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : w ? 'working' : '')} />
         <span>{n}</span>
         <small>
           {l.length} {l.length === 1 ? 'chat' : 'chats'}

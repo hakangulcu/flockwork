@@ -61,10 +61,24 @@ export const STATE_DOT: Record<ChatState, string> = {
 
 // Nothing came from its CLI for minutes: shown like a chat that needs attention, though its master may have it in hand.
 export const isQuiet = (c: Chat) => c.quietSince !== null;
-export const needsYou = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
+// Its turn goes on only with the user's answer: a permission or a question.
+export const awaitsAnswer = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat';
+
+// What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
+// none: the engine keeps that chat unread until it is opened.
+export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
+
+// The troubles the user has seen: those still there, and the one of the chat they look at. The same list when nothing changed.
+export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
+  const next = chats.flatMap((c) => {
+    const trouble = troubleOf(c);
+    return trouble && (c.id === lookingAt || seen.includes(trouble)) ? [trouble] : [];
+  });
+  return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
+}
 
 export const tok = (n: number) => {
   const k = n / 1000;
@@ -89,6 +103,7 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && i.text.includes('" interrupted this turn: '));
   return note?.type === 'note' ? note.text : null;
 };
+const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
@@ -317,6 +332,7 @@ export class Model {
     readonly now = Date.now(),
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
+    private readonly seen: readonly string[] = [], // see troubleOf
   ) {
     for (const c of [...app.removedChats, ...app.chats.filter((x) => hidden.has(x.id))]) this.goneById.set(c.id, c);
     // The chats of a hidden one show under its own master meanwhile, where they go once it is removed.
@@ -397,6 +413,14 @@ export class Model {
   }
   label(c: Chat): string {
     return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : STATE_LABEL[c.state];
+  }
+  // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
+  needsYou(c: Chat): boolean {
+    if (this.offline) return false;
+    if (awaitsAnswer(c)) return true;
+    const trouble = troubleOf(c);
+    if (trouble) return !this.seen.includes(trouble);
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
@@ -515,8 +539,7 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        const last = items.at(-1);
-        if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return CUT_OFF;
+        if (isCutOff(items.at(-1))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
