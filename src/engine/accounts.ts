@@ -102,8 +102,8 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   const had = existsSync(file);
   const raw: unknown = had ? readJson(file) : [];
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
-  const entries = raw.map((a: Partial<AccountEntry>, i): AccountEntry => {
-    if (typeof a.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
+  const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
+    if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
       throw new Error(`${file}: entry ${i} needs a name and a provider ("claude" or "gemini")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;

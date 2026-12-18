@@ -20,7 +20,8 @@ const log = (line: string): void => {
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
-  const dataDir = process.env.ORCHESTRATOR_DATA_DIR ?? path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator');
+  // Absolute: the CLIs get files in it by name, and run in the projects' folders.
+  const dataDir = path.resolve(process.env.ORCHESTRATOR_DATA_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator'));
   mkdirSync(dataDir, { recursive: true });
   // One engine per data folder, checked before anything is opened or printed.
   const lock = acquireLock(dataDir);

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { acquireLock, cleanEnv } from '../../src/engine/lifecycle.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'orchestrator-life-'));
@@ -100,10 +101,11 @@ describe('the engine process', () => {
     const first = run(dataDir, 'pipe');
     expect(JSON.parse(await first.ready)).toMatchObject({ type: 'ready' });
 
-    const second = run(dataDir, 'pipe');
+    // Named from where it starts, the folder is still the same one for a CLI that runs in a project.
+    const second = run(path.relative(process.cwd(), dataDir), 'pipe');
     expect(await within(second.exited, 5_000)).toBe(1);
     expect(second.lines).toEqual([]);
-    expect(second.stderr()).toContain('already running');
+    expect(second.stderr()).toContain(`already running on ${dataDir} `);
 
     first.p.stdin!.end();
     expect(await within(first.exited, 5_000)).toBe(0);
@@ -114,6 +116,8 @@ describe('the engine process', () => {
   it('says which line of a broken accounts.json it cannot read, as the last line it writes', async () => {
     const dataDir = tmp();
     const file = path.join(dataDir, 'accounts.json');
+    writeFileSync(file, '[null]');
+    expect(() => loadAccountEntries(dataDir, home, '')).toThrow(`${file}: entry 0 needs a name and a provider`);
     for (const [text, line] of [
       ['[\n  { "name": "Claude", "provider": "claude" },\n]\n', 3], // a comma too many
       ['[\n  { "name": "Claude" "provider": "claude" }\n]\n', 2],

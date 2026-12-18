@@ -86,6 +86,7 @@ export async function repoProblem(repo: string): Promise<string | null> {
   if (!existsSync(repo)) return `There is no folder ${repo}.`;
   const below = await git(repo, ['rev-parse', '--show-prefix']);
   if (!below.ok) return (await gitProblem()) ?? `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  if ((await git(repo, ['rev-parse', '--is-inside-work-tree'])).out !== 'true') return `${repo} holds git's own data and no working files. Add the folder with the files.`;
   if (!below.out) return null;
   // Chats, the setup command and the files to copy all run in the worktree's root, so it would not be this folder.
   const root = (await git(repo, ['rev-parse', '--show-toplevel'])).out;

@@ -166,6 +166,7 @@ describe('task worktrees', () => {
     await expect(add(plain)).rejects.toThrow(`${plain} is not a git repository`);
     await expect(add(gone)).rejects.toThrow(`There is no folder ${gone}.`);
     await expect(add(sub)).rejects.toThrow(`${sub} is a folder inside the repository ${realpathSync(h.repo)}. Add that folder instead: tasks work in the whole repository.`);
+    for (const noFiles of [h.origin, path.join(h.repo, '.git')]) await expect(add(noFiles)).rejects.toThrow(`${noFiles} holds git's own data and no working files`);
     const { PATH } = process.env;
     process.env.PATH = plain;
     try {
