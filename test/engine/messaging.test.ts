@@ -462,8 +462,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
     return { work, ...ids };
   };
 
-  it.each(['a question', 'the quiet time', 'the wait limit'])('answers its asker only with the turn that the awaited answer starts (ticket from %s)', async (why) => {
-    h = await startHarness(why === 'the quiet time' ? { quietMs: 60, quietCheckMs: 10 } : why === 'the wait limit' ? { askWaitMs: 5_000, geminiAskWaitMs: 60 } : {});
+  it.each(['a question', 'the wait limit'])('answers its asker only with the turn that the awaited answer starts (ticket from %s)', async (why) => {
+    h = await startHarness(why === 'the wait limit' ? { askWaitMs: 5_000, geminiAskWaitMs: 60 } : {});
     await h.setup({ Top: 'Claude Work', Lead: 'Gemini', Worker: 'Claude Personal', C: 'Claude Personal' });
     const work = gate();
     h.scripts.set('Top', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'the result?' })).text);
@@ -589,6 +589,67 @@ describe('a turn that ends while an ask of its own is still open', () => {
     }
   });
 
+  it('an ask that is still a live call when the turn ends holds nobody: its answer starts no turn', async () => {
+    h = await startHarness();
+    await h.setup({ Top: 'Claude Work', Coder: 'Claude Work', Worker: 'Claude Personal' });
+    const work = gate();
+    let sub = '';
+    h.scripts.set('Top', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'the result?' })).text);
+    h.scripts.set('Worker', () => work.promise.then(() => '42 rows'));
+    h.scripts.set('Coder', async (_p, ctx) => {
+      void ctx.call('ask', { chat: 'Worker', message: 'count' }).then((r) => (sub = r.text)); // a background subagent
+      await h.waitFor(() => turnsOf('Worker')[0], 'Worker at work');
+      return 'my subagent is on it';
+    });
+    await user('Top');
+    expect(await h.waitFor(resultOf('Top'), 'Top result')).toBe('my subagent is on it');
+    work.open();
+    expect(await h.waitFor(() => sub, 'the subagent got its answer')).toBe('42 rows');
+  });
+
+  // Worker hangs. Top, Lead and (in a chain) Mid are told or answered, nobody waits on it for ever.
+  it.each([
+    ['in the turn that asked it', /^final: 42 rows\n\n\[From the app\] "Worker" has given no sign since \d\d:\d\d[^\n]*; its answer still goes to "Lead"\.$/],
+    ['after that turn', /^\[Before it had[^]*still waiting for Worker[^]*final reply\]\nno Worker\n\n\[From the app\] "Worker" has given no sign since[^\n]*goes to "Lead"\.$/],
+    ['during another turn of the waiting chat', /final reply\]\nother job done\n\n\[From the app\] "Worker" has given no sign since/],
+    ['at the end of a chain', /^\[Before it had[^]*final: [^]*no Worker\n\n\[From the app\] "Worker" has given no sign since[^\n]*goes to "Mid"\.$/],
+  ])('a chat that hangs holds no asker: it goes quiet %s', async (when, expected) => {
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: when === 'in the turn that asked it' ? 5_000 : 20, quietMs: 120, quietCheckMs: 10 });
+    await h.setup({ Top: 'Claude Work', Lead: 'Gemini', Mid: 'Gemini', Worker: 'Claude Personal', Other: 'Claude Personal' });
+    const asksWorker: Parameters<typeof h.scripts.set>[1] = async (p, ctx) => {
+      if (p.startsWith('[From the app]')) return 'no Worker';
+      if (p === 'other job') {
+        await h.waitFor(() => h.proc('Lead').sentNow.find((t) => t.includes('no sign')), 'told in this turn');
+        return 'other job done';
+      }
+      await ctx.call('ask', { chat: 'Worker', message: 'count' });
+      return when === 'in the turn that asked it' ? `final: ${(await ctx.call('ask', { chat: 'Other', message: 'count' })).text}` : 'still waiting for Worker';
+    };
+    h.scripts.set('Worker', () => new Promise<string>(() => {}));
+    h.scripts.set('Other', () => '42 rows');
+    h.scripts.set('Top', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'the result?' })).text);
+    h.scripts.set('Mid', asksWorker);
+    h.scripts.set('Lead', when !== 'at the end of a chain' ? asksWorker : async (p, ctx) => {
+      if (isTicket(p)) return `final: ${p}`;
+      await ctx.call('ask', { chat: 'Mid', message: 'count' });
+      return 'still waiting for Mid';
+    });
+    // The other chats' CLIs give signs.
+    const alive = setInterval(() => ['Lead', 'Mid'].forEach((n) => h.proc(n)?.emit({ type: 'alive' })), 20);
+    try {
+      await user('Top');
+      if (when.startsWith('during')) {
+        await h.waitFor(resultOf('Lead'), 'Lead waits');
+        await user('Lead', 'other job');
+      }
+      expect(await h.waitFor(resultOf('Top'), 'Top result')).toMatch(expected);
+    } finally {
+      clearInterval(alive);
+    }
+    await settled();
+    expect(answersTo('Top')).toHaveLength(1);
+  });
+
   it('a master woken by the quiet notice ends the hang, and its own asker gets the answer of that turn', async () => {
     h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, quietMs: 150, quietCheckMs: 10 });
     const { projectId } = await h.setup({ Top: 'Claude Work', Lead: 'Gemini' });
@@ -639,6 +700,26 @@ describe('questions and interrupts, the corner cases', () => {
     expect(turn.prompt).toMatch(/^\[Answer to your ask, ticket [^]*the help$/);
   });
 
+  it('an answer still unread when the chat hits its limit is kept for its next turn', async () => {
+    h = await startHarness({ geminiAskWaitMs: 20 });
+    await h.setup({ Asker: 'Gemini', Helper: 'Claude Personal' });
+    const help = gate();
+    h.scripts.set('Helper', () => help.promise.then(() => 'the help'));
+    h.scripts.set('Asker', async (p, ctx) => {
+      if (p !== 'go') return 'read it';
+      await ctx.call('ask', { chat: 'Helper', message: 'q' });
+      help.open();
+      return new Promise<string>(() => {});
+    });
+    await user('Asker');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.text === 'the help'), 'the answer waits for the turn to end');
+    h.proc('Asker').emit({ type: 'account_limit', resetsAt: null });
+    h.proc('Asker').emit({ type: 'exit', code: 0, error: null });
+    await user('Asker', 'go on');
+    const turn = await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker')[1], 'the next turn');
+    expect(turn.prompt).toMatch(/\[Answer to your ask, ticket [^]*the help\n\ngo on$/);
+  });
+
   it("the user's unread messages come back after an interrupt in the order they were written", async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Boss: 'Claude Work' });
@@ -682,6 +763,79 @@ describe('questions and interrupts, the corner cases', () => {
     await user('C');
     expect(await h.waitFor(resultOf('C'), 'C result')).toBe('8080 db1');
     expect(h.engine.snapshot().messages.filter((m) => m.kind === 'answer')).toHaveLength(2);
+  });
+
+  it('calls of one step run side by side: two answers wait for the ask once, and messages to one chat keep their order', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal', A: 'Claude Personal', B: 'Gemini' });
+    const work = gate();
+    h.scripts.set('Worker', () => work.promise.then(() => 'W done'));
+    for (const n of ['A', 'B']) h.scripts.set(n, async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: `from ${n}?` })).text);
+    const engine = h.engine as unknown as { stillOpenElsewhere(c: unknown): Promise<boolean> };
+    const check = engine.stillOpenElsewhere.bind(h.engine);
+    let slow = 0;
+    engine.stillOpenElsewhere = async (c) => {
+      const ms = slow;
+      slow = Math.max(0, slow - 5);
+      await new Promise((r) => setTimeout(r, ms));
+      return check(c);
+    };
+    const ticketIn = (t: string) => /ticket: "([0-9a-f]{8})"/.exec(t)![1]!;
+    h.scripts.set('Lead', async (_p, ctx) => {
+      const first = await ctx.call('ask', { chat: 'Worker', message: 'job' }); // returns with A's question
+      const other = await h.waitFor(() => h.proc('Lead').sentNow[0], "B's question");
+      slow = 30; // the check before the first message takes longer than those after it
+      const both = Promise.all([
+        ctx.call('tell', { chat: 'A', ticket: ticketIn(first.text), message: 'for A' }),
+        ctx.call('tell', { chat: 'B', ticket: ticketIn(other), message: 'for B' }),
+        ...[1, 2, 3, 4].map((n) => ctx.call('tell', { chat: 'Worker', message: `news ${n}` })),
+      ]);
+      await h.waitFor(() => h.proc('Worker').sentNow.length === 4, 'the news');
+      work.open();
+      return (await both).map((r) => r.text).join('\n');
+    });
+    await user('Lead');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'Worker works');
+    await user('A');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.text === 'from A?'), "A's question");
+    await user('B');
+    expect((await h.waitFor(resultOf('Lead'), 'Lead result')).match(/W done/g)).toHaveLength(1);
+    expect([resultOf('A')(), resultOf('B')()]).toEqual(['for A', 'for B']);
+    expect(h.proc('Worker').sentNow.map((t) => t.split('\n').at(-1))).toEqual(['news 1', 'news 2', 'news 3', 'news 4']);
+  });
+
+  it('a question that comes between two asks of one step ends both: the chat reads it at once', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', W1: 'Claude Personal', W2: 'Claude Personal', C: 'Gemini' });
+    const [arrives, goes, work] = [gate(), gate(), gate()];
+    for (const n of ['W1', 'W2']) h.scripts.set(n, () => work.promise.then(() => `${n} done`));
+    h.scripts.set('C', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'port?' })).text);
+    // The check before W2 gets its ask is slow.
+    const engine = h.engine as unknown as { stillOpenElsewhere(c: { name: string }): Promise<boolean> };
+    const check = engine.stillOpenElsewhere.bind(h.engine);
+    engine.stillOpenElsewhere = async (c) => {
+      if (c.name === 'W2') {
+        arrives.open();
+        await goes.promise;
+      }
+      return check(c);
+    };
+    h.scripts.set('Lead', async (_p, ctx) => {
+      const [one, two] = await Promise.all([ctx.call('ask', { chat: 'W1', message: 'a' }), ctx.call('ask', { chat: 'W2', message: 'b' })]);
+      expect(one.text).toContain('port?');
+      expect(two.text).toContain('Ticket');
+      const back = ctx.call('tell', { chat: 'C', message: '8080' });
+      await h.waitFor(resultOf('C'), 'C answered');
+      work.open();
+      return (await back).text;
+    });
+    await user('Lead');
+    await arrives.promise;
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'W1'), 'W1 works');
+    await user('C');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.text === 'port?'), 'the question');
+    goes.open();
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toMatch(/W1 done[^]*W2 done/);
   });
 
   it('an answer to its own circle question that comes while it reads another question returns through the tell', async () => {

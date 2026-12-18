@@ -99,7 +99,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
   CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
   CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
-  asked it gets one answer, with all its replies, once the ticket's answer came and the chat went on with it.
+  asked it gets one answer, with all its replies, once the ticket's answer came and the chat went on with it. A chat
+  that gives no sign holds nobody: the asker gets the replies so far, with a line that names it.
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.
