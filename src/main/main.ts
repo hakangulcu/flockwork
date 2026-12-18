@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol } from 'electron';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
 import { CHANNELS, type ConnectionInfo, type EngineState } from './bridge.js';
 import { launchEngine, type EngineProcess } from './engine.js';
 import { readRepo } from './git.js';
@@ -69,7 +69,7 @@ function main() {
   let quitting = false; // no restarts from here on
   let asking = false;
   let askAbort: AbortController | null = null; // closes the quit dialog
-  let noAsking = false; // a SIGTERM: quit like a confirmed Cmd+Q, without the dialog
+  let noAsking = false; // a SIGTERM, logout or shutdown: quit like a confirmed Cmd+Q, without the dialog
   let stopping = false;
   let exitNow = false;
   const notes = new Set<Notification>(); // a notification nobody references can lose its click
@@ -279,10 +279,10 @@ function main() {
   app.on('window-all-closed', () => {
     // stay in the Dock; the engine keeps working
   });
-  // A SIGTERM (logout, shutdown, kill) is no one at the keyboard: stop the chats and quit as a confirmed Cmd+Q does,
+  // A SIGTERM (kill) or a logout or shutdown is no one at the keyboard: stop the chats and quit as a confirmed Cmd+Q does,
   // without the dialog. One that comes while the dialog shows closes it and quits.
-  const onSigterm = () => {
-    log('SIGTERM: quitting without asking');
+  const quitWithoutAsking = (why: string) => {
+    log(`${why}: quitting without asking`);
     noAsking = true;
     if (exitNow || stopping) return;
     if (asking) askAbort?.abort();
@@ -291,7 +291,11 @@ function main() {
 
   void app.whenReady().then(() => {
     // Electron's own SIGTERM handler, set while it starts, quits like Cmd+Q (and so asks); this one replaces it.
-    process.on('SIGTERM', onSigterm);
+    process.on('SIGTERM', () => quitWithoutAsking('SIGTERM'));
+    // macOS asks for a logout or shutdown with a quit Apple event, not a SIGTERM: alone, that is a Cmd+Q, which asks
+    // (and a dialog left open blocks the logout). powerMonitor's 'shutdown' (macOS and Linux) says why the quit comes.
+    // No preventDefault: before-quit already keeps the app alive until the stop ends in app.exit.
+    powerMonitor.on('shutdown', () => quitWithoutAsking('logout or shutdown'));
     protocol.handle('app', async (req) => {
       const url = new URL(req.url);
       const file = path.normalize(path.join(windowDir, decodeURIComponent(url.pathname)));

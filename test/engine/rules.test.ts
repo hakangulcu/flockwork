@@ -123,6 +123,7 @@ describe('rules for the app chats', () => {
     expect(second!.text).toContain('"Coder" already answers for the code');
     const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
     expect(task.coderChatId).toBe(h.chat('Coder').id);
+    expect(h.claude.started.find((s) => s.name === 'Coder')!.options.instructions).toContain('Any subagent you start works in this same worktree and on this same branch: it makes no new worktree');
     expect(h.chat('Coder2')).toBeUndefined();
   });
 });

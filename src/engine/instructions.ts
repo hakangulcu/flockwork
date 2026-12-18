@@ -48,7 +48,9 @@ export function buildInstructions(i: InstructionsInput): string {
       'A [Note from the app] can change who manages whom (the user may hand a master role to another chat): it wins over what this text says.',
     i.task
       ? i.chat.isCoder
-        ? `You answer for the code in this task: you write it yourself or through your own subagents, in the task's worktree${i.task.branch ? ` on branch ${i.task.branch}` : ''}.`
+        ? `You answer for the code in this task: you write it yourself or through your own subagents, in the task's worktree${i.task.branch ? ` on branch ${i.task.branch}` : ''}. ` +
+          'Any subagent you start works in this same worktree and on this same branch: it makes no new worktree and checks out no other branch. ' +
+          'This wins over personal instructions (CLAUDE.md, AGENTS.md) that send coding to implementer agents in worktrees of their own or have them open pull requests.'
         : `${i.coder ? `"${i.coder.name}" answers for the code in this task.` : 'No chat answers for the code in this task yet.'} ` +
           'Your edit tools and subagents are off: you read and report. Code changes go to the coder with ask, or to a new task with new_task. ' +
           READER_RULE
