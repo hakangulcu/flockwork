@@ -12,6 +12,7 @@ import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { takeLive } from './state/live';
+import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize, useTerminal } from './state/sizes';
@@ -89,7 +90,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     const off = conn.subscribe((e) => {
       takeLive(e);
-      if (e.type === 'live') return;
+      takeScreen(e);
+      if (e.type === 'live' || e.type === 'screen') return;
       dispatch(e);
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });

@@ -367,6 +367,7 @@ export function makeDemo(now = Date.now()): DemoData {
     pairs,
     rules,
     accountsFile: `${HOME}/Library/Application Support/Orchestrator/accounts.json`,
+    claudeScreen: false,
     apiKeySet: false,
   };
 

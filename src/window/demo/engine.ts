@@ -229,7 +229,7 @@ export class DemoEngine implements Connection {
         return null;
       }
       case 'restart_chat':
-        this.updateChat(body.chatId, { state: 'idle', waitingFor: null });
+        this.updateChat(body.chatId, { state: 'idle', waitingFor: null, runs: this.app.claudeScreen ? 'screen' : 'plain' });
         return this.chat(body.chatId);
       case 'rescan_accounts':
         return this.app.accounts;
@@ -465,6 +465,16 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'chat', chat });
         return chat;
       }
+      case 'set_claude_screen':
+        this.emit({ type: 'claude_screen', on: body.on });
+        return null;
+      case 'open_screen':
+        queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));
+        return null;
+      case 'close_screen':
+      case 'type_screen':
+      case 'resize_screen':
+        return null;
       case 'set_rules':
         this.emit({ type: 'rules', rules: body.rules });
         return null;

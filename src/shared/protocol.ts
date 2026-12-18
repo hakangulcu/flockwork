@@ -320,6 +320,7 @@ export type TranscriptItem =
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[] }
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  | { type: 'permission_closed'; requestId: string } // answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.

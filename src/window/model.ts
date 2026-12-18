@@ -415,15 +415,15 @@ export class Model {
   }
   // The dot and the words for a chat's state; while disconnected the state is not known.
   dot(c: Chat): string {
-    return this.offline ? 'offline' : isQuiet(c) ? 'waiting' : STATE_DOT[c.state];
+    return this.offline ? 'offline' : isQuiet(c) || c.screenWaits ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.screenWaits ? 'Needs you' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
     if (this.offline) return false;
-    if (awaitsAnswer(c)) return true;
+    if (awaitsAnswer(c) || c.screenWaits) return true;
     const trouble = troubleOf(c);
     if (trouble) return !this.seen.includes(trouble);
     return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
@@ -492,6 +492,7 @@ export class Model {
       const it = e.item;
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
       else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
       else if (it.type === 'turn_end' || it.type === 'user_text') {
@@ -517,6 +518,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
+    if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     const long = this.longStep(c);
     if (long) return long;

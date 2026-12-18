@@ -262,6 +262,7 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .xn,.xw{margin-bottom:14px;line-height:1.5}.xw b{font-weight:600}.xw b::after{content:":"}.xn .st{display:inline-block}.xo{display:flex;gap:6px;flex-wrap:wrap}
 
 /* a chat as its terminal */
+.screen{flex:1;min-height:0;overflow:hidden;background:#121212;padding:6px 4px 6px 12px}.screen p{color:#9d9d9d}
 .term{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--term);font:12.5px/1.6 var(--mono)}
 .term .cvw{max-width:none;padding:12px 14px 4px}.term .cvw>div[data-key]{padding-bottom:9px}
 .term :is(.md,.txt,.sum,.permit,.permit p,.more,.note,.say,.say p,pre){font-size:12.5px;line-height:1.6}.term .md>*{margin-bottom:9px}.term .md>:last-child{margin-bottom:0}.term .md .h{font-size:12.5px;margin:12px 0 4px}
