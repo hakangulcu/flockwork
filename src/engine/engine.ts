@@ -34,6 +34,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { describeTool, span } from '../shared/describe.js';
+import { startsOnScreen } from '../shared/screen.js';
 import {
   ASK_PROGRESS_MS,
   ASK_WAIT_MS,
@@ -889,11 +890,6 @@ export class Engine {
     });
   }
 
-  // Asked at each start of a chat, so what the chat is could count too: a screen of this size, or none.
-  private screenFor(provider: Provider): { cols: number; rows: number } | null {
-    return this.ownScreen[provider] ? this.screens.size : null;
-  }
-
   // Starts the chat's process if it has none. Queued deliveries go in once it runs.
   private ensureProcess(chat: Chat): void {
     const r = this.runtime(chat.id);
@@ -920,7 +916,7 @@ export class Engine {
         resumeSessionId: chat.sessionId,
         sessionCostUsd: chat.sessionId ? this.store.sessionCost(chat.sessionId) : undefined,
         instructions: this.instructionsFor(chat),
-        screen: this.screenFor(account.provider),
+        screen: startsOnScreen(this.ownScreen, account.provider, chat, this.projects.get(chat.projectId)) ? this.screens.size : null,
         mcp: {
           name: MCP_SERVER_NAME,
           url: `${this.mcpBase}/mcp/${chat.id}`,

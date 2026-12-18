@@ -595,6 +595,7 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
                   ? `Each chat runs ${cli} as your terminal does: open it and type there.`
                   : `${cli} runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.`}{' '}
                 It counts for chats that start from now on.
+                {on && p.id === 'gemini' && ' Chats in a task run without a screen: agy would ask in each new worktree whether you trust it.'}
               </p>
             </div>
           );

@@ -309,3 +309,12 @@ it('"No screen" in Setup counts for Gemini alone', async () => {
   await h.waitFor(() => screen !== 'not started', 'the start');
   expect(screen).toBeNull();
 });
+
+it('in a task\'s worktree a Gemini chat starts without a screen: agy would ask there whether the user trusts the folder', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ Worker: 'Gemini', Claude: 'Claude Work' }, { task: true });
+  await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Shared', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null });
+  await h.waitFor(() => h.chat('Shared').state === 'idle', 'its start');
+  const screens = [...h.gemini.started, ...h.claude.started].map((s) => [s.name, !!s.options.screen]);
+  expect(Object.fromEntries(screens)).toEqual({ Worker: false, Shared: true, Claude: true });
+});

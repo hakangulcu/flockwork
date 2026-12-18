@@ -1,6 +1,7 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import { startsOnScreen } from '../../shared/screen';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withoutProject } from '../model';
@@ -229,8 +230,11 @@ export class DemoEngine implements Connection {
         return null;
       }
       case 'restart_chat': {
-        const provider = this.app.accounts.find((a) => a.id === this.chat(body.chatId)?.accountId)?.provider ?? 'claude';
-        this.updateChat(body.chatId, { state: 'idle', waitingFor: null, runs: this.app.ownScreen[provider] ? 'screen' : 'plain' });
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        const provider = this.app.accounts.find((a) => a.id === c.accountId)?.provider ?? 'claude';
+        const screen = startsOnScreen(this.app.ownScreen, provider, c, this.app.projects.find((p) => p.id === c.projectId));
+        this.updateChat(c.id, { state: 'idle', waitingFor: null, runs: screen ? 'screen' : 'plain' });
         return this.chat(body.chatId);
       }
       case 'rescan_accounts':

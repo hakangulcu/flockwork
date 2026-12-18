@@ -17,7 +17,7 @@ The screenshot shows the demo data (`--demo`), not real chats.
   run `claude` in a terminal and type `/login`. The app was tested with Claude Code 2.1.352 and 2.1.353;
   other versions usually work, and Setup says when yours is not the tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
-  Tested with agy 1.6.0.
+  Tested with agy 1.6.0 and 1.6.1.
 
 The app never installs, updates or signs in to a CLI for you, and never handles logins or billing.
 
@@ -138,7 +138,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   Setup > **Claude chats** > **No screen** runs the chats that start from then on without one, drawn as below.
 - **A Gemini chat on its own screen.** The same with Antigravity (`agy`). Its permissions and questions are answered on the
   screen; the card shows what it asks. agy cannot put half a text away: while something may stand in its line, a message
-  waits, and the card says what to press. agy asks in each new folder whether you trust it, so also in each task's worktree.
+  waits, and the card says what to press. agy asks in each new folder whether you trust it; so that no chat in a
+  task waits for that, only Gemini chats in the project's own folder get a screen, and those in a worktree run without one.
   Esc on the screen puts a message that the chat had not read back into the line; the app takes its own out again. Setup >
   **Gemini chats** > **No screen** runs the chats that start from then on without one.
 - **A chat as its terminal.** Chats without a screen open as a terminal that the app draws: what

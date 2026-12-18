@@ -4,13 +4,14 @@ import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { GIVE_WORK, type Chat, type Id } from '../../shared/protocol';
+import { startsOnScreen } from '../../shared/screen';
 import { Model } from '../model';
 import { onScreen } from '../state/screens';
 import { PermissionCard, type Run } from './chat';
 
 // Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
 export const hasScreen = (model: Model, c: Chat): boolean =>
-  !c.openElsewhere && (c.runs ? c.runs === 'screen' : model.app.ownScreen[model.account(c.accountId).provider]);
+  !c.openElsewhere && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
 
 // Dark in both themes, as the CLI's colours are made for it.
 const THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
