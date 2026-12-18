@@ -131,6 +131,21 @@ describe('the window', () => {
     expect(readNow(done, 'c-fix', true)).toEqual([]);
   });
 
+  it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {
+    const under = reduce(s, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-data')!, parentId: 'c-code' } });
+    const removed = reduce(under, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: at } });
+    for (const m of [new Model(under.app!, {}, new Set(['c-code']), NOW), new Model(removed.app!, {}, new Set(), NOW)]) {
+      expect(m.chats.map((c) => c.id)).not.toContain('c-code');
+      expect(m.chat('c-code')).toBeUndefined();
+      expect(m.named('c-code')?.name).toBe('Coder');
+    }
+    expect(new Model(under.app!, {}, new Set(['c-code']), NOW).kids('c-fix').map((c) => c.id)).toContain('c-data');
+    // Brought back, it is an ordinary chat again.
+    const back = reduce(removed, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: null } });
+    expect(back.app!.removedChats).toEqual([]);
+    expect(new Model(back.app!, {}, new Set(), NOW).chat('c-code')).toBeDefined();
+  });
+
   it('counts the jobs masters hand out, not every ask between chats', () => {
     let n = 0;
     const msg = (from: string, to: string, kind: Message['kind']): Message => ({ id: `m${++n}`, from, to, kind, text: 'x', replyTo: null, status: 'answered', reason: null, at });

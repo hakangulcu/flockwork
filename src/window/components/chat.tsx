@@ -380,13 +380,13 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
 
 // Who sent a message that came from another chat: its account colour and name, linked to that chat.
 export function Sender({ model, c, from, onOpen }: { model: Model; c: Chat; from: Id; onOpen?(id: Id): void }) {
-  const f = model.chat(from);
+  const f = model.named(from);
   if (!f) return <div className="who">from a closed chat</div>;
   const where = f.projectId !== c.projectId ? ` in ${model.project(f.projectId)?.name ?? ''}` : '';
   return (
     <div className="who">
       from <Own account={model.account(f.accountId)} />{' '}
-      {onOpen ? (
+      {onOpen && model.chat(from) ? (
         <button className="link" title={`Open ${f.name}`} onClick={() => onOpen(f.id)}>
           {f.name}
         </button>

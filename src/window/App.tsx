@@ -6,7 +6,7 @@ import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome'
 import { ChatView } from './components/ChatView';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
-import { Model, needsYou, readNow } from './model';
+import { Model, isRunning, needsYou, readNow } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
@@ -244,6 +244,42 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => removeEventListener('keydown', k);
   });
 
+  // Hides a chat at once and sends its command when the undo time is over, so Undo has nothing to restore.
+  // If the command fails, the chat shows again (and run() says why).
+  const hideThen = (chatId: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
+    const show = () =>
+      setHidden((h) => {
+        const n = new Set(h);
+        n.delete(chatId);
+        return n;
+      });
+    setHidden((h) => new Set([...h, chatId]));
+    const timer = setTimeout(() => void commit().catch(() => {}).finally(show), 6000);
+    say(text, () => {
+      clearTimeout(timer);
+      show();
+      undone();
+    });
+  };
+
+  const remove = (chatId: Id) => {
+    const c = model?.chat(chatId);
+    if (!c) return;
+    const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
+    if (was || sel === chatId) shutAll();
+    hideThen(
+      chatId,
+      isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
+      () => run({ type: 'remove_chat', chatId }),
+      () => {
+        if (!was) return;
+        setSel(chatId);
+        setPanel('chat');
+        setFull(was.full);
+      },
+    );
+  };
+
   // "Use an open chat instead": the new chat is hidden at once and stopped when the undo time is over.
   // Nothing is sent for the user: the master's panel opens with a drafted message they can edit and send.
   const merge = (chatId: Id, toId: Id) => {
@@ -251,37 +287,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const to = model?.chat(toId);
     const boss = model?.chat(c?.parentId);
     if (!c || !to || !boss) return;
-    setHidden((h) => new Set([...h, chatId]));
     setSel(toId);
     setFitKey((k) => k + 1);
-    let undone = false;
-    const timer = setTimeout(() => {
-      if (undone) return;
-      void run({ type: 'stop_chat', chatId: c.id })
-        .then(() => {
+    hideThen(
+      chatId,
+      `${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`,
+      () =>
+        run({ type: 'stop_chat', chatId: c.id }).then(() => {
           setDraftFor({ chatId: boss.id, text: `Use ${to.name} for ${c.name} instead of a new chat.` });
           openRef.current(boss.id);
-        })
-        .catch(() => {})
-        .finally(() =>
-          setHidden((h) => {
-            const n = new Set(h);
-            n.delete(chatId);
-            return n;
-          }),
-        );
-    }, 6000);
-    say(`${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`, () => {
-      undone = true;
-      clearTimeout(timer);
-      setHidden((h) => {
-        const n = new Set(h);
-        n.delete(chatId);
-        return n;
-      });
-      setSel(chatId);
-      setPanel('chat');
-    });
+        }),
+      () => {
+        setSel(chatId);
+        setPanel('chat');
+      },
+    );
   };
 
   const answer = (chatId: Id, requestId: string, allow: boolean) =>
@@ -356,6 +376,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
     </div>
   );
+  const toastBox = toast && (
+    <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
+      <span>{toast.text}</span>
+      {toast.undo && (
+        <button
+          onClick={() => {
+            toast.undo!();
+            setToast(null);
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </div>
+  );
   const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));
   const overlay = panelOpen && width <= 1080 ? Math.min(372, width) : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
@@ -427,16 +462,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
+            onRemove={remove}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
             toast={
               <>
                 {offbar}
-                {toast && (
-                  <div className="toast" role="status">
-                    <span>{toast.text}</span>
-                  </div>
-                )}
+                {toastBox}
               </>
             }
           />
@@ -461,11 +493,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                   </p>
                 )}
               </div>
-              {toast && (
-                <div className="toast" role="status">
-                  <span>{toast.text}</span>
-                </div>
-              )}
+              {toastBox}
             </main>
           ) : (
           <MapView
@@ -494,6 +522,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
+            onRemove={remove}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
               <>
@@ -516,21 +545,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                     {noAccount && <p style={{ pointerEvents: 'auto' }}>{noAccount} <button className="btn" onClick={openSetup}>Open Setup</button></p>}
                   </div>
                 )}
-                {toast && (
-                <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
-                  <span>{toast.text}</span>
-                  {toast.undo && (
-                    <button
-                      onClick={() => {
-                        toast.undo!();
-                        setToast(null);
-                      }}
-                    >
-                      Undo
-                    </button>
-                  )}
-                </div>
-                )}
+                {toastBox}
               </>
             }
           />
@@ -560,6 +575,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onDrafted={() => setDraftFor(null)}
           onClose={shutAll}
           onMerge={merge}
+          onRemove={remove}
           onFull={openFull}
           onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}

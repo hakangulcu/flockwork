@@ -161,7 +161,8 @@ export class Engine {
   private readonly limits = new Map<Id, AccountLimits>();
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
-  private readonly chats = new Map<Id, Chat>();
+  private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
+  private readonly removed = new Map<Id, Chat>(); // taken out by the user: kept for their names, and to bring back
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
@@ -207,6 +208,11 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId)) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
+      chat.removedAt ??= null; // chats stored before Remove lack it
+      if (chat.removedAt) {
+        this.removed.set(chat.id, chat);
+        continue;
+      }
       // A chat that ended its turn on a ticket waits between turns: nothing of it was cut.
       const between = chat.state === 'waiting_for_chat' && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
       if (between) {
@@ -240,10 +246,10 @@ export class Engine {
     //   on its next turn instead of being woken.
     for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
       if (m.kind !== 'ask' && m.kind !== 'tell') continue;
-      const from = m.from === 'user' || m.from === 'app' ? undefined : this.chats.get(m.from);
-      const to = m.to === 'user' ? undefined : this.chats.get(m.to);
+      const from = this.chats.get(m.from) ?? this.removed.get(m.from);
+      const to = this.chats.get(m.to) ?? this.removed.get(m.to);
       if (m.status === 'delivered' && m.kind === 'tell') continue;
-      if (m.status === 'queued' && from && to && to.state !== 'stopped') {
+      if (m.status === 'queued' && from && to && !to.removedAt && to.state !== 'stopped') {
         const waiter: AskRec | null =
           m.kind === 'ask'
             ? { id: randomUUID(), from: from.id, to: to.id, messageId: m.id, question: false, silent: false, resumes: null, call: null, timer: null, done: false }
@@ -253,7 +259,7 @@ export class Engine {
         continue;
       }
       this.store.putMessage({ ...m, status: 'failed' });
-      if (!from) continue;
+      if (!from || from.removedAt) continue;
       const what = m.kind === 'ask' ? `Your ask to ${to ? `"${to.name}"` : 'the user'}` : `Your message to ${to ? `"${to.name}"` : 'the user'}`;
       this.store.putMessage({
         id: randomUUID(),
@@ -420,6 +426,7 @@ export class Engine {
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
       chats: [...this.chats.values()],
+      removedChats: [...this.removed.values()],
       messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
       pairs: this.store.listPairs(),
@@ -572,8 +579,9 @@ export class Engine {
 
   private chat(id: Id): Chat {
     const c = this.chats.get(id);
-    if (!c) throw new Error(`No chat ${id}`);
-    return c;
+    if (c) return c;
+    const gone = this.removed.get(id);
+    throw new Error(gone ? `"${gone.name}" was removed from the app. Existing chats can bring it back.` : `No chat ${id}`);
   }
 
   private accountOf(chat: Chat): Account {
@@ -1044,8 +1052,9 @@ export class Engine {
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
-  // Why a chat in a finishing or done task takes no new work; null for any other chat.
+  // Why a removed chat, or one in a finishing or done task, takes no new work; null for any other chat.
   private doneText(chat: Chat): string | null {
+    if (chat.removedAt) return `The user removed "${chat.name}" from the app.`;
     const task = chat.taskId ? this.tasks.get(chat.taskId) : undefined;
     return task ? this.taskClosed(task) : null;
   }
@@ -1286,6 +1295,8 @@ export class Engine {
     const pick = local.length ? local : named;
     if (pick.length === 1) return pick[0]!;
     if (pick.length > 1) throw new ToolError(`More than one chat is named "${ref}": use its id (${pick.map((c) => c.id).join(', ')}).`);
+    const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => c.name.toLowerCase() === ref.trim().toLowerCase());
+    if (gone) throw new ToolError(`The user removed "${gone.name}" from the app. Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
 
@@ -1301,7 +1312,7 @@ export class Engine {
     if (await this.stillOpenElsewhere(target)) {
       throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
     }
-    const done = this.doneText(target);
+    const done = this.doneText(caller.removedAt ? caller : target); // either may have been removed while this waited
     if (done) throw new ToolError(done);
     if (target.state === 'stopped') throw new ToolError(`Refused: the user stopped "${target.name}".`);
     this.assertRunnable(this.accountOf(target), (m) => new ToolError(m));
@@ -1792,7 +1803,7 @@ export class Engine {
   private createChat(
     c: Omit<
       Chat,
-      'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'limitResetsAt' | 'commands' | 'imageInput'
+      'id' | 'state' | 'waitingFor' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'removedAt' | 'limitResetsAt' | 'commands' | 'imageInput'
     > & {
       openElsewhere?: boolean;
     },
@@ -1812,6 +1823,7 @@ export class Engine {
       commands: [],
       imageInput: this.accounts.get(c.accountId)?.provider === 'claude' ? true : null,
       createdAt: this.iso(),
+      removedAt: null,
     };
     this.chats.set(chat.id, chat);
     this.runtime(chat.id);
@@ -1933,11 +1945,12 @@ export class Engine {
     return { refs, data: pasted.map((p, i) => ({ mimeType: refs[i]!.mimeType, data: p.data })) };
   }
 
-  private async stopChat(chat: Chat): Promise<void> {
+  // `why` is what the chats waiting on it are told.
+  private async stopChat(chat: Chat, why = `The user stopped "${chat.name}".`): Promise<void> {
     const r = this.runtime(chat.id);
     r.stopping = true;
     for (const rec of [...r.outgoing]) this.cancelAsk(rec);
-    this.failPending(chat.id, `The user stopped "${chat.name}".`);
+    this.failPending(chat.id, why);
     const proc = r.proc;
     r.proc = null;
     r.inTurn = false;
@@ -1958,6 +1971,39 @@ export class Engine {
         this.log(`stopping "${chat.name}" failed: ${String(err)}`);
       }
     }
+  }
+
+  // Takes a chat out of the app. Its record stays, so old messages can name it and bringBack() can return it; nothing
+  // the CLI saved is touched.
+  private async removeChat(chat: Chat): Promise<void> {
+    const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
+    // All of this before the wait for its process to end: it is gone at once.
+    chat.removedAt = this.iso();
+    chat.unread = false;
+    this.chats.delete(chat.id);
+    this.removed.set(chat.id, chat);
+    for (const child of this.chats.values()) {
+      if (child.parentId !== chat.id) continue;
+      child.parentId = chat.parentId;
+      this.saveChat(child);
+    }
+    for (const task of this.tasks.values()) {
+      if (task.coderChatId !== chat.id) continue;
+      task.coderChatId = null;
+      this.saveTask(task);
+    }
+    this.saveChat(chat);
+    await stopped;
+  }
+
+  // A removed chat returns with its transcript and settings, in the place the user picked now: on its own there, like
+  // any continued chat, and not as a task's coder.
+  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'>): Chat {
+    Object.assign(chat, { ...place, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null });
+    this.removed.delete(chat.id);
+    this.chats.set(chat.id, chat);
+    this.saveChat(chat);
+    return chat;
   }
 
   private handOverMaster(from: Chat, to: Chat): void {
@@ -2217,7 +2263,7 @@ export class Engine {
         if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
         const closed = task && this.taskClosed(task);
         if (closed) throw new Error(closed);
-        if (cmd.parentId && !this.chats.has(cmd.parentId)) throw new Error(`No chat ${cmd.parentId}`);
+        if (cmd.parentId) this.chat(cmd.parentId); // throws when it is not in the app
         if (cmd.coder) {
           if (!task) throw new Error('Only a chat in a task can answer for the code.');
           this.assertCanCode(task);
@@ -2288,6 +2334,9 @@ export class Engine {
         return this.rescanAccounts();
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
+        return null;
+      case 'remove_chat':
+        await this.removeChat(this.chat(cmd.chatId));
         return null;
       case 'stop_task': {
         if (!this.tasks.has(cmd.taskId)) throw new Error(`No task ${cmd.taskId}`);
@@ -2386,10 +2435,12 @@ export class Engine {
         if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
         // No process yet: it starts with the session on its first message.
         // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
-        const title = existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`;
+        const back = [...this.removed.values()].find((c) => c.accountId === account.id && c.sessionId === cmd.sessionId);
+        const title = back?.name ?? (existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`);
         const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && c.name.toLowerCase() === n.toLowerCase());
         let name = title;
         for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
+        if (back) return this.bringBack(back, { name, projectId: project.id, taskId: cmd.taskId, cwd: existing.cwd, openElsewhere: existing.openElsewhere });
         const chat = this.createChat({
           name,
           accountId: account.id,

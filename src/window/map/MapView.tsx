@@ -26,6 +26,7 @@ export interface MapProps {
   onDismissSuggested(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
+  onRemove(chatId: Id): void;
   onBlank(): void;
 }
 
@@ -95,6 +96,23 @@ export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number 
         </span>
       )}
     </div>
+  );
+}
+
+// Takes the chat out of the app; the window offers Undo for a moment before it tells the engine.
+export function RemoveButton({ c, onRemove }: { c: Chat; onRemove(id: Id): void }) {
+  return (
+    <button
+      className="mini"
+      title="Take it off the map and out of the lists. Its session stays on this Mac: Existing chats can bring it back."
+      aria-label={`Remove ${c.name}`}
+      onClick={(e) => {
+        e.stopPropagation(); // on a map card: do not open the chat as well
+        onRemove(c.id);
+      }}
+    >
+      Remove
+    </button>
   );
 }
 
@@ -332,7 +350,7 @@ export function MapView(props: MapProps) {
       );
     } else if (n.suggest) {
       const task = model.task(k.slice(4))!;
-      const by = model.chat(task.suggestedBy);
+      const by = model.named(task.suggestedBy);
       els.push(
         <div key={k} className="sugg" style={{ ...style, width: n.w, height: n.h }} onClick={guard(() => props.onPickTask(task.id))}>
           <small>Suggested task</small>
@@ -364,6 +382,7 @@ export function MapView(props: MapProps) {
           onFull={guard(() => props.onFullChat(k))}
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
           onRestart={() => !skip.current && props.onRestart(c.id)}
+          onRemove={(id) => !skip.current && props.onRemove(id)}
         />,
       );
     }
@@ -472,6 +491,7 @@ function ChatNode(props: {
   onFull: (e: React.MouseEvent) => void;
   onAnswer: (allow: boolean) => void;
   onRestart: () => void;
+  onRemove: (id: Id) => void;
 }) {
   const { model, c } = props;
   const a = model.account(c.accountId);
@@ -509,8 +529,9 @@ function ChatNode(props: {
           <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
           {k > 0 && <span className="note">manages {k}</span>}
         </div>
-        <div className="d" title={info.doing}>
-          {info.doing}
+        <div className="d">
+          <span title={info.doing}>{info.doing}</span>
+          {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
         </div>
         <Meter model={model} c={c} jobs={info.jobs} />
       </div>

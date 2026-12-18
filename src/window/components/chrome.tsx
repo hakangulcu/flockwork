@@ -192,7 +192,7 @@ function Who({ model, id, view }: { model: Model; id: Id | 'user' | 'app'; view:
         <span>{id === 'user' ? 'You' : 'The app'}</span>
       </span>
     );
-  const c = model.chat(id);
+  const c = model.named(id);
   if (!c)
     return (
       <span className="who">
@@ -223,7 +223,7 @@ export function Log(props: {
   onOlder(): void;
 }) {
   const { model, view, sel, shut } = props;
-  const proj = (id: Id | 'user') => (id === 'user' ? null : (model.chat(id)?.projectId ?? null));
+  const proj = (id: Id | 'user') => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
   const l = model.messages
     .map((m, i) => ({ m, i }))
     .filter(({ m }) => {

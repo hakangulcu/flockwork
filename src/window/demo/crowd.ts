@@ -63,6 +63,7 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
     commands: [],
     imageInput: a !== 'G',
     createdAt: ago(50),
+    removedAt: null,
     ...x,
   });
   const helpers: [Id, string][] = [

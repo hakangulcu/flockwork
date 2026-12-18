@@ -1,5 +1,5 @@
 // Applies engine events to the window's copy of the engine state. Pure: no I/O, no time.
-import type { AppState, EngineEvent, Id, Message, RuleScope, TranscriptEvent } from '../../shared/protocol';
+import type { AppState, Chat, EngineEvent, Id, Message, RuleScope, TranscriptEvent } from '../../shared/protocol';
 
 // The window keeps at most this many messages (the engine's snapshot size); older ones count as hidden.
 export const MESSAGE_CAP = 500;
@@ -73,6 +73,12 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     case 'chat': {
       // A chat that starts goes starting, idle, working: the idle in between is not shown.
       const was = app.chats.find((c) => c.id === action.chat.id)?.state;
+      const others = (list: Chat[]) => list.filter((c) => c.id !== action.chat.id);
+      if (action.chat.removedAt) {
+        const held = { ...state.held };
+        delete held[action.chat.id];
+        return { ...state, app: { ...app, chats: others(app.chats), removedChats: [...others(app.removedChats), action.chat] }, held };
+      }
       const hold = action.chat.state === 'idle' && was === 'starting';
       const chat = hold ? { ...action.chat, state: 'starting' as const } : action.chat;
       let held = state.held;
@@ -81,7 +87,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
         if (hold) held[chat.id] = true;
         else delete held[chat.id];
       }
-      return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id) }, held };
+      return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id), removedChats: others(app.removedChats) }, held };
     }
     case 'start_settled': {
       if (!state.held[action.chatId]) return state;

@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Chat, EngineEvent, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withCrowd } from './crowd';
@@ -28,7 +28,7 @@ export class DemoEngine implements Connection {
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
-      this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], messages: [], messagesHidden: 0, pairs: [] } };
+      this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [] } };
     }
   }
 
@@ -90,7 +90,7 @@ export class DemoEngine implements Connection {
       if (event.type === 'message') {
         const m: Message = { ...event.message, id: `${event.message.id}-${this.loop}`, at: now };
         const task = (id: Id | 'user') => (id === 'user' ? null : this.chat(id)?.taskId);
-        const stopped = [m.from, m.to].some((id) => id !== 'user' && this.chat(id)?.state === 'stopped');
+        const stopped = [m.from, m.to].some((id) => id !== 'user' && (this.chat(id)?.state ?? 'stopped') === 'stopped'); // or removed
         if (stopped || [task(m.from), task(m.to)].some((t) => t && this.app.tasks.find((k) => k.id === t)?.status === 'done')) continue;
         this.emit({ type: 'message', message: m });
         if (m.kind === 'answer' && m.from !== 'user' && m.to !== 'user') this.countRoundTrip(m.from, m.to);
@@ -99,7 +99,7 @@ export class DemoEngine implements Connection {
         if (!c || HOLD.includes(c.state)) continue;
         this.updateChat(c.id, { state: event.chat.state, lastTurnAt: now, waitingFor: null });
       } else if (event.type === 'transcript') {
-        this.addTranscript(event.event.chatId, event.event.item);
+        if (this.chat(event.event.chatId)) this.addTranscript(event.event.chatId, event.event.item);
       } else this.emit(event);
     }
   }
@@ -145,6 +145,14 @@ export class DemoEngine implements Connection {
       case 'stop_chat':
         this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
         return null;
+      case 'remove_chat': {
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        for (const k of this.app.chats.filter((x) => x.parentId === c.id)) this.updateChat(k.id, { parentId: c.parentId });
+        for (const t of this.app.tasks.filter((x) => x.coderChatId === c.id)) this.emit({ type: 'task', task: { ...t, coderChatId: null } });
+        this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, removedAt: now });
+        return null;
+      }
       case 'restart_chat':
         this.updateChat(body.chatId, { state: 'idle', waitingFor: null });
         return this.chat(body.chatId);
@@ -277,6 +285,7 @@ export class DemoEngine implements Connection {
           commands: [],
           imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
+          removedAt: null,
         };
         this.emit({ type: 'chat', chat });
         if (body.coder && task) this.emit({ type: 'task', task: { ...task, coderChatId: chat.id } });
@@ -284,6 +293,12 @@ export class DemoEngine implements Connection {
         return chat;
       }
       case 'continue_chat': {
+        const back = this.app.removedChats.find((c) => c.accountId === body.accountId && c.sessionId === body.sessionId);
+        if (back) {
+          const chat: Chat = { ...back, projectId: body.projectId, taskId: body.taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
+          this.emit({ type: 'chat', chat });
+          return chat;
+        }
         const ex = this.data.existing[body.accountId]?.find((e) => e.sessionId === body.sessionId);
         if (!ex) throw new Error('That chat is no longer on this Mac.');
         const account = this.app.accounts.find((a) => a.id === body.accountId);
@@ -315,6 +330,7 @@ export class DemoEngine implements Connection {
           commands: [],
           imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
           createdAt: now,
+          removedAt: null,
         };
         this.emit({ type: 'chat', chat });
         return chat;
@@ -337,7 +353,12 @@ export class DemoEngine implements Connection {
         return this.data.older.slice(-body.limit);
       }
       case 'list_existing_chats':
-        return this.data.existing[body.accountId] ?? [];
+        return [
+          ...this.app.removedChats
+            .filter((c) => c.accountId === body.accountId && c.sessionId)
+            .map((c): ExistingChat => ({ accountId: c.accountId, sessionId: c.sessionId!, cwd: c.cwd, title: c.name, model: c.model, lastUsedAt: c.lastTurnAt ?? c.createdAt, openElsewhere: false })),
+          ...(this.data.existing[body.accountId] ?? []),
+        ];
       case 'create_project': {
         const project: Project = {
           id: `p-${Date.now()}`,

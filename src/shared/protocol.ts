@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /* ---------- basics ---------- */
 
@@ -168,6 +168,9 @@ export interface Chat {
   // Whether the chat takes pasted images. Claude: always. Gemini: what agy advertised; null = not known until it ran once.
   imageInput: boolean | null;
   createdAt: IsoTime;
+  // When the user removed it from the app; null = it is in the app. Its CLI session stays, and continue_chat on that
+  // session brings the same chat back.
+  removedAt: IsoTime | null;
 }
 
 export interface SlashCommand {
@@ -299,6 +302,7 @@ export interface AppState {
   projects: Project[];
   tasks: Task[];
   chats: Chat[];
+  removedChats: Chat[]; // taken out of the app by the user: only so that old messages can still name them
   messages: Message[]; // oldest first; the newest ones only
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
@@ -312,7 +316,7 @@ export type EngineEvent =
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: Chat }
+  | { type: 'chat'; chat: Chat } // with removedAt set: it left the app
   | { type: 'message'; message: Message }
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }
@@ -353,6 +357,9 @@ export type WindowCommandBody =
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
   | { type: 'stop_chat'; chatId: Id }
+  // Stops it and takes it out of the app, for the user and for other chats. The chats it managed move up to its own
+  // master; a task it wrote the code for has no coder any more. Its CLI session, worktree and branch stay.
+  | { type: 'remove_chat'; chatId: Id }
   // Starts a crashed or stopped chat's CLI again, without a message. Refused while its account cannot run chats.
   | { type: 'restart_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
