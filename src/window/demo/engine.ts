@@ -228,9 +228,11 @@ export class DemoEngine implements Connection {
         this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, removedAt: now });
         return null;
       }
-      case 'restart_chat':
-        this.updateChat(body.chatId, { state: 'idle', waitingFor: null, runs: this.app.claudeScreen ? 'screen' : 'plain' });
+      case 'restart_chat': {
+        const provider = this.app.accounts.find((a) => a.id === this.chat(body.chatId)?.accountId)?.provider ?? 'claude';
+        this.updateChat(body.chatId, { state: 'idle', waitingFor: null, runs: this.app.ownScreen[provider] ? 'screen' : 'plain' });
         return this.chat(body.chatId);
+      }
       case 'rescan_accounts':
         return this.app.accounts;
       case 'stop_task':
@@ -465,8 +467,8 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'chat', chat });
         return chat;
       }
-      case 'set_claude_screen':
-        this.emit({ type: 'claude_screen', on: body.on });
+      case 'set_own_screen':
+        this.emit({ type: 'own_screen', provider: body.provider, on: body.on });
         return null;
       case 'open_screen':
         queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));

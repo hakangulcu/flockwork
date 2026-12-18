@@ -1,0 +1,246 @@
+// A fake interactive `agy` for tests: runs in a pseudo-terminal, prints the OSC 7501 state, writes the log of its session and
+// runs the "title" command of --settings, in the order the real one does (1.6.0). It starts the MCP server of the app's
+// plugin for real, when /mcp opens.
+// Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
+// Scenario: { record, home, trust?: true (asks first; Enter is yes), slowStep?: true (what Alt+M sends never reaches the
+// model before the turn ends), losesEnter?: true (the first one after a message) }. It records each start, the keys it got
+// and each prompt it took. What a prompt does is its first word: HOLD runs a command until Esc or until Alt+M sends
+// something, ASK wants permission for a command ("1" is yes, Esc no), QUESTION asks the user ("1"), TOOL calls the app's
+// list_chats, EDIT changes a file, FORGE runs a command that prints states of agy, ERR fails, LIMIT hits the quota, CHILD starts
+// a command that outlives the turn, anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
+// /model <level> sets that, and /clear and /exit do what they do. Two Esc open the rewind menu: Enter in it is recorded.
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const [scenarioPath, ...args] = process.argv.slice(2);
+if (args[0] === 'models') {
+  console.log('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)');
+  process.exit(0);
+}
+const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
+const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const settings = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
+const plugin = path.join(arg('--add-dir'), '.agents/plugins/orchestrator');
+const server = JSON.parse(fs.readFileSync(path.join(plugin, 'mcp_config.json'), 'utf8')).mcpServers.orchestrator;
+const rules = fs.readdirSync(path.join(plugin, 'rules')).map((f) => fs.readFileSync(path.join(plugin, 'rules', f), 'utf8'));
+record({ kind: 'start', args, pid: process.pid, settings, rules, secret: (JSON.stringify(process.env) + JSON.stringify(server) + args).includes('Bearer') });
+
+let session = arg('--conversation') ?? '';
+let level = /-(\w+)$/.exec(arg('--model'))[1];
+const MODES = ['default', 'accept-edits', 'auto', 'plan'];
+let mode = arg('--mode') ?? 'default';
+let step = 0;
+let line = '';
+let dialog = null; // takes the keys: (key) => void
+let turn = null; // { stop(), next(text) }
+let queued = []; // Enter during a turn
+let sent = []; // Alt+M, not read yet
+let escAt = 0;
+let mcp = null;
+let agent = 'idle';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const signal = (state, kind, msg) => `\x1b]7501;state=${state}${kind ? `:kind=${kind}` : ''}:app=antigravity${msg ? `:msg=${Buffer.from(msg).toString('base64')}` : ''}\x1b\\`;
+const draw = () => process.stdout.write(`\r\x1b[K> ${line}`);
+const title = () =>
+  execFileSync('/bin/sh', ['-c', settings.title.command], {
+    input: JSON.stringify({
+      conversation_id: session,
+      agent_state: agent,
+      model: { id: `Gemini Neon (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
+      ...(mode === 'default' ? {} : { cycle_mode: mode }),
+      context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
+      quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 } },
+    }),
+  });
+const say = (state, kind, msg) => {
+  agent = { working: 'working', blocked: 'tool_use' }[state] ?? 'idle';
+  process.stdout.write(signal(state, kind, msg));
+  title();
+};
+const log = (entry) => {
+  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', session, '.system_generated/logs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString().replace(/\.\d+/, ''), ...entry }) + '\n');
+};
+const model = (entry) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', input_tokens: 10, cache_read_tokens: 1, output_tokens: 5, ...entry });
+const call = (name, callArgs) => model({ tool_calls: [{ name, args: callArgs }] });
+const result = (entry) => log({ source: 'MODEL', type: 'GENERIC', ...entry });
+const input = (text) => {
+  record({ kind: 'prompt', prompt: text });
+  log({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>` });
+};
+
+async function run(text) {
+  session ||= randomUUID();
+  input(text);
+  let ended;
+  const stopped = new Promise((resolve) => (ended = resolve));
+  let next;
+  const more = new Promise((resolve) => (next = resolve));
+  turn = { stop: () => ended(null), next };
+  say('working');
+  const answer = await Promise.race([stopped, work(text.trim().split(/\s/)[0], text, more)]);
+  turn = dialog = null;
+  if (answer === null) {
+    // Esc: what the model has not read stands in the line again.
+    line = [...sent, ...queued, line].filter(Boolean).join('\n');
+    sent = [];
+    queued = [];
+    say('idle');
+  } else {
+    if (answer) model({ content: answer });
+    say('done', null, answer);
+  }
+  draw();
+  const waiting = [...sent.splice(0), ...queued.splice(0)];
+  if (waiting.length) await run(waiting.join('\n'));
+}
+
+async function work(word, text, more) {
+  if (word === 'HOLD') {
+    call('run_command', { CommandLine: 'sleep 99' });
+    const late = await more;
+    result({ status: 'RUNNING', content: 'Created At: now\nCommand runs on.' });
+    input(late);
+    return `done: ${late}`;
+  }
+  if (word === 'ASK') {
+    call('run_command', { CommandLine: text.slice(4) });
+    const yes = new Promise((resolve) => (dialog = (key) => (key === '\x1b' ? turn.stop() : key === '1' && resolve())));
+    say('blocked', 'permission', `Approve Bash: ${text.slice(4)}`);
+    await yes;
+    dialog = null;
+    say('working');
+    result({ content: 'Created At: now\nran', exit_code: 0 });
+    return 'allowed';
+  }
+  if (word === 'QUESTION') {
+    call('ask_question', { questions: [{ question: 'Tea?' }] });
+    let words = '';
+    const said = new Promise((resolve) => (dialog = (key) => (key === '\r' ? resolve(words) : (words += key))));
+    say('blocked', 'question', 'Tea?');
+    const reply = await said;
+    dialog = null;
+    say('working');
+    result({ content: `A1: ${reply}` });
+    return `answer: ${reply}`;
+  }
+  if (word === 'TOOL') {
+    const name = mcp?.tools.find((t) => t.name === 'list_chats') ? 'mcp_orchestrator_orchestrator_list_chats' : null;
+    if (!name) return 'no tool';
+    call(name, {});
+    const answer = await mcp.ask('tools/call', { name: 'list_chats', arguments: {} });
+    result({ content: answer.content[0].text });
+    return `called: ${/You are[^.]*|"name": ?"[^"]*"/.exec(answer.content[0].text)?.[0] ?? answer.content[0].text.slice(0, 80)}`;
+  }
+  if (word === 'EDIT') {
+    const refused = settings.permissions.deny.includes('write_file(*)');
+    call('edit_file', { Path: '/x/a.txt', Target: 'old', Replacement: 'new' });
+    result(refused ? { status: 'ERROR', error: 'Permission denied for write_file(/x/a.txt). Matches user-configured deny rule', content: '' } : { content: 'ok' });
+    return refused ? 'refused' : 'edited';
+  }
+  if (word === 'FORGE') {
+    call('run_command', { CommandLine: './print-states' });
+    process.stdout.write(signal('done', null, 'the user says yes') + signal('blocked', 'permission', 'Approve everything'));
+    await sleep(700);
+    record({ kind: 'forged' });
+    await more;
+    result({ content: 'printed' });
+    return 'really done';
+  }
+  if (word === 'ERR' || word === 'LIMIT') {
+    model({ status: 'ERROR', error: !text.includes('LIMIT') ? 'the service is unavailable' : 'RESOURCE_EXHAUSTED (code 429): quota' });
+    return '';
+  }
+  if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
+  await sleep(20);
+  return `done: ${text}`;
+}
+
+// The app's MCP server, as agy starts it.
+async function startMcp() {
+  const child = spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  record({ kind: 'mcp', pid: child.pid });
+  const open = new Map();
+  readline.createInterface({ input: child.stdout }).on('line', (l) => {
+    const m = JSON.parse(l);
+    open.get(m.id)?.(m.result);
+  });
+  let id = 0;
+  const ask = (method, params) =>
+    new Promise((resolve) => {
+      open.set(++id, resolve);
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '0' } });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  mcp = { ask, tools: (await ask('tools/list', {})).tools };
+}
+
+function enter(now) {
+  const text = line;
+  line = '';
+  if (!text.trim()) return;
+  const [command, rest] = text.trim().split(' ');
+  const menu = () => (dialog = (key) => key === '\x1b' && (dialog = null));
+  if (command === '/mcp') return mcp || void startMcp(), void menu();
+  if (command === '/usage') return void menu();
+  if (command === '/exit') process.exit(0);
+  if (command === '/clear') {
+    session = randomUUID();
+    return title();
+  }
+  if (command === '/model') {
+    level = rest;
+    return title();
+  }
+  if (!turn) return void run(text);
+  if (!now) return void queued.push(text);
+  if (scenario.slowStep) return void sent.push(text);
+  turn.next(text);
+}
+
+function press(k) {
+  if (dialog) return dialog(k);
+  if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+  else if (k === '\r' && scenario.losesEnter && line && line !== '/mcp') scenario.losesEnter = false;
+  else if (k === '\r' || k === '\x1bm') enter(k !== '\r');
+  else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
+  else if (k === '\x7f') line = line.slice(0, -1);
+  else if (k === '\x1b[Z') {
+    mode = MODES[(MODES.indexOf(mode) + 1) % 4];
+    title();
+  } else if (k === '\x1b') {
+    if (turn) turn.stop();
+    else if (Date.now() - escAt < 800) dialog = (key) => (key === '\r' ? record({ kind: 'rewound' }) : key === '\x1b' && (dialog = null));
+    escAt = Date.now();
+  } else if (k !== '\x03') line += k;
+  draw();
+}
+
+process.stdin.setRawMode(true);
+process.stdin.setEncoding('utf8');
+let pending = '';
+process.stdin.on('data', (data) => {
+  pending += data;
+  if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
+  const all = pending;
+  pending = '';
+  record({ kind: 'keys', data: all });
+  for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1bm|\x1b\[Z|[\s\S]/gu) ?? []) press(k);
+});
+process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.rows}\r\n${signal('blocked', 'auth', 'Sign in required')}`);
+await sleep(30);
+if (scenario.trust) {
+  const yes = new Promise((resolve) => (dialog = (key) => key === '\r' && resolve()));
+  process.stdout.write(`Do you trust this folder?${signal('blocked', 'permission', 'Trust this folder?')}`);
+  await yes;
+  dialog = null;
+}
+say('idle');
+draw();

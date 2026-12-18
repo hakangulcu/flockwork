@@ -55,11 +55,12 @@ export interface StartOptions {
   // session's total, so the first turn costs only what it adds.
   sessionCostUsd?: number;
   // The app's intro, the chat's card and the merged rule text.
-  // Claude: appended to the system prompt. Gemini: sent ahead of the first prompt of a new session.
+  // Claude: appended to the system prompt. Gemini: sent ahead of the first prompt of a new session; on a screen, a rule of
+  // the app's plugin.
   instructions: string;
   // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
   mcp: { name: string; url: string; headers: Record<string, string> };
-  // Claude: run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
+  // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
   // null when it is not kept (too large, an unknown type): the adapter then says so in the result text.

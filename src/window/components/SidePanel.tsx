@@ -576,21 +576,29 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
-        <h3 style={{ marginTop: 18 }}>Claude chats</h3>
-        <div className="seg" role="group" aria-label="Claude chats">
-          <button aria-pressed={model.app.claudeScreen} onClick={() => void run({ type: 'set_claude_screen', on: true })}>
-            Own screen
-          </button>
-          <button aria-pressed={!model.app.claudeScreen} onClick={() => void run({ type: 'set_claude_screen', on: false })}>
-            No screen
-          </button>
-        </div>
-        <p className="note" style={{ margin: '6px 0' }}>
-          {model.app.claudeScreen
-            ? 'Each chat runs Claude Code as your terminal does: open it and type there.'
-            : 'Claude Code runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.'}{' '}
-          It counts for chats that start from now on.
-        </p>
+        {PROVIDERS.filter((p) => model.accounts.some((a) => a.provider === p.id)).map((p) => {
+          const on = model.app.ownScreen[p.id];
+          const cli = p.id === 'claude' ? 'Claude Code' : 'Antigravity (agy)';
+          return (
+            <div key={p.id}>
+              <h3 style={{ marginTop: 18 }}>{p.name} chats</h3>
+              <div className="seg" role="group" aria-label={`${p.name} chats`}>
+                <button aria-pressed={on} onClick={() => void run({ type: 'set_own_screen', provider: p.id, on: true })}>
+                  Own screen
+                </button>
+                <button aria-pressed={!on} onClick={() => void run({ type: 'set_own_screen', provider: p.id, on: false })}>
+                  No screen
+                </button>
+              </div>
+              <p className="note" style={{ margin: '6px 0' }}>
+                {on
+                  ? `Each chat runs ${cli} as your terminal does: open it and type there.`
+                  : `${cli} runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.`}{' '}
+                It counts for chats that start from now on.
+              </p>
+            </div>
+          );
+        })}
       </div>
     </>
   );

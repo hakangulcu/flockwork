@@ -367,9 +367,9 @@ it('a window that falls behind gets no endless backlog, but the whole picture on
 
 it('"No screen" in Setup starts the next chats without one', async () => {
   await begin();
-  await h.cmd({ type: 'set_claude_screen', on: false });
+  await h.cmd({ type: 'set_own_screen', provider: 'claude', on: false });
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
-  expect(h.engine.snapshot().claudeScreen).toBe(false);
+  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true });
 });
