@@ -91,8 +91,9 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
     const b = scroll.current;
     if (!b) return;
     b.scrollTop = b.scrollHeight - (below.current ?? 0);
-    below.current = null;
-    if (first > 0 && b.scrollHeight < b.clientHeight * 2) setCount((n) => n * 2); // most of them draw nothing
+    // Still near the top: most of the items drew nothing. More of them, from the same place.
+    if (first > 0 && b.scrollTop < b.clientHeight) setCount((items.length - first) * 2);
+    else below.current = null;
   }, [items.length, first]);
   const older = () => {
     const b = scroll.current!;

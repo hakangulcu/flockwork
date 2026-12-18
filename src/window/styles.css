@@ -72,7 +72,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .toast{flex:none;max-width:100%;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;overflow-wrap:anywhere;pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
 
 .log{flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column;position:relative}.log.shut{height:32px}
-.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1}
+.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .log .rows{overflow:auto;flex:1;container-type:inline-size}.lr{display:grid;grid-template-columns:48px minmax(190px,300px) minmax(150px,1fr) 72px;gap:0 12px;align-items:baseline;width:100%;padding:6px 12px;border-top:1px solid var(--line);white-space:nowrap}
 .lr:first-child{border-top:0}.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--soft);font-size:12px}
 .lr .who,.xh h2{display:flex;gap:6px;align-items:baseline;overflow:hidden}.verb{color:var(--soft);font-weight:400;flex:none}
@@ -127,7 +127,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .tools .note .lnk{margin-left:6px;border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer}.tools .note .lnk:hover{text-decoration:underline}
 .side header{gap:7px}.side header .mini{flex:none;padding:0 8px}
 /* a chat's head: its name and buttons, then what it does on a line of its own */
-.side header.ch{flex-wrap:wrap;gap:4px 10px}.side .ch h2{flex:1 1 120px;overflow-wrap:anywhere}.side .ch>div{flex:none;display:flex;gap:7px;align-items:center}.side .ch p{flex:1 0 100%}
+.side header.ch{flex-wrap:wrap;gap:4px 10px}.side .ch h2{flex:1 1 90px;overflow-wrap:anywhere}.side .ch>div{flex:none;margin-left:auto;display:flex;gap:7px;align-items:center}.side .ch p{flex:1 0 100%}
 .fixed{display:flex;align-items:center;height:27px;margin-top:3px}.fixed .own{font-size:13px}
 .set .hintw{grid-column:1/-1;font-size:12px;color:var(--soft);margin-top:-4px}
 .set .row2{display:flex;gap:6px;align-items:flex-end}.set .row2 label{flex:1}
