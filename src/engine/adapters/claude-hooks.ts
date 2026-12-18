@@ -3,8 +3,10 @@
 // beside them (claude 2.1.352, checked live).
 //
 // The calls go to a small server on 127.0.0.1. Each chat has a secret; it is in files only the user can read, as every
-// program on the Mac can list a command line, and not in the environment, which the chat's own commands get. A chat that
-// found it could only tell the app wrong things about itself: the answer to a permission goes to whoever asks for one.
+// program on the Mac can list a command line, and not in the environment, which the chat's own commands get. Those commands
+// run as the user all the same: one that looks for the files can call the hooks itself. So nothing that comes here counts
+// as the user's word by itself: a prompt, an answer and a looser permission mode need keys of the user's on the screen
+// before them (claude-screen.ts).
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';

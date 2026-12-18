@@ -14,8 +14,8 @@ The screenshot shows the demo data (`--demo`), not real chats.
 - Node.js 22.13 or newer, and npm.
 - git, for tasks (each task is a git worktree).
 - Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then
-  run `claude` in a terminal and type `/login`. The app was tested with Claude Code 2.1.352; other versions
-  usually work, and Setup says when yours is not the tested one.
+  run `claude` in a terminal and type `/login`. The app was tested with Claude Code 2.1.352 and 2.1.353;
+  other versions usually work, and Setup says when yours is not the tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
   Tested with agy 1.6.0.
 

@@ -158,6 +158,9 @@ describe('claude adapter', () => {
       const fresh = await start({ resumeSessionId: null, account: account('claude', '~/.claude-personal') });
       const { waitFor } = recorder(fresh);
       const session = await waitFor((e) => e.type === 'session');
+      const sessions = path.join(home, '.claude', 'projects', 'p');
+      fs.mkdirSync(sessions, { recursive: true });
+      fs.writeFileSync(path.join(sessions, `${SID}.jsonl`), ''); // it had a turn: without one there is nothing to resume
       await start({ resumeSessionId: SID, account: account('claude', null), permissionMode: 'auto', readOnly: true });
       await waitFor(() => records().filter((r) => r.kind === 'start').length === 2);
 

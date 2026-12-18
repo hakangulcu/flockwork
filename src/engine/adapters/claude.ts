@@ -34,8 +34,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, num, ownPids, parseLine, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, parseLine, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
@@ -51,7 +51,7 @@ import {
   type TurnUsage,
 } from './types.js';
 
-export const TESTED_CLAUDE_VERSIONS = ['2.1.352'];
+export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353'];
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 // How the app talks to a CLI without a screen.
@@ -91,11 +91,12 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.
   const commandLists = new Map<string, Promise<SlashCommand[]>>();
 
-  async function startOnScreen(command: string, o: StartOptions, size: { cols: number; rows: number }): Promise<ChatProcess> {
+  const configRootOf = (account: Account) => claudeEnv(account, home).CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
+
+  async function startOnScreen(command: string, o: StartOptions, sessionId: string, size: { cols: number; rows: number }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
-    const sessionId = o.resumeSessionId ?? randomUUID();
     const env: NodeJS.ProcessEnv = { ...claudeEnv(o.account, home), ...SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
-    const configRoot = env.CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
+    const configRoot = configRootOf(o.account);
     const dir = newDir();
     const url = await hooks.url();
     let chat: ScreenChat | undefined;
@@ -159,11 +160,14 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       } satisfies AccountProbe;
     },
 
-    async start(startOptions) {
+    async start(wanted) {
       const command = findCommand();
       if (!command) throw new Error(CLAUDE_MISSING);
-      if (startOptions.screen) return startOnScreen(command, startOptions, startOptions.screen);
-      const sessionId = startOptions.resumeSessionId ?? randomUUID();
+      const sessionId = wanted.resumeSessionId ?? randomUUID();
+      // A session without a turn yet starts under its id. One that cost something, and lost its transcript, fails and says so.
+      const resumes = !!wanted.sessionCostUsd || hasTranscript(configRootOf(wanted.account), sessionId);
+      const startOptions = { ...wanted, resumeSessionId: resumes ? wanted.resumeSessionId : null };
+      if (startOptions.screen) return startOnScreen(command, startOptions, sessionId, startOptions.screen);
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
       const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
       const child = spawn(command, args, {

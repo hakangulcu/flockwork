@@ -1,9 +1,10 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true }. It records each start, the keys it got and each prompt it took.
+// Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true, slowHook?: ms before a prompt's hook,
+// losesEnter?: true (the first one after a paste) }. It records each start, the keys it got and each prompt it took.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, ASK wants permission for a
-// command ("y" or Esc on the screen), QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, CHILD
+// command ("y" or Esc on the screen), QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
@@ -64,6 +65,7 @@ async function screen() {
 
   async function take(prompt) {
     record({ kind: 'prompt', prompt });
+    if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
     await hook('UserPromptSubmit', { prompt });
     if (turn) return void waiting.push(prompt);
     await run(prompt);
@@ -81,7 +83,10 @@ async function screen() {
     turn = null;
     dialog = null;
     if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
-    else if (how === 'stopped') {
+    else if (how === 'error') {
+      await hook('StopFailure', { error: 'unknown', last_assistant_message: 'API Error: 400' });
+      record({ kind: 'failed' });
+    } else if (how === 'stopped') {
       if (spoke) user('[Request interrupted by user]');
       else line = prompt;
     } else {
@@ -106,6 +111,7 @@ async function screen() {
     if (word === 'MUTE') return new Promise(() => {});
     turn.spoke = true;
     if (word === 'LIMIT' && !limited) return (limited = 'limit');
+    if (word === 'ERR') return 'error';
     if (word === 'HOLD') {
       says({ type: 'text', text: 'working' });
       return new Promise(() => {});
@@ -146,6 +152,7 @@ async function screen() {
     session = id;
     cost = 0;
     status('idle');
+    if (source === 'clear') user('<command-name>/clear</command-name>');
     await hook('SessionStart', { source });
   };
   function enter() {
@@ -172,10 +179,12 @@ async function screen() {
     if (dialog) return dialog(k);
     if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
     else if (k === '\r' && !mounted) return;
+    else if (k === '\r' && scenario.losesEnter && line) scenario.losesEnter = false;
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();
     } else if (k === '\x1b') turn?.stop();
+    else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';
     else if (k === '\x13') [line, stash] = [stash ?? '', line];
     else if (k === '\x7f') line = line.slice(0, -1);
@@ -183,6 +192,11 @@ async function screen() {
     draw();
   }
 
+  const known = fs.existsSync(transcript());
+  if (known !== !!arg('--resume')) {
+    process.stdout.write(known ? `Error: Session ID ${session} is already in use.\r\n` : `No conversation found with session ID: ${session}\r\n`);
+    process.exit(1);
+  }
   process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
   let begin;

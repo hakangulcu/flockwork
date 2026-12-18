@@ -1,7 +1,7 @@
 // What the two ways of running `claude` share: with a screen of its own (claude-screen.ts) and without (claude.ts).
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { chatEnv, expandHome, imageNote } from './common.js';
@@ -51,6 +51,17 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
   if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
   else args.push('--session-id', sessionId);
   return args;
+}
+
+// The CLI makes a session's transcript with its first prompt or command. It resumes only a session that has one, and takes
+// a session id for a new one only as long as there is none.
+export function hasTranscript(configRoot: string, sessionId: string): boolean {
+  const projects = path.join(configRoot, 'projects');
+  try {
+    return readdirSync(projects).some((folder) => existsSync(path.join(projects, folder, `${sessionId}.jsonl`)));
+  } catch {
+    return false; // no session was ever made here
+  }
 }
 
 export function cliPermissionMode(mode: PermissionMode): string {
