@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
+import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
@@ -194,7 +194,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
                 <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
               ) : (
                 <div key={seq} className="row tool">
-                  Asked to {item.tool === 'Bash' ? 'run' : 'use'} {inputText(item.input)}
+                  {askedTo(item.tool, item.input)}
                 </div>
               );
             case 'question':

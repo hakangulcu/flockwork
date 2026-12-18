@@ -4,7 +4,7 @@
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, inputText, isRunning, needsYou, shortPath } from '../model';
+import { Model, askedTo, clock, isRunning, needsYou, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, FromChat, PermissionCard, QuestionCard, type Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -92,9 +92,7 @@ export function ChatView(props: {
         return info.open.some((o) => o.requestId === row.requestId) ? (
           <PermissionCard tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
         ) : (
-          <div className="row tool">
-            Asked to {row.tool === 'Bash' ? 'run' : 'use'} {inputText(row.input)}
-          </div>
+          <div className="row tool">{askedTo(row.tool, row.input)}</div>
         );
       case 'question':
         return info.asks.some((q) => q.requestId === row.requestId) ? (
