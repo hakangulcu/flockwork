@@ -136,7 +136,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         <p>
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-          {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
+          {c.isCoder ? ', answers for the code' : ', reads only'}
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
