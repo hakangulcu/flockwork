@@ -3,13 +3,14 @@ import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog } from './components/dialogs';
 import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { ChatView } from './components/ChatView';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { Model, needsYou } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
-import { fetchTranscript } from './state/transcript';
+import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
   text: string;
@@ -23,6 +24,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [view, setView] = useSession<string | null>('view', null);
   const [sel, setSel] = useSession<string | null>('sel', null);
   const [panel, setPanel] = useSession<Panel>('panel', '');
+  const [full, setFull] = useSession<boolean>('full', false); // the chat in the panel shows full size
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -37,6 +39,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [width, setWidth] = useState(() => innerWidth);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const loaded = useRef(new Set<Id>());
+  const transcriptsRef = useRef(client.transcripts);
+  transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
   // Suggested tasks whose worktree is being made: their Start buttons wait.
@@ -114,7 +118,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     (chatId: Id) => {
       if (loaded.current.has(chatId)) return;
       loaded.current.add(chatId);
-      fetchTranscript((body) => conn.send(body), chatId).then(
+      // Only what the window does not hold yet (after a reconnect it keeps what it had).
+      fetchTranscript((body) => conn.send(body), chatId, heldThrough(transcriptsRef.current[chatId])).then(
         (events) => dispatch({ type: 'transcript_batch', events }),
         () => loaded.current.delete(chatId),
       );
@@ -190,9 +195,20 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setSel(null);
     setPanel('');
   };
+  const openFull = (id: Id) => {
+    open(id);
+    setFull(true);
+  };
+  // The full view shows while a chat is in the panel; anything else in the panel ends it.
+  const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
+  useEffect(() => {
+    if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
+  }, [full, app, panel, sel]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !dialog && (sel || panel)) shutAll();
+      if (e.key !== 'Escape' || dialog) return;
+      if (fullChat) setFull(false); // back to the map, the same chat still selected
+      else if (sel || panel) shutAll();
     };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
@@ -353,6 +369,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           sel={sel}
           only={only}
           onOpen={open}
+          onFull={openFull}
           onGo={go}
           onTask={(id) => {
             setSel('t:' + id);
@@ -360,7 +377,29 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           }}
           onOnly={setOnly}
         />
-        <div className="mid">
+        {fullChat && (
+          <ChatView
+            key={fullChat.id}
+            model={model}
+            c={fullChat}
+            run={run}
+            onBack={() => setFull(false)}
+            onOpenChat={open}
+            onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+            toast={
+              <>
+                {offbar}
+                {toast && (
+                  <div className="toast" role="status">
+                    <span>{toast.text}</span>
+                  </div>
+                )}
+              </>
+            }
+          />
+        )}
+        {/* The map stays mounted under the full view, so coming back finds it as it was. */}
+        <div className="mid" hidden={!!fullChat}>
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}
@@ -387,6 +426,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             fitKey={fitKey}
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
+            onFullChat={openFull}
             onPickMsg={(id) => {
               setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
               setPanel('');
@@ -442,7 +482,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         </div>
         <SidePanel
           model={model}
-          panel={panel}
+          panel={fullChat ? '' : panel}
           sel={sel}
           view={view}
           run={run}
@@ -450,6 +490,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onDrafted={() => setDraftFor(null)}
           onClose={shutAll}
           onMerge={merge}
+          onFull={openFull}
+          onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
           starting={startingTasks}
           onStartTask={startSuggested}

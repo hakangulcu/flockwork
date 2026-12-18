@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import type { TranscriptEvent, TranscriptItem } from '../shared/protocol';
+import { buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
+
+const t0 = Date.parse('2026-12-18T10:00:00Z');
+const events = (items: TranscriptItem[]): TranscriptEvent[] =>
+  items.map((item, i) => ({ chatId: 'c', seq: i + 1, at: new Date(t0 + i * 1500).toISOString(), item }));
+const call = (callId: string, name: string, input: unknown, subagentOf: string | null = null): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf });
+const done = (callId: string, text = 'ok', extra: object = {}): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text, ...extra });
+
+describe('chat view rows', () => {
+  it('makes one row per tool call with its result, puts a subagent’s calls under it, and collapses runs of reads', () => {
+    const diff = { path: '/r/a.ts', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: ['-a', '+b'] }] };
+    const rows = buildRows(
+      events([
+        { type: 'user_text', text: 'Fix it', from: 'user' },
+        call('r1', 'Read', { file_path: '/r/a.ts' }),
+        done('r1'),
+        call('g1', 'Grep', { pattern: 'foo', path: 'src' }),
+        done('g1'),
+        call('r2', 'Read', { file_path: '/r/b.ts' }),
+        done('r2'),
+        call('e1', 'Edit', { file_path: '/r/a.ts' }),
+        done('e1', 'updated', { diffs: [diff] }),
+        call('a1', 'Agent', { description: 'Check the tests' }),
+        { type: 'subagent', callId: 'a1', status: 'started', description: 'Check the tests' },
+        call('s1', 'Read', { file_path: '/r/t1.ts' }, 'a1'),
+        call('s2', 'Read', { file_path: '/r/t2.ts' }, 'a1'),
+        call('s3', 'Bash', { command: 'npm test\nmore' }, 'a1'),
+        { type: 'tool_result', callId: 's3', ok: false, text: 'failed' },
+        { type: 'subagent', callId: 'a1', status: 'done', description: 'Check the tests' },
+        done('a1', 'all good'),
+        call('b1', 'Bash', { command: 'ls' }), // no result yet: still running
+      ]),
+    );
+    const shape = (r: Row): unknown =>
+      r.kind === 'tool'
+        ? [r.tool.callId, r.tool.status, r.tool.children.map(shape)]
+        : r.kind === 'group'
+          ? ['group', r.tools.map((x) => x.callId)]
+          : r.kind;
+    expect(rows.map(shape)).toEqual([
+      'user',
+      ['group', ['r1', 'g1', 'r2']],
+      ['e1', 'ok', []],
+      ['a1', 'ok', [['group', ['s1', 's2']], ['s3', 'failed', []]]],
+      ['b1', 'running', []],
+    ]);
+    const edit = rows[2]!.kind === 'tool' ? rows[2]!.tool : null;
+    expect(edit?.diffs).toEqual([diff]);
+    const agent = rows[3]!.kind === 'tool' ? rows[3]!.tool : null;
+    expect(agent?.subagent).toEqual({ description: 'Check the tests', done: true });
+    expect(rows[1]!.kind === 'group' && groupLabel(rows[1]!.tools)).toBe('Read 2 files, searched 1 time');
+    expect(mainArg('Grep', { pattern: 'foo', path: 'src' })).toBe('foo in src');
+    expect(mainArg('Bash', { command: 'npm test\nmore' })).toBe('npm test');
+    expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
+  });
+
+  it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {
+    const heights = Array.from({ length: 5000 }, (_, i) => (i % 7 === 0 ? 120 : 28));
+    const total = heights.reduce((a, b) => a + b, 0);
+    const r = windowRange(heights, total / 2, 800, 400);
+    expect(r.end - r.start).toBeLessThan(80);
+    const drawn = heights.slice(r.start, r.end).reduce((a, b) => a + b, 0);
+    expect(r.before + drawn + r.after).toBe(total);
+    expect(r.before).toBeLessThanOrEqual(total / 2 - 400);
+    expect(r.before + drawn).toBeGreaterThanOrEqual(total / 2 + 800 + 400);
+    expect(windowRange(heights, total - 800, 800, 400).end).toBe(5000);
+  });
+});

@@ -1,10 +1,10 @@
 // The right panel: one chat, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, FinishResult, Id, PermissionMode, Project, Provider, RuleScope, RuleSet, Task, UserQuestion, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
 import { Meter } from '../map/MapView';
 import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
-import { useSession } from '../state/session';
+import { ChatSettings, Composer, PermissionCard, QuestionCard, Sender } from './chat';
 import { Icon, Own, accColor } from './icons';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
@@ -21,6 +21,8 @@ export interface PanelProps {
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
+  onFull(chatId: Id): void; // open the chat full size
+  onOpenChat(chatId: Id): void; // open another chat (a sender's)
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
@@ -58,22 +60,14 @@ export function mergeTarget(model: Model, c: Chat): Chat | undefined {
   return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
 }
 
-function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft: drafted, c }: PanelProps & { c: Chat }) {
+function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c }: PanelProps & { c: Chat }) {
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const [draft, setDraft] = useSession(`composer:${c.id}`, '');
-  useEffect(() => {
-    if (!drafted) return;
-    setDraft(drafted);
-    onDrafted();
-  }, [drafted, onDrafted, setDraft]);
   const [heir, setHeir] = useState('');
-  const models = a.models.some((m) => m.id === c.model) ? a.models : [{ id: c.model, label: c.model, efforts: [], contextWindow: null }, ...a.models];
-  const efforts = model.modelInfo(c)?.efforts ?? [];
   const target = c.openReason ? mergeTarget(model, c) : undefined;
   const heirs = model.chats.filter((x) => x.projectId === c.projectId && x.id !== c.id && model.live(x) && x.state !== 'stopped');
   const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
@@ -87,22 +81,6 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
     void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
-  const send = () => {
-    const text = draft.trim();
-    if (!text || c.openElsewhere) return;
-    setDraft('');
-    void run({ type: 'send', chatId: c.id, text });
-  };
-  const who = (from: Id) => {
-    const f = model.chat(from);
-    if (!f) return <div className="who">from a closed chat</div>;
-    return (
-      <div className="who">
-        from <Own account={model.account(f.accountId)} /> <b>{f.name}</b>
-        {f.projectId !== c.projectId ? ` in ${model.project(f.projectId)?.name ?? ''}` : ''}
-      </div>
-    );
-  };
   const knows = c.card.knows.split(/,\s+/).filter(Boolean);
 
   return (
@@ -121,6 +99,9 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
             {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
           </p>
         </div>
+        <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
+          Full size
+        </button>
         {stoppable && (
           <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop
@@ -129,51 +110,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
         <Close onClose={onClose} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <div className="set">
-        <label>
-          Account
-          <span className="fixed" title="The account is chosen when a chat opens and never changes">
-            <Own account={a} full />
-          </span>
-        </label>
-        <label>
-          Model
-          <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="hintw">A new model re-reads the whole chat.</p>
-        <label>
-          Effort
-          <select
-            value={c.effort ?? ''}
-            disabled={c.openElsewhere || !efforts.length}
-            onChange={(e) => void run({ type: 'set_effort', chatId: c.id, effort: e.target.value as Effort })}
-          >
-            {!efforts.length && <option value="">Not offered</option>}
-            {c.effort && !efforts.includes(c.effort) && <option value={c.effort}>{c.effort}</option>}
-            {efforts.map((x) => (
-              <option key={x} value={x}>
-                {x}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Permissions
-          <select
-            value={c.permissionMode}
-            disabled={c.openElsewhere}
-            onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
-          >
-            <option value="auto">Auto</option>
-            <option value="manual">Ask first</option>
-          </select>
-        </label>
+      <ChatSettings model={model} c={c} run={run}>
         {k.length > 0 && (
           <div className="row2 w">
             <label>
@@ -202,7 +139,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
             </button>
           </div>
         )}
-      </div>
+      </ChatSettings>
       <div className="mem">
         {c.openReason && up && (
           <p style={{ marginBottom: 9 }}>
@@ -236,10 +173,11 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
               return item.from === 'user' ? (
                 <div key={seq} className="row you">
                   {item.text}
+                  {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
                 </div>
               ) : (
                 <div key={seq} className="row in">
-                  {who(item.from)}
+                  <Sender model={model} c={c} from={item.from} onOpen={onOpenChat} />
                   {item.text}
                 </div>
               );
@@ -275,18 +213,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
             }
             case 'permission_request':
               return info.open.some((o) => o.requestId === item.requestId) ? (
-                <div key={seq} className="permit">
-                  <p>Wants to {item.tool === 'Bash' ? 'run a command' : `use ${item.tool}`}</p>
-                  <code>{inputText(item.input)}</code>
-                  <div>
-                    <button className="btn main" onClick={() => answer(item.requestId, true)}>
-                      Allow
-                    </button>
-                    <button className="btn" onClick={() => answer(item.requestId, false)}>
-                      Deny
-                    </button>
-                  </div>
-                </div>
+                <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
               ) : (
                 <div key={seq} className="row tool">
                   Asked to {item.tool === 'Bash' ? 'run' : 'use'} {inputText(item.input)}
@@ -294,7 +221,7 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
               );
             case 'question':
               return info.asks.some((q) => q.requestId === item.requestId) ? (
-                <QuestionCard key={seq} questions={item.questions} raw={item.raw ?? null} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
+                <QuestionCard key={seq} id={`${c.id}:${item.requestId}`} questions={item.questions} raw={item.raw ?? null} onAnswer={(answers) => answerQuestion(item.requestId, answers)} />
               ) : (
                 <div key={seq} className="row tool">
                   Asked you: {item.questions.length ? item.questions.map((q) => q.question).join(' ') : 'a question it could not show'}
@@ -324,87 +251,16 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, draft:
         })}
         {!items.length && <p className="note">No messages yet.</p>}
       </div>
-      <form
-        className="say"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <div>
-          <textarea
-            rows={1}
-            value={draft}
-            disabled={c.openElsewhere}
-            aria-label={`Message ${c.name}`}
-            placeholder={c.openElsewhere ? 'Read only while it is open elsewhere' : info.asks.length ? 'Your answer to its question, in your own words' : `Message ${c.name}`}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          <button className="btn main" disabled={c.openElsewhere}>
-            Send
-          </button>
-        </div>
-        {up && <p>{up.name} is told when you change the direction here.</p>}
-      </form>
+      <Composer
+        model={model}
+        c={c}
+        run={run}
+        drafted={drafted}
+        onDrafted={onDrafted}
+        placeholder={c.openElsewhere ? 'Read only while it is open elsewhere' : info.asks.length ? 'Your answer to its question, in your own words' : `Message ${c.name}`}
+        footer={up && <p>{up.name} is told when you change the direction here.</p>}
+      />
     </>
-  );
-}
-
-// A question the chat asked the user: pick an option (or several), or write an own answer (here or in the
-// message box), or skip it. One that could not be read shows raw, with Skip only: the chat waits for an answer.
-function QuestionCard({ questions, raw, onAnswer }: { questions: UserQuestion[]; raw: string | null; onAnswer(answers: Record<string, string> | null): void }) {
-  const [picked, setPicked] = useState<Record<number, string[]>>({});
-  const [own, setOwn] = useState<Record<number, string>>({});
-  const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
-  const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
-  const pick = (i: number, q: UserQuestion, label: string) =>
-    setPicked((p) => {
-      const now = p[i] ?? [];
-      const next = q.multiSelect ? (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]) : [label];
-      return { ...p, [i]: next };
-    });
-  return (
-    <div className="permit ask" role="group" aria-label="Question for you">
-      {questions.map((q, i) => (
-        <div key={i} className="q">
-          <p>
-            {q.header ? `${q.header}: ` : ''}
-            {q.question}
-          </p>
-          <div className="opts">
-            {q.options.map((o) => (
-              <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
-                {o.label}
-                {o.description && <small>{o.description}</small>}
-              </button>
-            ))}
-            <input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
-          </div>
-        </div>
-      ))}
-      {!questions.length && (
-        <div className="q">
-          <p>It asked a question the app could not read:</p>
-          <pre>{raw ?? 'no details'}</pre>
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: 6 }}>
-        {questions.length > 0 && (
-          <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
-            Answer
-          </button>
-        )}
-        <button className="btn" title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
-          Skip
-        </button>
-      </div>
-    </div>
   );
 }
 

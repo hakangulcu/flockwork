@@ -16,6 +16,7 @@ export interface MapProps {
   liveMessageId: Id | null;
   toast: React.ReactNode;
   onOpenChat(id: Id): void;
+  onFullChat(id: Id): void; // double-click: the chat full size
   onPickMsg(id: Id): void;
   onPickTask(id: Id): void;
   onGo(projectId: Id): void;
@@ -328,6 +329,7 @@ export function MapView(props: MapProps) {
           sel={sel === k}
           fade={!!only && c.accountId !== only}
           onOpen={guard(() => props.onOpenChat(k))}
+          onFull={guard(() => props.onFullChat(k))}
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
         />,
       );
@@ -425,6 +427,7 @@ function ChatNode(props: {
   sel: boolean;
   fade: boolean;
   onOpen: (e: React.MouseEvent) => void;
+  onFull: (e: React.MouseEvent) => void;
   onAnswer: (allow: boolean) => void;
 }) {
   const { model, c } = props;
@@ -441,6 +444,7 @@ function ChatNode(props: {
       role="button"
       aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
       onClick={props.onOpen}
+      onDoubleClick={props.onFull}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();

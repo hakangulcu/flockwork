@@ -7,6 +7,7 @@
 //   { echo: true }             replay this user message (--replay-user-messages)
 //   { waitUsers: n }           wait until n user messages have arrived
 //   { ask: { request_id, request } }  a control request; waits for the answer and records it
+//   { sleep: <ms> }            wait, so tool calls take visible time
 //   { exit: <code> }
 // stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded).
 import { spawn } from 'node:child_process';
@@ -41,6 +42,7 @@ let chain = Promise.resolve();
 async function run(step, message) {
   if (step.out) out(step.out);
   if (step.raw) process.stdout.write(step.raw + '\n');
+  if (step.sleep) await new Promise((resolve) => setTimeout(resolve, step.sleep));
   if (step.echo) out({ ...message, isReplay: true });
   if (step.waitUsers) {
     while (users.length < step.waitUsers) await new Promise((resolve) => userWaiters.push(resolve));
