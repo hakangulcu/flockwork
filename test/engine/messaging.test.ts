@@ -2243,7 +2243,7 @@ describe('a message that waits', () => {
     for (const text of ['/clear', 'delete the old branch']) {
       store.putMessage({ id: text, from: 'user', to, kind: 'user', text, replyTo: null, status: 'queued', reason: null, at: '2026-01-01T00:00:00.000Z' });
     }
-    store.db.exec(`PRAGMA user_version = ${store.schemaVersion - 1}`);
+    store.db.exec('DROP TABLE settings; PRAGMA user_version = 4');
     store.close();
     h = await startHarness({ dataDir });
     await send('A', 'hello');
@@ -2348,7 +2348,7 @@ describe('a message that waits', () => {
     const s = scenario(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')), { sessionId: 's1', configOptions: [], turns });
     const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };
     const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter(command);
-    h[provider].start = (o) => real.start(o) as never;
+    h[provider].start = (o) => real.start({ ...o, screen: null }) as never;
     return () =>
       s.records().flatMap((r) => {
         const text = r.method === 'session/prompt' ? r.params.prompt[0].text : r.message?.type === 'user' ? r.message.message.content : null;

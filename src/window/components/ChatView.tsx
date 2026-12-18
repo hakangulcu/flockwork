@@ -9,6 +9,7 @@ import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type Tool
 import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
+import { Screen, hasScreen } from './Screen';
 import { Terminal, ViewSwitch } from './Terminal';
 import { Transcript } from './Transcript';
 
@@ -125,6 +126,7 @@ export function ChatView(props: {
     }
   };
 
+  const terminal = <Terminal model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
   return (
     <section className="cv" aria-label={`Chat ${c.name}, full size`}>
       <div className="acc" style={{ '--c': accColor(a) } as React.CSSProperties}>
@@ -150,8 +152,12 @@ export function ChatView(props: {
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      {props.term ? (
-        <Terminal model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />
+      {props.term && hasScreen(model, c) ? (
+        <Screen model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
+          {terminal}
+        </Screen>
+      ) : props.term ? (
+        terminal
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />

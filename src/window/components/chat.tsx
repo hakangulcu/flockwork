@@ -59,6 +59,7 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
           onChange={(e) => void run({ type: 'set_effort', chatId: c.id, effort: e.target.value as Effort })}
         >
           {!efforts.length && <option value="">Not offered</option>}
+          {!!efforts.length && !c.effort && <option value="">Default</option>}
           {c.effort && !efforts.includes(c.effort) && <option value={c.effort}>{c.effort}</option>}
           {efforts.map((x) => (
             <option key={x} value={x}>

@@ -63,6 +63,8 @@ export const STATE_DOT: Record<ChatState, string> = {
 export const isQuiet = (c: Chat) => c.quietSince !== null;
 // Its turn goes on only with the user's answer: a permission or a question.
 export const awaitsAnswer = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
+// At work now. One that waits for the user on its screen, such as at the question whether it may trust the folder, is not.
+export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat';
@@ -97,10 +99,10 @@ export { span };
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
 
-// The note of a master that ended the chat's last turn, or null.
+// The note of who ended the chat's last turn, a master or the user on its screen, or null.
 const interruptedBy = (items: TranscriptItem[]): string | null => {
   const turn = items.slice(items.findLastIndex((i) => i.type === 'user_text') + 1);
-  const note = turn.find((i) => i.type === 'note' && i.text.includes('" interrupted this turn: '));
+  const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
 const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
@@ -415,15 +417,15 @@ export class Model {
   }
   // The dot and the words for a chat's state; while disconnected the state is not known.
   dot(c: Chat): string {
-    return this.offline ? 'offline' : isQuiet(c) ? 'waiting' : STATE_DOT[c.state];
+    return this.offline ? 'offline' : isQuiet(c) || c.screenWaits ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.screenWaits ? 'Needs you' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
     if (this.offline) return false;
-    if (awaitsAnswer(c)) return true;
+    if (awaitsAnswer(c) || c.screenWaits) return true;
     const trouble = troubleOf(c);
     if (trouble) return !this.seen.includes(trouble);
     return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
@@ -435,7 +437,7 @@ export class Model {
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
     if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
-    return c.state === 'working' && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
+    return isWorking(c) && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];
@@ -492,6 +494,7 @@ export class Model {
       const it = e.item;
       if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
       else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
       else if (it.type === 'turn_end' || it.type === 'user_text') {
@@ -517,6 +520,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
+    if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     const long = this.longStep(c);
     if (long) return long;
@@ -570,8 +574,8 @@ export class Model {
       }
       if (it.type === 'tool_result') results.add(it.callId);
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
-      // Its result is in and nothing came since: it thinks, whatever tool came last.
-      if (it.type === 'tool_call' && c.state === 'working' && results.has(it.callId)) return c.step?.text ?? 'Thinking';
+      // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
+      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (c.step?.text ?? 'Thinking') : 'Finished';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';

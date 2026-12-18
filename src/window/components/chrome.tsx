@@ -4,7 +4,7 @@ import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, until } from '../model';
+import { Model, clock, isRunning, limitsText, until, isWorking } from '../model';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -40,7 +40,7 @@ export function TopBar(props: {
           const q = cs.filter((c) => model.needsYou(c)).length;
           return (
             <button key={p.id} className="tab" role="tab" aria-selected={view === p.id} onClick={() => props.onGo(p.id)}>
-              {p.id !== 'all' && <i className={'st ' + (cs.some((c) => c.state === 'working') ? 'working' : '')} />}
+              {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : '')} />}
               {p.name}
               {q > 0 && (
                 <span className="badge" title="Needs you">
@@ -158,7 +158,7 @@ export function Tree(props: {
             const l = live.filter((c) => c.projectId === p.id);
             return (
               <button key={p.id} className="tr" onClick={() => props.onGo(p.id)}>
-                <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some((c) => c.state === 'working') ? 'working' : '')} />
+                <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : '')} />
                 <span className="n">{p.name}</span>
                 <span className="q">{l.length}</span>
               </button>
@@ -279,7 +279,7 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
       ) : (
         <span>
           <i className="st working" />
-          {live.filter((c) => c.state === 'working').length} working
+          {live.filter(isWorking).length} working
         </span>
       )}
       {jobs.same + jobs.fresh > 0 && (

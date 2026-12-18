@@ -13,6 +13,7 @@ import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
+import { Screen, hasScreen } from './Screen';
 import { Terminal, ViewSwitch } from './Terminal';
 
 export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
@@ -112,6 +113,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
     void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
 
+  const terminal = <Terminal model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={onOpenChat} onApp={onApp} />;
   return (
     <>
       <div className="acc" style={{ '--c': accColor(a) } as React.CSSProperties}>
@@ -146,8 +148,12 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      {term ? (
-        <Terminal model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={onOpenChat} onApp={onApp} />
+      {term && hasScreen(model, c) ? (
+        <Screen key={c.id} model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered}>
+          {terminal}
+        </Screen>
+      ) : term ? (
+        terminal
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={onMerge} />
@@ -570,6 +576,21 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
+        <h3 style={{ marginTop: 18 }}>Claude chats</h3>
+        <div className="seg" role="group" aria-label="Claude chats">
+          <button aria-pressed={model.app.claudeScreen} onClick={() => void run({ type: 'set_claude_screen', on: true })}>
+            Own screen
+          </button>
+          <button aria-pressed={!model.app.claudeScreen} onClick={() => void run({ type: 'set_claude_screen', on: false })}>
+            No screen
+          </button>
+        </div>
+        <p className="note" style={{ margin: '6px 0' }}>
+          {model.app.claudeScreen
+            ? 'Each chat runs Claude Code as your terminal does: open it and type there.'
+            : 'Claude Code runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.'}{' '}
+          It counts for chats that start from now on.
+        </p>
       </div>
     </>
   );

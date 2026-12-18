@@ -1,0 +1,227 @@
+// A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
+// and its entry in <config>/sessions, in the order the real one does (2.1.352).
+// Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
+// Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true, slowHook?: ms before a prompt's hook,
+// losesEnter?: true (the first one after a paste) }. It records each start, the keys it got and each prompt it took.
+// What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, ASK wants permission for a
+// command ("y" or Esc on the screen), QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
+// starts a command that outlives the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
+// it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [scenarioPath, ...args] = process.argv.slice(2);
+if (args.includes('-p')) await import('./fake-claude.mjs');
+else await screen();
+
+async function screen() {
+  const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+  const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
+  const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const settings = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
+  const root = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.FAKE_HOME, '.claude');
+  const entry = path.join(root, 'sessions', `${process.pid}.json`);
+  let session = arg('--resume') ?? arg('--session-id');
+  let mode = { manual: 'default' }[arg('--permission-mode')] ?? arg('--permission-mode');
+  let model = arg('--model');
+  let line = '';
+  let stash = null;
+  let dialog = null; // takes the keys: (key) => void
+  let turn = null; // { prompt, stop() }
+  let waiting = []; // messages taken during the turn
+  let cost = 0;
+  let pending = '';
+  let mounted = false; // before this, keys go into the line and an Enter is lost
+  let limited = '';
+  record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
+
+  const transcript = () => path.join(root, 'projects', 'p', `${session}.jsonl`);
+  const write = (l) => {
+    fs.mkdirSync(path.dirname(transcript()), { recursive: true });
+    fs.appendFileSync(transcript(), JSON.stringify({ isSidechain: false, sessionId: session, ...l }) + '\n');
+  };
+  const user = (content, extra = {}) => write({ type: 'user', message: { role: 'user', content }, ...extra });
+  const says = (block) => write({ type: 'assistant', message: { id: `msg_${randomUUID()}`, model, content: [block], usage: { input_tokens: 10, output_tokens: 5 } } });
+  const status = (s) => {
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s }));
+  };
+  const draw = () => process.stdout.write(`\r\x1b[K> ${line}`);
+  const hook = async (event, body = {}) => {
+    if (scenario.noHooks) return '';
+    const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
+    const h = settings.hooks[event]?.[0].hooks[0];
+    if (h?.type === 'command') execFileSync('/bin/sh', ['-c', h.command], { input: payload });
+    if (h?.type !== 'http') return '';
+    const answer = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json', ...h.headers }, body: payload, signal: body.signal });
+    return answer.text();
+  };
+  const statusLine = () =>
+    execFileSync('/bin/sh', ['-c', settings.statusLine.command], {
+      input: JSON.stringify({ session_id: session, model: { id: model, display_name: model }, cost: { total_cost_usd: cost }, context_window: { context_window_size: 200_000 } }),
+    });
+
+  async function take(prompt) {
+    record({ kind: 'prompt', prompt });
+    if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
+    await hook('UserPromptSubmit', { prompt });
+    if (turn) return void waiting.push(prompt);
+    await run(prompt);
+  }
+
+  async function run(prompt) {
+    let ended;
+    const stopped = new Promise((resolve) => (ended = resolve));
+    turn = { prompt, spoke: false, stop: () => ended('stopped') };
+    status('busy');
+    const word = prompt.trim().split(/\s/)[0];
+    if (word !== 'MUTE') user(prompt);
+    const how = await Promise.race([stopped, work(word, prompt)]);
+    const { spoke } = turn;
+    turn = null;
+    dialog = null;
+    if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
+    else if (how === 'error') {
+      await hook('StopFailure', { error: 'unknown', last_assistant_message: 'API Error: 400' });
+      record({ kind: 'failed' });
+    } else if (how === 'stopped') {
+      if (spoke) user('[Request interrupted by user]');
+      else line = prompt;
+    } else {
+      says({ type: 'text', text: how });
+      await hook('Stop', { last_assistant_message: how });
+      write({ type: 'system', subtype: 'turn_duration' });
+    }
+    cost += 0.01;
+    status(how === 'limit' ? 'waiting' : 'idle');
+    if (how === 'limit') dialog = (key) => key === '\x1b' && close();
+    statusLine();
+    draw();
+    const next = waiting.splice(0);
+    if (next.length) await run(next.join('\n'));
+  }
+  const close = () => {
+    dialog = null;
+    status('idle');
+  };
+
+  async function work(word, prompt) {
+    if (word === 'MUTE') return new Promise(() => {});
+    turn.spoke = true;
+    if (word === 'LIMIT' && !limited) return (limited = 'limit');
+    if (word === 'ERR') return 'error';
+    if (word === 'HOLD') {
+      says({ type: 'text', text: 'working' });
+      return new Promise(() => {});
+    }
+    if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
+    if (word === 'ASK' || word === 'QUESTION') return ask(word, prompt);
+    await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
+    return `done: ${prompt}`;
+  }
+
+  async function ask(word, prompt) {
+    const id = `toolu_${randomUUID()}`;
+    const [tool, input] =
+      word === 'ASK' ? ['Bash', { command: prompt.slice(4) }] : ['AskUserQuestion', { questions: [{ question: 'Tea?', header: 'Drink', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] }];
+    says({ type: 'tool_use', id, name: tool, input });
+    await hook('PreToolUse', { tool_name: tool, tool_input: input, tool_use_id: id });
+    const here = new AbortController();
+    const onScreen = new Promise((resolve) => (dialog = (key) => resolve(key)));
+    status('waiting');
+    const answer = await Promise.race([onScreen, hook('PermissionRequest', { tool_name: tool, tool_input: input, signal: here.signal })]).catch(() => '');
+    dialog = null;
+    status('busy');
+    const decision = answer.startsWith('{') ? JSON.parse(answer).hookSpecificOutput.decision : { behavior: answer === '\x1b' ? 'deny' : 'allow', ...(word === 'QUESTION' ? { updatedInput: { ...input, answers: { 'Tea?': 'Yes' } } } : {}) };
+    const allowed = decision.behavior === 'allow';
+    // A yes on the screen leaves the held hook alone; a no drops it, and ends the turn.
+    if (answer === '\x1b') {
+      here.abort();
+      turn.stop();
+      return new Promise(() => {});
+    }
+    if (allowed) await hook('PostToolUse', { tool_name: tool, tool_input: tool === 'Bash' ? input : decision.updatedInput, tool_use_id: id, tool_response: 'ok' });
+    user([{ type: 'tool_result', tool_use_id: id, content: allowed ? 'ok' : decision.message, is_error: !allowed }]);
+    return `${allowed ? 'allowed' : 'refused'}: ${JSON.stringify(decision.updatedInput?.answers ?? null)}`;
+  }
+
+  const go = async (id, source) => {
+    await hook('SessionEnd', { reason: source });
+    session = id;
+    cost = 0;
+    status('idle');
+    if (source === 'clear') user('<command-name>/clear</command-name>');
+    await hook('SessionStart', { source });
+  };
+  function enter() {
+    const text = line;
+    line = stash ?? '';
+    stash = null;
+    draw();
+    if (!text) return;
+    const [command, rest] = text.split(' ');
+    if (command === '/exit') process.exit(0);
+    if (command === '/clear') return go(randomUUID(), 'clear');
+    if (command === '/resume') return go(rest, 'resume');
+    if (command === '/mode') return void (mode = rest);
+    if (command === '/model') return void ((model = rest), statusLine());
+    if (command === '/menu') {
+      status('waiting');
+      dialog = (key) => key === '\x1b' && close();
+      return;
+    }
+    return take(text);
+  }
+
+  async function key(k) {
+    if (dialog) return dialog(k);
+    if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+    else if (k === '\r' && !mounted) return;
+    else if (k === '\r' && scenario.losesEnter && line) scenario.losesEnter = false;
+    else if (k === '\r') {
+      if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
+      else return enter();
+    } else if (k === '\x1b') turn?.stop();
+    else if (k === '\x03' && turn) turn.stop(); // the draft stays
+    else if (k === '\x03') line = '';
+    else if (k === '\x13') [line, stash] = [stash ?? '', line];
+    else if (k === '\x7f') line = line.slice(0, -1);
+    else line += k;
+    draw();
+  }
+
+  const known = fs.existsSync(transcript());
+  if (known !== !!arg('--resume')) {
+    process.stdout.write(known ? `Error: Session ID ${session} is already in use.\r\n` : `No conversation found with session ID: ${session}\r\n`);
+    process.exit(1);
+  }
+  process.stdin.setRawMode(true);
+  process.stdin.setEncoding('utf8');
+  let begin;
+  const trusted = new Promise((resolve) => (begin = resolve));
+  if (scenario.trust) {
+    process.stdout.write('Do you trust this folder?');
+    dialog = (k) => k === 'y' && begin();
+  } else begin();
+  process.stdin.on('data', (data) => {
+    record({ kind: 'keys', data });
+    pending += data;
+    if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
+    const all = pending;
+    pending = '';
+    for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void key(k);
+  });
+  await trusted;
+  dialog = null;
+  process.stdout.write(`\x1b[?2004hClaude ${process.stdout.columns}x${process.stdout.rows}\r\n`);
+  process.stdout.on('resize', () => process.stdout.write(`\r\nnow ${process.stdout.columns}x${process.stdout.rows}\r\n`));
+  status('idle');
+  await hook('SessionStart', { source: arg('--resume') ? 'resume' : 'startup' });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  mounted = true;
+  statusLine();
+  record({ kind: 'ready' });
+  draw();
+}

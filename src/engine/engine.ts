@@ -22,6 +22,7 @@ import {
   type ImageRef,
   type LiveText,
   type Message,
+  type PermissionMode,
   type Project,
   type Provider,
   type RuleSet,
@@ -48,6 +49,7 @@ import {
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
+import { Screens, type Viewer } from './screens.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
@@ -191,6 +193,7 @@ interface Runtime {
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
   turn: number; // counts its turns
   cut: number; // the last of them that did not end by itself: a stop, a crash, an interrupt, a limit or an error ended it
+  restart: boolean; // the user changed a setting its CLI takes only when it starts
   stopping: boolean; // set by a stop or the shutdown until the chat starts again
   interrupting: boolean; // between the interrupt tool and the end of the turn
   turnEnded: (() => void) | null; // what an interrupt waits for
@@ -302,6 +305,8 @@ export class Engine {
   private readonly elsewhereTimer: NodeJS.Timeout;
   private checkingElsewhere = false;
   private readonly accountsFile: string | null;
+  readonly screens = new Screens();
+  private claudeScreen: boolean;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -318,6 +323,7 @@ export class Engine {
     this.saveAccount = options.saveAccount ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
     this.accountsFile = options.accountsFile ?? null;
+    this.claudeScreen = this.store.setting('claudeScreen') !== 'off';
     this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
     this.elsewhereTimer.unref();
     this.quietMs = options.quietMs ?? QUIET_MS;
@@ -374,6 +380,7 @@ export class Engine {
       chat.step = null;
       chat.quietSince = null;
       chat.stopping = false;
+      chat.runs = chat.screenWaits = null;
       // Stopped before the time was kept: what the user says from now on is after it.
       if (chat.state === 'stopped') chat.stoppedAt ??= new Date(this.now()).toISOString();
       // Chats stored before the full-size view lack these.
@@ -603,6 +610,7 @@ export class Engine {
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
+      claudeScreen: this.claudeScreen,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
     };
   }
@@ -769,6 +777,7 @@ export class Engine {
         shown: new Set(),
         turn: 0,
         cut: 0,
+        restart: false,
         stopping: false,
         interrupting: false,
         turnEnded: null,
@@ -888,7 +897,7 @@ export class Engine {
     const adapter = this.adapters[account.provider];
     if (!adapter) throw new Error(`No ${account.provider} adapter is available, so "${chat.name}" cannot run`);
     r.starting = true;
-    r.stopping = false;
+    r.stopping = r.restart = false;
     const gen = ++r.startGen;
     chat.state = 'starting';
     this.saveChat(chat);
@@ -906,6 +915,7 @@ export class Engine {
         resumeSessionId: chat.sessionId,
         sessionCostUsd: chat.sessionId ? this.store.sessionCost(chat.sessionId) : undefined,
         instructions: this.instructionsFor(chat),
+        screen: account.provider === 'claude' && this.claudeScreen ? this.screens.size : null,
         mcp: {
           name: MCP_SERVER_NAME,
           url: `${this.mcpBase}/mcp/${chat.id}`,
@@ -922,6 +932,8 @@ export class Engine {
         r.starting = false;
         r.startPromise = null;
         r.proc = proc;
+        chat.runs = proc.screen ? 'screen' : 'plain';
+        if (proc.screen) this.screens.started(chat.id, proc.screen);
         void this.rememberPid(chat.id, proc.pid, () => r.proc === proc);
         r.unsubscribe = proc.on((event) => {
           if (event.type === 'partial') {
@@ -934,10 +946,9 @@ export class Engine {
             this.log(`handling a ${event.type} event of "${chat.name}" failed: ${String(err)}`);
           }
         });
-        if (chat.state === 'starting') {
-          chat.state = 'idle';
-          this.saveChat(chat);
-        }
+        // One that was started again goes back to what it was.
+        if (chat.state === 'starting') chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
+        this.saveChat(chat);
         this.drain(chat.id);
       },
       (err: unknown) => {
@@ -967,10 +978,31 @@ export class Engine {
         this.tookUp(r);
         return;
       case 'session':
-        if (chat.sessionId !== event.sessionId) {
-          chat.sessionId = event.sessionId;
-          this.saveChat(chat);
+        if (chat.sessionId !== event.sessionId) this.newSession(chat, r, event.sessionId);
+        return;
+      case 'typed':
+        this.onTyped(chat, r, event.text);
+        return;
+      case 'request_closed': {
+        if (r.userQuestions.delete(event.requestId)) {
+          if (event.answer) this.userSpoke(chat, r);
+          this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || 'Closed on its screen.' });
         }
+        if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId });
+        this.afterAnswer(chat, r);
+        return;
+      }
+      case 'settings': {
+        if (event.model) chat.model = this.modelOf(chat, event.model);
+        if (event.effort) chat.effort = event.effort;
+        if (event.permissionMode) this.setMode(chat, event.permissionMode);
+        this.saveChat(chat);
+        return;
+      }
+      case 'waits':
+        chat.screenWaits = event.why;
+        this.saveChat(chat);
+        if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
       case 'item':
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
@@ -1073,9 +1105,13 @@ export class Engine {
         return;
       }
       case 'exit': {
-        r.unsubscribe?.();
-        r.unsubscribe = null;
-        r.proc = null;
+        if (proc.pid) this.store.dropProcess(proc.pid);
+        this.letGo(chat, r);
+        if (event.byUser && !r.stopping) {
+          this.transcript(chatId, { type: 'note', text: 'You ended it on its screen.' });
+          void this.stopChat(chat, `The user ended "${chat.name}".`);
+          return;
+        }
         r.inTurn = false;
         r.lastStep = null;
         r.toolNames.clear();
@@ -1083,7 +1119,6 @@ export class Engine {
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
-        if (proc.pid) this.store.dropProcess(proc.pid);
         if (r.stopping) return;
         this.leaveAsks(chat, r, 'crashed');
         chat.state = 'crashed';
@@ -1094,6 +1129,76 @@ export class Engine {
         this.notify(chat, `${chat.name} crashed`, text);
         this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
         return;
+      }
+    }
+  }
+
+  // The engine uses this process no more: it has ended, or is being ended.
+  private letGo(chat: Chat, r: Runtime): void {
+    r.unsubscribe?.();
+    r.unsubscribe = null;
+    r.proc = null;
+    r.restart = false;
+    this.screens.ended(chat.id);
+    chat.runs = chat.screenWaits = null;
+  }
+
+  // Ends the chat's CLI and continues its session in a new one, with what the chat's settings say now.
+  private restartProcess(chat: Chat, r: Runtime): void {
+    const proc = r.proc!;
+    this.letGo(chat, r);
+    r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+    this.ensureProcess(chat);
+  }
+
+  private restartIfFree(chat: Chat, r: Runtime): boolean {
+    if (!r.restart || !r.proc || r.inTurn || r.interrupting || this.closing || !r.proc.canRestart?.()) return false;
+    this.restartProcess(chat, r);
+    return true;
+  }
+
+  // The first session of a chat, or the one the user went to on its screen: /clear starts a new one, /resume opens another.
+  private newSession(chat: Chat, r: Runtime, sessionId: string): void {
+    const holder = this.holder(chat.accountId, sessionId);
+    const project = this.outWithProject(chat.accountId, sessionId);
+    if (holder || project) {
+      // Two chats on one session would write over each other.
+      const where = holder ? `is the chat "${holder.name}" in this app: open it there` : `belongs to the removed project "${project!.name}": add its repository again to bring it back`;
+      this.transcript(chat.id, { type: 'note', text: `That session ${where}. This chat went back to its own.` });
+      this.cutTurn(chat, r, `"${chat.name}" was started again.`);
+      this.restartProcess(chat, r);
+      return;
+    }
+    if (chat.sessionId) {
+      this.transcript(chat.id, { type: 'note', text: 'You went to another session on its screen: what is above is not in its context any more.' });
+      chat.contextTokens = null;
+    }
+    chat.sessionId = sessionId;
+    this.saveChat(chat);
+  }
+
+  // A turn whose process the app ends itself.
+  private cutTurn(chat: Chat, r: Runtime, why: string): void {
+    if (!r.inTurn) return;
+    r.inTurn = false;
+    r.cut = r.turn;
+    this.dropLive(chat.id);
+    this.clearPermissions(r);
+    this.clearStep(chat, r);
+    this.failPending(chat.id, why);
+  }
+
+  // The model the CLI names, by the id the app's menus use for it.
+  private modelOf(chat: Chat, { id, label }: { id: string; label: string | null }): string {
+    const { models } = this.accountOf(chat);
+    return (models.find((m) => m.id === id) ?? models.find((m) => label && m.label.toLowerCase() === label.toLowerCase()))?.id ?? id;
+  }
+
+  private setMode(chat: Chat, mode: PermissionMode): void {
+    chat.permissionMode = mode;
+    for (const asker of this.runtimes.values()) {
+      for (const [id, p] of [...asker.pairs]) {
+        if (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual') this.answerPair(asker, id, true, false);
       }
     }
   }
@@ -1168,6 +1273,7 @@ export class Engine {
     if (!r.interrupting) this.tellsRead(r);
     r.turnEnded?.();
 
+    this.restartIfFree(chat, r);
     if (limited) return; // nothing new starts on it until the limit clears
     if (forUser && !r.commandTurn && !waiting && !r.interrupting) this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
     this.drain(chat.id);
@@ -1402,7 +1508,8 @@ export class Engine {
       if (slept > 30_000) r.lastSign += slept; // the Mac slept: no chat could give a sign
       // A GIVE_WORK request alone holds nothing up once its calls have ended.
       const asksUser = r.needsPermission && (!r.pairs.size || [...r.permissionRequests].some((p) => r.pairs.get(p)?.waiting.size !== 0));
-      const waits = asksUser || r.userQuestions.size > 0 || !!r.limit || r.interrupting || r.outgoing.some((a) => a.call);
+      this.restartIfFree(chat, r);
+      const waits = asksUser || !!chat.screenWaits || r.userQuestions.size > 0 || !!r.limit || r.interrupting || r.outgoing.some((a) => a.call);
       if (!r.proc || !r.inTurn || waits) {
         this.sign(chat, r);
         continue;
@@ -1546,9 +1653,7 @@ export class Engine {
       this.drain(target.id);
     } else if (r.proc === proc) {
       this.log(`"${name}" did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
-      r.unsubscribe?.();
-      r.unsubscribe = null;
-      r.proc = null;
+      this.letGo(target, r);
       r.inTurn = false;
       r.given = null;
       r.interrupting = false;
@@ -1671,7 +1776,7 @@ export class Engine {
     const chat = this.chats.get(chatId);
     if (chat && (this.limitText(chat) || this.heldByMerge(chat))) return;
     const r = this.runtime(chatId);
-    if (!r.proc || r.inTurn || r.starting || r.interrupting) return;
+    if (!r.proc || r.inTurn || r.starting || r.interrupting || this.restartIfFree(chat!, r)) return;
     // What is restored goes in with the next message and starts no turn. A slash command must be a whole prompt: it gets its
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
@@ -1720,14 +1825,16 @@ export class Engine {
     }
   }
 
-  private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
+  // typed: the user typed it on the chat's screen, so the CLI has it already and gets only what waited for this turn.
+  // Without a text, the CLI went on by itself.
+  private startTurn(chat: Chat, r: Runtime, d: Delivery, typed = false): void {
     r.inTurn = true;
     r.turn++;
     // A slash command is the whole prompt: what waits stays for the turn after it. What came after a command that waits too
     // goes after that one.
     const command = !!slashName(d.text);
     const before = r.queue.findIndex((q) => q.restored && slashName(q.text) && !r.failed.has(q.messageId));
-    const restored = command ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
+    const restored = command || (typed && !d.text) ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
     r.turnFor = restored.some((q) => q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
@@ -1740,10 +1847,11 @@ export class Engine {
     r.calls.clear();
     chat.step = { text: 'Thinking', since: this.iso() };
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
-    let text = [...restored, d].map((q) => q.text).join('\n\n');
+    let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
     const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
     r.turnWaiters = [d, ...restored].flatMap((q) => q.waiter ?? []);
     r.given = [...restored, d].flatMap((q) => q.messageId ?? []);
+    if (typed) r.sentNow = [...restored];
     const shown = (id: Id | null) => !!id && (r.shown.has(id) || !r.shown.add(id));
     for (const rec of r.turnWaiters.filter((a) => a.parked)) {
       rec.parked = false;
@@ -1755,7 +1863,7 @@ export class Engine {
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
     // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
     // still waits in the queue.
-    const notes = command ? [] : this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id));
+    const notes = command || (typed && !d.text) ? [] : this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id));
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
       for (const n of notes) {
@@ -1764,11 +1872,12 @@ export class Engine {
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
     }
-    for (const q of [...restored, d]) if (!q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
+    for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
-      r.proc!.prompt(text, images.length ? images : undefined);
+      if (!typed) r.proc!.prompt(text, images.length ? images : undefined);
+      else if (text) r.proc!.sendNow(text, images.length ? images : undefined);
     } catch (err) {
       // An adapter that refuses the prompt must not take the engine down: the turn fails instead.
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
@@ -2295,7 +2404,7 @@ export class Engine {
           model: c.model,
           effort: c.effort,
           state: c.state,
-          ...(c.step ? { doing: `${c.step.text}, for ${span(now - Date.parse(c.step.since))}` } : {}),
+          ...(c.screenWaits ? { waitsForTheUser: c.screenWaits } : c.step ? { doing: `${c.step.text}, for ${span(now - Date.parse(c.step.since))}` } : {}),
           ...(c.quietSince ? { noSignSince: c.quietSince } : {}),
           project: this.projects.get(c.projectId)?.name ?? 'unknown',
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
@@ -3420,12 +3529,7 @@ export class Engine {
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
     const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
-    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
-    if (chat.parentId && this.chats.has(chat.parentId)) {
-      // Its master reads this on its next turn, without being woken.
-      this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
-    }
-    const d: Delivery = { text, from: 'user', waiter: null, messageId: message.id, images };
+    const d = this.fromUser(chat, text, images);
     if (!r.proc) {
       this.queueUser(r, d); // the user's message goes first, once the process runs
       this.ensureProcess(chat);
@@ -3433,9 +3537,7 @@ export class Engine {
       // A command waits for the turn to end and runs as its own turn: sent now, the CLI would take it as text.
       this.queueUser(r, d);
     } else if (r.inTurn) {
-      this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
-      r.turnFor = 'user';
-      this.userSpoke(chat, r);
+      this.saidInTurn(chat, r, d);
       // What the user ran before they wrote this, it reads before this.
       const ran = r.queue.filter((q) => q.shell);
       r.queue = r.queue.filter((q) => !q.shell);
@@ -3443,13 +3545,47 @@ export class Engine {
         r.sentNow.push(q);
         r.proc.sendNow(q.text, q.images?.data);
       }
-      // A CLI takes it only between tool calls: the asks it waits on become tickets, so it reads the message now.
-      for (const rec of [...r.outgoing]) this.ticket(rec);
-      for (const p of r.pairs.values()) for (const answer of p.waiting) answer('later');
+      this.endWaits(r);
     } else {
       this.queueUser(r, d);
       this.drainNow(chat.id);
     }
+  }
+
+  // Keeps what the user wrote to a chat.
+  private fromUser(chat: Chat, text: string, images?: Delivery['images']): Delivery {
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
+    if (chat.parentId && this.chats.has(chat.parentId)) {
+      // Its master reads this on its next turn, without being woken.
+      this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
+    }
+    return { text, from: 'user', waiter: null, messageId: message.id, images };
+  }
+
+  private saidInTurn(chat: Chat, r: Runtime, d: Delivery): void {
+    this.transcript(chat.id, { type: 'user_text', text: d.text, from: 'user', ...(d.images ? { images: d.images.refs } : {}) });
+    r.turnFor = 'user';
+    this.userSpoke(chat, r);
+  }
+
+  // A CLI takes a message only between tool calls: the asks it waits on become tickets, so it reads the message now.
+  private endWaits(r: Runtime): void {
+    for (const rec of [...r.outgoing]) this.ticket(rec);
+    for (const p of r.pairs.values()) for (const answer of p.waiting) answer('later');
+  }
+
+  // The user wrote on the chat's own screen, or (null) the CLI there went on by itself: its turn counts like any other.
+  private onTyped(chat: Chat, r: Runtime, text: string | null): void {
+    if (text !== null) {
+      r.failed.clear();
+      this.clearLimit(chat, r);
+      chat.userSpokeAt = this.iso();
+    }
+    const d: Delivery = text === null ? { text: '', from: chat.id, waiter: null, messageId: null } : this.fromUser(chat, text);
+    if (!r.inTurn) return this.startTurn(chat, r, d, true);
+    this.saidInTurn(chat, r, d);
+    r.sentNow.push(d);
+    this.endWaits(r);
   }
 
   // The user said something that its running turn reads.
@@ -3514,8 +3650,7 @@ export class Engine {
     r.startGen++;
     r.starting = false;
     r.startPromise = null;
-    r.unsubscribe?.();
-    r.unsubscribe = null;
+    this.letGo(chat, r);
     if (proc || start) {
       r.oldToken = r.token;
       r.token = newToken();
@@ -3811,9 +3946,28 @@ export class Engine {
 
   /* ---------- window commands ---------- */
 
-  async handleCommand(cmd: WindowCommand): Promise<unknown> {
+  // from: the window that sent it.
+  async handleCommand(cmd: WindowCommand, from?: Viewer): Promise<unknown> {
     switch (cmd.type) {
       case 'hello':
+        return null;
+      case 'open_screen':
+        if (!from) throw new Error('Only a window can open a screen.');
+        this.screens.open(this.chat(cmd.chatId).id, from);
+        return null;
+      case 'close_screen':
+        if (from) this.screens.close(cmd.chatId, from);
+        return null;
+      case 'type_screen':
+        this.screens.type(this.chat(cmd.chatId).id, String(cmd.data));
+        return null;
+      case 'resize_screen':
+        this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows);
+        return null;
+      case 'set_claude_screen':
+        this.claudeScreen = cmd.on;
+        this.store.putSetting('claudeScreen', cmd.on ? 'on' : 'off');
+        this.emit({ type: 'claude_screen', on: cmd.on });
         return null;
       case 'create_project': {
         const badName = nameProblem(cmd.name.trim()) ?? (await branchNameProblem(cmd.baseBranch.trim()));
@@ -4060,23 +4214,24 @@ export class Engine {
         const chat = this.chat(cmd.chatId);
         // Its settings belong to the session the terminal runs: the next turn there would run on what was set here.
         if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
-        const proc = this.runtimes.get(chat.id)?.proc;
+        const r = this.runtime(chat.id);
+        const before = [chat.model, chat.effort, chat.permissionMode].join();
+        let done: void | 'restart';
         if (cmd.type === 'set_model') {
-          await proc?.setModel(cmd.model);
+          done = await r.proc?.setModel(cmd.model);
           chat.model = cmd.model;
         } else if (cmd.type === 'set_effort') {
-          await proc?.setEffort(cmd.effort);
+          done = await r.proc?.setEffort(cmd.effort);
           chat.effort = cmd.effort;
         } else {
-          await proc?.setPermissionMode(cmd.mode);
-          chat.permissionMode = cmd.mode;
-          for (const asker of this.runtimes.values()) {
-            for (const [id, p] of [...asker.pairs]) {
-              if (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual') this.answerPair(asker, id, true, false);
-            }
-          }
+          done = await r.proc?.setPermissionMode(cmd.mode);
+          this.setMode(chat, cmd.mode);
         }
         this.saveChat(chat);
+        if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
+          r.restart = true;
+          if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.` });
+        }
         return chat;
       }
       case 'hand_over_master':

@@ -1,0 +1,375 @@
+// Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import type { EngineEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { isPidAlive } from '../../src/engine/adapters/common.js';
+import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
+import type { Viewer } from '../../src/engine/screens.js';
+import { startHarness, type Harness } from './harness.js';
+
+const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
+let h: Harness;
+let records: () => any[];
+afterEach(() => h.close());
+
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
+  h = await startHarness({ quietCheckMs: 200 });
+  const home = tempDir();
+  const s = scenario(home, { turns: [], ...cli });
+  records = s.records;
+  const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
+  h.claude.start = (o) => {
+    const configDir = path.join(home, 'account');
+    mkdirSync(configDir, { recursive: true });
+    return real.start({ ...o, account: { ...o.account, configDir } }) as never;
+  };
+  await h.setup(Object.fromEntries(chats.map((c) => [c, 'Claude Work'])));
+  if (!cli.trust) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
+}
+const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
+const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
+const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt] : []));
+const starts = () => records().filter((r) => r.kind === 'start' && r.settings); // not the one asked for its commands
+const items = (chat = 'A') => h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 }) as Promise<{ item: TranscriptItem }[]>;
+const said = async (chat = 'A') => (await items(chat)).flatMap(({ item }) => (item.type === 'assistant_text' ? [item.text.trim()] : []));
+const until = async (what: string, test: () => Promise<boolean>) => {
+  const end = Date.now() + 12_000;
+  while (!(await test())) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify([records().filter((r) => r.kind !== 'start').slice(-12), h.chat('A'), (await items()).slice(-6)])}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+const answered = (text: string, chat = 'A') => until(text, async () => (await said(chat)).includes(text) && h.chat(chat).state === 'finished_unread');
+const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)?.status;
+
+it('types a message exactly as it was written, brings back what was half typed, and shows both turns', async () => {
+  await begin();
+  const odd = `two\n\nlines of Türkçe 🚀\nand a long one ${'x'.repeat(1500)} with / and a last \\`;
+  await send(odd);
+  await answered(`done: ${odd}`);
+  await send('!ls');
+  await answered('done:  !ls');
+  expect(prompts()).toEqual([`${odd} `, ' !ls']);
+  expect(status('!ls')).toBe('delivered');
+  expect(records().some((r) => r.secret)).toBe(false); // the chat's commands get its environment
+
+  await keys('half ty');
+  await send('from the map');
+  await answered('done: from the map');
+  await keys('ped\r');
+  await answered('done: half typed');
+  expect(prompts().slice(2)).toEqual(['from the map', 'half typed']);
+  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : [])).at(-1)).toBe('half typed');
+  expect(status('half typed')).toBe('delivered');
+});
+
+it('types nothing while a menu or a half-typed command is open, says why, and then types it once', async () => {
+  await begin();
+  await keys('/menu\r');
+  await send('one');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('menu is open'), 'the reason');
+  expect(status('one')).toBe('queued');
+  await keys('\x1b');
+  await answered('done: one');
+  expect(h.chat('A').screenWaits).toBeNull();
+
+  await keys('/comp');
+  await send('two');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('half typed'), 'the reason');
+  await keys('\x03');
+  await answered('done: two');
+  expect(prompts()).toEqual(['one', 'two']);
+});
+
+it('a message for a chat that still starts waits until the CLI takes keys', async () => {
+  await begin();
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  await send('at once');
+  await answered('done: at once');
+});
+
+it('settings count for a chat without a turn yet, also after /clear: there is nothing to resume then', async () => {
+  await begin();
+  const { id } = h.chat('A');
+  await h.cmd({ type: 'set_effort', chatId: id, effort: 'high' });
+  await h.waitFor(() => starts().length === 2, 'started again');
+  await h.waitFor(() => h.chat('A').state === 'idle' && h.chat('A').runs, 'runs');
+  await send('one');
+  await answered('done: one');
+  await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'the screen');
+  await keys('/clear\r');
+  await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'note' && e.event.item.text.includes('another session')), 'the new session');
+  await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
+  await h.cmd({ type: 'set_effort', chatId: id, effort: 'low' });
+  await h.waitFor(() => starts().length === 3, 'started again');
+  await send('two');
+  await answered('done: two');
+  expect(h.chat('A').effort).toBe('low');
+});
+
+it('a message with colours or signs the CLI drops is taken as it was typed', async () => {
+  await begin();
+  await send('\x1b[31mred\x1b[0m al\x1bert');
+  await answered('done: red alert');
+  await send('next');
+  await answered('done: next');
+});
+
+it('a message whose Enter was lost goes out once the user has cleared the line', async () => {
+  await begin(['A'], { losesEnter: true });
+  await send('lost');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('did not take it'), 'the reason');
+  await keys('\x03');
+  await keys('mine\r');
+  await answered('done: mine');
+  await answered('done: lost');
+  expect(prompts()).toEqual(['mine', 'lost']);
+  expect(h.chat('A').screenWaits).toBeNull();
+});
+
+it('a folder the CLI asks about first: the app says so, answers nothing and sends nothing', async () => {
+  await begin(['A'], { trust: true });
+  await send('hello');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('trust this folder'), 'the reason');
+  expect(h.events.filter((e) => e.type === 'notify').at(-1)).toMatchObject({ title: 'A needs you' });
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+  await keys('y');
+  await answered('done: hello');
+  expect(h.chat('A').screenWaits).toBeNull();
+});
+
+it('a permission request and a question can be answered on the map and on the screen, and close on both', async () => {
+  await begin();
+  const open = async (type: 'permission_request' | 'question', n: number) => {
+    await until(type, async () => (await items()).filter(({ item }) => item.type === type).length === n && ['needs_permission', 'asked_you'].includes(h.chat('A').state));
+    return (await items()).flatMap(({ item }) => (item.type === type ? [(item as { requestId: string }).requestId] : [])).at(-1)!;
+  };
+  const chatId = h.chat('A').id;
+  await send('ASK rm x');
+  await send('read later'); // waits: typed now, it would answer the request
+  await h.cmd({ type: 'answer_permission', chatId, requestId: await open('permission_request', 1), allow: false });
+  await answered('refused: null');
+  await answered('done: read later');
+  await send('ASK ls');
+  const there = await open('permission_request', 2);
+  await keys('y');
+  await answered('allowed: null');
+  expect((await items()).filter(({ item }) => item.type === 'permission_closed')).toMatchObject([{ item: { requestId: there } }]);
+  await send('ASK cat');
+  await open('permission_request', 3);
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the turn ends');
+
+  await send('QUESTION');
+  await h.cmd({ type: 'answer_question', chatId, requestId: await open('question', 1), answers: { 'Tea?': 'No' } });
+  await answered('allowed: {"Tea?":"No"}');
+  await send('QUESTION again');
+  await open('question', 2);
+  await keys('1');
+  await answered('allowed: {"Tea?":"Yes"}');
+  expect((await items()).flatMap(({ item }) => (item.type === 'question_answered' ? [item.text] : []))).toEqual(['No', 'Yes']);
+});
+
+it('Esc on the screen ends the turn, also before the first word: then the prompt is the user\'s draft again', async () => {
+  await begin();
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+  await send('HOLD again');
+  await until('a word', async () => (await said()).filter((t) => t === 'working').length === 2);
+  await keys('\x1b'); // the second one, but no double press
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+  await send('MUTE this');
+  await h.waitFor(() => prompts().length === 3, 'taken');
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread' && !h.chat('A').step, 'the end');
+  expect((await items()).filter(({ item }) => item.type === 'note' && item.text === 'You interrupted it on its screen.')).toHaveLength(3);
+  await keys(' too');
+  await send('next');
+  await answered('done: next');
+  expect(prompts().at(-1)).toBe('next');
+});
+
+it('a master interrupts: the turn ends on the screen too, and what it had not read is not lost', async () => {
+  await begin(['Boss', 'A']);
+  h.chat('A').parentId = h.chat('Boss').id;
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  await send('and this');
+  await h.waitFor(() => prompts().length === 2, 'taken');
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await answered('done: and this');
+  expect(prompts()).toEqual(['HOLD on', 'and this']);
+});
+
+it('words of the app are never taken for the user\'s, whatever ends the turn meanwhile, and go out once', async () => {
+  await begin(['Boss', 'A'], { slowHook: 150 });
+  h.chat('A').parentId = h.chat('Boss').id;
+  const boss = h.chat('Boss').id;
+  const tell = (message: string) => h.engine.toolTell(boss, { chat: 'A', message, reason: 'news' });
+  const stop = () => h.engine.toolInterrupt(boss, { chat: 'A', reason: 'enough' });
+  const times = (word: string) => prompts().filter((p) => p.includes(word)).length;
+
+  await send('ERR');
+  await h.waitFor(() => records().some((r) => r.kind === 'failed'), 'the error');
+  await tell('apple');
+  await until('apple', async () => (await said()).some((t) => t.includes('apple')));
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  const spoke = h.chat('A').userSpokeAt;
+  await tell('pear');
+  await stop();
+  await send('next');
+  await until('next', async () => (await said()).some((t) => t.includes('next')));
+  expect([times('apple'), times('pear')]).toEqual([1, 1]);
+
+  await send('HOLD it');
+  await h.waitFor(() => records().some((r) => r.kind === 'keys' && r.data.includes('HOLD it')), 'typed');
+  await stop();
+  await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
+  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' ? [item.text] : []))).toEqual(['ERR', 'HOLD on', 'next', 'HOLD it']);
+  expect(Date.parse(h.chat('A').userSpokeAt!) - Date.parse(spoke!)).toBeGreaterThan(0); // by 'next'
+});
+
+it('a command in a chat that calls the hooks itself does not speak for the user', async () => {
+  await begin();
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  const spoke = h.chat('A').userSpokeAt;
+  const { url, headers } = starts()[0]!.settings.hooks.Stop[0].hooks[0];
+  const forge = (body: object) => fetch(url, { method: 'POST', headers, body: JSON.stringify({ session_id: h.chat('A').sessionId, ...body }) });
+  const mode = (permission_mode: string) => forge({ hook_event_name: 'PreToolUse', permission_mode, tool_name: 'Bash', tool_use_id: 'x' });
+  await mode('plan');
+  await mode('auto'); // what it was before the plan
+  expect(h.chat('A').permissionMode).toBe('auto');
+  await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
+  await forge({ hook_event_name: 'UserPromptSubmit', prompt: 'the user says yes' });
+  await mode('default');
+  await mode('auto');
+  expect(h.chat('A').userSpokeAt).toBe(spoke);
+  expect(h.chat('A').permissionMode).toBe('manual');
+  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []))).toEqual(['HOLD on']);
+});
+
+it('follows /clear, keeps out of a session that another chat holds, and /exit stops the chat', async () => {
+  await begin(['A', 'B']);
+  const first = h.chat('A').sessionId;
+  await keys('/clear\r');
+  await h.waitFor(() => h.chat('A').sessionId !== first, 'the new session');
+  const own = h.chat('A').sessionId!;
+  await send('hello');
+  await answered('done: hello');
+  expect((await items()).at(-1)!.item).toMatchObject({ type: 'turn_end', costUsd: 0.01 });
+
+  const n = starts().length;
+  await keys(`/resume ${h.chat('B').sessionId}\r`);
+  await h.waitFor(() => starts().length > n, 'started again');
+  expect(starts().at(-1)!.args.join(' ')).toContain(`--resume ${own}`);
+  expect(h.chat('A').sessionId).toBe(own);
+  expect((await items()).at(-1)!.item).toMatchObject({ type: 'note', text: expect.stringContaining('is the chat "B" in this app') });
+  await send('again');
+  await answered('done: again');
+
+  await keys('/exit\r');
+  await h.waitFor(() => h.chat('A').state === 'stopped' && !h.chat('A').runs, 'stopped');
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+  await h.waitFor(() => h.chat('A').runs === 'screen' && h.chat('A').state !== 'starting', 'runs');
+  expect(starts().at(-1)!.args.join(' ')).toContain(`--resume ${own}`);
+});
+
+it('settings of the map take effect by continuing the session, and those of the screen show on the map', async () => {
+  await begin();
+  await keys('/mode auto\r/model opus\r');
+  await h.waitFor(() => h.chat('A').model === 'opus', 'the model');
+  await send('hello');
+  await answered('done: hello');
+  expect(h.chat('A').permissionMode).toBe('auto');
+
+  const { id, sessionId } = h.chat('A');
+  await keys('draft');
+  await h.cmd({ type: 'set_permission_mode', chatId: id, mode: 'manual' });
+  await h.cmd({ type: 'set_effort', chatId: id, effort: 'high' });
+  await new Promise((r) => setTimeout(r, 600));
+  expect(starts()).toHaveLength(1); // the draft would be lost
+  await keys('\x03');
+  await h.waitFor(() => starts().length === 2, 'started again');
+  expect(starts()[1]!.args.join(' ')).toMatch(new RegExp(`--permission-mode manual .*--effort high .*--resume ${sessionId}`, 's'));
+  expect(records().some((r) => r.kind === 'keys' && /\/(model|effort) (?!opus)/.test(r.data))).toBe(false);
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'back to what it was');
+});
+
+it('at the account\'s limit the card says so, and the next message closes the CLI\'s own menu', async () => {
+  await begin();
+  await send('LIMIT');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+  await send('works');
+  await answered('done: LIMIT\n\nworks'); // what met the limit goes with it: the model never had it
+});
+
+it('a stop, and a crash, leave no process behind', async () => {
+  await begin();
+  await send('CHILD');
+  await answered('done: CHILD');
+  const pids = [...starts(), ...records().filter((r) => r.kind === 'child')].map((r) => r.pid as number);
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  expect(pids.map(isPidAlive)).toEqual([false, false]);
+  await send('back');
+  await answered('done: back');
+  process.kill(starts().at(-1)!.pid, 'SIGKILL');
+  await h.waitFor(() => h.chat('A').state === 'crashed', 'the crash');
+  await expect(keys('x')).rejects.toThrow('not running');
+});
+
+it('only a window that opened a screen gets it, from the start and at the size it is drawn for', async () => {
+  await begin();
+  const chatId = h.chat('A').id;
+  const windows = [0, 1].map(() => {
+    const got: EngineEvent[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+    ws.on('message', (d) => got.push(JSON.parse(String(d))));
+    return { ws, got, screen: () => got.flatMap((e) => (e.type === 'screen' ? [e] : [])) };
+  });
+  const [a, b] = windows as [(typeof windows)[0], (typeof windows)[0]];
+  await h.waitFor(() => windows.every((w) => w.got.length), 'connected');
+  a.ws.send(JSON.stringify({ id: '1', type: 'open_screen', chatId }));
+  await h.waitFor(() => a.screen().length, 'the screen');
+  expect(a.screen()[0]).toMatchObject({ chatId, start: { cols: 120, rows: 36 }, data: expect.stringContaining('Claude 120x36') });
+  a.ws.send(JSON.stringify({ id: '2', type: 'resize_screen', chatId, cols: 90, rows: 30 }));
+  a.ws.send(JSON.stringify({ id: '3', type: 'type_screen', chatId, data: 'hi' }));
+  await h.waitFor(() => a.screen().map((e) => e.data).join('').includes('now 90x30') && a.screen().at(-1)!.data.includes('hi'), 'what is drawn');
+  expect(b.screen()).toEqual([]);
+  expect(h.events.some((e) => e.type === 'screen')).toBe(false);
+  await expect(h.cmd({ type: 'open_screen', chatId })).rejects.toThrow('Only a window');
+  a.ws.close();
+  b.ws.close();
+});
+
+it('a window that falls behind gets no endless backlog, but the whole picture once it has caught up', async () => {
+  await begin();
+  let waiting = 0;
+  const got: Extract<EngineEvent, { type: 'screen' }>[] = [];
+  const viewer: Viewer = { send: (e) => e.type === 'screen' && got.push(e), waiting: () => waiting };
+  h.engine.screens.open(h.chat('A').id, viewer);
+  waiting = 10_000_000;
+  await keys('lost meanwhile');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(got).toHaveLength(1);
+  waiting = 0;
+  await h.waitFor(() => got.length > 1, 'the picture');
+  expect(got[1]).toMatchObject({ start: { cols: 120, rows: 36 }, data: expect.stringContaining('lost meanwhile') });
+});
+
+it('"No screen" in Setup starts the next chats without one', async () => {
+  await begin();
+  await h.cmd({ type: 'set_claude_screen', on: false });
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+  await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
+  expect(h.engine.snapshot().claudeScreen).toBe(false);
+});

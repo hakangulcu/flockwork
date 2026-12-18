@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, type Chat, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, effectiveRules, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -25,6 +25,7 @@ describe('open permission requests', () => {
     const both = add(start(), ask('perm-2'));
     expect(open(both)).toEqual(['perm-1', 'perm-2']);
     expect(open(answer(both, 'perm-1'))).toEqual(['perm-2']);
+    expect(open(add(both, { type: 'permission_closed', requestId: 'perm-1' }))).toEqual(['perm-2']); // answered on its own screen
   });
 
   it('shows none on a chat that no longer needs permission, e.g. idle after an engine restart', () => {
@@ -136,6 +137,11 @@ describe('a chat card after a restart', () => {
     const quit = add(s, { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
     expect(info(setState(quit, 'idle')).doing).toBe('Cut off when the app quit: your last message may not have been handled');
     expect(info(setState(s, 'idle')).doing).toBe('Stopped');
+    // The CLI gives a call it cut a result.
+    const cut = add(s, { type: 'tool_result', callId: 't1', ok: false, text: 'Rejected' });
+    expect(info(setState(cut, 'idle')).doing).toBe('Finished');
+    const note = 'You interrupted it on its screen.';
+    for (const state of ['finished_unread', 'idle'] as const) expect(info(setState(add(cut, { type: 'note', text: note }), state)).doing).toBe(note);
   });
 });
 
@@ -150,6 +156,11 @@ describe('chats that need the user', () => {
 
   it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {
     expect(needs(setState(start(), 'needs_permission'))).toBe(true);
+    const idle = setState(start(), 'idle');
+    const waits = reduce(idle, { type: 'chat', chat: { ...idle.app!.chats.find((c) => c.id === 'c-code')!, screenWaits: 'A menu is open on its screen.' } });
+    expect([needs(idle), needs(waits), info(waits).doing]).toEqual([false, true, 'Needs you: A menu is open on its screen.']);
+    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-code')!;
+    expect([isWorking(coder(setState(idle, 'working'))), isWorking(coder(setState(waits, 'working')))]).toEqual([true, false]);
     expect(needs(setState(start(), 'asked_you'))).toBe(true);
     expect(needs(setState(start(), 'crashed'))).toBe(true);
     expect(needs(setState(add(start(), quitNote), 'finished_unread'))).toBe(true);

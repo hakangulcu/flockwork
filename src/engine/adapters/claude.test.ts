@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claudeEnv, createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
+import { claudeEnv } from './claude-common.js';
+import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
@@ -157,6 +158,9 @@ describe('claude adapter', () => {
       const fresh = await start({ resumeSessionId: null, account: account('claude', '~/.claude-personal') });
       const { waitFor } = recorder(fresh);
       const session = await waitFor((e) => e.type === 'session');
+      const sessions = path.join(home, '.claude', 'projects', 'p');
+      fs.mkdirSync(sessions, { recursive: true });
+      fs.writeFileSync(path.join(sessions, `${SID}.jsonl`), ''); // it had a turn: without one there is nothing to resume
       await start({ resumeSessionId: SID, account: account('claude', null), permissionMode: 'auto', readOnly: true });
       await waitFor(() => records().filter((r) => r.kind === 'start').length === 2);
 

@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 /* ---------- basics ---------- */
 
@@ -235,6 +235,12 @@ export interface Chat {
   quietSince: IsoTime | null;
   // The command the user runs in its folder now (run_shell); null or missing = none. It ends with the app.
   shell?: { id: Id; command: string; since: IsoTime } | null;
+  // How its CLI runs: 'screen': on a screen of its own, as in a terminal (open_screen); 'plain': without one. Null or
+  // missing: it does not run.
+  runs?: 'screen' | 'plain' | null;
+  // What the user has to do on that screen before the CLI starts or a message can go in, e.g. answer whether the folder
+  // is trusted. Null or missing: nothing.
+  screenWaits?: string | null;
   card: ChatCard;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -314,6 +320,7 @@ export type TranscriptItem =
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[] }
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  | { type: 'permission_closed'; requestId: string } // answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
@@ -422,6 +429,7 @@ export interface AppState {
   pairs: PairCount[];
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
+  claudeScreen: boolean; // Claude chats that start from now on get a screen of their own
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
 }
 
@@ -437,6 +445,10 @@ export type EngineEvent =
   | { type: 'rules'; rules: RuleSet }
   | { type: 'transcript'; event: TranscriptEvent }
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
+  | { type: 'claude_screen'; on: boolean }
+  // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
+  // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
+  | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number } }
   | { type: 'notify'; chatId: Id; title: string; body: string } // the window shows a Mac notification
   | { type: 'reply'; id: string; ok: true; data: unknown }
   | { type: 'reply'; id: string; ok: false; error: string };
@@ -494,6 +506,13 @@ export type WindowCommandBody =
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
+  // A chat's own screen (runs: 'screen'). Only the window can read it or type into it. Open it once: 'screen' events come
+  // until close_screen, also when its CLI starts later or again. data: keys and pastes as a terminal sends them.
+  | { type: 'open_screen'; chatId: Id }
+  | { type: 'close_screen'; chatId: Id }
+  | { type: 'type_screen'; chatId: Id; data: string }
+  | { type: 'resize_screen'; chatId: Id; cols: number; rows: number }
+  | { type: 'set_claude_screen'; on: boolean } // for Claude chats that start from now on
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
   | { type: 'run_shell'; chatId: Id; command: string }
@@ -502,7 +521,7 @@ export type WindowCommandBody =
   // Stops it and takes it out of the app, for the user and for other chats. The chats it managed move up to its own
   // master; a task it wrote the code for has no coder any more. Its CLI session, worktree and branch stay.
   | { type: 'remove_chat'; chatId: Id }
-  // Starts a crashed or stopped chat's CLI again, without a message. Refused while its account cannot run chats.
+  // Starts a chat's CLI, without a message: a crashed or stopped one, or one that has not run since the app started. Refused while its account cannot run chats.
   | { type: 'restart_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
   | { type: 'set_model'; chatId: Id; model: string }
