@@ -1,9 +1,9 @@
 // What the window shows about git repositories before anything is made in them: the repositories on this Mac to make
 // a project from, and the branches to pick a base from.
-import { existsSync, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BranchList, IsoTime, Project, RepoEntry } from '../shared/protocol.js';
-import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf } from './worktrees.js';
+import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf, repoProblem } from './worktrees.js';
 
 // The repository's own idea of its base: the remote's default branch when the clone knows it, else the branch checked out.
 export async function defaultBranch(repo: string): Promise<string | null> {
@@ -20,8 +20,9 @@ const AGENT_BRANCH = /^(task\/|worktree-agent-[0-9a-f]+$)/;
 // `askRemote` also asks the remote, so branches nobody fetched show too; when it cannot answer, the local list is it.
 export async function listBranches(repo: string, base: string | null, askRemote: boolean): Promise<BranchList> {
   const none = (problem: string): BranchList => ({ branches: [], base, problem });
-  if (!existsSync(repo)) return none('This folder is gone.');
-  if (!(await git(repo, ['rev-parse', '--git-dir'])).ok) return none('This folder is not a git repository. Chats in tasks need one for their worktrees.');
+  // A project made in a folder below the repository's root, before that was refused, keeps its branches.
+  const problem = await repoProblem(repo);
+  if (problem && (base === null || !(await git(repo, ['rev-parse', '--git-dir'])).ok)) return none(problem);
   const first = base ?? (await defaultBranch(repo));
   const remote = await remoteOf(repo);
   // A branch of another remote is left out: a task starts from this one's.

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
-import { Model, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
+import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, PermissionCard, QuestionCard, writeTo } from './chat';
@@ -137,7 +137,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
         <p>
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-          {c.isCoder ? ', answers for the code' : a.provider === 'gemini' ? ', reads only (edit block not checked for Gemini yet)' : ', reads only'}
+          {c.isCoder ? ', answers for the code' : ', reads only'}
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
@@ -192,7 +192,7 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
                 <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
               ) : (
                 <div key={seq} className="row tool">
-                  Asked to {item.tool === 'Bash' ? 'run' : 'use'} {inputText(item.input)}
+                  {askedTo(item.tool, item.input)}
                 </div>
               );
             case 'question':
@@ -539,6 +539,12 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         {model.accounts.map((a) => (
           <AccountSetup key={a.id + a.name + a.look.color + a.look.icon} a={a} run={run} />
         ))}
+        {model.app.apiKeySet && (
+          <p className="note">
+            <code>ANTHROPIC_API_KEY</code> is set where this app was started: Claude chats may bill that key and not your plan. To use the plan, quit the app
+            and start it without the key.
+          </p>
+        )}
         <p className="note" style={{ margin: '10px 0' }}>
           The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
           Antigravity CLI (<code>agy</code>) on your PATH or in <code>~/.local/bin</code>. Accounts are listed in{' '}

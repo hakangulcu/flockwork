@@ -1,7 +1,7 @@
 // What a tool call does, in a few words: on the cards, and in what chats are told about a chat that gives no sign.
 
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 
 // A tool call's arguments: agy wraps those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
@@ -10,7 +10,10 @@ export function toolArgs(input: unknown): Record<string, unknown> {
 }
 
 // `line` shortens a message's summary to one line (the window also drops its Markdown signs).
-export function describeTool(name: string, input: unknown, line: (text: string) => string = oneLine): string {
+// Always one line: it stands in the app's own lines, and a command or a name can hold line breaks.
+export const describeTool = (name: string, input: unknown, line: (text: string) => string = oneLine): string => oneLine(describe(name, input, line));
+
+function describe(name: string, input: unknown, line: (text: string) => string): string {
   const i = toolArgs(input);
   // Claude's names, then agy's.
   if (name === 'Bash' || name === 'run_command') {

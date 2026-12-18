@@ -1,9 +1,9 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, promptCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, promptCapabilities?, sessionCapabilities?, afterOpen?, turns: [[step, ...], ...] }
 // modelsFail: `models` prints this to stderr and exits 1.
-// promptCapabilities goes into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
+// promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
 // and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
@@ -46,7 +46,7 @@ const app = acp
   .agent()
   .onRequest('initialize', () => ({
     protocolVersion: acp.PROTOCOL_VERSION,
-    agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} }, promptCapabilities: scenario.promptCapabilities ?? {} },
+    agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, ...scenario.sessionCapabilities }, promptCapabilities: scenario.promptCapabilities ?? {} },
   }))
   .onRequest('session/new', ({ params, client }) => {
     record({ kind: 'request', method: 'session/new', params });

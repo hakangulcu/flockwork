@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
@@ -160,6 +160,22 @@ describe('task worktrees', () => {
     await expect(h.cmd({ type: 'create_project', name: 'Again', repoPath: h.repo + '/', baseBranch: 'main' })).rejects.toThrow(
       `Project "Demo" already uses ${h.repo}/: open it, or pick another folder.`,
     );
+    // A folder that can hold no project is refused at once, with the reason.
+    const [plain, gone, sub] = ['plain', 'gone', 'repo/pkg'].map((d) => path.join(path.dirname(h.repo), d)) as [string, string, string];
+    mkdirSync(plain);
+    mkdirSync(sub);
+    const add = (repoPath: string) => h.cmd({ type: 'create_project', name: 'New', repoPath, baseBranch: 'main' });
+    await expect(add(plain)).rejects.toThrow(`${plain} is not a git repository`);
+    await expect(add(gone)).rejects.toThrow(`There is no folder ${gone}.`);
+    await expect(add(sub)).rejects.toThrow(`${sub} is a folder inside the repository ${realpathSync(h.repo)}. Add that folder instead: tasks work in the whole repository.`);
+    for (const noFiles of [h.origin, path.join(h.repo, '.git')]) await expect(add(noFiles)).rejects.toThrow(`${noFiles} holds git's own data and no working files`);
+    const { PATH } = process.env;
+    process.env.PATH = plain;
+    try {
+      await expect(add(clone)).rejects.toThrow('git does not run on this Mac');
+    } finally {
+      process.env.PATH = PATH;
+    }
     // Two calls for one new folder at the same time: one project.
     const both = await Promise.allSettled(['One', 'Two'].map((name) => h.cmd({ type: 'create_project', name, repoPath: clone, baseBranch: 'main' })));
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);

@@ -7,6 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CHAT_TOOLS, type ChatTool } from '../shared/protocol.js';
+import { nameProblem, quoteMarkers } from './letters.js';
 import { MCP_SERVER_NAME, STOPPED_YOU, ToolError, type Engine, type ToolResult } from './engine.js';
 
 const MAX_BODY = 4 * 1024 * 1024;
@@ -111,13 +112,20 @@ const TOOLS = {
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
 
 // The schema a call is checked with: a summary that is missing or odd becomes null, and the window falls back to the
-// message's first line.
+// message's first line. A name the app could not write into its own lines is refused, and a text that looks like those lines
+// is quoted (see letters.ts).
 function lenient(schema: z.ZodObject): z.ZodObject {
   const { asks } = schema.shape;
   if (asks instanceof z.ZodArray) return schema.extend({ asks: z.array(lenient(asks.element as z.ZodObject)).min(1) });
-  if (!('summary' in schema.shape)) return schema;
+  const { name, message, reason, summary } = schema.shape;
   const line = z.unknown().transform((v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)) || null);
-  return schema.extend({ summary: line.optional() });
+  const quoted = z.string().min(1).transform(quoteMarkers);
+  return schema.extend({
+    ...(name ? { name: z.string().min(1).superRefine((v, ctx) => void (nameProblem(v.trim()) && ctx.addIssue(nameProblem(v.trim())!))) } : {}),
+    ...(message ? { message: quoted } : {}),
+    ...(reason ? { reason: quoted } : {}),
+    ...(summary ? { summary: line.optional() } : {}),
+  });
 }
 
 function inputSchema(schema: z.ZodObject): Record<string, unknown> {

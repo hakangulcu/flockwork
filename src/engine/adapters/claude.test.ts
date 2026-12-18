@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeEnv, createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -17,7 +17,7 @@ afterEach(async () => {
 
 function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeAdapterOptions = {}) {
   const sc = scenario(home, body);
-  const adapter = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE_CLAUDE, sc.file], home, ...options });
+  const adapter = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE_CLAUDE, sc.file], home, configDir: path.join(home, 'mcp'), ...options });
   const images = imageSaver();
   const start = async (options: Partial<StartOptions> = {}) => {
     const chat = await adapter.start({
@@ -161,7 +161,11 @@ describe('claude adapter', () => {
       expect(flag(second.args, '--disallowedTools')!.split(',')).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task']));
       for (const { args } of [first, second]) {
         expect(args).not.toContain('--strict-mcp-config');
-        expect(JSON.parse(flag(args, '--mcp-config')!)).toEqual({ mcpServers: { orch: { type: 'http', url: MCP.url, headers: MCP.headers, timeout: TOOL_TIMEOUT_MS } } });
+        // The chat's token is in a file only the user can read: any program can list a command line.
+        expect(args.join(' ')).not.toContain(MCP.headers.Authorization);
+        const file = flag(args, '--mcp-config')!;
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ mcpServers: { orch: { type: 'http', url: MCP.url, headers: MCP.headers, timeout: TOOL_TIMEOUT_MS } } });
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
         expect(flag(args, '--allowedTools')).toBe('mcp__orch__*');
         expect(flag(args, '--permission-prompt-tool')).toBe('stdio');
         expect(flag(args, '--append-system-prompt')).toBe('You are a chat in Orchestrator.');
@@ -173,6 +177,23 @@ describe('claude adapter', () => {
       if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = before;
     }
+  });
+
+  it("removes a chat's config file when its CLI ends or does not start, and what an earlier run left when the adapter is made", async () => {
+    const configDir = path.join(tempDir(), 'mcp');
+    fs.mkdirSync(configDir);
+    fs.writeFileSync(path.join(configDir, 'left.json'), '{}');
+    const { start, home } = setup({}, tempDir(), { configDir });
+    expect(fs.existsSync(path.join(configDir, 'left.json'))).toBe(false);
+
+    const [first, second] = [await start(), await start({ resumeSessionId: null })];
+    expect(fs.readdirSync(configDir)).toHaveLength(2);
+    await first.stop();
+    expect(fs.readdirSync(configDir)).toHaveLength(1);
+    await second.kill();
+    await vi.waitFor(() => expect(fs.readdirSync(configDir)).toEqual([]));
+    await expect(start({ cwd: path.join(home, 'gone') })).rejects.toThrow();
+    expect(fs.readdirSync(configDir)).toEqual([]);
   });
 
   it('asks the user in manual mode and passes the answers back to the CLI', async () => {
