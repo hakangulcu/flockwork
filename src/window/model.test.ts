@@ -40,3 +40,15 @@ describe('open permission requests', () => {
     expect(open(s)).toEqual(['perm-1']);
   });
 });
+
+describe('open questions to the user', () => {
+  const question = (requestId: string): TranscriptItem => ({ type: 'question', requestId, questions: [{ question: `Pick ${requestId}?`, header: '', options: [], multiSelect: false }] });
+  const asks = (s: ClientState) => info(s).asks.map((q) => q.requestId);
+
+  it('stay open across text the user writes, until the engine records their answer', () => {
+    let s = setState(add(start(), question('q1'), { type: 'user_text', text: 'meanwhile', from: 'user' }), 'asked_you');
+    expect(asks(s)).toEqual(['q1']);
+    s = add(s, { type: 'question_answered', requestId: 'q1', text: 'meanwhile' });
+    expect(asks(s)).toEqual([]);
+  });
+});

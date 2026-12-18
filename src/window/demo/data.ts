@@ -105,12 +105,15 @@ export function makeDemo(now = Date.now()): DemoData {
     projectId,
     name,
     status: 'open',
+    baseBranch: 'main',
     worktreePath: `${HOME}/.orchestrator/worktrees/${dirOf(projectId)}/${slug}`,
     branch: `task/${slug}`,
-    codeBranch: null,
+    codeBranch: `task/${slug}`,
+    codeWorktreePath: `${HOME}/.orchestrator/worktrees/${dirOf(projectId)}/${slug}`,
     coderChatId: null,
     suggestedBy: null,
     reason: null,
+    log: [{ at: ago(minAgo), level: 'info', text: `Fetched origin; started from origin/main.` }],
     createdAt: ago(minAgo),
     ...x,
   });
@@ -123,6 +126,9 @@ export function makeDemo(now = Date.now()): DemoData {
       status: 'suggested',
       worktreePath: null,
       branch: null,
+      codeBranch: null,
+      codeWorktreePath: null,
+      log: [],
       suggestedBy: 'c-fix',
       reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
     }),
@@ -169,6 +175,7 @@ export function makeDemo(now = Date.now()): DemoData {
       lastTurnAt: ago(active ? 1 : 25),
       warmUntil: gemini ? null : active ? later(4) : ago(20),
       openElsewhere: false,
+      limitResetsAt: null,
       unread: false,
       openReason: null,
       createdAt: ago(60),
@@ -359,7 +366,21 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-deploy', 20, from('c-lead', 'Write the deploy notes. Short enough to read before a release.'));
   say('c-deploy', 18, { type: 'error', text: 'The CLI stopped unexpectedly (exit code 1).' });
   say('c-style', 40, you('The error pages read too harsh.'));
-  say('c-style', 5, me('Every error page now says what happened and what to do next. Which tone do you want for the 404 page: plain or playful?'), end());
+  say('c-style', 5, me('Every error page now says what happened and what to do next. One question before the 404 page.'), {
+    type: 'question',
+    requestId: 'q-style',
+    questions: [
+      {
+        question: 'Which tone do you want for the 404 page?',
+        header: 'Tone',
+        options: [
+          { label: 'Plain', description: 'Says what happened and links home' },
+          { label: 'Playful', description: 'A light line, then the same links' },
+        ],
+        multiSelect: false,
+      },
+    ],
+  });
   say('c-links', 380, you('Find broken links in the docs.'), me('Finished. Four links were broken and are fixed.'), end());
   say('c-fix', 45, you('Totals are off by a cent when a coupon is applied. Find out why and fix it.'));
   say('c-fix', 12, me('The Coder fixed it. I gave the second bug to the same chat, because it had already read those files. The review goes to a fresh chat.'), end());

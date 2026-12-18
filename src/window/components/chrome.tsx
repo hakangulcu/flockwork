@@ -14,6 +14,8 @@ export function TopBar(props: {
   onExisting(): void;
   onNew(): void;
   onNewProject(): void;
+  onNewTask(): void;
+  onProject(): void;
 }) {
   const { model, view } = props;
   const live = model.chats.filter((c) => model.live(c));
@@ -61,6 +63,12 @@ export function TopBar(props: {
         <button className="btn" onClick={props.onExisting}>
           Existing chats
         </button>
+        <button className="btn" disabled={view === 'all'} title={view === 'all' ? 'Open a project first' : 'Base branch, setup command and files to copy'} onClick={props.onProject}>
+          Project
+        </button>
+        <button className="btn" disabled={!model.projects.length} title={model.projects.length ? 'A coding job with its own worktree' : 'Add a project first'} onClick={props.onNewTask}>
+          New task
+        </button>
         <button className="btn main" disabled={!model.projects.length} title={model.projects.length ? undefined : 'Add a project first'} onClick={props.onNew}>
           New chat
         </button>
@@ -95,7 +103,7 @@ export function Tree(props: {
         .map((k) => leaf(k, d + 1))}
     </div>
   );
-  const tasks = model.tasks.filter((t) => t.projectId === view && t.status !== 'done');
+  const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
   const lone = cs.filter((c) => !c.taskId);
   return (

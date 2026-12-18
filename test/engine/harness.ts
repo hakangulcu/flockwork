@@ -1,7 +1,8 @@
 // A fake adapter and a running engine for tests. The fake chats are real MCP clients of the engine,
 // like the CLIs are, and run a script per chat instead of a model: no tokens.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +22,9 @@ export interface ToolReply {
 
 export interface TurnContext {
   chat: string;
+  cwd: string;
   call(tool: string, args?: Record<string, unknown>): Promise<ToolReply>;
+  emit(event: ChatProcessEvent): void; // as the CLI would, during the turn
 }
 
 export type Script = (prompt: string, ctx: TurnContext) => Promise<string> | string;
@@ -76,6 +79,8 @@ export class FakeProcess implements ChatProcess {
     this.emit({ type: 'state', state: 'working' });
     const ctx: TurnContext = {
       chat: this.name,
+      cwd: this.options.cwd,
+      emit: (e) => this.emit(e),
       call: async (tool, args = {}) => {
         const r = (await (await this.mcp()).callTool({ name: tool, arguments: args }, undefined, { timeout: 30_000 })) as {
           content: { type: string; text: string }[];
@@ -102,6 +107,10 @@ export class FakeProcess implements ChatProcess {
     this.sentNow.push(text);
   }
   answerPermission(): void {}
+  readonly answers: { requestId: string; answers: Record<string, string> | null }[] = [];
+  answerQuestion(requestId: string, answers: Record<string, string> | null): void {
+    this.answers.push({ requestId, answers });
+  }
   async setModel(): Promise<void> {}
   async setEffort(): Promise<void> {}
   async setPermissionMode(): Promise<void> {}
@@ -162,11 +171,57 @@ export const ACCOUNTS: AccountEntry[] = [
   { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
 ];
 
+// Runs git with a fixed identity, so tests do not depend on the user's git config.
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    },
+  }).trim();
+}
+
+// A bare origin and a clone of it with one commit on main.
+export function makeRepo(root: string): { origin: string; repo: string } {
+  const origin = path.join(root, 'origin.git');
+  const repo = path.join(root, 'repo');
+  git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
+  git(root, 'clone', '--quiet', origin, repo);
+  git(repo, 'checkout', '--quiet', '-B', 'main');
+  writeFileSync(path.join(repo, 'README.md'), 'demo\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '--quiet', '-m', 'first');
+  git(repo, 'push', '--quiet', '-u', 'origin', 'main');
+  return { origin, repo };
+}
+
+// Commits a file in a fresh clone and pushes it to origin's main: the newest origin/main the repo has not fetched.
+export function pushFromElsewhere(origin: string, root: string, file: string): string {
+  const other = mkdtempSync(path.join(root, 'other-'));
+  git(other, 'clone', '--quiet', origin, '.');
+  writeFileSync(path.join(other, file), 'new\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '--quiet', '-m', `add ${file}`);
+  git(other, 'push', '--quiet', 'origin', 'HEAD:main');
+  return git(other, 'rev-parse', 'HEAD');
+}
+
 export interface Harness {
   engine: Engine;
   server: RunningServer;
   token: string;
   dataDir: string;
+  repo: string; // the project's repository (setup() uses it): a clone of `origin`
+  origin: string; // a bare repository
+  worktrees: string; // where the engine makes task worktrees
   scripts: Map<string, Script>;
   turns: Turn[];
   claude: FakeAdapter;
@@ -187,11 +242,20 @@ export async function startHarness(
 ): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
   const store = new Store(dataDir);
+  const gitRoot = path.join(dataDir, 'git');
+  const worktrees = path.join(dataDir, 'worktrees');
+  mkdirSync(gitRoot, { recursive: true });
+  const origin = path.join(gitRoot, 'origin.git');
+  const repo = path.join(gitRoot, 'repo');
+  // Made on first use: most tests need no repository.
+  const ensureRepo = () => {
+    if (!existsSync(repo)) makeRepo(gitRoot);
+  };
   const scripts = new Map<string, Script>();
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
   const gemini = new FakeAdapter('gemini', scripts, turns);
-  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now });
+  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now, worktreesDir: worktrees });
   await engine.probeAccounts();
   const token = randomUUID();
   const server = await startServer({ engine, token, allowedOrigins: opts.allowedOrigins ?? [] });
@@ -204,6 +268,9 @@ export async function startHarness(
     server,
     token,
     dataDir,
+    repo,
+    origin,
+    worktrees,
     scripts,
     turns,
     claude,
@@ -214,7 +281,8 @@ export async function startHarness(
     chat: (name) => engine.snapshot().chats.find((c) => c.name === name)!,
     proc: (name) => [...claude.processes, ...gemini.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
-      const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: dataDir, baseBranch: 'main' });
+      ensureRepo();
+      const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
       const task = setupOpts.task ? await h.cmd<{ id: string }>({ type: 'create_task', projectId: project.id, name: 'fix-import' }) : null;
       for (const [name, account] of Object.entries(chats)) {
         await h.cmd({

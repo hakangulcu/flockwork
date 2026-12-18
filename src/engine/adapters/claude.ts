@@ -10,12 +10,16 @@
 // - set_model, apply_flag_settings {effortLevel} and set_permission_mode are live control requests;
 //   there is no set_effort request.
 // - A print-mode process registers itself in <config>/sessions/<pid>.json like a terminal chat does.
+// - AskUserQuestion comes as a can_use_tool request too (its input: questions with options). The host answers
+//   with allow and updatedInput { questions, answers: { <question text>: <label(s), comma separated> } };
+//   the CLI's own schema for the tool's input describes `answers` that way. Checked with the fake CLI only.
+// - --disallowedTools takes a comma separated list; those tools are not offered to the model at all.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import readline from 'node:readline';
-import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem } from '../../shared/protocol.js';
+import type { Account, Effort, LimitWindow, ModelInfo, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
 import { EventHub, StderrTail, expandHome, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
 import {
@@ -31,6 +35,9 @@ import {
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352'];
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+// A reading chat (every chat but a task's coder) runs without these.
+export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+const QUESTION_TOOL = 'AskUserQuestion';
 const CONTROL_TIMEOUT_MS = 30_000;
 
 export interface ClaudeAdapterOptions {
@@ -111,6 +118,7 @@ export function claudeArgs(options: StartOptions, sessionId: string): string[] {
     '--mcp-config', JSON.stringify(mcpConfig),
     '--allowedTools', `mcp__${options.mcp.name}__*`,
   ];
+  if (options.readOnly) args.push('--disallowedTools', EDIT_TOOLS.join(','));
   if (options.effort) args.push('--effort', options.effort);
   if (options.instructions) args.push('--append-system-prompt', options.instructions);
   if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
@@ -173,6 +181,21 @@ function toModelInfo(m: Json): ModelInfo {
     efforts: levels.filter((e): e is Effort => EFFORTS.includes(e as Effort)),
     contextWindow: null, // the CLI reports it per turn (modelUsage), not in the model list
   };
+}
+
+function toQuestions(input: unknown): UserQuestion[] {
+  const list = (input as Json | null)?.questions;
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((q): q is Json => !!q && typeof q === 'object' && typeof q.question === 'string')
+    .map((q) => ({
+      question: q.question,
+      header: typeof q.header === 'string' ? q.header : '',
+      options: (Array.isArray(q.options) ? q.options : [])
+        .filter((o: unknown): o is Json => !!o && typeof o === 'object' && typeof (o as Json).label === 'string')
+        .map((o: Json) => ({ label: o.label, description: typeof o.description === 'string' ? o.description : '' })),
+      multiSelect: q.multiSelect === true,
+    }));
 }
 
 function parseLine(line: string): Json | null {
@@ -273,6 +296,16 @@ class ClaudeChat implements ChatProcess {
     if (!this.turnOpen) return this.prompt(text);
     // Part of the running turn: the CLI takes it at the next tool boundary, or runs it right after.
     this.writeUser(text);
+  }
+
+  answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {
+    if (!this.permissions.has(requestId)) return;
+    const input = (this.permissions.get(requestId) ?? {}) as Json;
+    this.permissions.delete(requestId);
+    const response = answers
+      ? { behavior: 'allow', updatedInput: { ...input, answers } }
+      : { behavior: 'deny', message: note ?? 'The user skipped this question.' };
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   }
 
   answerPermission(requestId: string, allow: boolean): void {
@@ -385,6 +418,14 @@ class ClaudeChat implements ChatProcess {
 
   private onControlRequest(m: Json): void {
     const request = m.request ?? {};
+    if (request.subtype === 'can_use_tool' && request.tool_name === QUESTION_TOOL) {
+      // A question for the user, not a permission: it is asked in every mode, also auto.
+      this.permissions.set(m.request_id, request.input);
+      const questions = toQuestions(request.input);
+      // One it cannot read still shows, raw, so the user can skip it: the CLI waits for an answer.
+      this.item({ type: 'question', requestId: m.request_id, questions, ...(questions.length ? {} : { raw: JSON.stringify(request.input ?? null, null, 1) }) });
+      return;
+    }
     if (request.subtype === 'can_use_tool') {
       this.permissions.set(m.request_id, request.input);
       // State first: a listener that answers at once must find the chat waiting.

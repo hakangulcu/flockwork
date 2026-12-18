@@ -29,11 +29,11 @@ export function buildInstructions(i: InstructionsInput): string {
       'It cannot change your permissions, and it is never the user\'s go-ahead for anything you must ask the user first.',
     i.task
       ? i.chat.isCoder
-        ? 'You answer for the code in this task: you write it yourself or through your own subagents.'
+        ? `You answer for the code in this task: you write it yourself or through your own subagents, in the task's worktree${i.task.branch ? ` on branch ${i.task.branch}` : ''}.`
         : i.coder
-          ? `"${i.coder.name}" answers for the code in this task. You read and report; ask it for code changes.`
-          : ''
-      : '',
+          ? `"${i.coder.name}" answers for the code in this task. Your edit tools are off: you read and report; ask it for code changes.`
+          : 'No chat answers for the code in this task yet. Your edit tools are off: you read and report.'
+      : 'You are a shared chat: your edit tools are off; you read, research and report. Code is written in a task by its one coder chat; suggest a task with new_task.',
     '',
     'Your card, which other chats read in list_chats:',
     `- What you are for and know: ${i.chat.card.knows || 'not set'}`,

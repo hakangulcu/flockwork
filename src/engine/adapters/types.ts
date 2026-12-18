@@ -32,6 +32,8 @@ export interface StartOptions {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
+  // Every chat but a task's coder reads only: its edit tools are off (plan rule 1). Shell commands stay allowed.
+  readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
   // The app's intro, the chat's card and the merged rule text.
   // Claude: appended to the system prompt. Gemini: sent ahead of the first prompt of a new session.
@@ -65,6 +67,9 @@ export interface ChatProcess {
   // A message from the user while a turn runs: delivered as soon as the CLI allows.
   sendNow(text: string): void;
   answerPermission(requestId: string, allow: boolean): void;
+  // The user's answer to a 'question' item: question text -> answer. Null refuses the question (the user skipped it,
+  // or it could not be read); `note` then says why or holds the user's own words.
+  answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void;
   setModel(model: string): Promise<void>;
   setEffort(effort: Effort): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
