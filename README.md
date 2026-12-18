@@ -114,8 +114,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   reports every 30 seconds while a command runs and ends its commands by itself, so this is mostly about Gemini.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
   Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
-- **Stop and Remove.** Stop ends a chat's turn and keeps it on the map, to go on later. Remove also takes it out of the
-  app; its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
+- **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
+  on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
+  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
   project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.

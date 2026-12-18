@@ -396,12 +396,12 @@ describe('several asks in one call', () => {
   it('one that is refused says why, and the others still go out', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Gemini', Off: 'Claude Work', Full: 'Claude Personal', Ok: 'Claude Work' });
-    await h.cmd({ type: 'stop_chat', chatId: h.chat('Off').id });
     h.proc('Full').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
     await h.waitFor(() => h.chat('Full').state === 'account_limit', 'Full at its limit');
     h.scripts.set('Ok', () => 'ok answer');
     let refused: unknown;
     h.scripts.set('Lead', async (_p, ctx) => {
+      await h.cmd({ type: 'stop_chat', chatId: h.chat('Off').id });
       refused = await ctx.call('ask_many', to('Off', 'Nobody'));
       const r = await ctx.call('ask_many', to('Off', 'Full', 'Nobody', 'Ok', h.chat('Ok').id, 'Lead'));
       expect(r.isError).toBe(false);
@@ -409,7 +409,7 @@ describe('several asks in one call', () => {
     });
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'go' });
     const text = await h.waitFor(resultOf('Lead'), 'Lead result');
-    expect(text).toContain('Your ask to "Off" failed:\nRefused: the user stopped "Off".');
+    expect(text).toContain('Your ask to "Off" failed:\nRefused: the user stopped "Off" at ');
     expect(text).toMatch(/Your ask to "Full" failed:\n.*limit/);
     expect(text).toContain('Your ask to "Nobody" failed:\nNo chat named "Nobody". Use list_chats.');
     expect(text).toContain('Your ask to "Ok" returned:\nok answer');
@@ -433,6 +433,140 @@ describe('several asks in one call', () => {
     await h.waitFor(() => prompts().includes('slow answer'), 'the late answer');
     expect(prompts().match(/Your ask to "Fast" returned:\nfast answer/g)).toHaveLength(1);
     expect(prompts().match(/fast answer/g)).toHaveLength(1);
+  });
+});
+
+describe('a chat the user stopped', () => {
+  const send = (name: string, text = 'go') => h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+  const stop = (name: string) => h.cmd({ type: 'stop_chat', chatId: h.chat(name).id });
+  const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+  const startsOf = (name: string) => h.claude.started.filter((s) => s.name === name).length;
+  const never = () => new Promise<string>(() => {});
+
+  it('gets nothing done through the tools while its CLI still ends, and stays stopped', async () => {
+    h = await startHarness({ stopTimeoutMs: 500 });
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal', Checked: 'Claude Personal' });
+    const [go, check] = [gate(), gate()];
+    const calls: [string, Record<string, unknown>][] = [
+      ['ask', { chat: 'Worker', message: 'late' }],
+      ['ask_many', { asks: [{ chat: 'Worker', message: 'late', reason: 'x', summary: 'x' }] }],
+      ['tell', { chat: 'Worker', message: 'late' }],
+      ['interrupt', { chat: 'Worker', reason: 'x' }],
+      ['open_chat', { name: 'New', account: 'Claude Work', purpose: 'x' }],
+      ['new_task', { name: 'New task', reason: 'x' }],
+    ];
+    const got: unknown[] = [];
+    h.scripts.set('Lead', async (_p, ctx) => {
+      // This one is still being checked when the user presses Stop.
+      const checked = ctx.call('ask', { chat: 'Checked', message: 'late' });
+      await go.promise;
+      for (const [tool, args] of calls) got.push(await ctx.call(tool, args));
+      got.push(await checked);
+      return 'done';
+    });
+    await send('Checked', 'a session of its own');
+    await h.waitFor(resultOf('Checked'), 'Checked has a session');
+    h.engine.snapshot().chats.find((c) => c.name === 'Checked')!.openElsewhere = true;
+    let checking = false;
+    h.claude.listExisting = async () => ((checking = true), await check.promise, []);
+    await send('Lead');
+    await h.waitFor(() => checking, 'the first call is being checked');
+    h.claude.stopBehaviour = 'hang';
+    void stop('Lead');
+    go.open();
+    check.open();
+    await h.waitFor(() => got.length === calls.length + 1, 'every late call answered');
+    for (const r of got) expect(r).toMatchObject({ isError: true, text: expect.stringContaining('The user stopped you') });
+    expect(h.chat('Lead')).toMatchObject({ state: 'stopped', waitingFor: null });
+    expect([turnsOf('Worker').length, turnsOf('Checked').length]).toEqual([0, 1]);
+    expect(h.engine.snapshot().messages.filter((m) => m.from === h.chat('Lead').id)).toEqual([]);
+    expect(h.chat('New')).toBeUndefined();
+    h.claude.stopBehaviour = 'ok';
+  });
+
+  it('a message right after the stop waits until the old CLI has ended, then starts exactly one', async () => {
+    h = await startHarness({ stopTimeoutMs: 150 });
+    await h.setup({ A: 'Claude Work' });
+    h.scripts.set('A', (p) => (p === 'go' ? never() : 'ok'));
+    await send('A');
+    await h.waitFor(() => h.chat('A').state === 'working', 'A works');
+    const old = h.proc('A');
+    h.claude.stopBehaviour = 'hang';
+    const stopped = stop('A');
+    expect(h.chat('A')).toMatchObject({ state: 'stopped', stopping: true });
+    await send('A', 'no, do it this way');
+    await new Promise((r) => setTimeout(r, 50));
+    expect([startsOf('A'), old.killCalls]).toEqual([1, 0]);
+    expect((await h.waitFor(() => turnsOf('A')[1], 'the new turn')).prompt).toBe('no, do it this way');
+    expect([startsOf('A'), old.killCalls]).toEqual([2, 1]);
+    await stopped;
+    expect(h.chat('A').stopping).toBe(false);
+    h.claude.stopBehaviour = 'ok';
+  });
+
+  it.each(['stopped', 'crashed'])('reads what it still waited for when it was %s as notes of its next turn, and is not woken', async (how) => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Lead: 'Claude Work', Quick: 'Claude Personal', Long: 'Claude Personal' });
+    const [quick, long] = [gate(), gate()];
+    h.scripts.set('Quick', () => quick.promise.then(() => 'RESULT-42'));
+    h.scripts.set('Long', () => long.promise.then(() => 'RESULT-43'));
+    h.scripts.set('Lead', async (p, ctx) => {
+      if (p !== 'go') return 'went on';
+      await Promise.all([ctx.call('ask', { chat: 'Quick', message: 'quick job' }), ctx.call('ask', { chat: 'Long', message: 'long job' })]);
+      return 'waiting';
+    });
+    await send('Lead');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result, 'Lead ended on its tickets');
+    if (how === 'stopped') await stop('Lead');
+    else h.proc('Lead').emit({ type: 'exit', code: 1, error: 'boom' });
+    quick.open();
+    const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
+    await h.waitFor(() => status('quick job') === 'answered', 'Quick answered');
+    expect([h.chat('Lead').state, startsOf('Lead')]).toEqual([how, 1]);
+    await send('Lead', 'go on');
+    const { prompt } = await h.waitFor(() => turnsOf('Lead')[1], 'Lead goes on');
+    expect(prompt).toContain('RESULT-42');
+    expect(prompt).not.toContain('"quick job"'); // one note for each ask
+    expect(prompt).toMatch(/"Long" still worked on your ask "long job"/);
+    await h.waitFor(() => turnsOf('Lead')[1]!.result, 'Lead done');
+    long.open();
+    await h.waitFor(() => status('long job') === 'answered', 'Long answered');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(turnsOf('Lead')).toHaveLength(2);
+    await send('Lead', 'and now?');
+    expect((await h.waitFor(() => turnsOf('Lead')[2], 'the next turn')).prompt).toContain('RESULT-43');
+  });
+
+  it("works again for a chat the user wrote to after the stop, also in that chat's running turn, and for no other", async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Loop: 'Claude Work', Checker: 'Claude Personal' });
+    h.scripts.set('Checker', (p) => `checked: ${p.split('\n').at(-1)}`);
+    const go = gate();
+    const refused: string[] = [];
+    h.scripts.set('Loop', async (_p, ctx) => (await ctx.call('tell', { chat: 'Checker', message: 'again' })).text);
+    h.scripts.set('Lead', async (_p, ctx) => {
+      refused.push((await ctx.call('ask', { chat: 'Checker', message: 'one' })).text);
+      await go.promise;
+      return (await ctx.call('ask_many', { asks: [{ chat: 'Checker', message: 'two', reason: 'x', summary: 'x' }] })).text;
+    });
+    await send('Lead');
+    await h.waitFor(() => turnsOf('Lead')[0], 'Lead works');
+    await stop('Checker');
+    await h.waitFor(() => refused[0], 'refused');
+    expect(refused[0]).toMatch(/^Refused: the user stopped "Checker" at .* and has not written to you since; it starts again when the user writes to it or tells you to use it\.$/);
+    await send('Lead', 'start Checker again');
+    // The word was said to Lead: another chat still cannot wake it.
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Loop').id });
+    go.open();
+    expect(await h.waitFor(resultOf('Lead'), 'Lead result')).toContain('checked: two');
+    expect(h.chat('Checker').state).not.toBe('stopped');
+    await stop('Checker'); // a newer stop holds again
+    h.scripts.set('Checker', async () => 'woken');
+    const before = turnsOf('Checker').length;
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('tell', { chat: 'Loop', message: 'go' })).text);
+    await send('Lead', 'wake Loop');
+    expect(await h.waitFor(resultOf('Loop'), 'Loop result')).toMatch(/^Refused: the user stopped "Checker"/);
+    expect(turnsOf('Checker')).toHaveLength(before);
   });
 });
 
@@ -1537,8 +1671,8 @@ describe('after a restart', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
     const sent = () => h.engine.snapshot().messages.find((m) => m.text === 'q');
     await h.waitFor(() => sent()?.status === 'delivered', 'asked');
-    await h.cmd({ type: 'stop_chat', chatId: h.chat('Asker').id });
-    expect(await h.waitFor(() => sent()?.status === 'failed' && sent(), 'ask failed')).toMatchObject({ reason: 'it knows the code', statusReason: null });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Busy').id });
+    expect(await h.waitFor(() => sent()?.status === 'failed' && sent(), 'ask failed')).toMatchObject({ reason: 'it knows the code', statusReason: 'The user stopped "Busy".' });
   });
 
   it('a turn cut by quitting leaves a note and shows as finished', async () => {

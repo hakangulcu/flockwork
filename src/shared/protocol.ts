@@ -193,6 +193,11 @@ export interface Chat {
   // When the user removed it from the app; null = it is in the app. Its CLI session stays, and continue_chat on that
   // session brings the same chat back.
   removedAt: IsoTime | null;
+  stopping?: boolean; // while state is 'stopped': its CLI has not ended yet
+  // When the user last stopped it, and when the user last said something to it. Only the user's word lifts a stop: said to
+  // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
+  stoppedAt?: IsoTime | null;
+  userSpokeAt?: IsoTime | null;
 }
 
 export interface SlashCommand {

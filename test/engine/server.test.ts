@@ -2,10 +2,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { loadAccountEntries } from '../../src/engine/accounts.js';
+import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
+import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
@@ -168,9 +171,11 @@ describe('stopping chats', () => {
       permissionMode: 'auto',
       firstMessage: null,
     });
-    await h.cmd({ type: 'stop_chat', chatId: chat.id });
+    const stopped = h.cmd({ type: 'stop_chat', chatId: chat.id });
     await h.cmd({ type: 'send', chatId: chat.id, text: 'hello' });
+    expect(h.claude.started).toHaveLength(1); // the next CLI waits for the end of the one that still starts
     starting.open();
+    await stopped;
     const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result), 'A answered');
     expect(turn.prompt).toBe('hello');
     expect(h.chat('A').state).toBe('finished_unread');
@@ -204,6 +209,41 @@ describe('stopping chats', () => {
     // A process that does not stop in time is killed with everything it started; one that stopped is not.
     expect(h.proc('Hangs').killCalls).toBe(1);
     expect(h.proc('Late').killCalls).toBe(0);
+  });
+});
+
+describe('CLIs a dead engine left behind', () => {
+  it('are ended when the engine starts, with all they run, before their chat starts again; a process that only has the pid of one is left alone', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', B: 'Claude Work' });
+    const { dataDir } = h;
+    const [a, b] = [h.chat('A').id, h.chat('B').id];
+    await h.close(true);
+    // Like a CLI: in its own group, with a command in a group of its own, and no reaction to SIGTERM.
+    const pidFile = path.join(dataDir, 'command.pid');
+    const cli = spawn('sh', ['-c', 'trap "" TERM; set -m; sh -c \'trap "" TERM; echo $$ > "$0"; while :; do sleep 1; done\' "$0" & wait', pidFile], { detached: true, stdio: 'ignore' });
+    const terminal = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    try {
+      const command = await h.waitFor(() => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')), 'the command runs');
+      const store = new Store(dataDir);
+      store.putProcess({ chatId: a, pid: cli.pid!, startedAt: (await processStart(cli.pid!))! });
+      store.putProcess({ chatId: b, pid: terminal.pid!, startedAt: 'Thu Jan  1 00:00:00 2026' });
+      store.close();
+      h = await startHarness({ dataDir });
+      let alive: boolean[] | null = null;
+      h.scripts.set('A', () => ((alive = [cli.pid!, command].map(isPidAlive)), 'ok'));
+      await h.cmd({ type: 'send', chatId: a, text: 'go on' });
+      expect(await h.waitFor(() => alive, 'A works again')).toEqual([false, false]);
+      expect(isPidAlive(terminal.pid!)).toBe(true);
+    } finally {
+      for (const p of [cli, terminal]) {
+        try {
+          process.kill(-p.pid!, 'SIGKILL');
+        } catch {
+          // gone, as it should be
+        }
+      }
+    }
   });
 });
 
