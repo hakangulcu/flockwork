@@ -121,6 +121,8 @@ function basename(p: unknown): string {
   return typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file';
 }
 
+const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
+
 export function describeTool(name: string, input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
   if (name === 'Bash') return typeof i.command === 'string' ? `Running ${i.command}` : 'Running a command';
@@ -513,12 +515,23 @@ export class Model {
         return 'Starting';
       case 'finished_unread': {
         const last = items.at(-1);
-        if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return 'Cut off when the app quit: your last message may not have been handled';
+        if (last?.type === 'note' && last.text.startsWith('Stopped when the app quit')) return CUT_OFF;
         return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
       }
     }
+    // As in the chat view's rows: a call with no result after a turn end, an app note, or in a chat that does not run is stopped.
+    let ended = c.state !== 'working';
+    let quit = false;
+    const results = new Set<string>();
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
+      if (it.type === 'turn_end') ended = true;
+      if (it.type === 'note') {
+        ended = true;
+        if (it.text.startsWith('Stopped when the app quit')) quit = true;
+      }
+      if (it.type === 'tool_result') results.add(it.callId);
+      if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';

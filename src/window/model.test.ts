@@ -86,6 +86,15 @@ describe('a chat card after a restart', () => {
     const cut = setState(add(start(), { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' }), 'finished_unread');
     expect(info(cut).doing).toBe('Cut off when the app quit: your last message may not have been handled');
   });
+
+  it('never says a cut call still runs once the chat is read (idle)', () => {
+    const call: TranscriptItem = { type: 'tool_call', callId: 't1', name: 'Bash', input: { command: 'sleep 400' }, subagentOf: null };
+    const s = add(start(), call);
+    expect(info(setState(s, 'working')).doing).toBe('Running sleep 400');
+    const quit = add(s, { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
+    expect(info(setState(quit, 'idle')).doing).toBe('Cut off when the app quit: your last message may not have been handled');
+    expect(info(setState(s, 'idle')).doing).toBe('Stopped');
+  });
 });
 
 describe('rules for a new chat', () => {
