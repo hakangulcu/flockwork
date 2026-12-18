@@ -476,8 +476,8 @@ export class Engine {
         );
         if (stopped === undefined) {
           // Its grace would outlast the engine: end it and everything it started (a long Bash) now.
-          this.log(`${id} did not stop within ${this.stopTimeoutMs} ms; killing its process group`);
-          proc.kill();
+          this.log(`${id} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
+          await proc.kill().catch((err: unknown) => this.log(`killing ${id} failed: ${String(err)}`));
         }
       }),
     );

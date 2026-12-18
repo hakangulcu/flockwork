@@ -32,7 +32,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, runCommand, signalGroup, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, killTree, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
@@ -405,9 +405,9 @@ class GeminiChat implements ChatProcess {
     await stopProcessGroup(this.child, this.stopGraceMs);
   }
 
-  kill(): void {
+  async kill(): Promise<void> {
     this.stopping = true;
-    signalGroup(this.child, 'SIGKILL');
+    await killTree(this.child);
   }
 
   // One prompt() is one turn: text given with sendNow meanwhile runs as follow-up prompts, one at a

@@ -132,7 +132,7 @@ export class FakeProcess implements ChatProcess {
     await this.client?.close();
     this.emit({ type: 'exit', code: 0, error: null });
   }
-  kill(): void {
+  async kill(): Promise<void> {
     this.killCalls++;
   }
   on(listener: (e: ChatProcessEvent) => void): () => void {
