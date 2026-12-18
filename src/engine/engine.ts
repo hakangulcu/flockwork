@@ -34,6 +34,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { describeTool, span } from '../shared/describe.js';
+import { startsOnScreen } from '../shared/screen.js';
 import {
   ASK_PROGRESS_MS,
   ASK_WAIT_MS,
@@ -306,7 +307,7 @@ export class Engine {
   private checkingElsewhere = false;
   private readonly accountsFile: string | null;
   readonly screens = new Screens();
-  private claudeScreen: boolean;
+  private ownScreen: Record<Provider, boolean>;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -323,7 +324,7 @@ export class Engine {
     this.saveAccount = options.saveAccount ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
     this.accountsFile = options.accountsFile ?? null;
-    this.claudeScreen = this.store.setting('claudeScreen') !== 'off';
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
     this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
     this.elsewhereTimer.unref();
     this.quietMs = options.quietMs ?? QUIET_MS;
@@ -610,7 +611,7 @@ export class Engine {
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
-      claudeScreen: this.claudeScreen,
+      ownScreen: this.ownScreen,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
     };
   }
@@ -915,7 +916,7 @@ export class Engine {
         resumeSessionId: chat.sessionId,
         sessionCostUsd: chat.sessionId ? this.store.sessionCost(chat.sessionId) : undefined,
         instructions: this.instructionsFor(chat),
-        screen: account.provider === 'claude' && this.claudeScreen ? this.screens.size : null,
+        screen: startsOnScreen(this.ownScreen, account.provider, chat, this.projects.get(chat.projectId)) ? this.screens.size : null,
         mcp: {
           name: MCP_SERVER_NAME,
           url: `${this.mcpBase}/mcp/${chat.id}`,
@@ -3964,10 +3965,10 @@ export class Engine {
       case 'resize_screen':
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows);
         return null;
-      case 'set_claude_screen':
-        this.claudeScreen = cmd.on;
-        this.store.putSetting('claudeScreen', cmd.on ? 'on' : 'off');
-        this.emit({ type: 'claude_screen', on: cmd.on });
+      case 'set_own_screen':
+        this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
+        this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
+        this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
         return null;
       case 'create_project': {
         const badName = nameProblem(cmd.name.trim()) ?? (await branchNameProblem(cmd.baseBranch.trim()));

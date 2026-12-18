@@ -17,7 +17,7 @@ The screenshot shows the demo data (`--demo`), not real chats.
   run `claude` in a terminal and type `/login`. The app was tested with Claude Code 2.1.352 and 2.1.353;
   other versions usually work, and Setup says when yours is not the tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
-  Tested with agy 1.6.0.
+  Tested with agy 1.6.0 and 1.6.1.
 
 The app never installs, updates or signs in to a CLI for you, and never handles logins or billing.
 
@@ -91,7 +91,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   127.0.0.1.
 - Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills, hooks and MCP servers, and
   agy's own settings. Claude chats on a screen get hooks and a status line of the app's on top, with `--settings` for that
-  process only; they report to the engine on 127.0.0.1. Your own hooks and status line keep running.
+  process only; they report to the engine on 127.0.0.1. Your own hooks and status line keep running. Gemini chats on a screen
+  get the app's tools and rules as an agy plugin in a folder of the chat, and settings of the app's, for that process only.
 
 ## Behaviour to know
 
@@ -99,11 +100,14 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
   only in a task, by the one chat that answers for its code, in the task's worktree. For Gemini the app refuses every
   tool that agy does not report as one that reads, searches, fetches, thinks or runs a command, as far as agy asks
-  before it uses the tool; a harmless tool of an unknown kind is refused too. Not covered: shell commands, which can
+  before it uses the tool; a harmless tool of an unknown kind is refused too. On a screen, agy itself refuses its edit tools
+  and the tools of your MCP servers; those of another plugin ask on the screen. Not covered: shell commands, which can
   change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
-  strictest mode asks before file edits only: shell commands your agy settings allow run without asking.
+  strictest mode asks before file edits only: shell commands your agy settings allow run without asking. A Gemini chat on a
+  screen runs in agy's own auto mode, which still asks before a command that cannot be undone. Its requests are answered on
+  its screen only; the card says what it asks.
 - **Ask first and other chats.** When an Ask first chat wants to ask or tell a chat in Auto, you are asked once for that
   pair; your yes is kept. A chat it opens starts in Ask first too. Not covered: what the Auto chat then does, an answer to
   a question the Auto chat asked, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
@@ -132,7 +136,15 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   folder Claude Code does not know yet, the card says "Needs you" until you answer its trust question on the screen. A model,
   effort or permission mode set on the map starts the CLI again in the same session, once it is idle. `/exit` stops the chat.
   Setup > **Claude chats** > **No screen** runs the chats that start from then on without one, drawn as below.
-- **A chat as its terminal.** Gemini chats, and Claude chats without a screen, open as a terminal that the app draws: what
+- **A Gemini chat on its own screen.** The same with Antigravity (`agy`). Its permissions and questions are answered on the
+  screen; the card shows what it asks. agy cannot put half a text away: while something may stand in its line, a message
+  waits, and the card says what to press. The app never presses Enter there, which would also say yes to a permission that has
+  just opened: it sends with Alt+M. For that, Enter during a turn waits for the turn's end, also if your agy settings send at
+  once. agy asks in each new folder whether you trust it; so that no chat in a
+  task waits for that, only Gemini chats in the project's own folder get a screen, and those in a worktree run without one.
+  Esc on the screen puts a message that the chat had not read back into the line; the app takes its own out again. Setup >
+  **Gemini chats** > **No screen** runs the chats that start from then on without one.
+- **A chat as its terminal.** Chats without a screen open as a terminal that the app draws: what
   the chat writes, thinks, runs and changes, as it happens. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and
   `/resume` work there with the keyboard, and Esc stops the chat. **Chat** in the header shows the messages only.
 - **`!command`** runs a command in the chat's folder with your login shell, as you, also while the chat works. Only you can
@@ -165,8 +177,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 
 - **Chat sessions** stay where the CLIs keep them, like terminal chats: Claude's in `~/.claude*/projects`, agy's
   in its own folder under `~/.gemini`. They show in each CLI's own resume list.
-- **agy** saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/orchestrator/`. Delete that folder
-  to remove them.
+- **agy** saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/`, in `orchestrator` and
+  `orchestrator_orchestrator`. Delete those folders to remove them.
 - **Task worktrees** in `~/.orchestrator/worktrees`, and their `task/<name>` branches in your repositories.
   Finish in the app removes a task's worktree when nothing in it is unsaved, unpushed or unmerged (a squash or rebase
   merge counts as merged). Otherwise the task stays open and shows what is in the way; **Finish anyway** closes it and

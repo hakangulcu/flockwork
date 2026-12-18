@@ -104,6 +104,16 @@ export async function withEmptyDir<T>(fn: (dir: string) => Promise<T>): Promise<
   }
 }
 
+// One line of JSON; null for anything else.
+export function parseLine(line: string): Record<string, any> | null {
+  try {
+    const value = JSON.parse(line);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseVersion(text: string): string | null {
   return /(\d+\.\d+\.\d+)/.exec(text)?.[1] ?? null;
 }

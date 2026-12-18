@@ -1,6 +1,7 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import { startsOnScreen } from '../../shared/screen';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { withoutProject } from '../model';
@@ -228,9 +229,14 @@ export class DemoEngine implements Connection {
         this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, removedAt: now });
         return null;
       }
-      case 'restart_chat':
-        this.updateChat(body.chatId, { state: 'idle', waitingFor: null, runs: this.app.claudeScreen ? 'screen' : 'plain' });
+      case 'restart_chat': {
+        const c = this.chat(body.chatId);
+        if (!c) throw new Error('No such chat.');
+        const provider = this.app.accounts.find((a) => a.id === c.accountId)?.provider ?? 'claude';
+        const screen = startsOnScreen(this.app.ownScreen, provider, c, this.app.projects.find((p) => p.id === c.projectId));
+        this.updateChat(c.id, { state: 'idle', waitingFor: null, runs: screen ? 'screen' : 'plain' });
         return this.chat(body.chatId);
+      }
       case 'rescan_accounts':
         return this.app.accounts;
       case 'stop_task':
@@ -465,8 +471,8 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'chat', chat });
         return chat;
       }
-      case 'set_claude_screen':
-        this.emit({ type: 'claude_screen', on: body.on });
+      case 'set_own_screen':
+        this.emit({ type: 'own_screen', provider: body.provider, on: body.on });
         return null;
       case 'open_screen':
         queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));

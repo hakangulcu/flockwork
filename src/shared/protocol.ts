@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /* ---------- basics ---------- */
 
@@ -429,7 +429,7 @@ export interface AppState {
   pairs: PairCount[];
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
-  claudeScreen: boolean; // Claude chats that start from now on get a screen of their own
+  ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
 }
 
@@ -445,7 +445,7 @@ export type EngineEvent =
   | { type: 'rules'; rules: RuleSet }
   | { type: 'transcript'; event: TranscriptEvent }
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
-  | { type: 'claude_screen'; on: boolean }
+  | { type: 'own_screen'; provider: Provider; on: boolean }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number } }
@@ -512,7 +512,7 @@ export type WindowCommandBody =
   | { type: 'close_screen'; chatId: Id }
   | { type: 'type_screen'; chatId: Id; data: string }
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number }
-  | { type: 'set_claude_screen'; on: boolean } // for Claude chats that start from now on
+  | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
   | { type: 'run_shell'; chatId: Id; command: string }

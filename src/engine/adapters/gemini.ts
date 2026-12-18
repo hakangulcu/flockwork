@@ -1,4 +1,5 @@
-// The Gemini adapter: drives Antigravity (`agy acp`) through the Agent Client Protocol, one process per chat.
+// The Gemini adapter: one Antigravity (`agy`) process per chat, on a screen of its own (gemini-screen.ts) or without one. Here:
+// `agy acp`, through the Agent Client Protocol.
 //
 // How agy behaves (agy 1.6.0, checked live):
 // - session/new connects the session's MCP servers before it answers: the app server saw
@@ -41,12 +42,15 @@ import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
+import { writeChatFolder } from './gemini-config.js';
+import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
+import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
-export const TESTED_AGY_VERSIONS = ['1.6.0'];
+export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
 // else that fails says nothing about the sign-in.
 const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
@@ -60,6 +64,8 @@ export interface GeminiAdapterOptions {
   // agy takes the folder as part of the workspace, so commands in its sandbox could also change .git/hooks and .git/config,
   // which git then runs and reads outside every sandbox.
   repoGitFolder?: boolean;
+  home?: string; // default: the user's home folder
+  configDir?: string; // a folder of this adapter's own for the files of the chats on a screen; emptied when the adapter is made
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
   stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
 }
@@ -73,6 +79,44 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   const command = () => findCli(options.command ?? 'agy'); // looked up on every use: an install is found without a restart
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopGraceMs = options.stopGraceMs ?? 1_000;
+  const home = options.home ?? os.homedir();
+  let models: ModelInfo[] = []; // as `agy models` last listed them
+  const listModels = async (agy: string, cwd: string) => (models = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: chatEnv(), timeoutMs: 60_000 })));
+  // What an engine that was killed left behind.
+  if (options.configDir) fs.rmSync(options.configDir, { recursive: true, force: true });
+
+  async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }): Promise<ChatProcess> {
+    const { spawn: spawnPty } = loadPty();
+    if (!models.length) await listModels(agy, home).catch(() => {}); // it starts with what it was told, then
+    if (options.configDir) fs.mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
+    const dir = fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-')); // only the user can read it
+    const onExit = () => fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
+      // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
+      const model = modelName(models, o.model, o.effort);
+      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
+      if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
+      const env = { ...chatEnv(), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
+      const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
+      const brain = path.join(home, '.gemini/antigravity-cli/brain');
+      return new GeminiScreen({
+        pty,
+        sessionId: o.resumeSessionId,
+        brain,
+        dir,
+        server: o.mcp.name,
+        model: models.find((m) => m.id === o.model)?.label ?? null,
+        effort: (model.slice(o.model.length + 1) || null) as Effort | null,
+        permissionMode: o.permissionMode,
+        stopGraceMs,
+        onExit,
+      });
+    } catch (err) {
+      onExit();
+      throw err;
+    }
+  }
 
   return {
     provider: 'gemini',
@@ -86,18 +130,16 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
           .then(parseVersion)
           .catch(() => null);
         let signedOut = false;
-        const models = await runCommand(agy, [...commandArgs, 'models'], { cwd: dir, env: chatEnv(), timeoutMs: 60_000 })
-          .then(parseModels)
-          .catch((error: Error) => {
-            signedOut = SIGNED_OUT.test(error.message);
-            return null;
-          });
+        const listed = await listModels(agy, dir).catch((error: Error) => {
+          signedOut = SIGNED_OUT.test(error.message);
+          return null;
+        });
         return {
           installed: true,
           // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
-          signedIn: models?.length ? true : signedOut ? false : null,
+          signedIn: listed?.length ? true : signedOut ? false : null,
           plan: lastPlan,
-          models: models ?? [],
+          models: listed ?? [],
           cliVersion,
           testedVersion: cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion),
         } satisfies AccountProbe;
@@ -107,6 +149,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     async start(startOptions) {
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
+      if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen);
       const child = await spawnAcp(agy, commandArgs, startOptions.cwd);
       const chat = new GeminiChat(child, startOptions, stopGraceMs, options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null);
       try {
@@ -205,6 +248,20 @@ export function parseModels(text: string): ModelInfo[] {
   }
   for (const model of byId.values()) model.efforts.sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
   return [...byId.values()];
+}
+
+// The model as --model takes it: its id and the thinking level ("gemini-4-neon-high"). A level that the model does not have is
+// the nearest below it: agy would start another model for a name it does not know.
+export function modelName(models: ModelInfo[], id: string, effort: Effort | null): string {
+  const known = models.find((m) => m.id === id);
+  if (!effort || known?.efforts.length === 0) return id;
+  const level = known ? (nearest(effort, known.efforts) ?? known.efforts[0]!) : effort;
+  return `${id}-${level}`;
+}
+
+// The same level, else the nearest below it that is offered.
+function nearest(effort: Effort, offered: readonly string[]): string | undefined {
+  return EFFORTS.slice(0, EFFORTS.indexOf(effort) + 1).reverse().find((e) => offered.includes(e));
 }
 
 // agy's /usage answer (1.6.0) is markdown; its Gemini quotas read
@@ -579,10 +636,7 @@ class GeminiChat implements ChatProcess {
   private thoughtLevel(effort: Effort): string {
     const option = this.configOptions.find((o) => o.id === 'thought_level');
     const offered = option ? flatOptions(option) : [];
-    for (let i = EFFORTS.indexOf(effort); i >= 0; i--) {
-      if (offered.includes(EFFORTS[i]!)) return EFFORTS[i]!;
-    }
-    return offered[0] ?? effort;
+    return nearest(effort, offered) ?? offered[0] ?? effort;
   }
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {

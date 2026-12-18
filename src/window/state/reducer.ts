@@ -64,8 +64,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
   switch (action.type) {
     case 'account':
       return { ...state, app: { ...app, accounts: upsert(app.accounts, action.account, (a, b) => a.id === b.id) } };
-    case 'claude_screen':
-      return { ...state, app: { ...app, claudeScreen: action.on } };
+    case 'own_screen':
+      return { ...state, app: { ...app, ownScreen: { ...app.ownScreen, [action.provider]: action.on } } };
     case 'limits':
       return { ...state, app: { ...app, limits: upsert(app.limits, action.limits, (a, b) => a.accountId === b.accountId) } };
     case 'project':

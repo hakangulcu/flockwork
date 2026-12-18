@@ -91,15 +91,6 @@ export function toQuestions(input: unknown): UserQuestion[] {
     }));
 }
 
-export function parseLine(line: string): Json | null {
-  try {
-    const value = JSON.parse(line);
-    return value && typeof value === 'object' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 export function epochToIso(value: unknown): string | null {
   return typeof value === 'number' && value > 0 ? new Date(value * 1000).toISOString() : null;
 }

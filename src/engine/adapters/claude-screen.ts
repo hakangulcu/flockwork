@@ -18,44 +18,32 @@
 // - Its list of background agents moves the session into a process that outlives it: CLAUDE_CODE_DISABLE_AGENT_VIEW.
 
 import { randomUUID } from 'node:crypto';
-import { EventEmitter } from 'node:events';
-import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
-import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, num, ownPids, parseLine, toQuestions, toolResult, type Json } from './claude-common.js';
+import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
+import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
-import { EventHub, killTree, slashName, stopProcess } from './common.js';
-import { PtyScreen } from './pty-screen.js';
-import { TOOL_TIMEOUT_MS, type ChatProcess, type ChatProcessEvent, type PromptImage } from './types.js';
+import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { slashName } from './common.js';
+import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', COLORTERM: 'truecolor' };
 
-const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
 const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
-const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
-const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
 const NO_HOOKS = 'Claude runs, but its hooks do not reach the app: your Claude settings may turn them off. Turn them on, or choose "No screen" for Claude chats in Setup.';
 const HALF_TYPED = 'A message waits: something may be half typed on its screen. Send it, or clear the line with Ctrl+C.';
 const MENU_OPEN = 'A message waits: a menu is open on its screen. Close it there.';
 const NOT_TAKEN = 'The app typed a message on its screen, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
-const INTERRUPTED = 'You interrupted it on its screen.';
-
-// As the app types it: without colours, and no text can end its own paste.
-const plain = (text: string): string => stripVTControlCharacters(text).replaceAll('\x1b', '');
-// The same text, whatever the CLI did to its spaces, line ends, accents and the signs nobody sees.
-const squash = (text: string): string => plain(text).replace(/\[Image #\d+\]/g, '').normalize('NFC').replace(/[\s\p{C}\p{M}\ufffd]+/gu, '');
-const paste = (text: string): string => `\x1b[200~${text}\x1b[201~`;
-
 // The keys that put a text into the line as it is, and send it.
 export function typed(text: string): string {
   // A sign that means something at the start of the line does not after a space.
@@ -64,55 +52,6 @@ export function typed(text: string): string {
   if (safe.endsWith('\\')) safe += ' ';
   const lines = safe.split(/\r\n|\r|\n/);
   return `${lines.map((l) => (l.match(PIECE) ?? ['']).map(paste).join('')).join('\n')}\r`;
-}
-
-const sizeOf = (file: string): number => statSync(file, { throwIfNoEntry: false })?.size ?? 0;
-
-// The new lines of a file that is only ever added to.
-class Tail {
-  private rest = Buffer.alloc(0);
-  private watcher: FSWatcher | null = null;
-
-  constructor(
-    readonly file: string,
-    private offset: number,
-    private readonly onChange: () => void,
-  ) {}
-
-  read(): Json[] {
-    let fd: number;
-    try {
-      fd = openSync(this.file, 'r');
-    } catch {
-      return []; // not made yet
-    }
-    try {
-      this.watcher ??= watch(this.file, () => this.onChange()).on('error', () => {});
-      const chunk = Buffer.alloc(Math.max(0, fstatSync(fd).size - this.offset));
-      if (!chunk.length) return [];
-      const n = readSync(fd, chunk, 0, chunk.length, this.offset);
-      this.offset += n;
-      const all = Buffer.concat([this.rest, chunk.subarray(0, n)]);
-      const end = all.lastIndexOf(10) + 1;
-      this.rest = Buffer.from(all.subarray(end));
-      return all.subarray(0, end).toString('utf8').split('\n').flatMap((l) => parseLine(l) ?? []);
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  close(): void {
-    this.watcher?.close();
-  }
-}
-
-// A message on its way into the CLI's line. typed: written there, and not confirmed yet.
-interface Out {
-  text: string;
-  images: PromptImage[];
-  prompt: boolean; // it starts the turn
-  typed: boolean;
-  stuck?: boolean; // typed long ago: it goes again once the line is known to be empty
 }
 
 export interface ScreenChatOptions {
@@ -129,26 +68,16 @@ export interface ScreenChatOptions {
   onExit: () => void;
 }
 
-export class ScreenChat implements ChatProcess {
+export class ScreenChat extends CliScreen implements ChatProcess {
   readonly provider = 'claude' as const;
-  readonly screen: PtyScreen;
-  private readonly hub = new EventHub();
-  private readonly pty: IPty;
-  private readonly child: EventEmitter & { pid: number; exitCode: number | null; signalCode: null; stdin: { end(): void } };
-  private readonly line: InputLine;
-  private state: 'working' | 'needs_permission' | 'idle' = 'idle';
-  private ready = false; // its first hook came
-  private takesKeys = false; // before that its line takes a text, but loses the Enter
-  private exited = false;
-  private stopping = false;
-  private interrupting = false;
+  protected readonly cli = 'claude';
+  protected readonly line: InputLine;
   private sessionId: string;
   private tail: Tail | null = null;
   private readonly lines: Json[] = []; // of the transcript, not handled yet
   private reading = false;
 
   private turnOpen = false; // the engine's turn: from prompt() or 'typed' to its one turn_end
-  private busy = false; // the CLI works on a prompt
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private readonly spent = new Map<string, { input: number; cached: number; output: number }>(); // by reply: each of its blocks repeats it
   private lastWords = ''; // the last text of this prompt in the transcript
@@ -159,15 +88,11 @@ export class ScreenChat implements ChatProcess {
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
   private lastPrompt = '';
+  private touched = false; // the user typed into the line since the app began to
 
-  private readonly outbox: Out[] = [];
   private unread: string[] = []; // taken during a prompt, and not read by the model yet
-  private late: { text: string; at: number }[] = []; // typed, and given up on before the CLI took them
   private left: string[] = []; // while the app stops it: what the model has not read
   private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
-  private command: { at: number } | null = null; // the first of the outbox is a slash command, and runs
-  private held: string | null = null; // the user's keys while the app types
-  private waits: string | null = null;
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
   private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
@@ -187,43 +112,23 @@ export class ScreenChat implements ChatProcess {
   private manualAt = 0; // when the CLI said, unasked, that it asks first
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
-  private readonly timers = new Set<NodeJS.Timeout>();
-  private pumpTimer: NodeJS.Timeout | undefined;
-  private confirmTimer: NodeJS.Timeout | undefined;
   private readonly lookTimer: NodeJS.Timeout;
-  private lastAlive = 0;
-  private firstOutput = ''; // until it starts: why it could not
 
   constructor(private readonly options: ScreenChatOptions) {
-    this.pty = options.pty;
+    super(options.pty, options.stopGraceMs);
     this.sessionId = options.sessionId;
     this.costSoFar = options.costSoFar;
     this.shown = { model: null, effort: null, mode: options.permissionMode };
     this.chosen = options.permissionMode;
-    this.child = Object.assign(new EventEmitter(), { pid: this.pty.pid, exitCode: null, signalCode: null, stdin: { end: () => this.terminate() } });
-    this.screen = new PtyScreen(this.pty, (data) => this.userTyped(data));
     this.line = new InputLine(
       () => (this.requests.size || this.status() === 'waiting' ? 'menu' : this.busy ? 'busy' : null),
       () => this.screen.size.cols,
     );
-    this.screen.onData((data) => {
-      if (!this.ready) this.firstOutput = (this.firstOutput + data).slice(-4_000);
-      else this.alive(); // it draws all the time while it works
-    });
     ownPids.add(this.pty.pid);
     this.emit({ type: 'session', sessionId: this.sessionId });
-    this.pty.onExit(({ exitCode, signal }) => this.onExit(exitCode, signal ?? 0));
     this.after(START_MS, () => this.notStarted());
     this.lookTimer = setInterval(() => this.look(), 500);
     this.lookTimer.unref();
-  }
-
-  get pid(): number | null {
-    return this.pty.pid;
-  }
-
-  on(listener: (event: ChatProcessEvent) => void): () => void {
-    return this.hub.on(listener);
   }
 
   /* ---------- what the engine asks for ---------- */
@@ -273,7 +178,7 @@ export class ScreenChat implements ChatProcess {
     for (const until = Date.now() + 1_000; waiting() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 20));
     const lost = waiting();
     if (lost) this.late.push({ text: typing!.text, at: Date.now() });
-    clearTimeout(this.confirmTimer);
+    this.confirmed();
     this.left = [...this.unread, ...this.outbox.filter((o) => !o.prompt).map((o) => o.text)];
     this.outbox.length = 0;
     this.command = null;
@@ -305,45 +210,16 @@ export class ScreenChat implements ChatProcess {
     return left;
   }
 
-  async stop(): Promise<void> {
-    if (this.exited) return;
-    this.stopping = true;
-    await stopProcess(this.child, this.options.stopGraceMs, this.busy ? () => this.interrupt() : undefined);
-  }
-
-  async kill(): Promise<void> {
-    this.stopping = true;
-    await killTree(this.child);
-  }
-
   /* ---------- the line: the user's keys, and the app's messages ---------- */
 
-  private userTyped(data: string): void {
-    const keys = data.replaceAll('\x1a', ''); // Ctrl+Z would stop the CLI for good: no shell is there to bring it back
-    if (!keys || this.exited) return;
-    if (this.held !== null) {
-      this.held += keys;
-      return;
-    }
-    this.line.push(keys);
+  protected onKeys(keys: string): void {
+    if (!this.asks()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     if (keys.includes('\x1b[Z')) this.mayPlan = true; // Shift+Tab: the next hook tells the mode
-    this.pty.write(keys);
   }
 
-  private releaseKeys(): void {
-    const keys = this.held;
-    this.held = null;
-    if (keys) this.userTyped(keys);
-  }
-
-  private justTyped(): boolean {
-    return Date.now() - this.line.lastKey < TYPING_MS;
-  }
-
-  // Why nothing can be typed now: '' for a moment, else what the user can do about it. Null when the line is free.
-  private blocked(): string | null {
+  protected blocked(): string | null {
     if (this.requests.size || this.ending || this.justTyped()) return '';
     if (this.status() !== 'waiting') {
       this.limitMenu = null;
@@ -357,46 +233,48 @@ export class ScreenChat implements ChatProcess {
     return '';
   }
 
-  // Types the next message once the line is free, one at a time.
-  private pump(): void {
-    clearTimeout(this.pumpTimer);
-    const out = this.outbox[0];
-    if (!out || !this.takesKeys || this.exited || this.interrupting) return;
-    if (out.typed && !out.stuck) return;
-    if (out.stuck && this.line.state === 'empty') out.typed = out.stuck = false;
-    if (!out.typed) {
-      const why = this.blocked();
-      this.setWaits(why || null);
-      if (why === null) return void this.type(out);
-    }
-    this.pumpTimer = setTimeout(() => this.pump(), 200);
-    this.pumpTimer.unref();
+  protected asks(): boolean {
+    return this.requests.size > 0 || this.status() === 'waiting';
   }
 
-  private async type(out: Out): Promise<void> {
+  protected async type(out: Out): Promise<void> {
     out.typed = true;
     this.held = '';
+    this.touched = false;
+    const gone = () => this.exited || !this.outbox.includes(out);
+    // A question that opens meanwhile would take the text and its Enter for the answer. What is in the line stays, under it.
+    const answered = async () => {
+      while (!gone() && this.asks()) {
+        this.releaseKeys(); // the user answers it
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return !gone() && !this.touched;
+    };
     let keys = this.line.state === 'text' ? '\x13' : '';
     for (const image of out.images) {
+      if (!(await answered())) break;
       const file = path.join(this.options.dir, `${randomUUID()}.${image.mimeType.split('/')[1]}`);
       writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600 });
       this.pty.write(keys + paste(file.replaceAll(' ', '\\ ')));
       keys = '';
       await new Promise((r) => setTimeout(r, 500)); // the CLI reads the file
     }
-    if (this.exited || !this.outbox.includes(out)) return this.releaseKeys();
+    const free = await answered();
+    if (gone()) return this.releaseKeys();
+    if (!free) {
+      // The user typed next to the image: it goes again, whole, once the line is empty.
+      out.stuck = this.line.appText = true;
+      this.setWaits(NOT_TAKEN);
+      return this.pump();
+    }
+    this.held ??= '';
     this.pty.write(keys + typed(out.text));
     if (slashName(out.text)) this.command = { at: Date.now() };
     this.after(1_000, () => {
       if (this.outbox[0] === out && !this.command) this.line.appText = true;
       this.releaseKeys();
     });
-    this.confirmTimer = setTimeout(() => {
-      if (this.outbox[0] !== out || this.command) return;
-      out.stuck = true;
-      this.setWaits(NOT_TAKEN);
-      this.pump();
-    }, CONFIRM_MS);
+    this.confirm(out, CONFIRM_MS, NOT_TAKEN);
   }
 
   // The CLI took a message: one the app typed, the user's, or one of its own.
@@ -406,11 +284,12 @@ export class ScreenChat implements ChatProcess {
     const out = this.outbox[0];
     const isOut = !!out?.typed && (!!this.command || text.includes(squash(out.text)));
     // Only an Enter in the window makes it the user's word: a command that runs in the chat could call the hook too.
-    const byUser = !own && (!isOut || out.stuck) && this.line.entered() && !isOut;
+    if (!own && !isOut && this.tookLate(prompt)) return; // the CLI was told to stop it
+    const byUser = !own && (!isOut || out.stuck) && this.line.entered(prompt) && !isOut;
     if (isOut || (out?.typed && !byUser && !own)) {
       this.outbox.shift();
       this.command = null;
-      clearTimeout(this.confirmTimer);
+      this.confirmed();
       this.line.took();
       this.setWaits(null);
       if ((prompt.match(/\[Image #\d+\]/g)?.length ?? 0) < out.images.length) {
@@ -420,10 +299,7 @@ export class ScreenChat implements ChatProcess {
       this.lastPrompt = out.text;
       this.ending?.now(); // the turn goes on with it
     } else {
-      this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
-      const late = this.late.findIndex((l) => !byUser && text.includes(squash(l.text)));
-      // The engine has this one back, and sends it again; the CLI was told to stop it.
-      if (late >= 0) return void this.late.splice(late, 1);
+      if (!byUser && this.tookLate(prompt, true)) return;
       this.ending?.now();
       if (byUser) {
         this.line.sent();
@@ -628,6 +504,7 @@ export class ScreenChat implements ChatProcess {
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
     this.requests.set(requestId, { call, tool, input, at: Date.now() });
+    this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
       const questions = toQuestions(input);
@@ -820,7 +697,7 @@ export class ScreenChat implements ChatProcess {
     this.outbox.length = 0;
     this.unread = [];
     this.command = null;
-    clearTimeout(this.confirmTimer);
+    this.confirmed();
     this.setWaits(null);
     this.turnOpen = false;
     const spent = [...this.spent.values()];
@@ -859,6 +736,7 @@ export class ScreenChat implements ChatProcess {
 
   // Twice a second while a turn is open: what no hook tells.
   private look(): void {
+    this.giveBack();
     if (!this.turnOpen || this.interrupting) return;
     this.readTranscript();
     const status = this.status();
@@ -893,69 +771,14 @@ export class ScreenChat implements ChatProcess {
     }
   }
 
-  // At most one sign a second.
-  private alive(): void {
-    if (Date.now() - this.lastAlive < 1_000) return;
-    this.lastAlive = Date.now();
-    this.emit({ type: 'alive' });
-  }
-
-  private onExit(code: number, signal: number): void {
+  protected onEnd(): void {
     this.readTranscript();
-    this.exited = true;
-    this.child.exitCode = code;
-    for (const t of this.timers) clearTimeout(t);
-    clearTimeout(this.pumpTimer);
-    clearTimeout(this.confirmTimer);
     clearInterval(this.lookTimer);
     this.tail?.close();
     ownPids.delete(this.pty.pid);
     for (const r of this.requests.values()) r.call.reply();
     this.requests.clear();
     this.options.onExit();
-    const byUser = !this.stopping && this.ready && code === 0 && !signal;
-    const said = this.ready ? '' : stripVTControlCharacters(this.firstOutput).split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).slice(-5).join('\n');
-    const error = this.stopping || byUser ? null : said || `claude exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})`;
-    this.emit({ type: 'exit', code, error, ...(byUser ? { byUser } : {}) });
-    this.child.emit('exit');
-  }
-
-  private terminate(): void {
-    try {
-      this.pty.kill('SIGTERM');
-    } catch {
-      // already gone
-    }
-  }
-
-  private after(ms: number, then: () => void): NodeJS.Timeout {
-    const timer = setTimeout(() => {
-      this.timers.delete(timer);
-      then();
-    }, ms);
-    timer.unref();
-    this.timers.add(timer);
-    return timer;
-  }
-
-  private emit(event: ChatProcessEvent): void {
-    this.hub.emit(event);
-  }
-
-  private item(item: TranscriptItem): void {
-    this.emit({ type: 'item', item });
-  }
-
-  private setState(state: 'working' | 'needs_permission' | 'idle'): void {
-    if (this.state === state) return;
-    this.state = state;
-    this.emit({ type: 'state', state });
-  }
-
-  private setWaits(why: string | null): void {
-    if (this.waits === why) return;
-    this.waits = why;
-    this.emit({ type: 'waits', why });
   }
 }
 

@@ -1,16 +1,17 @@
-// A Claude chat on its CLI's own screen: the terminal the user knows, live. The engine runs the CLI and keeps what it drew;
+// A chat on its CLI's own screen: the terminal the user knows, live. The engine runs the CLI and keeps what it drew;
 // this draws it and sends the keys. Nothing here reads the screen: what the chat does is in the transcript.
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { GIVE_WORK, type Chat, type Id } from '../../shared/protocol';
+import { startsOnScreen } from '../../shared/screen';
 import { Model } from '../model';
 import { onScreen } from '../state/screens';
 import { PermissionCard, type Run } from './chat';
 
 // Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
 export const hasScreen = (model: Model, c: Chat): boolean =>
-  model.account(c.accountId).provider === 'claude' && !c.openElsewhere && (c.runs ? c.runs === 'screen' : model.app.claudeScreen);
+  !c.openElsewhere && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
 
 // Dark in both themes, as the CLI's colours are made for it.
 const THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
@@ -43,6 +44,7 @@ export function Screen(props: {
   }, [starts, c.id]);
   // The app's own requests: the CLI's are on its screen.
   const asks = model.infoOf(c).open.filter((o) => o.tool === GIVE_WORK);
+  const cli = model.account(c.accountId).provider === 'claude' ? 'Claude' : 'Antigravity';
   return (
     <>
       {asks.map((o) => (
@@ -62,12 +64,12 @@ export function Screen(props: {
         <Live c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
         <div className="screen">
-          <p>Starting Claude…</p>
+          <p>Starting {cli}…</p>
         </div>
       ) : (
         <>
           <div className="ro">
-            Claude does not run here now.{' '}
+            {cli} does not run here now.{' '}
             <button className="mini" onClick={() => void start()}>
               Start it
             </button>
