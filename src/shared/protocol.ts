@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /* ---------- basics ---------- */
 
@@ -142,6 +142,27 @@ export interface FinishResult {
   ignored: string[];
   checkedAt: IsoTime;
 }
+
+// Where a task's branch stands on its way into its base branch, read from git when asked.
+export interface MergeState {
+  way: 'merge' | 'push'; // without a remote the app merges it; with one it pushes the branch, and the merge is done there
+  branch: string; // task/<name>
+  base: string; // "main", or "origin/main" with a remote, as last fetched
+  // empty: no commit yet. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
+  // landed: the base has all of it.
+  step: 'empty' | 'blocked' | 'ready' | 'conflict' | 'pushed' | 'landed';
+  commits: number; // not in the base yet; with a remote, not on it yet
+  behind: boolean; // the base went on since
+  conflicts: string[]; // the files in conflict: still open when `unfinished`, else foreseen and nothing touched
+  unfinished: boolean; // a merge of the base waits in the task worktree
+  blocker: (FinishBlocker & { ask: CoderJob | null }) | null; // for 'blocked'; ask: what the coder can do about it
+  link: string | null; // GitHub's page to compare the pushed branch with its base
+  running: 'merge' | 'push' | null; // the app is at it now
+}
+
+// What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
+// merge what others pushed to the branch.
+export type CoderJob = 'commit' | 'merge' | 'pull';
 
 /* ---------- chats ---------- */
 
@@ -395,6 +416,12 @@ export type WindowCommandBody =
   | { type: 'finish_task'; taskId: Id; deleteIgnored?: { entries: string[]; listedAt: IsoTime }; anyway?: boolean }
   // Opens a done task again, while its worktree and branch are still there. Its chats stay stopped. Reply data: Task.
   | { type: 'reopen_task'; taskId: Id }
+  // An open task's branch. These five reply with a MergeState; only the user can send them, no chat can.
+  | { type: 'get_merge'; taskId: Id }
+  | { type: 'merge_task'; taskId: Id } // moves the base to the branch, by fast-forward; does nothing unless the step is 'ready'
+  | { type: 'push_task'; taskId: Id } // pushes the task branch, never by force; does nothing unless the step is 'ready'
+  | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
+  | { type: 'ask_coder'; taskId: Id; job: CoderJob } // sends the coder the request as the user's message; starts a stopped one
   | {
       type: 'open_chat';
       projectId: Id;
