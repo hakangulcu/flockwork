@@ -1,17 +1,19 @@
-// The right panel: one chat, one task, the setup, or the rules.
+// The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, WindowCommandBody } from '../../shared/protocol';
 import { RemoveButton } from '../map/MapView';
 import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
-import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
+import { ChatMemory, ChatSettings, Composer, ComposerFooter, FromChat, HandOver, PermissionCard, QuestionCard } from './chat';
+import { ExchangePanel } from './messages';
+import { Markdown } from './Markdown';
 import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 
-export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
+export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 export interface PanelProps {
@@ -43,6 +45,8 @@ export function SidePanel(props: PanelProps) {
   if (panel === 'chat' && model.chat(sel)) body = <ChatPanel key={sel!} {...props} c={model.chat(sel)!} />;
   else if (panel === 'task' && sel?.startsWith('t:') && model.task(sel.slice(2)))
     body = <TaskPanel {...props} t={model.task(sel.slice(2))!} />;
+  else if (panel === 'message' && sel?.startsWith('m#') && model.exchange(sel.slice(2)))
+    body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'setup') body = <SetupPanel {...props} />;
   else if (panel === 'rules') body = <RulesPanel {...props} />;
   else if (panel === 'project' && model.project(props.view)) body = <ProjectPanel key={props.view} {...props} p={model.project(props.view)!} />;
@@ -124,19 +128,19 @@ function ChatPanel({ model, run, onClose, onMerge, onRemove, onAnswered, onDraft
             case 'user_text':
               return item.from === 'user' ? (
                 <div key={seq} className="row you">
-                  {item.text}
+                  <div className="who">
+                    <b>You</b>
+                  </div>
+                  {item.text && <div className="txt">{item.text}</div>}
                   {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
                 </div>
               ) : (
-                <div key={seq} className="row in">
-                  <Sender model={model} c={c} from={item.from} onOpen={onOpenChat} />
-                  {item.text}
-                </div>
+                <FromChat key={seq} id={`${c.id}/s:${seq}`} model={model} c={c} from={item.from} text={item.text} onOpen={onOpenChat} />
               );
             case 'assistant_text':
               return (
-                <div key={seq} className="row">
-                  {item.text}
+                <div key={seq} className="row said">
+                  <Markdown text={item.text} />
                 </div>
               );
             case 'tool_call':

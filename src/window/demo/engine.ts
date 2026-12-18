@@ -94,6 +94,11 @@ export class DemoEngine implements Connection {
         const task = (id: Id | 'user') => (id === 'user' ? null : this.chat(id)?.taskId);
         const stopped = [m.from, m.to].some((id) => id !== 'user' && (this.chat(id)?.state ?? 'stopped') === 'stopped'); // or removed
         if (stopped || [task(m.from), task(m.to)].some((t) => t && this.app.tasks.find((k) => k.id === t)?.status === 'done')) continue;
+        // An answer belongs to the ask of this round, or to one from the snapshot (later rounds answer that one no more).
+        const ask = m.replyTo && this.app.messages.find((x) => x.id === `${m.replyTo}-${this.loop}` || x.id === m.replyTo);
+        if (m.replyTo) m.replyTo = ask && ask.status !== 'answered' ? ask.id : null;
+        if (m.replyTo && ask) this.emit({ type: 'message', message: { ...ask, status: 'answered' } });
+        else if (m.kind === 'answer') m.kind = 'tell';
         this.emit({ type: 'message', message: m });
         if (m.kind === 'answer' && m.from !== 'user' && m.to !== 'user') this.countRoundTrip(m.from, m.to);
       } else if (event.type === 'chat') {

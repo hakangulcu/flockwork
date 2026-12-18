@@ -7,7 +7,7 @@ export interface Limits {
   max: number;
 }
 
-export const LOG_HEIGHT = 164;
+export const LOG_HEIGHT = 196;
 export const SIDE_WIDTH = 372;
 export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
 const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)

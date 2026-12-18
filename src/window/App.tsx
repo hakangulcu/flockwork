@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
-import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
+import { Log } from './components/messages';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
+import { preview } from './markdown';
 import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
@@ -84,7 +86,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const off = conn.subscribe((e) => {
       dispatch(e);
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
-        bridge?.notify({ chatId: e.chatId, title: e.title, body: e.body });
+        bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });
       }
       if (e.type === 'snapshot') loaded.current.clear();
     });
@@ -244,6 +246,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const shutAll = () => {
     setSel(null);
     setPanel('');
+  };
+  // A message from the log or its line on the map: the exchange it belongs to opens in the side panel. Again closes it.
+  const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
+  const pickMessage = (id: Id) => {
+    const e = model?.exchange(id);
+    if (!e || e.id === exchange?.id) return shutAll();
+    setSel('m#' + e.id);
+    setPanel('message');
   };
   const openFull = (id: Id) => {
     open(id);
@@ -439,7 +449,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       </div>
     </div>
   );
-  const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));
+  const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel)) && (panel !== 'message' || !!exchange);
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
@@ -558,11 +568,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
             onFullChat={openFull}
-            onPickMsg={(id) => {
-              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
-              setPanel('');
-              setShut(false);
-            }}
+            onPickMsg={pickMessage}
             onPickTask={(id) => {
               setSel('t:' + id);
               setPanel('task');
@@ -605,17 +611,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           <Log
             model={model}
             view={view}
-            sel={sel}
+            picked={exchange?.id ?? null}
             shut={shut}
             height={logHeight}
             limits={logRoom}
             onHeight={setLogSize}
             loadingOlder={olderBusy}
-            onPick={(id) => {
-              setSel((s) => (s === 'm#' + id ? null : 'm#' + id));
-              setPanel('');
-              setShut(false);
-            }}
+            onPick={pickMessage}
             onToggle={() => setShut((s) => !s)}
             onOlder={older}
           />

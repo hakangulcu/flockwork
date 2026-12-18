@@ -1,12 +1,14 @@
 // Parts of a chat that the side panel and the full-size view share: its settings, the composer (with the "/" menu
 // and images), permission and question cards, who sent a message, images and diffs.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { readIncoming } from '../exchanges';
 import { Model, inputText, knowsParts, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
-import { Own } from './icons';
+import { Icon, Own, accColor } from './icons';
+import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
 
@@ -378,22 +380,37 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
   );
 }
 
-// Who sent a message that came from another chat: its account colour and name, linked to that chat.
-export function Sender({ model, c, from, onOpen }: { model: Model; c: Chat; from: Id; onOpen?(id: Id): void }) {
+// A message from another chat, in its account's colour and with its name: first what it wrote for the user, then the
+// text, folded when it is long (it is written for the chat, not for the user).
+export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c: Chat; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
-  if (!f) return <div className="who">from a closed chat</div>;
-  const where = f.projectId !== c.projectId ? ` in ${model.project(f.projectId)?.name ?? ''}` : '';
+  const a = f && model.account(f.accountId);
+  const m = useMemo(() => readIncoming(text), [text]);
   return (
-    <div className="who">
-      from <Own account={model.account(f.accountId)} />{' '}
-      {onOpen && model.chat(from) ? (
-        <button className="link" title={`Open ${f.name}`} onClick={() => onOpen(f.id)}>
-          {f.name}
-        </button>
-      ) : (
-        <b>{f.name}</b>
-      )}
-      {where}
+    <div className="row in" style={{ '--c': a && accColor(a) } as React.CSSProperties}>
+      <div className="who">
+        {a && (
+          <span className="own" title={a.name}>
+            <Icon name={a.look.icon} />
+          </span>
+        )}
+        {f && model.chat(from) ? (
+          <button className="link" title={`Open ${f.name}`} onClick={() => onOpen(f.id)}>
+            {f.name}
+          </button>
+        ) : (
+          <b>{f?.name ?? 'A closed chat'}</b>
+        )}
+        <span>
+          {m.how === 'answer' ? 'answered' : 'wrote'}
+          {f && f.projectId !== c.projectId ? `, in ${model.project(f.projectId)?.name ?? 'another project'}` : ''}
+        </span>
+      </div>
+      {m.notes && <p className="note">{m.notes}</p>}
+      {m.summary && <p className="sum">{m.summary}</p>}
+      <Long id={id} height={m.summary ? 200 : 340}>
+        <Markdown text={m.text} />
+      </Long>
     </div>
   );
 }
@@ -580,6 +597,35 @@ export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
       )}
       {diff.truncated && <p className="note">The rest of this diff was too long to keep.</p>}
     </div>
+  );
+}
+
+// Anything tall, folded to `height` pixels with "Show all".
+export function Long({ id, height, children }: { id: string; height: number; children: React.ReactNode }) {
+  const [all, showAll] = useUnfolded(id);
+  const [tall, setTall] = useState(false);
+  const inner = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el || all) return;
+    const measure = () => setTall(el.offsetHeight > height * 1.25); // not for a few lines more
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [all, height]);
+  const cut = tall && !all;
+  return (
+    <>
+      <div className={cut ? 'long cut' : 'long'} style={cut ? { maxHeight: height } : undefined}>
+        <div ref={inner}>{children}</div>
+      </div>
+      {cut && (
+        <button className="more" onClick={showAll}>
+          Show all
+        </button>
+      )}
+    </>
   );
 }
 

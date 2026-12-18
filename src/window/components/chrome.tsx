@@ -1,10 +1,8 @@
-// The parts around the map: project tabs, the chat tree, the Messages log and the status bar.
-import type { Chat, Id, Message } from '../../shared/protocol';
+// The parts around the map: project tabs, the chat tree and the status bar.
+import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
-import type { Limits } from '../state/sizes';
-import { Model, ago, clock, isRunning, limitsText, needsYou, preview, restAfterFirst, until } from '../model';
+import { Model, clock, isRunning, limitsText, needsYou, until } from '../model';
 import { Icon, Own, accColor } from './icons';
-import { Splitter } from './Splitter';
 
 export function TopBar(props: {
   model: Model;
@@ -184,141 +182,6 @@ export function Tree(props: {
         </button>
       ))}
     </nav>
-  );
-}
-
-function Who({ model, id, view }: { model: Model; id: Id | 'user' | 'app'; view: string }) {
-  if (id === 'user' || id === 'app')
-    return (
-      <span className="who">
-        <span>{id === 'user' ? 'You' : 'The app'}</span>
-      </span>
-    );
-  const c = model.named(id);
-  if (!c)
-    return (
-      <span className="who">
-        <span>A closed chat</span>
-      </span>
-    );
-  return (
-    <span className="who">
-      <Own account={model.account(c.accountId)} />
-      <span>
-        {c.projectId !== view ? `${model.project(c.projectId)?.name ?? ''} / ` : ''}
-        {c.name}
-      </span>
-    </span>
-  );
-}
-
-const KIND_NOTE: Partial<Record<Message['kind'], string>> = { new_task: 'Suggested task', user: 'From you', note: 'Note' };
-
-export function Log(props: {
-  model: Model;
-  view: string;
-  sel: string | null;
-  shut: boolean;
-  height: number;
-  limits: Limits;
-  onHeight(height: number | null): void;
-  loadingOlder: boolean;
-  onPick(id: Id): void;
-  onToggle(): void;
-  onOlder(): void;
-}) {
-  const { model, view, sel, shut } = props;
-  const proj = (id: Id | 'user') => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
-  const l = model.messages
-    .map((m, i) => ({ m, i }))
-    .filter(({ m }) => {
-      const a = proj(m.from);
-      const b = proj(m.to);
-      if (view === 'all') return a !== null && b !== null && a !== b;
-      return a === view || b === view;
-    })
-    .sort((x, y) => y.m.at.localeCompare(x.m.at) || y.i - x.i)
-    .slice(0, 40)
-    .map((x) => x.m);
-  const hidden = model.app.messagesHidden;
-  return (
-    <section className={'log' + (shut ? ' shut' : '')} style={shut ? undefined : { height: props.height }} aria-label="Messages">
-      {!shut && <Splitter edge="top" label="Height of the Messages panel" size={props.height} limits={props.limits} onSize={props.onHeight} />}
-      <header onClick={props.onToggle}>
-        <strong>Messages</strong>
-        <span>
-          {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
-          {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
-        </span>
-        {hidden > 0 && !shut && (
-          <button
-            className="mini"
-            disabled={props.loadingOlder}
-            onClick={(e) => {
-              e.stopPropagation();
-              props.onOlder();
-            }}
-          >
-            Show older
-          </button>
-        )}
-        <button className="x" aria-label={`${shut ? 'Show' : 'Hide'} messages`}>
-          {shut ? '▴' : '▾'}
-        </button>
-      </header>
-      {!shut && (
-        <div className="rows">
-          {l.map((m) => {
-            const how = Model.how(m);
-            const o = sel === 'm#' + m.id;
-            const status = how
-              ? how.k === 'same'
-                ? 'Same chat'
-                : 'New chat'
-              : m.kind === 'ask'
-                ? m.status === 'answered'
-                  ? 'Answered'
-                  : m.status === 'failed'
-                    ? 'Failed'
-                    : 'Needs reply'
-                : (KIND_NOTE[m.kind] ?? '');
-            const rest = restAfterFirst(m.text);
-            return (
-              <button key={m.id} className={'lr' + (o ? ' on' : '')} onClick={() => props.onPick(m.id)}>
-                <time dateTime={m.at}>{ago(m.at, model.now)}</time>
-                <Who model={model} id={m.from} view={view} />
-                <span className="s">→</span>
-                <Who model={model} id={m.to} view={view} />
-                <span>{preview(m.text)}</span>
-                <span className="s">{status}</span>
-                {o && (
-                  <span className="full">
-                    {rest || m.text}
-                    {how && how.why && (
-                      <>
-                        <br />
-                        {how.k === 'same' ? 'Why the same chat' : 'Why a new chat'}: {how.why}
-                      </>
-                    )}
-                    {!how && m.reason && (
-                      <>
-                        <br />
-                        Why: {m.reason}
-                      </>
-                    )}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          {!l.length && (
-            <p className="note" style={{ padding: '6px 12px' }}>
-              No messages yet. When chats write to each other, you see it here and on the map.
-            </p>
-          )}
-        </div>
-      )}
-    </section>
   );
 }
 

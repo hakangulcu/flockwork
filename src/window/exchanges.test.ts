@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import type { Message } from '../shared/protocol';
+import { exchanges, gist, readIncoming } from './exchanges';
+
+const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message> = {}): Message => ({
+  id,
+  from: kind === 'answer' ? 'b' : 'a',
+  to: kind === 'answer' ? 'a' : 'b',
+  kind,
+  text: `text of ${id}`,
+  replyTo: null,
+  status: kind === 'ask' ? 'answered' : 'delivered',
+  reason: null,
+  at: new Date(Date.UTC(2026, 11, 17, 12, min)).toISOString(),
+  ...x,
+});
+
+describe('exchanges', () => {
+  it('an ask and its answer are one entry, placed by the last thing that happened', () => {
+    const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' })]);
+    expect(list.map((e) => [e.id, e.ask?.id, e.answer?.id, e.state])).toEqual([
+      ['q1', 'q1', 'a1', 'answered'],
+      ['q3', 'q3', undefined, 'failed'],
+      ['t', 't', undefined, 'sent'],
+      ['q2', 'q2', undefined, 'waiting'],
+    ]);
+  });
+
+  it('no half is lost when the other one is not loaded, and the two join once it is', () => {
+    const question = msg('q', 'ask', 1);
+    const answer = msg('a', 'answer', 9, { replyTo: 'q' });
+    expect(exchanges([answer])).toMatchObject([{ id: 'a', ask: null, answer: { id: 'a' }, state: 'answered' }]);
+    expect(exchanges([question])).toMatchObject([{ id: 'q', answer: null, state: 'answered' }]);
+    expect(exchanges([question, answer])).toHaveLength(1);
+    // Every message is in exactly one entry, also a second answer to the same question.
+    const all = [question, answer, msg('a2', 'answer', 10, { replyTo: 'q' })];
+    expect(exchanges(all).flatMap((e) => [e.ask?.id, e.answer?.id]).filter(Boolean).sort()).toEqual(['a', 'a2', 'q']);
+  });
+
+  it('a message without a line for the user shows the start of its text', () => {
+    expect(gist(msg('q', 'ask', 1, { text: '## Job\nRead **it**', summary: 'Oku ve özetle' }))).toBe('Oku ve özetle');
+    expect(gist(msg('q', 'ask', 1, { text: '**Read** it\nnow', summary: null }))).toBe('Read it');
+  });
+});
+
+describe('a message as a chat got it', () => {
+  const head = '[From chat "Lead", project Demo, account Claude Work]\n';
+  it('takes the header, the app notes and the line for the user apart from the text', () => {
+    expect(readIncoming(`${head}For the user: Check the parser\nRead it.\n\nThen report.`)).toEqual({ how: 'message', notes: '', summary: 'Check the parser', text: 'Read it.\n\nThen report.' });
+    expect(readIncoming(`[Note from the app] You have a new master.\n\n${head}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
+    expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
+  });
+
+  it('leaves a message that only quotes such a header as it is', () => {
+    const quoted = `It said:\n\n${head}For the user: x\ny`;
+    expect(readIncoming(quoted)).toMatchObject({ summary: null, text: quoted });
+  });
+});
