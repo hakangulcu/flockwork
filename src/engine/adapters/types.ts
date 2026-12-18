@@ -99,6 +99,7 @@ export interface ChatProcess {
   setPermissionMode(mode: PermissionMode): Promise<void>;
   interrupt(): Promise<void>; // end the current turn, keep the chat
   stop(): Promise<void>; // end the process; the session can be continued later
+  kill(): void; // SIGKILL to the process and everything it started, now: for a stop that takes too long
   on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe
 }
 

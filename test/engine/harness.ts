@@ -46,6 +46,7 @@ export class FakeProcess implements ChatProcess {
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
   stopCalls = 0;
+  killCalls = 0;
 
   constructor(
     readonly provider: Provider,
@@ -130,6 +131,9 @@ export class FakeProcess implements ChatProcess {
     if (this.fake.stopBehaviour === 'reject') throw new Error('stop failed');
     await this.client?.close();
     this.emit({ type: 'exit', code: 0, error: null });
+  }
+  kill(): void {
+    this.killCalls++;
   }
   on(listener: (e: ChatProcessEvent) => void): () => void {
     this.listeners.add(listener);

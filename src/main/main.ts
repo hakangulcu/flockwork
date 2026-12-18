@@ -68,6 +68,8 @@ function main() {
   let running = 0; // chats that would stop on quit, reported by the window
   let quitting = false; // no restarts from here on
   let asking = false;
+  let askAbort: AbortController | null = null; // closes the quit dialog
+  let noAsking = false; // a SIGTERM: quit like a confirmed Cmd+Q, without the dialog
   let stopping = false;
   let exitNow = false;
   const notes = new Set<Notification>(); // a notification nobody references can lose its click
@@ -233,9 +235,11 @@ function main() {
     const proc = engine;
     if (proc?.running) {
       const n = connection?.mode === 'engine' ? running : 0;
-      if (n > 0) {
+      if (n > 0 && !noAsking) {
         asking = true;
+        askAbort = new AbortController();
         const { response } = await dialog.showMessageBox({
+          signal: askAbort.signal,
           type: 'question',
           buttons: ['Stop and quit', 'Cancel'],
           defaultId: 0,
@@ -244,7 +248,8 @@ function main() {
           detail: 'They can be continued when you open the app again.',
         });
         asking = false;
-        if (response === 1) {
+        askAbort = null;
+        if (response === 1 && !noAsking) {
           quitting = false;
           if (!engine) restart('The engine stopped.');
           return;
@@ -274,10 +279,19 @@ function main() {
   app.on('window-all-closed', () => {
     // stay in the Dock; the engine keeps working
   });
-  // A SIGTERM reaches us as a quit too (Chromium handles it and calls app.quit); a second one kills the app,
-  // and the engine then follows because its stdin closes.
+  // A SIGTERM (logout, shutdown, kill) is no one at the keyboard: stop the chats and quit as a confirmed Cmd+Q does,
+  // without the dialog. One that comes while the dialog shows closes it and quits.
+  const onSigterm = () => {
+    log('SIGTERM: quitting without asking');
+    noAsking = true;
+    if (exitNow || stopping) return;
+    if (asking) askAbort?.abort();
+    else void stopAndQuit();
+  };
 
   void app.whenReady().then(() => {
+    // Electron's own SIGTERM handler, set while it starts, quits like Cmd+Q (and so asks); this one replaces it.
+    process.on('SIGTERM', onSigterm);
     protocol.handle('app', async (req) => {
       const url = new URL(req.url);
       const file = path.normalize(path.join(windowDir, decodeURIComponent(url.pathname)));

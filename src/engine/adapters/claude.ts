@@ -33,7 +33,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, runCommand, signalGroup, stopProcessGroup, withEmptyDir } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
@@ -418,6 +418,11 @@ class ClaudeChat implements ChatProcess {
     if (this.exited) return;
     this.stopping = true;
     await stopProcessGroup(this.child, this.stopGraceMs);
+  }
+
+  kill(): void {
+    this.stopping = true;
+    signalGroup(this.child, 'SIGKILL');
   }
 
   private write(message: Json): void {

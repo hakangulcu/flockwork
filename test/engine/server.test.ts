@@ -187,6 +187,9 @@ describe('stopping chats', () => {
     await done;
     expect(h.proc('Hangs').stopCalls).toBe(1);
     expect(h.proc('Late').stopCalls).toBe(1);
+    // A process that does not stop in time is killed with everything it started; one that stopped is not.
+    expect(h.proc('Hangs').killCalls).toBe(1);
+    expect(h.proc('Late').killCalls).toBe(0);
   });
 });
 
@@ -420,7 +423,7 @@ describe('restart', () => {
     expect(h.gemini.started).toHaveLength(0);
   });
 
-  it('after a restart a delivered tell stays done, queued messages go in with their chat\'s next turn, and only a cut ask is lost', async () => {
+  it('after a restart a delivered tell stays done, queued messages go in front of their chat\'s next turn, and only a cut ask is lost', async () => {
     h = await startHarness();
     await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal', Teller: 'Claude Work', Slow: 'Gemini' });
     const hold = gate();
@@ -436,6 +439,7 @@ describe('restart', () => {
     h.scripts.set('Teller', async (p, ctx) => {
       if (p !== 'go') return 'ok';
       await ctx.call('tell', { chat: 'Asker', message: 'fyi, done earlier' }); // delivered: Asker is free
+      await ctx.call('tell', { chat: 'Busy', message: 'ready when you are' }); // queued: Busy is in its long job
       await ctx.call('ask', { chat: 'Slow', message: 'cut me' }).catch(() => null); // delivered, then cut by the quit
       return 'told';
     });
@@ -450,16 +454,21 @@ describe('restart', () => {
 
     h = await startHarness({ dataDir });
     const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
-    expect([status('fyi, done earlier'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'failed']);
+    expect([status('fyi, done earlier'), status('ready when you are'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'queued', 'failed']);
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
     expect(notes.map((n) => h.engine.snapshot().chats.find((c) => c.id === n.to)!.name)).toEqual(['Teller']);
     expect(notes[0]!.text).toMatch(/^Your ask to "Slow" was lost when the app closed/);
     expect(h.claude.started.length + h.gemini.started.length).toBe(0);
 
-    // Busy runs again when the user writes: their message first, then the ask that waited; its answer wakes the asker.
+    // Busy runs again when the user writes: the tell and the ask that waited go in front of their message, in one
+    // turn (no stale turn of their own after it); its answer wakes the asker.
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'next' });
-    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Busy' && t.result).length === 2, 'Busy took the ask');
-    expect(h.turns.filter((t) => t.chat === 'Busy').map((t) => t.prompt.split('\n').at(-1))).toEqual(['next', 'status?']);
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Busy' && t.result), 'Busy took the ask');
+    await new Promise((r) => setTimeout(r, 50));
+    const busy = h.turns.filter((t) => t.chat === 'Busy');
+    expect(busy).toHaveLength(1);
+    expect(busy[0]!.prompt).toMatch(/ready when you are[^]*status\?[^]*\n\nnext$/);
+    expect(status('ready when you are')).toBe('delivered');
     const woken = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('[Answer to your ask')), 'Asker woken');
     expect(woken.prompt).toContain('From chat "Busy"'); // a fresh harness: Busy answers "done: <its prompt>"
     expect(woken.prompt).toContain('status?');

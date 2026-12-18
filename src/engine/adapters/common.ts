@@ -129,7 +129,7 @@ export function isPidAlive(pid: number): boolean {
 }
 
 // Sends a signal to the CLI and everything it started (it runs as its own process group).
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (!child.pid) return;
   try {
     process.kill(-child.pid, signal);

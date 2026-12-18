@@ -193,13 +193,19 @@ describe('asks between chats', () => {
 
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
     expect(await h.waitFor(resultOf('Asker'), 'ticket')).toMatch(/Ticket \w+/);
-    expect(h.chat('Asker').waitingFor).toBeNull();
+    // Its turn ended on the ticket: it waits for Slow, it has not finished, and the user hears nothing yet.
+    await h.waitFor(() => h.chat('Asker').state === 'waiting_for_chat', 'Asker waits after its turn');
+    expect(h.chat('Asker').waitingFor).toBe(h.chat('Slow').id);
+    const finished = () => h.events.filter((e) => e.type === 'notify' && e.title === 'Asker finished');
+    expect(finished()).toEqual([]);
 
     hold.open();
     const wake = await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker')[1], 'wake');
     expect(wake.prompt).toContain('the slow answer');
+    await h.waitFor(() => h.chat('Asker').state === 'finished_unread', 'Asker finished');
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
+    expect(finished()).toHaveLength(1);
   });
   it("a Gemini chat's ask returns its ticket before agy's 3-minute tool limit; a Claude chat's ask waits on", async () => {
     h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 50 });
@@ -315,8 +321,13 @@ describe('hand over master', () => {
       await hold.promise;
       return 'kid result';
     });
-    h.scripts.set('Old', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Kid', message: 'do the job' })).text : 'read it'));
-    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: 'go' });
+    const job = 'Step 1: Kid adds the docstring. Step 2, after step 1: Kid documents timer.py.';
+    h.scripts.set('Old', async (p, ctx) => {
+      if (p !== job) return 'read it';
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'Step 1 goes to Kid first.' } });
+      return (await ctx.call('ask', { chat: 'Kid', message: 'do the job' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: job });
     await h.waitFor(() => h.chat('Old').waitingFor === h.chat('Kid').id, 'Old waits on Kid');
 
     // Only chats in the same place can take over: here, shared chats.
@@ -339,6 +350,10 @@ describe('hand over master', () => {
     hold.open();
     const wake = await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir'), 'Heir woken by the answer');
     expect(wake.prompt).toMatch(/You now manage these chats.*\n- "Kid" \(Claude Work, shared, .*last asked: "do the job"; open ask "do the job"/);
+    // The job itself moves too: what the user asked the old master, its last words, and where to go on from.
+    expect(wake.prompt).toContain(`The user asked "Old":\n- ${JSON.stringify(job)}`);
+    expect(wake.prompt).toContain('Its last report: "Step 1 goes to Kid first."');
+    expect(wake.prompt).toContain('Continue the job from here.');
     expect(wake.prompt).toContain('kid result');
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(1);
@@ -652,6 +667,18 @@ describe('after a restart', () => {
     expect(h.chat('Busy')).toMatchObject({ state: 'finished_unread', unread: true });
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
     expect(items.at(-1)).toEqual({ type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
+  });
+
+  it('a tell to an idle chat whose CLI is not running starts its turn now, and says so', async () => {
+    h = await startHarness();
+    await h.setup({ Teller: 'Claude Work', Idle: 'Claude Personal' });
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('Teller', async (_p, ctx) => (await ctx.call('tell', { chat: 'Idle', message: 'fyi' })).text);
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Teller'), 'Teller told')).toBe('"Idle" was not running: it starts now and gets your message at once.');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Idle' && t.prompt.endsWith('fyi')), 'Idle took the tell');
   });
 
   it('a chat that was only starting when the app quit gets no note', async () => {

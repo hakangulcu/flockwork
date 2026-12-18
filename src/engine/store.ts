@@ -247,6 +247,24 @@ export class Store {
     return { chatId, seq, at, item };
   }
 
+  // The chat's newest transcript item, or its newest of one type.
+  lastTranscriptItem<T extends TranscriptItem['type']>(chatId: Id, type?: T): Extract<TranscriptItem, { type: T }> | undefined {
+    const row = (
+      type
+        ? this.db
+            .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = ? ORDER BY seq DESC LIMIT 1")
+            .get(chatId, type)
+        : this.db.prepare('SELECT item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT 1').get(chatId)
+    ) as Row | undefined;
+    return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
+  }
+
+  // The newest `limit` messages of one kind to a chat, oldest first.
+  lastMessagesTo(toId: Id, kind: Message['kind'], limit: number): Message[] {
+    const rows = this.db.prepare('SELECT data FROM messages WHERE to_id = ? AND kind = ? ORDER BY seq DESC LIMIT ?').all(toId, kind, limit) as Row[];
+    return rows.map((r) => parse<Message>(r)!).reverse();
+  }
+
   transcriptAfter(chatId: Id, afterSeq: number, limit = 2000): TranscriptEvent[] {
     return (
       this.db
