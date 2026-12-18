@@ -262,7 +262,7 @@ describe('removing chats', () => {
     h = await startHarness({ dataDir });
     expect(queued()!.status).toBe('queued');
     await h.cmd({ type: 'remove_chat', chatId: h.chat('Busy').id });
-    expect(queued()).toMatchObject({ status: 'failed', reason: 'The user removed "Busy" from the app.' });
+    expect(queued()).toMatchObject({ status: 'failed', statusReason: 'The user removed "Busy" from the app.' });
     expect(h.claude.started).toEqual([]);
   });
 

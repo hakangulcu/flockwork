@@ -267,7 +267,7 @@ export class Engine {
         this.runtime(to.id).queue.push({ text: this.letter(from, m.text, m.summary), from: from.id, waiter, messageId: m.id, restored: true });
         continue;
       }
-      this.store.putMessage({ ...m, status: 'failed' });
+      this.store.putMessage({ ...m, status: 'failed', statusReason: 'It was lost when the app closed.' });
       if (!from || this.removed.has(from.id)) continue;
       const what = m.kind === 'ask' ? `Your ask to ${to ? `"${to.name}"` : 'the user'}` : `Your message to ${to ? `"${to.name}"` : 'the user'}`;
       this.store.putMessage({
@@ -540,12 +540,12 @@ export class Engine {
     return this.saveMessage({ replyTo: null, reason: null, ...m, id: randomUUID(), at: this.iso() });
   }
 
-  // `reason` (for a failure) replaces the message's reason.
-  private setMessageStatus(id: Id | null, status: Message['status'], reason?: string): void {
+  // `why` it has this status; a failure without one says that its cause is not known.
+  private setMessageStatus(id: Id | null, status: Message['status'], why?: string): void {
     if (!id) return;
     const m = this.store.getMessage(id);
-    if (m && (m.status !== status || (reason !== undefined && m.reason !== reason))) {
-      this.saveMessage({ ...m, status, ...(reason !== undefined ? { reason } : {}) });
+    if (m && (m.status !== status || (why !== undefined && m.statusReason !== why))) {
+      this.saveMessage({ ...m, status, ...(why !== undefined || status === 'failed' ? { statusReason: why ?? null } : {}) });
     }
   }
 
@@ -1055,6 +1055,7 @@ export class Engine {
     // read in front of its next turn; never in front of a slash command, which must be the whole prompt: they wait for
     // the turn after it.
     const command = !!slashName(d.text);
+    // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     const restored = command ? [] : r.queue.filter((q) => q.restored);
     if (restored.length) {
       r.queue = r.queue.filter((q) => !q.restored);
@@ -1067,9 +1068,14 @@ export class Engine {
     const notes = command ? [] : this.store.messagesTo(chat.id, 'note', 'queued');
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
-      for (const n of notes) this.saveMessage({ ...n, status: 'delivered' });
+      for (const n of notes) {
+        this.saveMessage({ ...n, status: 'delivered' });
+        // From a chat: an answer that was kept for this turn.
+        this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
+      }
     }
-    this.transcript(chat.id, { type: 'user_text', text, from: d.from, ...(d.images ? { images: d.images.refs } : {}) });
+    for (const q of restored) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from });
+    this.transcript(chat.id, { type: 'user_text', text: d.text, from: d.from, ...(d.images ? { images: d.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
@@ -1284,10 +1290,10 @@ export class Engine {
   }
 
   // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
-  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; summary?: string | null }): ToolResult | null {
+  private refuseIfLimited(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; reason: string; summary?: string | null }): ToolResult | null {
     const limit = this.doneText(target) ?? this.limitText(target);
     if (!limit) return null;
-    this.newMessage({ from: caller.id, to: target.id, kind, text: args.message, summary: args.summary, status: 'failed', reason: limit });
+    this.newMessage({ from: caller.id, to: target.id, kind, text: args.message, reason: args.reason, summary: args.summary, status: 'failed', statusReason: limit });
     return { text: limit, isError: true };
   }
 
@@ -1517,7 +1523,8 @@ export class Engine {
         text: args.message,
         summary: args.summary,
         status: 'failed',
-        reason: `Not delivered: this turn of "${caller.name}" answers the ask of "${target.name}", and its reply goes back as the answer.`,
+        reason: args.reason,
+        statusReason: `Not delivered: this turn of "${caller.name}" answers the ask of "${target.name}", and its reply goes back as the answer.`,
       });
       // If the turn ends without answering (a crash, a limit, a stop), the tell goes after all.
       (answering.held ??= []).push({ text: this.letter(caller, args.message, args.summary), messageId: held.id });
@@ -2180,7 +2187,7 @@ export class Engine {
       q.question = false;
       this.updateWaiting(q.from);
       this.saveMessage({ ...m, to: to.id });
-      this.deliver(to, { text: `${this.header(asker)}\n${m.text}`, from: asker.id, waiter: q, messageId: m.id });
+      this.deliver(to, { text: this.letter(asker, m.text, m.summary), from: asker.id, waiter: q, messageId: m.id });
     }
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) this.saveMessage({ ...n, to: to.id });
 
