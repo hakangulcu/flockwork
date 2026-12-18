@@ -271,6 +271,8 @@ class GeminiChat implements ChatProcess {
   private lastTexts: string[] = [];
   private textOpen = false; // no tool call since the last text
   private sentDuring = false;
+  private kept: string[] = []; // texts of this turn that stay in its answer whatever tools follow
+  private keepOpen = false; // a message came while the chat wrote its answer: that text is kept
   private context: { used: number | null; size: number | null } = { used: null, size: null };
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private permissionCounter = 0;
@@ -366,6 +368,9 @@ class GeminiChat implements ChatProcess {
     if (this.inTurn) return this.sendNow(text, images);
     this.inTurn = true;
     this.lastTexts = [];
+    this.textOpen = false;
+    this.kept = [];
+    this.keepOpen = false;
     this.sentDuring = false;
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
@@ -384,6 +389,7 @@ class GeminiChat implements ChatProcess {
   private sendQueued(): void {
     if (!this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
     this.sentDuring = true;
+    if (this.textOpen || this.text.kind === 'assistant_text') this.keepOpen = true;
     void this.send(this.nextQueued()!);
   }
 
@@ -484,6 +490,7 @@ class GeminiChat implements ChatProcess {
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
       this.sentDuring = true;
+      if (this.textOpen) this.keepOpen = true;
       void this.send(more);
       return;
     }
@@ -503,8 +510,9 @@ class GeminiChat implements ChatProcess {
       contextTokens: this.context.used,
       contextWindow: this.context.size,
     };
-    const earlier = this.sentDuring ? this.lastTexts.slice(0, -1).join('\n\n') : '';
-    this.hub.emit({ type: 'turn_end', resultText: this.lastTexts.at(-1) ?? '', ...(earlier ? { earlierText: earlier } : {}), usage });
+    const texts = [...this.kept, ...this.lastTexts];
+    const earlier = this.sentDuring ? texts.slice(0, -1).join('\n\n') : '';
+    this.hub.emit({ type: 'turn_end', resultText: texts.at(-1) ?? '', ...(earlier ? { earlierText: earlier } : {}), usage });
     if (!this.inTurn) this.setState('idle'); // a listener may already have started the next prompt
   }
 
@@ -615,7 +623,11 @@ class GeminiChat implements ChatProcess {
   private toolCall(u: Json): void {
     if (this.toolCalls.has(u.toolCallId)) return;
     this.toolCalls.add(u.toolCallId);
-    if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) this.textOpen = false;
+    if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) {
+      if (this.keepOpen) this.kept.push(...this.lastTexts.splice(0));
+      this.keepOpen = false;
+      this.textOpen = false;
+    }
     this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });
   }
 

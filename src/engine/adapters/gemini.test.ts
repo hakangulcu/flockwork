@@ -325,6 +325,26 @@ describe('gemini adapter', () => {
     expect(ends[0]).toMatchObject({ earlierText: 'the sleep is over', resultText: 'told Asker', usage: { inputTokens: 5 } });
   });
 
+  it('keeps the answer it was writing when a message came, whatever tools follow', async () => {
+    const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
+    const call = { update: { sessionUpdate: 'tool_call', toolCallId: 'r1', name: 'view_file', title: 'view', status: 'completed', rawInput: {} } };
+    const { start } = setup({
+      turns: [
+        [{ update: { sessionUpdate: 'tool_call', toolCallId: 'r0', name: 'view_file', title: 'view', status: 'completed', rawInput: {} } }, say('m1', 'the answer '), { hold: true }, say('m1', 'is 42')],
+        [call, say('m2', 'told Asker')],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto' });
+    let alive = 0;
+    chat.on((e) => void (e.type === 'alive' && alive++));
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Run it');
+    while (alive < 2) await new Promise((r) => setTimeout(r, 5)); // it writes its answer
+    chat.sendNow('What is 17 times 3?');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ earlierText: 'the answer is 42', resultText: 'told Asker' });
+  });
+
   it('an interrupt ends the running command and the turn, and the chat takes the next prompt', async () => {
     const { start } = setup({
       turns: [
