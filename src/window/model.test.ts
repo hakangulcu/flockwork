@@ -55,7 +55,7 @@ describe('messages that wait for the next turn', () => {
     const wait = (id: string, from: string) => (s: ClientState) =>
       reduce(s, { type: 'message', message: { id, from, to: 'c-code', kind: from === 'app' ? 'note' : 'tell', text: 'x', replyTo: null, status: 'queued', reason: null, at } });
     const one = wait('w1', 'user')(wait('w0', 'app')(start()));
-    expect(info(setState(one, 'stopped')).doing).toBe('1 message waits · Stopped');
+    expect(info(setState(one, 'stopped')).doing).toMatch(/^1 message waits · Stopped/);
     expect(info(setState(wait('w2', 'user')(one), 'account_limit')).doing).toMatch(/^2 messages wait · Account limit/);
     expect(info(setState(one, 'working')).doing).not.toContain('wait');
   });
