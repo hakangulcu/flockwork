@@ -35,8 +35,8 @@ describe('the repositories on this Mac', () => {
       git(p, 'init', '-q', '-b', 'main');
       return p;
     };
-    const find = (chats: [string, string][], projects: { id: string; repoPath: string }[] = [], more: (() => Promise<never>)[] = []) =>
-      findRepos({ home, worktrees: path.join(home, '.orchestrator', 'worktrees'), chats: [async () => chats.map(([cwd, lastUsedAt]) => ({ cwd, lastUsedAt })), ...more], projects, waitMs: 50 });
+    const find = (chats: [string, string][], projects: string[] = [], more: (() => Promise<never>)[] = []) =>
+      findRepos({ home, worktrees: path.join(home, '.orchestrator', 'worktrees'), chats: [async () => chats.map(([cwd, lastUsedAt]) => ({ cwd, lastUsedAt })), ...more], projects: projects.map((repoPath) => ({ id: 'p1', name: 'P', baseBranch: 'main', repoPath })), waitMs: 50 });
     return { home, repo, find };
   };
 
@@ -76,7 +76,7 @@ describe('the repositories on this Mac', () => {
     mkdirSync(path.join(home, 'code'));
     symlinkSync(papers, path.join(home, 'code', 'papers')); // a link is no way in
     expect(await find([])).toEqual([]);
-    expect((await find([], [{ id: 'p1', repoPath: app }])).map((r) => [r.path, r.projectId])).toEqual([[app, 'p1'], [beside, null]]);
+    expect((await find([], [app])).map((r) => [r.path, r.projectId])).toEqual([[app, 'p1'], [beside, null]]);
   });
 
   it('does not wait for an account that hangs, nor stop at one that fails', async () => {

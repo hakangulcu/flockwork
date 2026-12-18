@@ -2,7 +2,7 @@
 // a project from, and the branches to pick a base from.
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { BranchList, Id, IsoTime, RepoEntry } from '../shared/protocol.js';
+import type { BranchList, IsoTime, Project, RepoEntry } from '../shared/protocol.js';
 import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf } from './worktrees.js';
 
 // The repository's own idea of its base: the remote's default branch when the clone knows it, else the branch checked out.
@@ -49,7 +49,7 @@ export async function findRepos(from: {
   home: string;
   worktrees: string; // the app's own worktrees folder
   chats: (() => Promise<{ cwd: string; lastUsedAt: IsoTime }[]>)[]; // per account
-  projects: { id: Id; repoPath: string }[];
+  projects: Pick<Project, 'id' | 'name' | 'repoPath' | 'baseBranch' | 'removedAt'>[]; // removed ones too
   waitMs?: number;
 }): Promise<RepoEntry[]> {
   const home = await fs.realpath(from.home);
@@ -65,15 +65,22 @@ export async function findRepos(from: {
   for (const c of chats) if (c.lastUsedAt > (lastUsed.get(c.cwd) ?? '')) lastUsed.set(c.cwd, c.lastUsedAt);
 
   const found = new Map<string, RepoEntry>(); // by real path
-  const add = (dir: string | null, usedAt: IsoTime | null, projectId: Id | null) => {
-    if (!dir || dir === home || left(dir)) return;
-    const r = found.get(dir) ?? { path: dir, name: path.basename(dir), lastUsedAt: null, projectId: null };
+  const add = (dir: string | null, usedAt: IsoTime | null): RepoEntry | undefined => {
+    if (!dir || dir === home || left(dir)) return undefined;
+    const r = found.get(dir) ?? { path: dir, name: path.basename(dir), lastUsedAt: null, projectId: null, before: null };
     if (usedAt && usedAt > (r.lastUsedAt ?? '')) r.lastUsedAt = usedAt;
-    found.set(dir, { ...r, projectId: r.projectId ?? projectId });
+    found.set(dir, r);
+    return r;
   };
   await Promise.all([
-    ...[...lastUsed].map(async ([cwd, usedAt]) => add(await mainFolder(cwd, home), usedAt, null)),
-    ...from.projects.map(async (p) => add(await mainFolder(p.repoPath, home), null, p.id)),
+    ...[...lastUsed].map(async ([cwd, usedAt]) => add(await mainFolder(cwd, home), usedAt)),
+    ...from.projects.map(async (p) => {
+      const repo = add(await mainFolder(p.repoPath, home), null);
+      // A project in a folder below the repository's own does not take the repository.
+      if (!repo || repo.path !== (await fs.realpath(p.repoPath).catch(() => null))) return;
+      if (p.removedAt) repo.before = { name: p.name, baseBranch: p.baseBranch };
+      else repo.projectId = p.id;
+    }),
   ]);
 
   const known = [...found.keys()];
@@ -82,7 +89,7 @@ export async function findRepos(from: {
   const beside = known.map((k) => path.dirname(k));
   const scan = new Set([...beside, ...CODE_FOLDERS.map((f) => path.join(home, f))]);
   const children = await Promise.all([...scan].map((dir) => childFolders(dir, (d) => closed.some((c) => inside(d, c)), [home, path.dirname(home), '/'])));
-  await Promise.all([...new Set(children.flat())].map(async (dir) => (await exists(path.join(dir, '.git'))) && add(await mainFolder(dir, home), null, null)));
+  await Promise.all([...new Set(children.flat())].map(async (dir) => (await exists(path.join(dir, '.git'))) && add(await mainFolder(dir, home), null)));
 
   return [...found.values()].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '') || a.name.localeCompare(b.name));
 }

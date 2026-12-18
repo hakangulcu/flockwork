@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
-import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog } from './components/dialogs';
+import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
-import { Model, isRunning, needsYou, readNow } from './model';
+import { Model, isRunning, needsYou, readNow, withoutProject } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
@@ -28,11 +28,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task'>('dialog', '');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
-  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set());
+  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
   const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
@@ -107,7 +107,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     else delete document.documentElement.dataset.theme;
   }, [theme]);
 
-  const app = client.app;
+  // A project on its way out is not there any more for anything below.
+  const app = useMemo(
+    () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
+    [client.app, hidden],
+  );
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const model = useMemo(
@@ -168,7 +172,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => clearTimeout(t);
   }, [client.held]);
 
-  const running = app && !offline ? runningCount(app.chats) : 0;
+  const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
   // First view: the project with the most chats.
@@ -244,16 +248,16 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => removeEventListener('keydown', k);
   });
 
-  // Hides a chat at once and sends its command when the undo time is over, so Undo has nothing to restore.
-  // If the command fails, the chat shows again (and run() says why).
-  const hideThen = (chatId: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
+  // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
+  // If the command fails, it shows again (and run() says why).
+  const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
     const show = () =>
       setHidden((h) => {
         const n = new Set(h);
-        n.delete(chatId);
+        n.delete(id);
         return n;
       });
-    setHidden((h) => new Set([...h, chatId]));
+    setHidden((h) => new Set([...h, id]));
     const timer = setTimeout(() => void commit().catch(() => {}).finally(show), 6000);
     say(text, () => {
       clearTimeout(timer);
@@ -278,6 +282,25 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         setFull(was.full);
       },
     );
+  };
+
+  const removeProject = (projectId: Id) => {
+    const p = model?.project(projectId);
+    if (!p) return;
+    const stops = model!.chats.filter((c) => c.projectId === projectId && isRunning(c)).length;
+    go('all');
+    hideThen(
+      projectId,
+      stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
+      () => run({ type: 'remove_project', projectId }),
+      () => go(projectId),
+    );
+  };
+  // Asks first only when something is going on in it.
+  const askRemoveProject = (projectId: Id) => {
+    const busy = model?.chats.some((c) => c.projectId === projectId && isRunning(c)) || model?.openTasks(projectId).length;
+    if (busy) setDialog('remove');
+    else removeProject(projectId);
   };
 
   // "Use an open chat instead": the new chat is hidden at once and stopped when the undo time is over.
@@ -576,6 +599,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onClose={shutAll}
           onMerge={merge}
           onRemove={remove}
+          onRemoveProject={askRemoveProject}
           onFull={openFull}
           onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
@@ -651,6 +675,17 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             say('Project added');
           }}
           onOpen={go}
+        />
+      )}
+      {dialog === 'remove' && model.project(view) && (
+        <RemoveProjectDialog
+          model={model}
+          project={model.project(view)!}
+          onClose={() => setDialog('')}
+          onRemove={() => {
+            setDialog('');
+            removeProject(view!);
+          }}
         />
       )}
       {stoppingCover}

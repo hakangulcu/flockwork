@@ -79,6 +79,7 @@ export interface Project {
   baseBranch: string; // worktrees start from the newest origin/<baseBranch>, or the local branch if there is no remote
   setupCommand: string | null; // run in a new worktree
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
+  removedAt?: IsoTime | null; // set: the user took it out of the app, with its tasks and chats; the window never gets one
 }
 
 // A git repository on this Mac that a project can be made from.
@@ -87,6 +88,7 @@ export interface RepoEntry {
   name: string; // the folder's name
   lastUsedAt: IsoTime | null; // when a chat last ran in it or in one of its worktrees, if known
   projectId: Id | null; // the project that already uses it
+  before: Pick<Project, 'name' | 'baseBranch'> | null; // it was a project the user removed: adding it brings that one back
 }
 
 // The branches a task can start from, the one to offer first and the likely ones on top.
@@ -306,6 +308,7 @@ export interface ExistingChat {
   lastUsedAt: IsoTime;
   openElsewhere: boolean;
   inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
+  removedProject?: string | null; // the removed project that chat is in: adding the project again brings it back
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */
@@ -317,7 +320,7 @@ export interface AppState {
   projects: Project[];
   tasks: Task[];
   chats: Chat[];
-  removedChats: Chat[]; // taken out of the app by the user: only so that old messages can still name them
+  removedChats: Chat[]; // taken out of the app by the user, alone or with their project: only so that old messages can still name them
   messages: Message[]; // oldest first; the newest ones only
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
@@ -326,7 +329,7 @@ export interface AppState {
 }
 
 export type EngineEvent =
-  | { type: 'snapshot'; state: AppState } // sent first after connecting, and whenever the window asks with 'hello'
+  | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
@@ -346,6 +349,9 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
+  // Takes a project out of the app with its tasks and chats, and stops them; its folder, worktrees, branches and
+  // sessions stay. create_project on the same folder brings it back as it was, with the name and base branch given there.
+  | { type: 'remove_project'; projectId: Id }
   // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
   | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.

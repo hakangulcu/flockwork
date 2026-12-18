@@ -141,6 +141,8 @@ label small{display:block;font-size:12px;margin-top:3px}
 .branches{position-anchor:--combo;inset:auto;top:calc(anchor(bottom) + 3px);left:anchor(left);width:anchor-size(width);position-try-fallbacks:flip-block;margin:0;padding:0;border:1px solid var(--line2);border-radius:6px;background:var(--card);color:var(--ink);font-size:13px;box-shadow:0 6px 20px rgb(0 0 0/.25);overflow:hidden}
 .repos{border:1px solid var(--line2);border-radius:4px;background:var(--card);overflow:hidden}.repos:focus-within{border-color:var(--accent)}.repos .pickl{height:240px;border:0;border-radius:0}.repos .pickl span{align-items:center}.repos .pickl i{flex:none;font-style:normal;margin-left:auto}.repos .pickl .tag{font-size:11px;line-height:15px}.repos .pickl i+i{margin-left:0}.btn.other{grid-column:1/-1;justify-self:start}input:disabled{opacity:.5}
 .branches .pickl{border:0;border-radius:0;max-height:232px}.branches .pickl button{padding:4px 9px;border-bottom:0}
+.apart{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.apart .note{margin-top:7px}
+.sure p{line-height:1.5}.sure p+p{margin-top:8px}.sure code{font:11.5px var(--mono);word-break:break-all}.sure .end{margin-top:14px}
 .tag.ro2{border-color:var(--need);color:var(--need);font-family:var(--font)}
 .err{color:var(--bad);font-size:12px;grid-column:1/-1}
 .mini.go{background:var(--btn);border-color:var(--btn);color:#fff}.mini.go:hover{filter:brightness(1.12)}.mini:disabled,.btn:disabled{opacity:.5;cursor:default}

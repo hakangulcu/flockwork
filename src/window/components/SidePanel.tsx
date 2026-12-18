@@ -23,6 +23,7 @@ export interface PanelProps {
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
+  onRemoveProject(projectId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)
@@ -389,7 +390,7 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
 }
 
 // A project's settings for new tasks: the base branch, a setup command and files to copy into each new worktree.
-function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
+function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Project }) {
   const [base, setBase] = useState(p.baseBranch);
   const [setup, setSetup] = useState(p.setupCommand ?? '');
   const [files, setFiles] = useState(p.copyFiles.join('\n'));
@@ -429,6 +430,12 @@ function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
           <button className="btn main" disabled={!changed || !base.trim()}>
             Save
           </button>
+        </div>
+        <div className="apart w">
+          <button type="button" className="btn" onClick={() => onRemoveProject(p.id)}>
+            Remove project
+          </button>
+          <p className="note">Takes it out of the app and stops its chats. Its folder, worktrees and branches stay; add the repository again to bring it all back.</p>
         </div>
       </form>
     </>

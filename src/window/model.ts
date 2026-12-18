@@ -331,6 +331,20 @@ export function limitsText(account: Account, l: AccountLimits | undefined, now: 
   return { parts, asOf: old ? l!.updatedAt : null, none: null };
 }
 
+// The state as it is once a project is removed: its chats only name old messages, and a chat of another project that
+// one of them managed moves up.
+export function withoutProject(app: AppState, projectId: Id): AppState {
+  const gone = new Map(app.chats.filter((c) => c.projectId === projectId).map((c) => [c.id, c]));
+  const master = (id: Id | null): Id | null => (id && gone.has(id) ? master(gone.get(id)!.parentId) : id);
+  return {
+    ...app,
+    projects: app.projects.filter((p) => p.id !== projectId),
+    tasks: app.tasks.filter((t) => t.projectId !== projectId),
+    chats: app.chats.filter((c) => !gone.has(c.id)).map((c) => (c.parentId && gone.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c)),
+    removedChats: [...app.removedChats, ...gone.values()],
+  };
+}
+
 export class Model {
   readonly chats: Chat[];
   private readonly chatById = new Map<Id, Chat>();

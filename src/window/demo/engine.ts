@@ -3,6 +3,7 @@
 import type { BranchList, Chat, EngineEvent, ExistingChat, Id, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
+import { withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
 
@@ -16,6 +17,7 @@ export class DemoEngine implements Connection {
   private loop = 0;
   private olderGiven = false;
   private readonly data: DemoData;
+  private readonly removed: { project: Project; tasks: Task[]; chats: Chat[] }[] = [];
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task).
@@ -244,12 +246,13 @@ export class DemoEngine implements Connection {
       case 'list_repos': {
         const { projects, chats } = this.app;
         const last = (p: Project) => chats.flatMap((c) => (c.projectId === p.id && c.lastTurnAt) || []).sort().at(-1) ?? null;
-        const own = projects.map((p): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: last(p), projectId: p.id }));
+        const own = projects.map((p): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: last(p), projectId: p.id, before: null }));
+        const gone = this.removed.map(({ project: p, chats: c }): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: c.flatMap((x) => x.lastTurnAt ?? []).sort().at(-1) ?? null, projectId: null, before: { name: p.name, baseBranch: p.baseBranch } }));
         const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
         const others = ([['code/invoices', 2], ['Desktop/landing-page', 30], ['code/price-watch', 200], ['code/dotfiles', 0], ['code/weather-cli', 0], ['Desktop/recipes', 0]] as const)
-          .map(([dir, hours]): RepoEntry => ({ path: `/Users/demo/${dir}`, name: dir.split('/').pop()!, lastUsedAt: hours ? ago(hours) : null, projectId: null }))
-          .filter((r) => !projects.some((p) => p.repoPath === r.path));
-        return [...own, ...others].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
+          .map(([dir, hours]): RepoEntry => ({ path: `/Users/demo/${dir}`, name: dir.split('/').pop()!, lastUsedAt: hours ? ago(hours) : null, projectId: null, before: null }))
+          .filter((r) => !projects.some((p) => p.repoPath === r.path) && !gone.some((g) => g.path === r.path));
+        return [...own, ...gone, ...others].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
       }
       case 'list_branches': {
         const { from } = body;
@@ -310,7 +313,7 @@ export class DemoEngine implements Connection {
         return chat;
       }
       case 'continue_chat': {
-        const back = this.app.removedChats.find((c) => c.accountId === body.accountId && c.sessionId === body.sessionId);
+        const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === body.accountId && c.sessionId === body.sessionId);
         if (back) {
           const chat: Chat = { ...back, projectId: body.projectId, taskId: body.taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
           this.emit({ type: 'chat', chat });
@@ -373,10 +376,46 @@ export class DemoEngine implements Connection {
         return [
           ...this.app.removedChats
             .filter((c) => c.accountId === body.accountId && c.sessionId)
-            .map((c): ExistingChat => ({ accountId: c.accountId, sessionId: c.sessionId!, cwd: c.cwd, title: c.name, model: c.model, lastUsedAt: c.lastTurnAt ?? c.createdAt, openElsewhere: false })),
+            .map((c): ExistingChat => ({
+              accountId: c.accountId,
+              sessionId: c.sessionId!,
+              cwd: c.cwd,
+              title: c.name,
+              model: c.model,
+              lastUsedAt: c.lastTurnAt ?? c.createdAt,
+              openElsewhere: false,
+              removedProject: c.removedAt ? null : (this.removed.find((r) => r.project.id === c.projectId)?.project.name ?? null),
+            })),
           ...(this.data.existing[body.accountId] ?? []),
         ];
+      case 'remove_project': {
+        const { app } = this;
+        const project = app.projects.find((p) => p.id === body.projectId);
+        if (!project) throw new Error('No such project.');
+        const own = <T extends { projectId: Id }>(list: T[]) => list.filter((x) => x.projectId === project.id);
+        this.removed.push({ project, tasks: own(app.tasks), chats: own(app.chats).map((c) => ({ ...c, state: 'stopped', waitingFor: null })) });
+        this.emit({ type: 'snapshot', state: withoutProject(app, project.id) });
+        return null;
+      }
       case 'create_project': {
+        const at = this.removed.findIndex((r) => r.project.repoPath === body.repoPath);
+        const [back] = at < 0 ? [] : this.removed.splice(at, 1);
+        if (back) {
+          const { app } = this;
+          const project = { ...back.project, name: body.name.trim(), baseBranch: body.baseBranch };
+          const ids = new Set(back.chats.map((c) => c.id));
+          this.emit({
+            type: 'snapshot',
+            state: {
+              ...app,
+              projects: [...app.projects, project],
+              tasks: [...app.tasks, ...back.tasks],
+              chats: [...app.chats, ...back.chats],
+              removedChats: app.removedChats.filter((c) => !ids.has(c.id)),
+            },
+          });
+          return project;
+        }
         const project: Project = {
           id: `p-${Date.now()}`,
           name: body.name.trim(),
