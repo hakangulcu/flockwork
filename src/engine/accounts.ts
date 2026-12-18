@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSy
 import path from 'node:path';
 import type { Account, Provider } from '../shared/protocol.js';
 import { expandHome } from './adapters/common.js';
+import { nameKey } from './letters.js';
 
 export interface AccountEntry {
   name: string;
@@ -100,10 +101,10 @@ function sameAccount(a: Pick<AccountEntry, 'provider' | 'configDir'>, b: Pick<Ac
 export function loadAccountEntries(dataDir: string, home: string, pathEnv: string): AccountEntry[] {
   const file = path.join(dataDir, 'accounts.json');
   const had = existsSync(file);
-  const raw: unknown = had ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  const raw: unknown = had ? readJson(file) : [];
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
-  const entries = raw.map((a: Partial<AccountEntry>, i): AccountEntry => {
-    if (typeof a.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
+  const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
+    if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
       throw new Error(`${file}: entry ${i} needs a name and a provider ("claude" or "gemini")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;
@@ -113,12 +114,39 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   // A found account whose name is taken gets a number: names stay unique.
   for (const entry of added) {
     let name = entry.name;
-    for (let n = 2; entries.some((e) => e.name.toLowerCase() === name.toLowerCase()); n++) name = `${entry.name} ${n}`;
+    for (let n = 2; entries.some((e) => nameKey(e.name) === nameKey(name)); n++) name = `${entry.name} ${n}`;
     entries.push({ ...entry, name });
     raw.push({ ...entry, name });
   }
   if (!had || added.length) writeJson(file, raw);
   return entries;
+}
+
+function readJson(file: string): unknown {
+  const text = readFileSync(file, 'utf8').trimEnd();
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${file} is not valid JSON: look at line ${brokenLine(text, String(err))}. Correct it, or move the file away and the app writes a new one.`);
+  }
+}
+
+// The line where JSON.parse stopped. Its message gives the position, except for an unexpected token (then the first
+// lines that end in the same error hold it) and an unexpected end.
+function brokenLine(text: string, message: string): number {
+  const lines = text.split('\n');
+  const at = /at position (\d+)/.exec(message);
+  if (at) return text.slice(0, Number(at[1])).split('\n').length;
+  const broken = (n: number) => {
+    try {
+      JSON.parse(lines.slice(0, n).join('\n'));
+      return false;
+    } catch (err) {
+      return String(err).includes('Unexpected token');
+    }
+  };
+  const n = lines.findIndex((_, i) => broken(i + 1));
+  return n < 0 ? lines.length : n + 1;
 }
 
 function writeJson(file: string, value: unknown): void {
@@ -131,7 +159,7 @@ function writeJson(file: string, value: unknown): void {
 // Other entries, and fields the app does not know, stay as they are.
 export function updateAccountEntry(dataDir: string, entry: AccountEntry): void {
   const file = path.join(dataDir, 'accounts.json');
-  const raw = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as unknown) : [];
+  const raw = existsSync(file) ? readJson(file) : [];
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
   const list = raw as Partial<AccountEntry>[];
   const k = accountKey(entry);

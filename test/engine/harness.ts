@@ -142,6 +142,9 @@ export class FakeProcess implements ChatProcess {
     if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
     return this.fake.untaken;
   }
+  get pid(): number | null {
+    return this.fake.pid;
+  }
   async stop(): Promise<void> {
     this.stopCalls++;
     if (this.fake.stopBehaviour === 'hang') return new Promise(() => {});
@@ -162,6 +165,7 @@ export class FakeAdapter implements Adapter {
   readonly started: { name: string; options: StartOptions }[] = [];
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
+  pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
   // hang: the CLI does not end its turn; silent: it does, but never says what it had not read

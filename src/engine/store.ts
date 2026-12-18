@@ -53,12 +53,30 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE session_costs (session_id TEXT PRIMARY KEY, total REAL NOT NULL);
   `,
+  // The CLIs that run: an engine that died leaves them behind, and the next one ends them.
+  `
+  CREATE TABLE processes (
+    pid INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    engine_pid INTEGER NOT NULL,
+    engine_started_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function scopeKey(scope: RuleScope): string {
   if (scope.level === 'app') return 'app';
   if (scope.level === 'project') return `project:${scope.projectId}`;
   return `task:${scope.taskId}`;
+}
+
+// A chat's CLI and the engine that runs it. startedAt as processStart() gives it.
+export interface ChatPid {
+  pid: number;
+  chatId: Id;
+  startedAt: string;
+  engine: { pid: number; startedAt: string };
 }
 
 type Row = Record<string, unknown>;
@@ -197,6 +215,27 @@ export class Store {
 
   putSessionCost(sessionId: string, total: number): void {
     this.db.prepare('INSERT INTO session_costs (session_id, total) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET total = excluded.total').run(sessionId, total);
+  }
+
+  /* the chats' CLIs */
+
+  listProcesses(): ChatPid[] {
+    return (this.db.prepare('SELECT * FROM processes').all() as Row[]).map((r) => ({
+      pid: Number(r.pid),
+      chatId: String(r.chat_id),
+      startedAt: String(r.started_at),
+      engine: { pid: Number(r.engine_pid), startedAt: String(r.engine_started_at) },
+    }));
+  }
+
+  putProcess(p: ChatPid): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO processes (pid, chat_id, started_at, engine_pid, engine_started_at) VALUES (?, ?, ?, ?, ?)')
+      .run(p.pid, p.chatId, p.startedAt, p.engine.pid, p.engine.startedAt);
+  }
+
+  dropProcess(pid: number): void {
+    this.db.prepare('DELETE FROM processes WHERE pid = ?').run(pid);
   }
 
   /* pairs */

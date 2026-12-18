@@ -1,8 +1,9 @@
 // The New chat dialog and the Existing chats dialog.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
+import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { FilterList } from './FilterList';
@@ -25,14 +26,11 @@ function useModal(onClose: () => void) {
   return ref;
 }
 
-const STOP = new Set(['the', 'for', 'and', 'with', 'questions', 'about']);
-
-export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened, onSetup }: {
+export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetup }: {
   model: Model;
   projectId: Id;
   run: Run;
   onClose(): void;
-  onUse(chatId: Id): void;
   onOpened(chatId: Id): void;
   onSetup(): void;
 }) {
@@ -88,15 +86,6 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened,
           ? 'high'
           : (mi?.efforts[mi.efforts.length - 1] ?? null);
 
-  // A chat that already knows what the new one is for.
-  const best = useMemo(() => {
-    const words = name.toLowerCase().split(/\W+/).filter((x) => x.length > 2 && !STOP.has(x));
-    if (!words.length) return null;
-    const score = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
-    const ranked = live.map((c) => ({ c, s: score(c.name + ' ' + c.card.knows) })).sort((x, y) => y.s - x.s);
-    return ranked[0] && ranked[0].s > 0 ? ranked[0].c : null;
-  }, [name, live]);
-
   const submit = async () => {
     if (none || !acc) return setError(none ?? 'No account is offered here.');
     if (!mi) return setError(`The models of ${acc.name} are still being read. Try again in a moment.`);
@@ -142,23 +131,6 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened,
           What is it for?
           <input autoFocus required maxLength={40} placeholder="Payments questions" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        {best && (
-          <div className="hint">
-            <span>
-              <Own account={model.account(best.accountId)} /> <b>{best.name}</b> already knows {best.card.knows.replace(/, ([^,]*)$/, ' and $1')}.
-            </span>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                ref.current?.close();
-                onUse(best.id);
-              }}
-            >
-              Use it
-            </button>
-          </div>
-        )}
         {none && (
           <div className="hint" role="alert">
             <span>{none} Setup says what to install or sign in to.</span>
@@ -289,6 +261,7 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
   const [accountId, setAccountId] = useState<Id>(model.accounts[0]?.id ?? '');
   const [list, setList] = useState<ExistingChat[] | null>(null);
   const [pick, setPick] = useState('');
+  const [filter, setFilter] = useState('');
   const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
   const [task, setTask] = useState<Id>('');
   const [error, setError] = useState('');
@@ -310,7 +283,9 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
     };
   }, [accountId, run]);
 
-  const chosen = list?.find((x) => x.sessionId === pick);
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = list?.filter((x) => words.every((w) => `${x.title} ${x.cwd}`.toLowerCase().includes(w)));
+  const chosen = found?.find((x) => x.sessionId === pick); // never one the filter hides
   const submit = async () => {
     if (!chosen || !proj || busy) return;
     setBusy(true);
@@ -347,10 +322,15 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
             ))}
           </select>
         </label>
+        <label className="w">
+          Find
+          <input type="search" autoFocus placeholder="A word of its title or folder" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        </label>
         <div className="pickl" role="listbox" aria-label="Chats on this Mac">
           {list === null && <p className="note" style={{ padding: '8px 9px' }}>Reading the chats on this Mac…</p>}
           {list?.length === 0 && !error && <p className="note" style={{ padding: '8px 9px' }}>No chats for this account on this Mac.</p>}
-          {list?.map((x) => (
+          {!!list?.length && !found?.length && <p className="note">No chat matches “{filter.trim()}”.</p>}
+          {found?.map((x) => (
             <button
               key={x.sessionId}
               type="button"
@@ -434,7 +414,6 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   const base = picked || (project?.baseBranch ?? 'main');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'name';
 
   const submit = async () => {
     setBusy(true);
@@ -466,7 +445,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
         </label>
         <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
-          Fetches first, then makes branch <code>task/{slug}</code> from the newest origin/{base} in its own worktree
+          Makes branch <code>task/{name.trim() ? slug(name) : 'name'}</code> from the newest {base} (the remote's, if the project has one) in its own worktree
           {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
           {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
         </p>

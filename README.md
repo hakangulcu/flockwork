@@ -32,6 +32,10 @@ To update: `git pull && npm install && npm run app`. If the app was open, press 
 again on the new version, with the same data. From then on it no longer belongs to a terminal: closing the one it was
 started from does not quit it, and its log lines are not shown.
 
+On a Mac the app runs as `out/Orchestrator.app`: Electron under the app's own name, made on the first start and after an
+Electron update. macOS asks once whether it may show notifications: press **Allow**. If they are off, the window says so;
+turn them on in System Settings > Notifications.
+
 - `npm run dev` runs the window from the Vite dev server, for working on the app.
 - `npm run app -- --demo` (or `npm run dev -- --demo`) opens the app with made-up demo data and no engine: nothing
   runs, nothing is spent.
@@ -71,7 +75,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 ## Where your data lives
 
 - `~/Library/Application Support/Orchestrator`: the app's database (projects, chats, messages, rules),
-  `accounts.json`, images pasted into chats, and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
+  `accounts.json`, images pasted into chats, each running Claude chat's key to the app's own tools (a file only you can
+  read, removed when the chat's CLI ends), and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
   folder; two apps with different data folders run side by side.
 - `~/.orchestrator/worktrees/<project>/<task>`: the tasks' worktrees. Set `ORCHESTRATOR_WORKTREES_DIR` to use
   another folder.
@@ -82,7 +87,7 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   engine refuses any other origin.
 - Each chat is your own CLI (`claude` or `agy`), running as you, talking to its own provider with your own
   account. The app sends nothing anywhere else and has no telemetry.
-- Each chat gets the app's tools (list_chats, ask, tell, interrupt, open_chat, new_task) from the engine as an MCP server on
+- Each chat gets the app's tools (list_chats, ask, ask_many, tell, interrupt, open_chat, new_task) from the engine as an MCP server on
   127.0.0.1.
 - Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills and MCP servers, and
   agy's own settings.
@@ -91,16 +96,25 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 
 - **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
   edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
-  only in a task, by the one chat that answers for its code, in the task's worktree. A reading chat can still run
-  shell commands, so this is not a sandbox.
+  only in a task, by the one chat that answers for its code, in the task's worktree. For Gemini the app refuses every
+  tool that agy does not report as one that reads, searches, fetches, thinks or runs a command, as far as agy asks
+  before it uses the tool; a harmless tool of an unknown kind is refused too. Not covered: shell commands, which can
+  change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
   strictest mode asks before file edits only: shell commands your agy settings allow run without asking.
+- **Ask first and other chats.** When an Ask first chat wants to ask or tell a chat in Auto, you are asked once for that
+  pair; your yes is kept. A chat it opens starts in Ask first too. Not covered: what the Auto chat then does, an answer to
+  a question the Auto chat asked, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
 - **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
   CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
   CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
   asked it gets one answer, with all its replies, once the ticket's answer came and the chat went on with it. A chat
   that gives no sign holds nobody: the asker gets the replies so far, with a line that names it.
+- **Several chats at once.** With `ask_many` a chat asks several chats in one call: all start at the same time and the
+  call returns all answers, with a ticket for each chat that takes longer. agy runs the calls of one step one after
+  another, so a Gemini chat needs it to work in parallel. Its CLI may cut a result above 10 KB: answers that do not fit
+  come as messages in the same turn, and the result says so.
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.
@@ -108,10 +122,13 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI
   reports every 30 seconds while a command runs and ends its commands by itself, so this is mostly about Gemini.
+- **Chats that need you.** The tabs, the **need you** button and the Dock icon count the chats that wait for your answer,
+  and those that crashed, were cut off by a quit or give no sign, until you have opened them.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
   Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
-- **Stop and Remove.** Stop ends a chat's turn and keeps it on the map, to go on later. Remove also takes it out of the
-  app; its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
+- **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
+  on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
+  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
   project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.
@@ -123,7 +140,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **agy** saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/orchestrator/`. Delete that folder
   to remove them.
 - **Task worktrees** in `~/.orchestrator/worktrees`, and their `task/<name>` branches in your repositories.
-  Finish in the app removes a task's worktree when nothing in it is unsaved or unpushed; branches always stay.
+  Finish in the app removes a task's worktree when nothing in it is unsaved, unpushed or unmerged (a squash or rebase
+  merge counts as merged). Otherwise the task stays open and shows what is in the way; **Finish anyway** closes it and
+  keeps the worktree, and **Reopen task** takes it up again. Branches always stay.
   To remove the rest by hand: `git worktree remove <path>` in the repository, then `git branch -D task/<name>`.
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.

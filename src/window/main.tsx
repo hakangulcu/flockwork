@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
-import { NewBuildBar } from './components/chrome';
+import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './styles.css';
@@ -26,6 +26,7 @@ async function start() {
     root.render(
       <>
         {page}
+        {bridge && <NotesOffBar bridge={bridge} />}
         {bridge && <NewBuildBar bridge={bridge} />}
       </>,
     );

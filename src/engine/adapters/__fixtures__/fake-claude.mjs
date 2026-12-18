@@ -15,6 +15,7 @@
 //   { exit: <code> }
 // stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded), plus one like Claude Code's
 // Bash commands: in its own process group, ignoring SIGTERM.
+// leaves: start the same children, but end at once when stdin ends, as the real CLI does between turns.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -32,8 +33,8 @@ if (args.includes('--version')) {
   process.stdout.write(`${scenario.version ?? '2.1.352'} (Claude Code)\n`);
   process.exit(0);
 }
-if (scenario.stubborn) {
-  process.on('SIGTERM', () => record({ kind: 'sigterm' }));
+if (scenario.stubborn) process.on('SIGTERM', () => record({ kind: 'sigterm' }));
+if (scenario.stubborn || scenario.leaves) {
   const child = spawn('sleep', ['60'], { stdio: 'ignore' });
   record({ kind: 'grandchild', pid: child.pid });
   const bash = spawn('sh', ['-c', 'trap "" TERM; sleep 60'], { stdio: 'ignore', detached: true });

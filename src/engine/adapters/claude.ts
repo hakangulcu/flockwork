@@ -29,11 +29,13 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, killTree, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
@@ -61,7 +63,8 @@ export interface ClaudeAdapterOptions {
   command?: string; // default: `claude` on PATH, else ~/.local/bin/claude
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
-  stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 5 s)
+  configDir?: string; // a folder of this adapter's own for the chats' MCP config files; emptied when the adapter is made
+  stopGraceMs?: number; // stop(): how long the CLI may take to end by itself before it is killed (default 1 s)
 }
 
 // Process ids of every `claude` this app started: they are not "open elsewhere".
@@ -74,6 +77,8 @@ export const CLAUDE_MISSING = 'claude (Claude Code) is not installed: not on PAT
 export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter {
   const commandArgs = options.commandArgs ?? [];
   const home = options.home ?? os.homedir();
+  // What an engine that was killed left behind.
+  if (options.configDir) rmSync(options.configDir, { recursive: true, force: true });
   // Looked up on every use: a CLI installed while the app runs is found without a restart.
   const findCommand = () => findCli(options.command ?? 'claude', home);
 
@@ -106,19 +111,23 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const command = findCommand();
       if (!command) throw new Error(CLAUDE_MISSING);
       const sessionId = startOptions.resumeSessionId ?? randomUUID();
-      const args = [...commandArgs, ...claudeArgs(startOptions, sessionId)];
+      const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
+      const args = [...commandArgs, ...claudeArgs(startOptions, sessionId, config)];
       const child = spawn(command, args, {
         cwd: startOptions.cwd,
         env: claudeEnv(startOptions.account, home),
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: true, // its own process group, so stop() also ends what the CLI started
       });
+      const removeConfig = () => rmSync(config, { force: true });
+      child.once('exit', removeConfig);
+      child.once('error', removeConfig);
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', resolve);
         child.once('error', reject);
       });
       const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage, costSoFar);
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 1_000, startOptions.saveImage, costSoFar);
     },
 
     listExisting(account) {
@@ -127,13 +136,22 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   };
 }
 
-export function claudeArgs(options: StartOptions, sessionId: string): string[] {
+// The app's MCP server for one chat, with the chat's token: in a file that only the user can read, as every program on
+// the Mac can list a command line. Returns the file.
+function writeMcpConfig(options: StartOptions, dir: string): string {
   const mcpConfig = {
     mcpServers: {
       // timeout: how long the CLI lets a call of this server run silent (its default ends one after 5 minutes).
       [options.mcp.name]: { type: 'http', url: options.mcp.url, headers: options.mcp.headers, timeout: TOOL_TIMEOUT_MS },
     },
   };
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(mcpConfig), { mode: 0o600, flag: 'wx' });
+  return file;
+}
+
+function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string): string[] {
   const args = [
     '-p',
     '--input-format', 'stream-json',
@@ -144,7 +162,7 @@ export function claudeArgs(options: StartOptions, sessionId: string): string[] {
     '--model', options.model,
     '--permission-mode', cliPermissionMode(options.permissionMode),
     // Never --strict-mcp-config: the chat's own MCP servers stay loaded next to the app's.
-    '--mcp-config', JSON.stringify(mcpConfig),
+    '--mcp-config', mcpConfigFile,
     '--allowedTools', `mcp__${options.mcp.name}__*`,
   ];
   if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.join(','));
@@ -358,6 +376,10 @@ class ClaudeChat implements ChatProcess {
     );
   }
 
+  get pid(): number | null {
+    return this.child.pid ?? null;
+  }
+
   on(listener: (event: ChatProcessEvent) => void): () => void {
     return this.hub.on(listener);
   }
@@ -429,7 +451,8 @@ class ClaudeChat implements ChatProcess {
   async stop(): Promise<void> {
     if (this.exited) return;
     this.stopping = true;
-    await stopProcessGroup(this.child, this.stopGraceMs);
+    // With stdin closed the CLI would first finish its turn, with the command in it.
+    await stopProcess(this.child, this.stopGraceMs, this.turnOpen ? () => this.interrupt() : undefined);
   }
 
   async kill(): Promise<void> {

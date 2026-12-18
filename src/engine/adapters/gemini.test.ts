@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
+import { git, makeRepo } from '../../../test/engine/harness.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
 const select = (id: string, currentValue: string, values: string[]) => ({
@@ -153,6 +154,24 @@ describe('gemini adapter', () => {
     expect(events[0]).toEqual({ type: 'session', sessionId: 'gem-old' });
   });
 
+  it("names the repository's .git folder to agy for a chat in a task's worktree, only when told to and agy takes it", async () => {
+    const root = fs.realpathSync(tempDir());
+    const { repo } = makeRepo(root);
+    const worktree = path.join(root, 'task');
+    git(repo, 'worktree', 'add', '-q', '-b', 'job', worktree);
+    const sent = async (on: boolean, cwd: string, sessionCapabilities = {}, resumeSessionId: string | null = null) => {
+      const { start, requests } = setup({ sessionCapabilities }, on ? { repoGitFolder: true } : {});
+      await start({ cwd, resumeSessionId });
+      return requests(resumeSessionId ? 'session/load' : 'session/new')[0].additionalDirectories;
+    };
+    const takes = { additionalDirectories: {} };
+    expect(await sent(true, worktree, takes)).toEqual([path.join(repo, '.git')]);
+    expect(await sent(true, worktree, takes, 'gem-old')).toEqual([path.join(repo, '.git')]);
+    expect(await sent(false, worktree, takes)).toBeUndefined();
+    expect(await sent(true, worktree)).toBeUndefined();
+    expect(await sent(true, repo, takes)).toBeUndefined(); // its .git is inside
+  });
+
   it('reports slash commands and image input, sends images, and shows diffs and images of tool calls', async () => {
     const png = Buffer.from('fake png bytes').toString('base64');
     const png2 = Buffer.from('other png bytes').toString('base64');
@@ -255,24 +274,58 @@ describe('gemini adapter', () => {
     expect(events.some((e) => e.type === 'item' && e.item.type === 'error' && /does not take images/.test(e.item.text))).toBe(true);
   });
 
-  it('a reading chat stays in agy default mode and refuses edits, also in auto mode', async () => {
+  it('a reading chat stays in agy default mode and refuses every tool not known to read or run, tells the chat why, and goes on', async () => {
+    const ask = (toolCallId: string, name: string, kind?: string) => ({ permission: { toolCallId, title: name, name, ...(kind ? { kind } : {}), rawInput: {} } });
     const { start, requests, records } = setup({
       turns: [
         [
-          { permission: { toolCallId: 'e1', title: 'Edit a.ts', name: 'edit_file', kind: 'edit', rawInput: { TargetFile: 'a.ts' } } },
-          { permission: { toolCallId: 'r1', title: 'Run ls', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } } },
+          ask('e1', 'edit_file', 'edit'),
+          ask('w1', 'write_to_file', 'other'),
+          ask('m1', 'mcp__filesystem__write_file'),
+          ask('p1', 'switch_mode', 'switch_mode'),
+          ask('r1', 'run_command', 'execute'),
+          ask('v1', 'view_file', 'read'),
+          // The request may leave out what the call said before.
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'r2', name: 'run_command', title: 'Run ls', kind: 'execute', status: 'pending', rawInput: {} } },
+          ask('r2', 'run_command'),
+          { permission: { toolCallId: 'c1', title: 'MCP Tool list_chats', name: 'call_mcp_tool', rawInput: MCP_CALL } },
+          { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'Report' } } },
         ],
       ],
     });
-    const chat = await start({ permissionMode: 'auto', readOnly: true });
+    const chat = await start({ permissionMode: 'auto', readOnly: true, instructions: '' });
     const { events, waitFor } = recorder(chat);
     chat.prompt('Look around');
     await waitFor((e) => e.type === 'turn_end');
 
     expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).not.toContain('auto');
-    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId)).toEqual(['deny', 'allow']);
-    expect(events.some((e) => e.type === 'item' && e.item.type === 'error' && e.item.text.startsWith('Refused edit_file: this chat reads only'))).toBe(true);
+    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId)).toEqual(['deny', 'deny', 'deny', 'deny', 'allow', 'allow', 'allow', 'allow']);
+    const refused = events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []));
+    expect(refused.map((t) => /^Refused (\S+): this chat reads only/.exec(t)?.[1])).toEqual(['edit_file', 'write_to_file', 'mcp__filesystem__write_file', 'switch_mode']);
     expect(events.some((e) => e.type === 'state' && e.state === 'needs_permission')).toBe(false);
+    // agy's own answer to a refusal says no reason: the app says it once, inside the turn.
+    expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['Look around', expect.stringMatching(/^\[From the app\] Refused edit_file: this chat reads only.*Go on without it/)]);
+    expect(events.filter((e) => e.type === 'turn_end')).toEqual([expect.objectContaining({ resultText: 'Report' })]);
+  });
+
+  it('keeps what a reading chat wrote before and after a refused tool, as the app\'s sentence makes it go on', async () => {
+    const say = (messageId: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } });
+    const { start } = setup({
+      turns: [
+        [
+          say('m1', 'The report: 42 findings.'),
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', name: 'write_to_file', title: 'Write', kind: 'edit', status: 'pending', rawInput: {} } },
+          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'edit', rawInput: {} } },
+          say('m2', 'It is not saved.'),
+          { hold: true }, // until the app's sentence comes
+        ],
+        [say('m3', 'See the report above.')],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto', readOnly: true });
+    const { waitFor } = recorder(chat);
+    chat.prompt('Report');
+    expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ earlierText: 'The report: 42 findings.\n\nIt is not saved.', resultText: 'See the report above.' });
   });
 
   it('a shell command that exits nonzero is a failed tool result, though agy says completed', async () => {

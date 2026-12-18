@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 8;
 
 /* ---------- basics ---------- */
 
@@ -124,14 +124,23 @@ export interface Task {
   createdAt: IsoTime;
 }
 
+// One thing that keeps a task's worktree, and so the task open.
+export interface FinishBlocker {
+  text: string; // "the worktree has uncommitted changes (2 files)"
+  items: string[]; // the files or commits it means, the first ones
+  fix: string; // what to do about it
+}
+
 // The reply to finish_task.
 export interface FinishResult {
-  task: Task;
-  removed: boolean; // the worktree was removed; branches always stay
+  task: Task; // done when its worktree went or the user chose "Finish anyway"; else as it was
+  removed: boolean; // the worktree is gone; branches always stay
   text: string; // what was removed or kept, and why
+  blockers: FinishBlocker[]; // why it was kept; empty when it was removed or finished anyway
   // Kept only for these files git ignores (paths from the task worktree; a folder ends in /): Finish again with
-  // deleteIgnored set to this list deletes them and removes the worktree. Empty otherwise.
+  // deleteIgnored set to this list and checkedAt deletes them and removes the worktree. Empty otherwise.
   ignored: string[];
+  checkedAt: IsoTime;
 }
 
 /* ---------- chats ---------- */
@@ -166,6 +175,9 @@ export interface Chat {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
+  // Ask first: the Auto chats the user let it give work to, and its GIVE_WORK requests still open (also between turns).
+  givesWorkTo?: Id[];
+  openRequests?: { requestId: string; question: string }[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
@@ -193,6 +205,11 @@ export interface Chat {
   // When the user removed it from the app; null = it is in the app. Its CLI session stays, and continue_chat on that
   // session brings the same chat back.
   removedAt: IsoTime | null;
+  stopping?: boolean; // while state is 'stopped': its CLI has not ended yet
+  // When the user last stopped it, and when the user last said something to it. Only the user's word lifts a stop: said to
+  // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
+  stoppedAt?: IsoTime | null;
+  userSpokeAt?: IsoTime | null;
 }
 
 export interface SlashCommand {
@@ -222,6 +239,10 @@ export interface Message {
   summary?: string | null;
   at: IsoTime;
 }
+
+// The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
+// { question }.
+export const GIVE_WORK = 'give_work';
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -339,6 +360,7 @@ export interface AppState {
   pairs: PairCount[];
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
+  apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
 }
 
 export type EngineEvent =
@@ -374,9 +396,13 @@ export type WindowCommandBody =
   | { type: 'create_task'; projectId: Id; name: string; baseBranch?: string }
   | { type: 'start_suggested_task'; taskId: Id } // makes its worktree, as create_task does
   | { type: 'dismiss_task'; taskId: Id } // a suggested task the user does not want
-  // Stops its chats; reply data: FinishResult. Never deletes uncommitted or unpushed work. deleteIgnored: the ignored
-  // files the user agreed to delete, as a FinishResult listed them; deleted only when they are all that keeps the worktree.
-  | { type: 'finish_task'; taskId: Id; deleteIgnored?: string[] }
+  // Checks first: when removing the worktree would lose something, nothing changes and the reply names it. Else stops the
+  // task's chats, removes the worktree and closes the task. Reply data: FinishResult. deleteIgnored: the ignored files the
+  // user agreed to delete, and the checkedAt of the FinishResult that listed them; deleted only when they are all that
+  // keeps the worktree and none was written since. anyway: closes the task and keeps its worktree, without a check.
+  | { type: 'finish_task'; taskId: Id; deleteIgnored?: { entries: string[]; listedAt: IsoTime }; anyway?: boolean }
+  // Opens a done task again, while its worktree and branch are still there. Its chats stay stopped. Reply data: Task.
+  | { type: 'reopen_task'; taskId: Id }
   | {
       type: 'open_chat';
       projectId: Id;
@@ -439,5 +465,5 @@ export interface EngineReady {
 
 /* ---------- the tools every chat gets from the app's MCP server ---------- */
 
-export const CHAT_TOOLS = ['list_chats', 'ask', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
+export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];

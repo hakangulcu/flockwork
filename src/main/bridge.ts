@@ -17,10 +17,15 @@ export interface NewBuild {
   startedAgain: boolean; // told because the app was started again: show it even if it was dismissed
 }
 
+// Why macOS shows no notifications: they are off in System Settings, or this is the stock Electron, which may show none.
+export type NotesOff = 'settings' | 'stock';
+
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
   notify(n: { chatId: string; title: string; body: string }): void; // a Mac notification
+  setNeedsYou(chatIds: string[]): void; // the chats that need the user: the Dock shows how many
+  onNotesOff(listener: (why: NotesOff | null) => void): () => void; // told now and on every change; null while they show
   onOpenChat(listener: (chatId: string) => void): () => void; // a notification was clicked
   onEngineState(listener: (state: EngineState) => void): () => void;
   retryEngine(): void; // after 'failed': try to start the engine again
@@ -35,6 +40,8 @@ export const CHANNELS = {
   connection: 'orchestrator:connection',
   running: 'orchestrator:running',
   notify: 'orchestrator:notify',
+  needsYou: 'orchestrator:needs-you',
+  notesOff: 'orchestrator:notes-off',
   openChat: 'orchestrator:open-chat',
   engineState: 'orchestrator:engine-state',
   retryEngine: 'orchestrator:retry-engine',

@@ -7,7 +7,8 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CHAT_TOOLS, type ChatTool } from '../shared/protocol.js';
-import { MCP_SERVER_NAME, ToolError, type Engine, type ToolResult } from './engine.js';
+import { nameProblem, quoteMarkers } from './letters.js';
+import { MCP_SERVER_NAME, STOPPED_YOU, ToolError, type Engine, type ToolResult } from './engine.js';
 
 const MAX_BODY = 4 * 1024 * 1024;
 const SUMMARY_MAX = 300;
@@ -21,7 +22,17 @@ const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 // Claude's CLI (2.1.352) runs the MCP calls of one step one after another, unless a tool says it only reads: then they run
 // side by side. Without the mark a chat that asks two chats at once starts the second only when the first has answered,
 // and cannot answer a question that comes between. None of the marked tools changes files; the order of the others matters.
-const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'tell'];
+const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'ask_many', 'tell'];
+
+const askArgs = z.object({
+  chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
+  message: z.string().min(1).describe('The question, with everything the other chat needs'),
+  reason: z
+    .string()
+    .min(1)
+    .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
+  summary,
+});
 
 const TOOLS = {
   list_chats: {
@@ -36,16 +47,14 @@ const TOOLS = {
     description:
       'Ask another chat in the app and get its answer back as the result of this call. Write a message that stands on its own. ' +
       'A busy chat reads it in the middle of its turn and answers shortly, or leaves a bigger job for its next turn. If the answer takes long you get a ticket instead, ' +
-      'and the answer comes later as a new message. If the chat gives no sign for some minutes you are told, with what it was doing.',
-    schema: z.object({
-      chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
-      message: z.string().min(1).describe('The question, with everything the other chat needs'),
-      reason: z
-        .string()
-        .min(1)
-        .describe('Why this chat and not another or a new one, e.g. "it read the parser yesterday" or "a new question for the tests chat"'),
-      summary,
-    }),
+      'and the answer comes later as a new message. If the chat gives no sign for some minutes you are told, with what it was doing. It also starts a chat the user stopped, once the user has told you to use it.',
+    schema: askArgs,
+  },
+  ask_many: {
+    description:
+      'Ask two or more chats at the same time: every message goes out at once, and the result holds all their answers. Use it whenever several chats can work side by side, ' +
+      'instead of one ask after another. Each message stands on its own, as in ask. A chat that takes long gets a ticket in the result, and its answer comes later as a new message.',
+    schema: z.object({ asks: z.array(askArgs).min(1).describe('One entry for each chat you ask') }),
   },
   tell: {
     description:
@@ -90,24 +99,33 @@ const TOOLS = {
   new_task: {
     description:
       'Suggest a new task (another coding job with its own worktree) for the user to start from the map. ' +
-      'Set startNow only when the user asked you, in the message that started this turn, for several tasks at once: then it starts now and you can staff it.',
+      'Set startNow only when the user asked you, in the last message you got, for several tasks at once: then it starts now and you can staff it.',
     schema: z.object({
       name: z.string().min(1).describe('Short task name'),
       reason: z.string().min(1).describe('Why it is a task of its own'),
       startNow: z
         .boolean()
         .optional()
-        .describe("Start it at once instead of suggesting it; honoured only in a turn the user's own message started"),
+        .describe("Start it at once instead of suggesting it; honoured only when the last message you got is the user's own"),
     }),
   },
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
 
 // The schema a call is checked with: a summary that is missing or odd becomes null, and the window falls back to the
-// message's first line.
+// message's first line. A name the app could not write into its own lines is refused, and a text that looks like those lines
+// is quoted (see letters.ts).
 function lenient(schema: z.ZodObject): z.ZodObject {
-  if (!('summary' in schema.shape)) return schema;
+  const { asks } = schema.shape;
+  if (asks instanceof z.ZodArray) return schema.extend({ asks: z.array(lenient(asks.element as z.ZodObject)).min(1) });
+  const { name, message, reason, summary } = schema.shape;
   const line = z.unknown().transform((v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)) || null);
-  return schema.extend({ summary: line.optional() });
+  const quoted = z.string().min(1).transform(quoteMarkers);
+  return schema.extend({
+    ...(name ? { name: z.string().min(1).superRefine((v, ctx) => void (nameProblem(v.trim()) && ctx.addIssue(nameProblem(v.trim())!))) } : {}),
+    ...(message ? { message: quoted } : {}),
+    ...(reason ? { reason: quoted } : {}),
+    ...(summary ? { summary: line.optional() } : {}),
+  });
 }
 
 function inputSchema(schema: z.ZodObject): Record<string, unknown> {
@@ -115,7 +133,8 @@ function inputSchema(schema: z.ZodObject): Record<string, unknown> {
   return rest;
 }
 
-async function runTool(engine: Engine, chatId: string, name: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult> {
+async function runTool(engine: Engine, chatId: string, token: string, name: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult> {
+  if (engine.isOldCall(chatId, token)) return { text: STOPPED_YOU, isError: true };
   if (!(CHAT_TOOLS as readonly string[]).includes(name)) return { text: `Unknown tool ${name}.`, isError: true };
   const tool = TOOLS[name as ChatTool];
   const parsed = lenient(tool.schema).safeParse(rawArgs ?? {});
@@ -127,6 +146,8 @@ async function runTool(engine: Engine, chatId: string, name: string, rawArgs: un
         return engine.toolListChats(chatId);
       case 'ask':
         return await engine.toolAsk(chatId, args, signal);
+      case 'ask_many':
+        return await engine.toolAskMany(chatId, args, signal);
       case 'tell':
         return await engine.toolTell(chatId, args, signal);
       case 'interrupt':
@@ -143,7 +164,7 @@ async function runTool(engine: Engine, chatId: string, name: string, rawArgs: un
   return { text: `Unknown tool ${name}.`, isError: true };
 }
 
-function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Server {
+function buildServer(engine: Engine, chatId: string, token: string, signal: AbortSignal): Server {
   const server = new Server({ name: MCP_SERVER_NAME, version: '0.0.1' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => ({
     tools: CHAT_TOOLS.map((name) => ({
@@ -173,7 +194,7 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
           }, engine.askProgressMs)
         : null;
     try {
-      const result = await runTool(engine, chatId, request.params.name, request.params.arguments, signal);
+      const result = await runTool(engine, chatId, token, request.params.name, request.params.arguments, signal);
       return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false };
     } finally {
       if (progress) clearInterval(progress);
@@ -187,7 +208,7 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
 function streamsProgress(engine: Engine, chatId: string, message: unknown): boolean {
   const m = message as { method?: unknown; params?: { name?: unknown; _meta?: { progressToken?: unknown } } };
   return (
-    m.method === 'tools/call' && (m.params?.name === 'ask' || m.params?.name === 'tell') && m.params._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
+    m.method === 'tools/call' && ['ask', 'ask_many', 'tell'].includes(String(m.params?.name)) && m.params?._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
   );
 }
 
@@ -260,7 +281,7 @@ export async function handleMcpRequest(engine: Engine, chatId: string, req: Inco
   const aborted = new AbortController();
   const calls = messages.filter((m) => m?.method === 'tools/call' && m.id !== undefined).map((m) => callKey(chatId, m.id));
   for (const key of calls) running.set(key, aborted);
-  const server = buildServer(engine, chatId, aborted.signal);
+  const server = buildServer(engine, chatId, token, aborted.signal);
   // An ask or tell from Claude gets an SSE answer: its headers go out at once and progress can follow. Everything else is JSON.
   const stream = messages.length === 1 && streamsProgress(engine, chatId, messages[0]);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !stream });

@@ -30,7 +30,9 @@ const isAlive = (pid: number): boolean => {
 // When a process started, from ps; null if ps cannot tell.
 const startedAtOf = (pid: number): number | null => {
   try {
-    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    // LC_ALL=C: ps writes the date in the Mac's own language otherwise, which Date does not read.
+    const env = { ...process.env, LC_ALL: 'C' };
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const t = Date.parse(out);
     return Number.isNaN(t) ? null : t;
   } catch {

@@ -1,58 +1,95 @@
 // Git worktrees for tasks: made from the newest origin/<base>, found again when the code moves to another
-// worktree, and removed on Finish only when nothing in them can be lost. Never deletes a branch, never forces.
+// worktree, and removed on Finish only when nothing in them can be lost. Never forces and never deletes a branch, except
+// to take back what a failed start of this very task made.
 
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { FinishBlocker } from '../shared/protocol.js';
+import { slug } from '../shared/slug.js';
 import { killTree } from './adapters/common.js';
 
-const GIT_TIMEOUT_MS = 60_000;
+// How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
+export const GIT_LIMITS = { read: 60_000, fetch: 5 * 60_000, write: 15 * 60_000 };
+export type GitLimits = typeof GIT_LIMITS;
 const LS_REMOTE_TIMEOUT_MS = 10_000;
 const SETUP_TIMEOUT_MS = 15 * 60_000;
 const SETUP_KILL_GRACE_MS = 3_000;
 const COPIES_FILE = 'orchestrator-copies.json'; // in the worktree's own git folder: the files copied in, with their hashes
 const LOG_TAIL = 4_000;
+const OUTPUT_GRACE_MS = 500;
 
 export function worktreesRoot(env: NodeJS.ProcessEnv = process.env): string {
   return env.ORCHESTRATOR_WORKTREES_DIR || path.join(os.homedir(), '.orchestrator', 'worktrees');
 }
 
-export function slug(name: string): string {
-  const s = name
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 50)
-    .replace(/-+$/g, '');
-  return s || 'task';
-}
-
 interface GitResult {
   ok: boolean;
-  out: string;
+  out: string; // trimmed
+  raw: string; // as git wrote it
   err: string;
+  timedOut: boolean;
 }
 
-export function git(cwd: string, args: string[]): Promise<GitResult> {
-  return new Promise((resolve) => void startGit(cwd, args, { timeout: GIT_TIMEOUT_MS }, resolve));
+interface GitOptions {
+  limitMs?: number;
+  signal?: AbortSignal; // ends it when the app quits
+  env?: NodeJS.ProcessEnv;
+  input?: string;
 }
 
-function startGit(cwd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv }, done: (r: GitResult) => void): ChildProcess {
-  return execFile(
-    'git',
-    args,
-    { cwd, timeout: opts.timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...opts.env } },
-    (error, stdout, stderr) => done({ ok: !error, out: String(stdout).trim(), err: String(stderr).trim() || (error ? error.message : '') }),
-  );
-}
-
-async function gitOrThrow(cwd: string, args: string[], what: string): Promise<string> {
-  const r = await git(cwd, args);
-  if (!r.ok) throw new Error(`${what}: ${r.err.split('\n').slice(-3).join(' ')}`);
-  return r.out;
+// Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
+export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input }: GitOptions = {}): Promise<GitResult> {
+  return new Promise((resolve) => {
+    const child = spawn('git', args, {
+      cwd,
+      detached: true,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
+    });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let ended: string | null = null; // why it was ended before it was done
+    let failed: string | null = null; // why it could not start
+    child.stdin?.on('error', () => {}); // git ended before it read all of it: its exit code says so
+    child.stdin?.end(input);
+    child.stdout!.on('data', (d: Buffer) => out.push(d));
+    child.stderr!.on('data', (d: Buffer) => err.push(d));
+    const end = async (why: string) => {
+      // When only something a hook left running still holds its output, git itself is done: its result counts.
+      if (child.exitCode === null && child.signalCode === null) {
+        ended ??= why;
+        await killTree(child);
+      }
+      child.stdout!.destroy();
+      child.stderr!.destroy();
+    };
+    // Something a hook left running may hold the output open after git has ended: read what is there, then go on.
+    let grace: NodeJS.Timeout | undefined;
+    const settle = (seen: number) => {
+      grace = setTimeout(() => {
+        setImmediate(() => (out.length + err.length > seen ? settle(out.length + err.length) : void end('')));
+      }, OUTPUT_GRACE_MS);
+    };
+    child.once('exit', () => settle(out.length + err.length));
+    const timer = setTimeout(() => void end(`timed out after ${duration(limitMs)}`), limitMs);
+    const quit = () => void end('the app is closing');
+    if (signal?.aborted) quit();
+    signal?.addEventListener('abort', quit);
+    child.once('error', (e) => (failed = e.message));
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      signal?.removeEventListener('abort', quit);
+      const raw = Buffer.concat(out).toString();
+      const said = Buffer.concat(err).toString().trim();
+      const ok = code === 0 && !ended && !failed;
+      resolve({ ok, raw, out: raw.trim(), err: ended ?? failed ?? (said || (ok ? '' : `git ${args[0]} failed`)), timedOut: !!ended?.startsWith('timed out') });
+    });
+  });
 }
 
 export const real = (p: string): string => {
@@ -71,7 +108,26 @@ export async function branchNameProblem(name: string): Promise<string | null> {
   const bad = `"${name}" is not a valid branch name.`;
   if (!name || name.startsWith('-')) return bad;
   const r = await git(os.tmpdir(), ['check-ref-format', '--branch', name]);
-  return r.ok && r.out === name ? null : bad;
+  return r.ok && r.out === name ? null : ((await gitProblem()) ?? bad);
+}
+
+// Why git does not run here, or null. A new Mac has a stand-in that only says the developer tools are missing.
+async function gitProblem(): Promise<string | null> {
+  const r = await git(os.tmpdir(), ['--version']);
+  if (r.ok) return null;
+  return `git does not run on this Mac (${r.err.split('\n')[0]}). Run xcode-select --install in a terminal, then try again.`;
+}
+
+// Why this folder can hold no project, or null.
+export async function repoProblem(repo: string): Promise<string | null> {
+  if (!existsSync(repo)) return `There is no folder ${repo}.`;
+  const below = await git(repo, ['rev-parse', '--show-prefix']);
+  if (!below.ok) return (await gitProblem()) ?? `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  if ((await git(repo, ['rev-parse', '--is-inside-work-tree'])).out !== 'true') return `${repo} holds git's own data and no working files. Add the folder with the files.`;
+  if (!below.out) return null;
+  // Chats, the setup command and the files to copy all run in the worktree's root, so it would not be this folder.
+  const root = (await git(repo, ['rev-parse', '--show-toplevel'])).out;
+  return `${repo} is a folder inside the repository ${root}. Add that folder instead: tasks work in the whole repository.`;
 }
 
 // The branches git knows here, newest commit first: local ones (remote null) and fetched remote ones.
@@ -88,20 +144,13 @@ export async function branchesOf(repo: string): Promise<{ name: string; remote: 
 export async function remoteBranches(repo: string, remote: string, timeoutMs = LS_REMOTE_TIMEOUT_MS): Promise<string[]> {
   const ssh = process.env.GIT_SSH_COMMAND || (await git(repo, ['config', '--get', 'core.sshCommand'])).out || 'ssh';
   const quiet = { GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes` };
-  const r = await new Promise<GitResult>((resolve) => {
-    const child = startGit(repo, ['ls-remote', '--heads', '--end-of-options', remote], { env: quiet }, (result) => {
-      clearTimeout(timer);
-      resolve(result);
-    });
-    // Its ssh too: that would outlive git alone. Git itself last, so ssh is still found below it.
-    const timer = setTimeout(() => void killTree(child).then(() => child.kill('SIGKILL')), timeoutMs);
-  });
+  const r = await git(repo, ['ls-remote', '--heads', '--end-of-options', remote], { env: quiet, limitMs: timeoutMs });
   if (!r.ok) return [];
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
 }
 
-// Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: then
-// tasks say so when they start); otherwise why not, with the branches it has.
+// Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: repoProblem says
+// so); otherwise why not, with the branches it has.
 export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {
   if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) return null;
   const names = new Set((await branchesOf(repo)).map((b) => b.name));
@@ -173,6 +222,8 @@ export interface WorktreeSpec {
   taskName: string;
   baseBranch: string;
   root?: string;
+  limits?: Partial<GitLimits>;
+  signal?: AbortSignal;
 }
 
 export interface MadeWorktree {
@@ -184,8 +235,21 @@ export interface MadeWorktree {
 
 // Fetches, then makes branch task/<slug> from the newest <remote>/<base> (the local base without a remote)
 // in <root>/<project>/<task>. A taken branch or folder gets a numeric suffix. A missing base throws before
-// anything is made.
+// anything is made, and a failure after that takes back what this call made. One at a time per repository, whatever
+// projects are in it: a name found free stays free.
 export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
+  const common = await git(spec.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const key = common.ok ? real(common.out) : spec.repoPath;
+  const run = (making.get(key) ?? Promise.resolve()).then(() => makeNext(spec));
+  const settled = run.catch(() => {}).then(() => {
+    if (making.get(key) === settled) making.delete(key);
+  });
+  making.set(key, settled);
+  return run;
+}
+const making = new Map<string, Promise<unknown>>();
+
+async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const repo = spec.repoPath;
   const base = spec.baseBranch.trim();
   const badName = await branchNameProblem(base);
@@ -193,13 +257,15 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) {
     throw new Error(`${repo} is not a git repository, so the task cannot have its own worktree.`);
   }
+  const limits = { ...GIT_LIMITS, ...spec.limits };
+  const { signal } = spec;
   const notes: MadeWorktree['notes'] = [];
   const remote = await remoteOf(repo, base);
   let startPoint: string | null = null;
   if (remote) {
     // The remote branch is named in full: a clone of one branch would not keep another one it fetches.
     const tracking = `refs/remotes/${remote}/${base}`;
-    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`]);
+    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
     if (!fetched.ok) {
       const why = fetched.err.split('\n').filter(Boolean).at(-1) ?? 'unknown error';
       if (await hasRef(repo, tracking)) {
@@ -221,28 +287,64 @@ export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (!startPoint) {
     throw new Error(`The base branch "${base}" does not exist${remote ? ` on ${remote} or` : ''} in ${repo}. Check the project's base branch.`);
   }
-  const startSha = await gitOrThrow(repo, ['rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`], 'Reading the base');
+  const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`])).out;
 
   const dir = path.join(spec.root ?? worktreesRoot(), slug(spec.projectName));
   mkdirSync(dir, { recursive: true });
   const name = slug(spec.taskName);
+  // Git keeps no branch "task" beside "task/…" ones.
+  const blocked = (await hasRef(repo, 'refs/heads/task')) || (!!remote && (await hasRef(repo, `refs/remotes/${remote}/task`)));
+  const prefix = blocked ? 'task-' : 'task/';
+  if (blocked) notes.push({ level: 'info', text: 'This repository has a branch called "task", so git allows no task/… branch beside it: this one starts with task- instead.' });
+  // Also taken: a branch below it (task/x/y) and, for a later push, one of that name on the remote.
+  const taken = async (branch: string) =>
+    (await hasRef(repo, `refs/heads/${branch}`)) ||
+    !!(await git(repo, ['for-each-ref', '--count=1', `refs/heads/${branch}`, ...(remote ? [`refs/remotes/${remote}/${branch}`] : [])])).out;
+  // A worktree whose folder was moved or is on a disk that is not there still has its entry here.
+  const known = (await listWorktrees(repo)).map((w) => w.path);
+  if (!known.length) throw new Error(`git could not list the worktrees of ${repo}, so no new one was made.`);
   for (let n = 1; n < 1000; n++) {
     const suffix = n === 1 ? '' : `-${n}`;
-    const branch = `task/${name}${suffix}`;
+    const branch = prefix + name + suffix;
     const where = path.join(dir, name + suffix);
-    if (existsSync(where) || (await hasRef(repo, `refs/heads/${branch}`))) continue;
+    if (existsSync(where) || known.includes(realParent(where)) || (await taken(branch))) continue;
+    signal?.throwIfAborted();
+    try {
+      mkdirSync(where); // claims the folder: another project of the same name may start a task now too
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw err;
+    }
+    // The branch first, on its own: git makes it only if there is none, so a failure after this takes back our own branch.
     // --no-track: the task branch must never push to the base branch by itself.
-    await gitOrThrow(repo, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, where, startSha], 'Making the worktree');
-    return { path: where, branch, startPoint, notes };
+    const b = await git(repo, ['branch', '--no-track', branch, startSha]);
+    if (!b.ok) {
+      rmdirSync(where);
+      if (await taken(branch)) continue; // made by someone else just now
+      throw new Error(`Making the branch ${branch}: ${b.err.split('\n').slice(-3).join(' ')}`);
+    }
+    const r = await git(repo, ['worktree', 'add', '--quiet', where, branch], { limitMs: limits.write, signal });
+    if (r.ok) return { path: where, branch, startPoint, notes };
+    await rm(where, { recursive: true, force: true, maxRetries: 3 });
+    await git(repo, ['worktree', 'remove', '--force', '--force', where]); // only its entry is left; twice: git locks it while it is made
+    await git(repo, ['update-ref', '-d', `refs/heads/${branch}`, startSha]); // only while nothing was committed on it
+    throw new Error(
+      r.timedOut
+        ? `Making the worktree ${r.err}. A large checkout or a git hook of this repository may need longer. Nothing was left behind, so you can start it again.`
+        : `Making the worktree: ${r.err.split('\n').slice(-3).join(' ')}`,
+    );
   }
-  throw new Error(`No free branch name for task/${name}.`);
+  throw new Error(`No free branch name for ${prefix}${name}.`);
 }
 
 // Copies the project's files (paths relative to the repository) into a new worktree, and remembers a hash of
 // every file copied, so Finish knows an unchanged copy from work. Returns log lines.
-export function copyIntoWorktree(repo: string, worktree: string, files: string[]): { level: 'info' | 'warning'; text: string }[] {
+// No link leads from the worktree back to the repository: a write in the task would change the user's own files.
+export async function copyIntoWorktree(repo: string, worktree: string, files: string[], signal?: AbortSignal): Promise<{ level: 'info' | 'warning'; text: string }[]> {
   const lines: { level: 'info' | 'warning'; text: string }[] = [];
   const copies: Record<string, string> = {};
+  const repoReal = real(repo);
+  const wt = real(worktree);
   for (const f of files.map((x) => x.trim()).filter(Boolean)) {
     const problem = copyProblem(repo, f);
     if (problem) {
@@ -250,20 +352,23 @@ export function copyIntoWorktree(repo: string, worktree: string, files: string[]
       continue;
     }
     const rel = path.normalize(f).replace(/[\\/]+$/, '');
-    const from = path.join(real(repo), rel);
-    const to = path.join(worktree, rel);
+    const from = path.join(repoReal, rel);
+    const to = path.join(wt, rel);
     if (!existsSync(from)) {
       lines.push({ level: 'warning', text: `Did not copy ${f}: it is not in ${repo}.` });
       continue;
     }
     try {
-      mkdirSync(path.dirname(to), { recursive: true });
-      cpSync(from, to, { recursive: true, force: true });
-      walk(to, [], (file) => {
-        copies[path.relative(worktree, file)] = fingerprint(file);
-        return true;
-      });
-      lines.push({ level: 'info', text: `Copied ${f}.` });
+      if (!inside(realParent(path.dirname(to)), wt)) throw new Error('a link in the worktree leads out of it');
+      await mkdir(path.dirname(to), { recursive: true });
+      const job: CopyJob = { repo: repoReal, wt, placed: [{ from: real(from), to }], left: [], signal };
+      await copyContent(real(from), to, job);
+      const left = job.left.map((l) => `Did not copy ${path.relative(repoReal, l.file)}: ${l.why}.`);
+      for (const text of some(left)) lines.push({ level: 'warning', text });
+      const copied: string[] = [];
+      walk(to, [], (file) => !!copied.push(file));
+      for (const file of copied) copies[path.relative(wt, file)] = await hashOf(file);
+      if (copied.length) lines.push({ level: 'info', text: `Copied ${f}.` });
     } catch (err) {
       lines.push({ level: 'warning', text: `Could not copy ${f}: ${err instanceof Error ? err.message : String(err)}` });
     }
@@ -273,9 +378,60 @@ export function copyIntoWorktree(repo: string, worktree: string, files: string[]
   return lines;
 }
 
+interface CopyJob {
+  repo: string;
+  wt: string;
+  placed: { from: string; to: string }[]; // what was copied where: nothing is copied twice, so circles end too
+  left: { file: string; why: string }[];
+  signal?: AbortSignal;
+}
+
+// Copies a file or folder (its real path). A link in it leads to the copy of its target when there is one, else to the same
+// place in the worktree when something is there; only for a target that is in neither is the content copied.
+async function copyContent(from: string, to: string, job: CopyJob): Promise<void> {
+  job.signal?.throwIfAborted();
+  try {
+    const st = await lstat(from);
+    const there = lstatSync(to, { throwIfNoEntry: false });
+    if (there?.isSymbolicLink()) rmSync(to); // it would be written through
+    if (st.isFile()) return await copyFile(from, to, constants.COPYFILE_FICLONE);
+    if (!st.isSymbolicLink() && !st.isDirectory()) throw new Error('it is not a file, a folder or a link');
+    if (st.isSymbolicLink() && !existsSync(from)) throw new Error('the link leads to nothing');
+    const target = real(from);
+    const outside = !inside(target, job.repo) || target === job.repo || inside(target.toLowerCase(), path.join(job.repo, '.git').toLowerCase());
+    if (st.isSymbolicLink() && outside) throw new Error('the link leads out of the repository');
+    const placed = job.placed.find((p) => inside(target, p.from));
+    const copy = placed && path.join(placed.to, path.relative(placed.from, target));
+    if (copy === to) {
+      await mkdir(to, { recursive: true });
+      for (const name of await readdir(from)) await copyContent(path.join(from, name), path.join(to, name), job);
+      return;
+    }
+    const same = path.join(job.wt, path.relative(job.repo, target));
+    const leadsTo = copy ?? (st.isSymbolicLink() && existsSync(same) && inside(real(same), job.wt) && !inside(to, same) ? same : null);
+    if (leadsTo) {
+      if (there?.isFile()) rmSync(to);
+      return await symlink(path.relative(path.dirname(to), leadsTo) || '.', to);
+    }
+    job.placed.push({ from: target, to });
+    await copyContent(target, to, job);
+  } catch (err) {
+    job.signal?.throwIfAborted();
+    job.left.push({ file: from, why: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+async function hashOf(file: string): Promise<string> {
+  if (lstatSync(file).isSymbolicLink()) return fingerprint(file);
+  const h = createHash('sha256');
+  for await (const part of createReadStream(file)) h.update(part as Buffer);
+  return h.digest('hex');
+}
+
 // A file's content hash (a link's target for a link).
 function fingerprint(file: string): string {
   const st = lstatSync(file);
+  if (!st.isSymbolicLink() && !st.isFile()) throw new Error(`${file} is not a file`); // reading a pipe would never end
   const h = createHash('sha256');
   h.update(st.isSymbolicLink() ? `link:${readlinkSync(file)}` : readFileSync(file));
   return h.digest('hex');
@@ -417,7 +573,7 @@ export interface WorktreeInfo {
   path: string; // real path
   branch: string | null; // null = detached
   head: string;
-  gitDir: string | null;
+  locked: boolean; // git keeps a locked worktree
 }
 
 export async function listWorktrees(repo: string): Promise<WorktreeInfo[]> {
@@ -430,7 +586,7 @@ export async function listWorktrees(repo: string): Promise<WorktreeInfo[]> {
     if (!wt) continue;
     const branch = lines.find((l) => l.startsWith('branch '))?.slice(7).replace(/^refs\/heads\//, '') ?? null;
     const head = lines.find((l) => l.startsWith('HEAD '))?.slice(5) ?? '';
-    list.push({ path: real(wt), branch, head, gitDir: null });
+    list.push({ path: real(wt), branch, head, locked: lines.some((l) => /^locked\b/.test(l)) });
   }
   return list;
 }
@@ -520,7 +676,9 @@ function regenerable(rel: string, isDir: boolean): string | undefined {
 }
 
 interface Unsaved {
-  changed: number; // changed or untracked files
+  changed: string[]; // changed or untracked files
+  hidden: string[]; // changed files git was told to take as unchanged (skip-worktree, assume-unchanged)
+  submodules: boolean; // git removes no worktree with submodules
   ignored: string[]; // git's entries (a folder ends in /) with ignored files that are neither caches nor unchanged copies
   caches: Map<string, number>; // ignored caches and dependency folders, by name
   untrackedCopies: string[]; // unchanged copies git does not ignore: git removes a worktree only without untracked files
@@ -553,24 +711,30 @@ function ignoredWork(wt: string, copies: Record<string, string>, caches: Map<str
 // What removing a worktree would lose. Worktrees inside it (`skip`) are checked on their own. A string is git's error.
 // --untracked-files=normal: a status.showUntrackedFiles=no setting must not hide work (and "all" would list
 // every file inside an ignored node_modules).
-async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>): Promise<Unsaved | string> {
-  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal']);
+async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>, limitMs: number): Promise<Unsaved | string> {
+  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal'], { limitMs });
   if (!status.ok) return status.err;
-  const tokens = status.out.split('\0').filter(Boolean);
-  const out: Unsaved = { changed: 0, ignored: [], caches: new Map(), untrackedCopies: [] };
+  const index = await git(wt, ['ls-files', '-v', '-s', '-z'], { limitMs });
+  if (!index.ok) return index.err;
+  const tokens = status.raw.split('\0').filter(Boolean);
+  const files = index.raw.split('\0').flatMap((l) => {
+    const m = /^(\S) (\d+) (\w+) \d\t([^]+)$/.exec(l);
+    return m ? [{ tag: m[1]!, mode: m[2]!, hash: m[3]!, file: m[4]! }] : [];
+  });
+  const out: Unsaved = { changed: [], hidden: await hiddenEdits(wt, files, limitMs), submodules: files.some((f) => f.mode === '160000'), ignored: [], caches: new Map(), untrackedCopies: [] };
   const work = ignoredWork(wt, copies, out.caches);
   for (let i = 0; i < tokens.length; i++) {
     const code = tokens[i]!.slice(0, 2);
     const rel = tokens[i]!.slice(3);
     if (/[RC]/.test(code)) i++; // a rename or copy carries its old path next
     if (code !== '??' && code !== '!!') {
-      out.changed++;
+      out.changed.push(rel);
       continue;
     }
     if (code === '??') {
       walk(path.join(wt, rel), skip, (file) => {
         if (isCopy(wt, copies, file)) out.untrackedCopies.push(file);
-        else out.changed++;
+        else out.changed.push(path.relative(wt, file));
         return true;
       });
       continue;
@@ -585,6 +749,126 @@ async function unsavedFiles(wt: string, skip: string[], copies: Record<string, s
   }
   out.ignored.sort();
   return out;
+}
+
+// Undefined when nothing is there, also when a file stands where one of its folders was.
+function onDisk(p: string): Stats | undefined {
+  try {
+    return lstatSync(p, { throwIfNoEntry: false });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
+    throw err;
+  }
+}
+
+// The files git takes as unchanged whatever is in them (tag S: skip-worktree, a small letter: assume-unchanged), and that
+// are changed all the same. One that is not on disk is left out: a sparse checkout, or nothing to lose.
+async function hiddenEdits(wt: string, files: { tag: string; mode: string; hash: string; file: string }[], limitMs: number): Promise<string[]> {
+  const flagged: typeof files = [];
+  const edited: string[] = [];
+  for (const f of files) {
+    const st = /[Sa-z]/.test(f.tag) && f.mode !== '160000' ? onDisk(path.join(wt, f.file)) : undefined;
+    if (!st) continue;
+    if (st.isFile() && f.mode !== '120000') flagged.push(f);
+    else if (!st.isSymbolicLink() || f.mode !== '120000' || blobHash(readlinkSync(path.join(wt, f.file), 'buffer'), f.hash.length) !== f.hash) edited.push(f.file);
+  }
+  for (let i = 0; i < flagged.length; i += 500) {
+    const some = flagged.slice(i, i + 500);
+    const now = (await git(wt, ['hash-object', '--', ...some.map((f) => f.file)], { limitMs })).out.split('\n');
+    edited.push(...some.filter((f, n) => now[n] !== f.hash).map((f) => f.file));
+  }
+  return edited.sort();
+}
+
+// The name git gives to this content, in a repository with names of this length.
+const blobHash = (content: Buffer, length: number) =>
+  createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+
+// What git is in the middle of in a worktree; null for nothing. Its git folder then holds work of its own (a rebase's
+// autostash, what is still to be picked), and a clean status says nothing about that.
+function inProgress(worktree: string): string | null {
+  const dir = ownGitDir(worktree);
+  if (!dir) return 'git operation that could not be read';
+  const signs: [file: string, what: string][] = [
+    ['rebase-apply/applying', 'git am'],
+    ['rebase-apply', 'rebase'],
+    ['rebase-merge', 'rebase'],
+    ['MERGE_HEAD', 'merge'],
+    ['MERGE_AUTOSTASH', 'merge'],
+    ['CHERRY_PICK_HEAD', 'cherry-pick'],
+    ['REVERT_HEAD', 'revert'],
+    ['sequencer', 'cherry-pick or revert'],
+    ['BISECT_LOG', 'bisect'],
+  ];
+  return signs.find(([file]) => existsSync(path.join(dir, file)))?.[1] ?? null;
+}
+
+// Commits that no branch, remote or tag reaches, and no branch's own log names: only this worktree's log of HEAD still
+// does, and it goes with the worktree. Throws when git cannot tell.
+async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Promise<string[]> {
+  const ask = async (cwd: string, args: string[], input?: string) => {
+    const r = await git(cwd, args, { limitMs, input });
+    if (!r.ok) throw new Error(r.err);
+    return r.out.split('\n').filter(Boolean);
+  };
+  const branches = new Set(await ask(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads']));
+  const been: string[] = [w.head];
+  // The steps of a rebase of a branch are git's own, made out of commits the branch's log names. When it finished, the
+  // branch has their result; when it was given up, what was resolved or edited on the way still counts.
+  let rebase: 'finish' | 'abort' | null = null;
+  for (const line of await ask(w.path, ['log', '-g', '--format=%H %gs', 'HEAD'])) {
+    const [, commit, what] = /^(\w+) ?(.*)$/.exec(line)!;
+    const [, step, branch] = /^rebase\b.*\((\w+)\)(?:: returning to (refs\/heads\/.+))?/.exec(what!) ?? [];
+    if ((step === 'finish' || step === 'abort') && branch && branches.has(branch)) rebase = step;
+    const own = rebase && step && (rebase === 'finish' || !['continue', 'edit', 'reword'].includes(step));
+    if (step === 'start') rebase = null;
+    if (!own) been.push(commit!);
+  }
+  const kept = branches.size ? await ask(repo, ['log', '-g', '--format=%H', '--branches']) : [];
+  const input = [...new Set(been), ...[...new Set(kept)].map((c) => `^${c}`)].join('\n');
+  // Asked in the repository: a ref of this worktree alone (refs/bisect) goes with it.
+  return ask(repo, ['rev-list', '--stdin', '--not', '--glob=refs/*'], `${input}\n`);
+}
+
+// Whether `base` has everything that the commits of `head` changed: it holds `head` itself, or merging `head` into it, or
+// into one of its earlier commits, would change nothing. So it also knows a squash or a rebase merge, and one that was
+// edited further or reverted later. Compares whole files: work that differs in a space has not landed.
+export async function landed(repo: string, head: string, base: string, limitMs = GIT_LIMITS.read): Promise<boolean> {
+  if ((await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', head, base])).ok) return true;
+  const fork = (await git(repo, ['merge-base', '--end-of-options', head, base])).out;
+  if (!fork) return false;
+  // The user's merge drivers could throw `head`'s side away ("ours"): each of them counts as a conflict here.
+  const drivers = (await git(repo, ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'])).out.split('\0').filter(Boolean);
+  const merge = [...drivers.flatMap((d) => ['-c', `${d}=false`]), 'merge-tree', '--write-tree', '--no-messages'];
+  const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', fork, head], { limitMs })).raw.split('\0').filter(Boolean);
+  const commits = ['log', '--first-parent', '--format=%H %T'];
+  const now = await git(repo, [...commits, '-n1', '--end-of-options', base]);
+  // The commits of the base since then that touched the same files; the newest 200 are enough to look at.
+  const before = files.length > 1_000 ? commits : ['--literal-pathspecs', ...commits];
+  const since = await git(repo, [...before, '-n200', `^${head}`, base, '--', ...(files.length > 1_000 ? [] : files)], { limitMs });
+  for (const line of new Set([...now.out.split('\n'), ...since.out.split('\n')])) {
+    const [commit, tree] = line.split(' ');
+    if (!commit || !tree) continue;
+    const merged = await git(repo, [...merge, commit, head], { limitMs });
+    if (merged.ok && merged.out === tree) return true;
+  }
+  return false;
+}
+
+// Files in `entries` written since `since`, so after the user saw the list; caches do not count.
+function writtenSince(wt: string, entries: string[], skip: string[], since: number): string[] {
+  const found: string[] = [];
+  const look = (p: string) => {
+    const st: Stats | undefined = lstatSync(p, { throwIfNoEntry: false });
+    if (!st || skip.some((x) => inside(p, x)) || regenerable(path.relative(wt, p), st.isDirectory())) return;
+    // A folder too: one moved in brings files with old times.
+    // `since` is cut to whole milliseconds: what was written within that one was there when git was asked.
+    if (Math.max(st.mtimeMs, st.ctimeMs) >= since + 1) found.push(path.relative(wt, p) + (st.isDirectory() ? '/' : ''));
+    if (st.isDirectory()) for (const name of readdirSync(p)) look(path.join(p, name));
+  };
+  for (const rel of entries) look(path.join(wt, rel));
+  const files = found.filter((f) => !f.endsWith('/'));
+  return files.length ? files : found;
 }
 
 // Deletes the ignored files in `entries` that are somebody's work (the ones the user agreed to lose).
@@ -614,34 +898,57 @@ export interface FinishSpec {
   worktreePath: string;
   baseBranch: string;
   codeWorktreePath: string | null;
-  deleteIgnored?: string[]; // ignored entries the user agreed to delete, as an earlier outcome listed them
+  branch: string | null; // the task's own branch, also when the worktree is on another one
+  // Ignored entries the user agreed to delete, as an earlier outcome listed them, and that outcome's checkedAt.
+  deleteIgnored?: { entries: string[]; listedAt: string };
+  checkOnly?: boolean; // removes nothing: no blockers in the outcome means it could be removed
+  fetched?: boolean; // the remote was asked a moment ago
+  limits?: Partial<GitLimits>;
+  signal?: AbortSignal;
 }
 
 export interface FinishOutcome {
   removed: boolean;
   text: string;
   warnings: string[];
+  blockers: FinishBlocker[]; // what keeps the worktree
   ignored: string[]; // kept only for these ignored entries (paths from the task worktree): the user may delete them
+  checkedAt: string;
 }
 
+const SHOWN_ITEMS = 20;
+const some = (items: string[]): string[] => [...items.slice(0, SHOWN_ITEMS), ...(items.length > SHOWN_ITEMS ? [`and ${items.length - SHOWN_ITEMS} more`] : [])];
+const said = (b: FinishBlocker) => b.text + (b.items.length ? `: ${b.items.slice(0, 10).join(', ')}${b.items.length > 10 ? ', and more' : ''}` : '');
+
 // Removes the task worktree (and worktrees made inside it) only when none has uncommitted changes or ignored files
-// that are somebody's work, and every branch in them, and the code branch, is pushed or merged into <remote>/<base>
+// that are somebody's work, and every branch in them, and the code branch, is pushed or landed in <remote>/<base>
 // (the local base without a remote). A code worktree elsewhere (the main checkout, another task's) is checked for
 // uncommitted changes and its branch only, and never removed. Never forces, never deletes a branch.
 export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const repo = spec.repoPath;
+  const limits = { ...GIT_LIMITS, ...spec.limits };
+  const { signal } = spec;
+  const checkedAt = new Date().toISOString();
   const warnings: string[] = [];
   const where = spec.worktreePath;
+  const blockers: (FinishBlocker & { ignoredOnly?: boolean })[] = [];
+  const kept = (ignored: string[] = [], deleted = ''): FinishOutcome => ({
+    removed: false,
+    text: blockers.length ? `Kept the worktree at ${where}: ${blockers.map(said).join('; ')}.${deleted || ' Nothing was deleted.'}` : `Nothing keeps the worktree at ${where}.`,
+    warnings,
+    blockers: blockers.map(({ text, items, fix }) => ({ text, items, fix })),
+    ignored,
+    checkedAt,
+  });
+  if (!existsSync(where)) {
+    return { removed: true, text: `The worktree at ${where} was gone already. Its branch stays.`, warnings, blockers: [], ignored: [], checkedAt };
+  }
   const all = await listWorktrees(repo);
   const task = real(where);
   const own = all.find((w) => w.path === task);
-  if (!existsSync(where) || !own) {
-    return { removed: false, text: `There was no worktree to remove at ${where}.`, warnings, ignored: [] };
-  }
-  const remote = await remoteOf(repo, spec.baseBranch);
-  if (remote) {
-    const f = await git(repo, ['fetch', '--quiet', '--no-tags', remote]);
-    if (!f.ok) warnings.push(`Could not fetch ${remote}; checked against what was last fetched.`);
+  if (!own) {
+    blockers.push({ text: `git in ${repo} does not know this worktree`, items: [], fix: `If the repository was moved, run \`git worktree repair ${where}\` in it and try again.` });
+    return kept();
   }
   const nested = all.filter((w) => w.path !== task && inside(w.path, task));
   const code = spec.codeWorktreePath ? all.find((w) => w.path === real(spec.codeWorktreePath!)) : undefined;
@@ -649,58 +956,112 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const toCheck = [...removing];
   if (code && !toCheck.includes(code)) toCheck.push(code);
 
-  const problems: { text: string; ignoredOnly: boolean }[] = [];
+  const remote = await remoteOf(repo, spec.baseBranch);
+  if (remote && !spec.fetched) {
+    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', remote, ...refs], { limitMs: limits.fetch, signal });
+    const f = await fetch();
+    if (!f.ok) warnings.push(`Could not fetch ${remote} (${f.err.split('\n').at(-1)}); checked against what was last fetched.`);
+    else if (!(await git(repo, ['config', '--get-all', `remote.${remote}.fetch`])).out.includes('refs/heads/*')) {
+      // A clone of one branch fetches only that one: ask for the base and the task's branches by name.
+      for (const b of new Set([spec.baseBranch, ...(spec.branch ? [spec.branch] : []), ...toCheck.flatMap((w) => w.branch ?? [])])) await fetch(`+refs/heads/${b}:refs/remotes/${remote}/${b}`);
+    }
+  }
+  const base = remote ? `${remote}/${spec.baseBranch}` : spec.baseBranch;
+  const baseRef = remote ? `refs/remotes/${base}` : `refs/heads/${base}`;
+  const isSafe = async (commit: string) =>
+    (!!remote && (await git(repo, ['branch', '-r', '--contains', commit])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))) ||
+    (await landed(repo, commit, baseRef, limits.write));
+  const describe = async (...range: string[]) => some((await git(repo, ['log', '--format=%h %s', ...range])).out.split('\n').filter(Boolean));
+
   const copies = readCopies(task);
   const caches = new Map<string, number>();
   const putAside: string[] = [];
   const ignoredBy: { w: WorktreeInfo; entries: string[]; skip: string[] }[] = [];
   const ignored: string[] = []; // from the task worktree, for the user
+  // Says that a branch or commit is neither pushed nor merged, with its commits.
+  const notSafe = async (label: string, tip: string, fix: string) =>
+    blockers.push({
+      text: remote ? `${label} is not pushed to ${remote} or merged into ${base}` : `${label} is not merged into ${base}`,
+      items: await describe(tip, '--not', ...(remote ? [`--remotes=${remote}`] : [baseRef])),
+      fix,
+    });
+  const landIt = (branch: string) => (remote ? `Push ${branch}, or merge it into ${base}.` : `Merge ${branch} into ${base}.`);
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
     const skip = nested.map((n) => n.path).filter((n) => n !== w.path);
-    const files = await unsavedFiles(w.path, skip, w === own ? copies : {});
+    const files = await unsavedFiles(w.path, skip, w === own ? copies : {}, limits.write);
     if (typeof files === 'string') {
-      problems.push({ text: `git could not read ${shown}: ${files}`, ignoredOnly: false });
+      blockers.push({ text: `git could not read ${shown}: ${files}`, items: [], fix: `Run \`git status\` in ${w.path} to see why.` });
       continue;
     }
-    const { changed } = files;
-    if (changed) problems.push({ text: `${shown} has uncommitted changes (${changed} ${changed === 1 ? 'file' : 'files'})`, ignoredOnly: false });
+    const count = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
+    if (files.changed.length) {
+      blockers.push({ text: `${shown} has uncommitted changes (${count(files.changed.length)})`, items: some(files.changed), fix: 'Commit them, or ask the coder to; delete what nobody needs.' });
+    }
     if (removing.includes(w)) {
-      // Only what is removed loses its ignored files.
+      // Only what is removed loses its ignored files, its hidden edits and its own log.
+      if (files.hidden.length) {
+        blockers.push({
+          text: `${shown} has changes hidden from git (${count(files.hidden.length)})`,
+          items: some(files.hidden),
+          fix: `Run \`git update-index --no-skip-worktree --no-assume-unchanged <file>\` in ${w.path}, then commit or undo them.`,
+        });
+      }
+      if (files.submodules || existsSync(path.join(ownGitDir(w.path) ?? w.path, 'modules'))) {
+        blockers.push({ text: `${shown} has submodules, and git removes no worktree with submodules`, items: [], fix: `Choose Finish anyway. Then, once its submodules hold nothing unsaved, run \`git worktree remove --force ${w.path}\` in ${repo}.` });
+      }
+      if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });
+      const doing = inProgress(w.path);
+      if (doing) blockers.push({ text: `a ${doing} is not finished in ${shown}`, items: [], fix: `Finish it in ${w.path}, or give it up (\`git status\` there says how).` });
+      try {
+        const loose: string[] = [];
+        // Each on its own: a commit and the one that undoes it change nothing together, and are still work.
+        for (const c of await looseCommits(repo, w, limits.write)) {
+          if (loose.length >= SHOWN_ITEMS || !(await isSafe(c))) loose.push(c);
+        }
+        if (loose.length) {
+          const names = await describe('--no-walk=unsorted', ...loose.slice(0, SHOWN_ITEMS));
+          if (loose.length > SHOWN_ITEMS) names.push('and more');
+          blockers.push({ text: `${shown} has commits that are on no branch`, items: names, fix: `Keep the ones you need on a branch (\`git branch <name> <commit>\` in ${repo}), and push or merge it.` });
+        }
+      } catch (err) {
+        blockers.push({ text: `git could not look for commits that are on no branch in ${shown}: ${err instanceof Error ? err.message : String(err)}`, items: [], fix: `Run \`git log -g HEAD\` in ${w.path} to see why.` });
+      }
       for (const [name, n] of files.caches) caches.set(name, (caches.get(name) ?? 0) + n);
       putAside.push(...files.untrackedCopies);
       if (files.ignored.length) {
         const fromTask = files.ignored.map((e) => path.relative(task, path.join(w.path, e)) + (e.endsWith('/') ? '/' : ''));
         ignoredBy.push({ w, entries: files.ignored, skip });
         ignored.push(...fromTask);
-        const names = fromTask.slice(0, 10).join(', ') + (fromTask.length > 10 ? ', and more' : '');
-        problems.push({ text: `${shown} has files git ignores that removing it would delete: ${names}`, ignoredOnly: true });
+        blockers.push({ text: `${shown} has files git ignores that removing it would delete`, items: fromTask, fix: 'Move away what you want to keep.', ignoredOnly: true });
       }
     }
-    const label = branchLabel(w);
-    if (!w.head) continue;
-    const safe = remote
-      ? (await git(repo, ['branch', '-r', '--contains', w.head])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))
-      : (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', w.head, spec.baseBranch])).ok;
-    if (!safe) {
-      problems.push({
-        text: remote ? `${label} is not pushed to ${remote} or merged into ${remote}/${spec.baseBranch}` : `${label} is not merged into ${spec.baseBranch}`,
-        ignoredOnly: false,
-      });
+    // Commits of a detached HEAD that nothing else names are among the loose ones above.
+    if (w.branch && !(await isSafe(w.head))) await notSafe(w.branch, w.head, landIt(w.branch));
+  }
+  // The task's work may be on its own branch while another one is checked out. The branch stays, but the user should know.
+  if (spec.branch && !toCheck.some((w) => w.branch === spec.branch)) {
+    const ref = `refs/heads/${spec.branch}`;
+    if ((await hasRef(repo, ref)) && !(await isSafe(ref))) await notSafe(spec.branch, ref, landIt(spec.branch));
+  }
+  signal?.throwIfAborted();
+  if (blockers.some((b) => !b.ignoredOnly)) return kept();
+  if (blockers.length) {
+    const agreed = spec.deleteIgnored;
+    if (!agreed || !ignored.every((e) => agreed.entries.includes(e))) return kept(ignored);
+    const late = ignoredBy.flatMap((x) => writtenSince(x.w.path, x.entries, x.skip, Date.parse(agreed.listedAt)).map((f) => path.relative(task, path.join(x.w.path, f)) + (f.endsWith('/') ? '/' : '')));
+    if (late.length) {
+      blockers.push({ text: 'some of them were written after you saw the list', items: some(late), fix: 'Look at them, then delete or keep them.' });
+      return kept(ignored);
     }
   }
-  const onlyIgnored = problems.length > 0 && problems.every((p) => p.ignoredOnly);
-  const approved = onlyIgnored && !!spec.deleteIgnored && ignored.every((e) => spec.deleteIgnored!.includes(e));
-  if (problems.length && !approved) {
-    return {
-      removed: false,
-      text: `Kept the worktree at ${where}: ${problems.map((p) => p.text).join('; ')}. Nothing was deleted.`,
-      warnings,
-      ignored: onlyIgnored ? ignored : [],
-    };
+  if (spec.checkOnly) {
+    blockers.length = 0;
+    return kept();
   }
   let deleted = '';
-  if (approved) {
+  if (blockers.length) {
+    blockers.length = 0;
     for (const x of ignoredBy) deleteIgnoredWork(x.w.path, x.entries, x.skip, x.w === own ? copies : {});
     deleted = ` Deleted as you asked: ${ignored.join(', ')}.`;
   }
@@ -713,17 +1074,14 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     move(f, to);
     moved.push([f, to]);
   }
-  const keep = (why: string): FinishOutcome => {
+  for (const w of [...nested].sort((a, b) => b.path.length - a.path.length).concat(own)) {
+    const r = await git(repo, ['worktree', 'remove', w.path], { limitMs: limits.write });
+    if (r.ok) continue;
     for (const [f, to] of moved) move(to, f);
     rmSync(aside, { recursive: true, force: true });
-    return { removed: false, text: `Kept the worktree at ${where}: ${why}.${deleted}`, warnings, ignored: [] };
-  };
-  for (const w of [...nested].sort((a, b) => b.path.length - a.path.length)) {
-    const r = await git(repo, ['worktree', 'remove', w.path]);
-    if (!r.ok) return keep(`git did not remove ${w.path} (${r.err})`);
+    blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    return kept([], deleted);
   }
-  const r = await git(repo, ['worktree', 'remove', where]);
-  if (!r.ok) return keep(`git did not remove it (${r.err})`);
   rmSync(aside, { recursive: true, force: true });
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
   const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
@@ -734,6 +1092,13 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       deleted +
       (also.length ? ` Also removed: ${also.join(', ')}.` : ''),
     warnings,
+    blockers: [],
     ignored: [],
+    checkedAt,
   };
+}
+
+// Whether a kept worktree is still there, on its repository, with the task's branch: the task can go on in it.
+export async function canReopen(repo: string, worktree: string, branch: string): Promise<boolean> {
+  return (await listWorktrees(repo)).some((w) => w.path === real(worktree)) && existsSync(worktree) && (await hasRef(repo, `refs/heads/${branch}`));
 }
