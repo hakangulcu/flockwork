@@ -128,41 +128,22 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-// Sends a signal to the CLI and everything it started (it runs as its own process group).
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (!child.pid) return;
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // already gone
-    }
-  }
+// A process below which nothing may stay: its pid, or the child itself.
+type Root = { pid?: number | undefined };
+
+// The CLI and everything below it. Claude Code runs each Bash command in its own process group, so the CLI's group alone
+// misses them; and once the CLI is gone its commands cannot be found any more.
+interface Tree {
+  send(signal: NodeJS.Signals): void;
+  gone(ms: number): Promise<void>; // waits until none of it is left, at most this long
 }
 
-// Ends a CLI started with `detached: true`: close stdin and wait, then SIGTERM to the group after
-// graceMs, then killTree after twice that. Once the CLI is gone, SIGKILL whatever it left in its group.
-export async function stopProcessGroup(child: ChildProcess, graceMs: number): Promise<void> {
-  const running = child.exitCode === null && child.signalCode === null;
-  const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
-  child.stdin?.end();
-  const term = setTimeout(() => signalGroup(child, 'SIGTERM'), graceMs);
-  const kill = setTimeout(() => void killTree(child, graceMs), graceMs * 2);
-  await exited;
-  clearTimeout(term);
-  clearTimeout(kill);
-  signalGroup(child, 'SIGKILL');
-}
+// After SIGKILL: a process the system cannot end must not hold its chat for good.
+const KILLED_WAIT_MS = 1_000;
 
-// Ends a CLI that does not stop and everything below it. Claude Code runs each Bash command in its own process group,
-// so the CLI's group alone misses them; killing the CLI first would also orphan them. From one `ps` listing: SIGTERM
-// to the CLI's group and to every group led by one of its descendants (any other descendant by pid), SIGKILL to the
-// same after graceMs unless all are gone. Never a group whose leader is not the CLI or below it.
-export async function killTree(child: ChildProcess, graceMs = 1_000): Promise<void> {
-  const root = child.pid;
-  if (!root) return;
+// From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
+// descendant by pid), never to a group whose leader is not the CLI or below it.
+async function processTree(root: number): Promise<Tree> {
   const listing = await new Promise<string>((resolve) =>
     execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout)),
   );
@@ -180,14 +161,61 @@ export async function killTree(child: ChildProcess, graceMs = 1_000): Promise<vo
   }
   const groups = new Set([root, ...[...tree.values()].filter((g) => g === root || tree.has(g))]);
   const loners = [...tree].filter(([, g]) => !groups.has(g)).map(([p]) => p);
-  const send = (signal: NodeJS.Signals) => {
-    for (const g of groups) trySignal(-g, signal);
-    for (const p of loners) trySignal(p, signal);
-  };
-  send('SIGTERM');
   const pids = [root, ...tree.keys()];
-  for (const until = Date.now() + graceMs; Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 50));
-  send('SIGKILL');
+  return {
+    send(signal) {
+      for (const g of groups) trySignal(-g, signal);
+      for (const p of loners) trySignal(p, signal);
+    },
+    async gone(ms) {
+      for (const until = Date.now() + ms; Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 20));
+    },
+  };
+}
+
+const INTERRUPT_WAIT_MS = 500;
+
+// Ends a CLI started with `detached: true`, and everything it runs: `interrupt` ends its turn and the command in it, then
+// its stdin closes and it may end by itself; after graceMs killTree ends it. What it leaves running is killed too.
+export async function stopProcess(child: ChildProcess, graceMs: number, interrupt?: () => Promise<unknown>): Promise<void> {
+  if (!child.pid) return;
+  const running = child.exitCode === null && child.signalCode === null;
+  const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
+  const within = (ms: number, what: Promise<unknown>): Promise<unknown> => {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([what, exited, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]).finally(() => clearTimeout(timer));
+  };
+  const tree = await processTree(child.pid);
+  if (interrupt) await within(INTERRUPT_WAIT_MS, interrupt().catch(() => {}));
+  child.stdin?.end();
+  await within(graceMs, exited);
+  if (child.exitCode === null && child.signalCode === null) {
+    await killTree(child);
+    await exited;
+  }
+  tree.send('SIGKILL');
+  await tree.gone(KILLED_WAIT_MS);
+}
+
+// Ends a CLI that does not stop, and everything below it: SIGTERM, then SIGKILL after graceMs unless all are gone. Resolves
+// when all have ended.
+export async function killTree(child: Root, graceMs = 1_000): Promise<void> {
+  if (!child.pid) return;
+  const tree = await processTree(child.pid);
+  tree.send('SIGTERM');
+  await tree.gone(graceMs);
+  tree.send('SIGKILL');
+  await tree.gone(KILLED_WAIT_MS);
+}
+
+// When a process started, as ps prints it: with the pid it names one process, as pids are used again. The same text
+// whatever the user's language and time zone. Null when there is no such process.
+export function processStart(pid: number): Promise<string | null> {
+  return new Promise((resolve) =>
+    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (err, stdout) =>
+      resolve(err ? null : stdout.trim() || null),
+    ),
+  );
 }
 
 function trySignal(target: number, signal: NodeJS.Signals): void {

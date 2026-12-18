@@ -396,7 +396,7 @@ export class Model {
     return this.offline ? 'offline' : isQuiet(c) ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
@@ -511,7 +511,7 @@ export class Model {
         return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
-        return 'Stopped';
+        return c.stopping ? 'Stopping' : 'Stopped';
       case 'starting':
         return 'Starting';
       case 'finished_unread': {

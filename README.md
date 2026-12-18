@@ -82,7 +82,7 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   engine refuses any other origin.
 - Each chat is your own CLI (`claude` or `agy`), running as you, talking to its own provider with your own
   account. The app sends nothing anywhere else and has no telemetry.
-- Each chat gets the app's tools (list_chats, ask, tell, interrupt, open_chat, new_task) from the engine as an MCP server on
+- Each chat gets the app's tools (list_chats, ask, ask_many, tell, interrupt, open_chat, new_task) from the engine as an MCP server on
   127.0.0.1.
 - Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills and MCP servers, and
   agy's own settings.
@@ -101,6 +101,10 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
   asked it gets one answer, with all its replies, once the ticket's answer came and the chat went on with it. A chat
   that gives no sign holds nobody: the asker gets the replies so far, with a line that names it.
+- **Several chats at once.** With `ask_many` a chat asks several chats in one call: all start at the same time and the
+  call returns all answers, with a ticket for each chat that takes longer. agy runs the calls of one step one after
+  another, so a Gemini chat needs it to work in parallel. Its CLI may cut a result above 10 KB: answers that do not fit
+  come as messages in the same turn, and the result says so.
 - **Messages to a busy chat.** An ask or tell goes into the running turn: the chat reads it at its next step, also when
   it waits for other chats, answers a short question at once and goes on. What it leaves is its next turn. A chat that
   waits for you, or runs a slash command, gets messages when its turn ends.
@@ -110,8 +114,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   reports every 30 seconds while a command runs and ends its commands by itself, so this is mostly about Gemini.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
   Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
-- **Stop and Remove.** Stop ends a chat's turn and keeps it on the map, to go on later. Remove also takes it out of the
-  app; its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
+- **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
+  on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
+  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
   project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.

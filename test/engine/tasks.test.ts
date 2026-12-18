@@ -590,9 +590,9 @@ describe('suggested tasks', () => {
     expect(notes.map((m) => [m.kind, m.status])).toEqual([['note', 'queued']]);
   });
 
-  it('new_task with startNow starts the task only in a turn the user started; asked by another chat it stays a suggestion', async () => {
+  it("new_task with startNow starts the task only on the user's word; asked by another chat it stays a suggestion", async () => {
     h = await startHarness();
-    await h.setup({ Master: 'Claude Work', Boss: 'Claude Personal' });
+    await h.setup({ Master: 'Claude Work', Boss: 'Claude Personal', Other: 'Claude Personal' });
     const now = await turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Both one', reason: 'The user asked for two tasks', startNow: true })).text);
     expect(now).toMatch(/^Started the task "Both one" \(id [\w-]+, branch task\/both-one\)/);
     const one = h.engine.snapshot().tasks.find((x) => x.name === 'Both one')!;
@@ -600,21 +600,32 @@ describe('suggested tasks', () => {
 
     h.scripts.set('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Not now', reason: 'Boss wants it', startNow: true })).text);
     const asked = await turn('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Master', message: 'start a task' })).text);
-    expect(asked).toMatch(/^Suggested the task "Not now" .* not started: startNow counts only in a turn started by the user/);
+    expect(asked).toMatch(/^Suggested the task "Not now" .* not started: startNow counts only when the last message you got is the user's own/);
     expect(task(h.engine.snapshot().tasks.find((x) => x.name === 'Not now')!.id).status).toBe('suggested');
 
-    // A turn another chat started stays so when the user writes during it.
-    const hold = gate();
-    h.scripts.set('Master', async (p, ctx) => {
-      if (p.includes('wrote')) return 'read it';
+    // The user's word counts in a turn another chat started, until another chat writes again.
+    const [hold, again] = [gate(), gate()];
+    h.scripts.set('Master', async (_p, ctx) => {
+      const first = await ctx.call('new_task', { name: 'Still not', reason: 'Boss wants it', startNow: true });
       await hold.promise;
-      return (await ctx.call('new_task', { name: 'Still not', reason: 'Boss wants it', startNow: true })).text;
+      const second = await ctx.call('new_task', { name: 'Go ahead', reason: 'The user said so', startNow: true });
+      await again.promise;
+      const third = await ctx.call('new_task', { name: 'Not any more', reason: 'Other wants it', startNow: true });
+      return [first, second, third].map((r) => r.text).join('\n');
     });
     const boss = turn('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Master', message: 'start a task' })).text);
     await h.waitFor(() => h.chat('Boss').waitingFor === h.chat('Master').id, 'Boss waits on Master');
-    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I wrote this mid-turn' });
+    const made = (name: string) => h.waitFor(() => h.engine.snapshot().tasks.find((x) => x.name === name), name);
+    await made('Still not');
+    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'start it now' });
     hold.open();
-    expect(await boss).toMatch(/not started: startNow counts only in a turn started by the user/);
+    await made('Go ahead');
+    await turn('Other', async (_p, ctx) => (await ctx.call('tell', { chat: 'Master', message: 'start one more' })).text);
+    again.open();
+    const [first, second, third] = (await boss).split('\n');
+    expect(first).toMatch(/^Suggested the task "Still not" .*not started/);
+    expect(second).toMatch(/^Started the task "Go ahead"/);
+    expect(third).toMatch(/^Suggested the task "Not any more" .*not started/);
 
     // The app's own note (a Start click on the map) is not the user's message either.
     await turn('Master', async (_p, ctx) => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { describeTool } from '../shared/describe';
 import type { TranscriptEvent, TranscriptItem } from '../shared/protocol';
 import { buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
 
@@ -54,6 +55,11 @@ describe('chat view rows', () => {
     expect(mainArg('Grep', { pattern: 'foo', path: 'src' })).toBe('foo in src');
     expect(mainArg('Bash', { command: 'npm test\nmore' })).toBe('npm test');
     expect(mainArg('mcp__orchestrator__ask', { chat: 'Skeptic', message: 'q', summary: 'Check **the** `plan`' })).toBe('Skeptic: Check the plan');
+    expect(mainArg('mcp__orchestrator__ask_many', { asks: [{ chat: 'Red', message: 'q', summary: 'One' }, { chat: 'Blue', message: 'q' }] })).toBe('Red: One; Blue');
+    // agy wraps an MCP call's arguments.
+    expect(mainArg('mcp__orchestrator__ask', { ServerName: 'orchestrator', ToolName: 'ask', Arguments: { chat: 'Red', message: 'q', summary: 'One' } })).toBe('Red: One');
+    expect(describeTool('mcp__orchestrator__ask_many', { ServerName: 'orchestrator', ToolName: 'ask_many', Arguments: { asks: [{ chat: 'Red' }, { chat: 'Blue' }] } })).toBe('Asking Red, Blue');
+    expect(describeTool('mcp__orchestrator__list_chats', {})).toBe('Looking up the other chats');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
   });
 

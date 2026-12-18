@@ -33,7 +33,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, killTree, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
@@ -61,7 +61,7 @@ export interface ClaudeAdapterOptions {
   command?: string; // default: `claude` on PATH, else ~/.local/bin/claude
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
-  stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 5 s)
+  stopGraceMs?: number; // stop(): how long the CLI may take to end by itself before it is killed (default 1 s)
 }
 
 // Process ids of every `claude` this app started: they are not "open elsewhere".
@@ -118,7 +118,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('error', reject);
       });
       const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage, costSoFar);
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 1_000, startOptions.saveImage, costSoFar);
     },
 
     listExisting(account) {
@@ -358,6 +358,10 @@ class ClaudeChat implements ChatProcess {
     );
   }
 
+  get pid(): number | null {
+    return this.child.pid ?? null;
+  }
+
   on(listener: (event: ChatProcessEvent) => void): () => void {
     return this.hub.on(listener);
   }
@@ -429,7 +433,8 @@ class ClaudeChat implements ChatProcess {
   async stop(): Promise<void> {
     if (this.exited) return;
     this.stopping = true;
-    await stopProcessGroup(this.child, this.stopGraceMs);
+    // With stdin closed the CLI would first finish its turn, with the command in it.
+    await stopProcess(this.child, this.stopGraceMs, this.turnOpen ? () => this.interrupt() : undefined);
   }
 
   async kill(): Promise<void> {

@@ -353,6 +353,20 @@ describe('claude adapter', () => {
     },
   );
 
+  it('stop() interrupts the turn first, and ends a command that outlives its CLI', async () => {
+    const { start, records } = setup({ leaves: true, turns: [[{ hold: true }]] });
+    const chat = await start();
+    chat.prompt('Run it');
+    const bash = () => records().find((r) => r.kind === 'bash');
+    const asked = () => records().some((r) => r.kind === 'stdin' && r.message.type === 'user');
+    for (let i = 0; i < 250 && !(bash() && asked()); i++) await new Promise((r) => setTimeout(r, 20));
+    const { pid } = bash()!;
+    await chat.stop();
+    expect(records().some((r) => r.kind === 'stdin' && r.message.request?.subtype === 'interrupt')).toBe(true);
+    for (let i = 0; i < 50 && isPidAlive(pid); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(isPidAlive(pid)).toBe(false);
+  });
+
   it('changes model, effort and permission mode with live control requests', async () => {
     const { start, records } = setup({});
     const chat = await start();

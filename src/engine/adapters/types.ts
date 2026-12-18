@@ -95,6 +95,7 @@ export type ChatProcessEvent =
 
 export interface ChatProcess {
   readonly provider: Provider;
+  readonly pid: number | null;
   // Start a turn. The core calls it only when the chat is not in a turn.
   prompt(text: string, images?: PromptImage[]): void;
   // A message while a turn runs, from the user or another chat: part of that turn, read at the CLI's next step (Claude:
@@ -109,7 +110,8 @@ export interface ChatProcess {
   setPermissionMode(mode: PermissionMode): Promise<void>;
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
-  stop(): Promise<void>; // end the process; the session can be continued later
+  // End the turn, the process and everything it runs; the session can be continued later. Resolves when all is gone.
+  stop(): Promise<void>;
   kill(): Promise<void>; // for a stop that takes too long: ends the process and everything below it, in any group
   on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe
 }

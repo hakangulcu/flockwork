@@ -142,6 +142,7 @@ export class FakeProcess implements ChatProcess {
     if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
     return this.fake.untaken;
   }
+  readonly pid = null;
   async stop(): Promise<void> {
     this.stopCalls++;
     if (this.fake.stopBehaviour === 'hang') return new Promise(() => {});
