@@ -386,6 +386,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onBack={() => setFull(false)}
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+            onMerge={merge}
+            draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
+            onDrafted={() => setDraftFor(null)}
             toast={
               <>
                 {offbar}

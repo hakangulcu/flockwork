@@ -7,6 +7,7 @@ import { Model, inputText, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
 import { Own } from './icons';
+import { Meter } from '../map/MapView';
 
 export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
@@ -386,6 +387,91 @@ export function Sender({ model, c, from, onOpen }: { model: Model; c: Chat; from
       {where}
     </div>
   );
+}
+
+// The chat that should take over work a master gave to a new chat: another chat under the same master,
+// preferably on another account (the prototype's rule).
+export function mergeTarget(model: Model, c: Chat): Chat | undefined {
+  if (!c.parentId) return undefined;
+  const sibs = model.kids(c.parentId).filter((k) => k.id !== c.id && k.state !== 'stopped' && model.live(k));
+  return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
+}
+
+// Hand its managed chats to another chat of the project (only for a chat that manages some).
+export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  const [heir, setHeir] = useState('');
+  const k = model.kids(c.id).filter((x) => model.live(x));
+  if (!k.length) return null;
+  const heirs = model.chats.filter((x) => x.projectId === c.projectId && x.id !== c.id && model.live(x) && x.state !== 'stopped');
+  return (
+    <div className="row2 w">
+      <label>
+        Hand over master to
+        <select value={heir} onChange={(e) => setHeir(e.target.value)}>
+          <option value="">Choose a chat</option>
+          {heirs.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name} ({model.account(x.accountId).name})
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="btn"
+        disabled={!heir}
+        title="Its chats and open questions move too"
+        onClick={() => {
+          const to = model.chat(heir);
+          if (!to) return;
+          setHeir('');
+          void run({ type: 'hand_over_master', fromChatId: c.id, toChatId: to.id }, `${to.name} now manages the chats of ${c.name}`);
+        }}
+      >
+        Hand over
+      </button>
+    </div>
+  );
+}
+
+// Why a master opened it (with "Use an open chat instead"), what it already knows, what it asks first, its context.
+export function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
+  const up = model.chat(c.parentId);
+  const target = c.openReason ? mergeTarget(model, c) : undefined;
+  const knows = c.card.knows.split(/,\s+/).filter(Boolean);
+  return (
+    <div className="mem">
+      {c.openReason && up && (
+        <p style={{ marginBottom: 9 }}>
+          <b style={{ color: 'var(--ink)' }}>New chat, opened by {up.name}.</b> {c.openReason}{' '}
+          {target && (
+            <button style={{ color: 'var(--accent)' }} onClick={() => onMerge(c.id, target.id)}>
+              Use an open chat instead
+            </button>
+          )}
+        </p>
+      )}
+      {knows.length > 0 && (
+        <>
+          <p style={{ marginBottom: 5 }}>Already knows</p>
+          <div className="tags">
+            {knows.map((x) => (
+              <span key={x} className="tag">
+                {x}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      {c.card.asksUserFirst && <p style={{ marginBottom: 6 }}>Asks you first: {c.card.asksUserFirst}</p>}
+      <Meter model={model} c={c} jobs={model.infoOf(c).jobs} />
+    </div>
+  );
+}
+
+// Under the composer of a managed chat: its master hears about what the user writes here.
+export function ComposerFooter({ model, c }: { model: Model; c: Chat }) {
+  const up = model.chat(c.parentId);
+  return up ? <p>{up.name} is told when you change the direction here.</p> : null;
 }
 
 /* ---------- images and diffs ---------- */

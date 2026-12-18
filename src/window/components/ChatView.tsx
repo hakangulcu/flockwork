@@ -5,7 +5,7 @@ import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } f
 import type { Chat, Id } from '../../shared/protocol';
 import { Model, clock, inputText, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, windowRange, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatSettings, Composer, DiffView, Folded, Img, PermissionCard, QuestionCard, Sender, type Run } from './chat';
+import { ChatMemory, ChatSettings, Composer, ComposerFooter, DiffView, Folded, HandOver, Img, PermissionCard, QuestionCard, Sender, type Run } from './chat';
 import { Icon, accColor } from './icons';
 
 const ROW_GUESS = 34; // height of a row not measured yet
@@ -18,6 +18,9 @@ export function ChatView(props: {
   onBack(): void;
   onOpenChat(id: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
+  onMerge(chatId: Id, toId: Id): void;
+  draft: string; // text to put in the composer once
+  onDrafted(): void;
   toast?: React.ReactNode;
 }) {
   const { model, c, run, onAnswered } = props;
@@ -127,13 +130,19 @@ export function ChatView(props: {
         )}
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      <ChatSettings model={model} c={c} run={run} />
+      <ChatSettings model={model} c={c} run={run}>
+        <HandOver model={model} c={c} run={run} />
+      </ChatSettings>
+      <ChatMemory model={model} c={c} onMerge={props.onMerge} />
       <Transcript rows={rows} draw={draw} empty={!events ? 'Loading the chat…' : 'No messages yet.'} />
       <Composer
         big
         model={model}
         c={c}
         run={run}
+        drafted={props.draft}
+        onDrafted={props.onDrafted}
+        footer={<ComposerFooter model={model} c={c} />}
         placeholder={
           c.openElsewhere
             ? 'Read only while it is open elsewhere'
