@@ -247,12 +247,13 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   }
   const { is } = await compare(dir, at.base, list, write);
   const differ = list.filter((c) => String(is.get(c.file)) !== String(was.is.get(c.file)));
-  const here = differ.filter((c) => is.get(c.file)!.includes(c.to)).map((c) => c.file);
-  const other = differ.map((c) => c.file).filter((f) => !here.includes(f));
+  const asMerged = (c: Change) => is.get(c.file)!.includes(c.to);
+  const here = differ.filter(asMerged).map((c) => c.file);
+  const other = differ.filter((c) => !asMerged(c)).map((c) => c.file);
   const text = here.length
     ? `git stopped half-way. ${not}, but these files of the task are already in your checkout: ${some(here).join(', ')}. Press Merge again to finish.`
     : `${not}${other.length ? '' : ', and your checkout is as it was'}.`;
-  throw new Error(`${text}${other.length ? ` These changed there too, in another way: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
+  throw new Error(`${text}${other.length ? ` These files there are not as they were: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
 }
 
 const heads = async (repo: string) =>
