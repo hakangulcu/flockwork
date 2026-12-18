@@ -14,7 +14,14 @@
 // - Each turn reports usage_update (context used/size) and the prompt response carries the turn's tokens.
 // - session/load replays the old conversation as session/update notifications before it answers;
 //   those are dropped, the core keeps its own transcript.
-// - ACP has no input during a turn: sendNow() during a turn is sent as the next prompt when the turn ends.
+// - agy takes input during a turn, though ACP does not say so (measured): a second session/prompt sent while one runs is
+//   read at the next model step, also while a command runs, which is not killed. The first request then ends at once with
+//   stopReason end_turn and the turn goes on under the newest one, so a turn is over when its last open prompt ends. The
+//   usage of each response counts what its part of the turn used. sendNow() works this way, except for slash commands and
+//   while a permission request waits: those go when the turn ends and when the request is answered.
+// - While a command runs agy sends nothing, however long it takes (a 97 s sleep: no update after the first seconds).
+// - session/cancel ends every open prompt at once (stopReason cancelled) and the running command with it; the call's
+//   "failed" update can come just after. The session takes the next prompt as usual.
 // - Reading chats (readOnly): ACP cannot take tools away from agy, so the session runs in agy's "default" mode,
 //   where agy asks before it changes files, and the adapter refuses every permission request whose tool kind
 //   edits, deletes or moves files; the rest is allowed in auto mode as usual. Checked with the fake agent only:
@@ -253,9 +260,17 @@ class GeminiChat implements ChatProcess {
   private instructionsPending: boolean;
   private replaying = false;
   private inTurn = false;
-  private queued: { text: string; images: PromptImage[] }[] = [];
+  private queued: { text: string; images: PromptImage[] }[] = []; // sent during the turn, not given to agy yet
+  private commandRuns = false; // a slash command's prompt is open
+  private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
+  private sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
+  private limitHit = false;
   private text = { kind: '' as '' | 'assistant_text' | 'thinking', id: '', value: '' };
-  private turnLastText = '';
+  // The turn's last texts with no tool call between them (the app's tell aside): once a message came during the turn,
+  // each may be a final answer, one to what started the turn and one to the message.
+  private lastTexts: string[] = [];
+  private textOpen = false; // no tool call since the last text
+  private sentDuring = false;
   private context: { used: number | null; size: number | null } = { used: null, size: null };
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private permissionCounter = 0;
@@ -348,16 +363,28 @@ class GeminiChat implements ChatProcess {
   }
 
   prompt(text: string, images: PromptImage[] = []): void {
-    if (this.inTurn) {
-      this.queued.push({ text, images });
-      return;
-    }
-    void this.runTurn({ text, images });
+    if (this.inTurn) return this.sendNow(text, images);
+    this.inTurn = true;
+    this.lastTexts = [];
+    this.sentDuring = false;
+    this.sum = { input: null, output: null, cacheRead: null };
+    this.limitHit = false;
+    this.setState('working');
+    void this.send({ text, images });
   }
 
   sendNow(text: string, images: PromptImage[] = []): void {
-    // ACP has no input during a turn: it runs as a follow-up prompt inside the same turn.
-    this.prompt(text, images);
+    if (!this.inTurn) return this.prompt(text, images);
+    this.queued.push({ text, images });
+    this.sendQueued();
+  }
+
+  // Gives agy the messages at the head of the queue, inside the running turn. A slash command waits for the turn's end,
+  // and so does what came after it; nothing goes in while a permission request waits for the user.
+  private sendQueued(): void {
+    if (!this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
+    this.sentDuring = true;
+    void this.send(this.nextQueued()!);
   }
 
   answerQuestion(): void {
@@ -370,6 +397,7 @@ class GeminiChat implements ChatProcess {
     this.permissions.delete(requestId);
     pending.resolve(choose(pending.options, allow));
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
+    this.sendQueued();
   }
 
   async setModel(model: string): Promise<void> {
@@ -388,19 +416,21 @@ class GeminiChat implements ChatProcess {
     }
   }
 
-  async interrupt(): Promise<void> {
-    if (!this.inTurn) return;
+  async interrupt(): Promise<string[]> {
+    if (!this.inTurn) return [];
+    const unread = this.queued.map((q) => q.text);
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissions.clear();
     await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
+    return unread;
   }
 
   async stop(): Promise<void> {
     this.stopping = true;
     this.queued = [];
-    if (this.inTurn && !this.exited) await this.interrupt().catch(() => {});
+    if (this.inTurn && !this.exited) await this.interrupt().catch(() => []);
     this.connection.close();
     await stopProcessGroup(this.child, this.stopGraceMs);
   }
@@ -410,63 +440,71 @@ class GeminiChat implements ChatProcess {
     await killTree(this.child);
   }
 
-  // One prompt() is one turn: text given with sendNow meanwhile runs as follow-up prompts, one at a
-  // time, and the turn ends (one turn_end) when none is left.
-  private async runTurn(first: { text: string; images: PromptImage[] }): Promise<void> {
-    this.inTurn = true;
-    this.turnLastText = '';
-    this.setState('working');
-    const sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
-    const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
-    let limitHit = false;
-    let next: { text: string; images: PromptImage[] } | null = first;
-    while (next !== null) {
-      let body = next.text;
-      // The app's instructions go with the first message that is not a slash command.
-      const withInstructions = this.instructionsPending && !slashName(next.text);
-      if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
-      const prompt: acp.ContentBlock[] = [{ type: 'text', text: body }];
-      if (next.images.length && this.imageInput) {
-        prompt.unshift(...next.images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
-      } else if (next.images.length) {
-        this.item({ type: 'error', text: 'agy does not take images in this chat: the message went without them.' });
-      }
-      try {
-        const response = (await this.connection.agent.request('session/prompt', {
-          sessionId: this.sessionId,
-          prompt,
-        })) as acp.PromptResponse & { usage?: Json };
-        if (withInstructions) this.instructionsPending = false; // only once agy has taken them
-        this.flushText();
-        if (slashName(next.text) === 'usage') {
-          const limits = parseAgyUsage(this.turnLastText);
-          if (limits) this.hub.emit({ type: 'limits', ...limits });
-        }
-        sum.input = add(sum.input, response.usage?.inputTokens);
-        sum.output = add(sum.output, response.usage?.outputTokens);
-        sum.cacheRead = add(sum.cacheRead, response.usage?.cachedReadTokens);
-      } catch (error) {
-        this.flushText();
-        const message = error instanceof Error ? error.message : String(error);
-        limitHit = /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(message);
-        if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
-        this.queued = [];
-      }
-      next = this.stopping || this.exited ? null : this.nextQueued();
+  // One session/prompt request. A turn has several open when messages came during it: it ends (one turn_end) when the
+  // last is answered and nothing is queued.
+  private async send(next: { text: string; images: PromptImage[] }): Promise<void> {
+    this.openPrompts++;
+    this.commandRuns = !!slashName(next.text);
+    let body = next.text;
+    // The app's instructions go with the first message that is not a slash command.
+    const withInstructions = this.instructionsPending && !slashName(next.text);
+    if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
+    const prompt: acp.ContentBlock[] = [{ type: 'text', text: body }];
+    if (next.images.length && this.imageInput) {
+      prompt.unshift(...next.images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
+    } else if (next.images.length) {
+      this.item({ type: 'error', text: 'agy does not take images in this chat: the message went without them.' });
     }
+    try {
+      if (withInstructions) this.instructionsPending = false;
+      const response = (await this.connection.agent.request('session/prompt', {
+        sessionId: this.sessionId,
+        prompt,
+      })) as acp.PromptResponse & { usage?: Json };
+      if (slashName(next.text) === 'usage') {
+        this.flushText();
+        const limits = parseAgyUsage(this.lastTexts.at(-1) ?? '');
+        if (limits) this.hub.emit({ type: 'limits', ...limits });
+      }
+      const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
+      this.sum.input = add(this.sum.input, response.usage?.inputTokens);
+      this.sum.output = add(this.sum.output, response.usage?.outputTokens);
+      this.sum.cacheRead = add(this.sum.cacheRead, response.usage?.cachedReadTokens);
+    } catch (error) {
+      if (withInstructions) this.instructionsPending = true; // agy has not taken them
+      this.flushText();
+      const message = error instanceof Error ? error.message : String(error);
+      this.limitHit = /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(message);
+      if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
+      this.queued = [];
+    }
+    if (--this.openPrompts > 0) return; // the turn goes on under the newest prompt
+    this.flushText();
+    this.commandRuns = false;
+    const more = this.stopping || this.exited ? null : this.nextQueued();
+    if (more) {
+      this.sentDuring = true;
+      void this.send(more);
+      return;
+    }
+    this.endTurn();
+  }
+
+  private endTurn(): void {
     this.inTurn = false;
     if (this.exited) return;
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
-    if (limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
+    if (this.limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
     const usage: TurnUsage = {
-      inputTokens: sum.input,
-      outputTokens: sum.output,
-      cacheReadTokens: sum.cacheRead,
+      inputTokens: this.sum.input,
+      outputTokens: this.sum.output,
+      cacheReadTokens: this.sum.cacheRead,
       costUsd: null, // agy reports tokens, not money
       contextTokens: this.context.used,
       contextWindow: this.context.size,
     };
-    this.hub.emit({ type: 'turn_end', resultText: this.turnLastText, usage });
+    const earlier = this.sentDuring ? this.lastTexts.slice(0, -1).join('\n\n') : '';
+    this.hub.emit({ type: 'turn_end', resultText: this.lastTexts.at(-1) ?? '', ...(earlier ? { earlierText: earlier } : {}), usage });
     if (!this.inTurn) this.setState('idle'); // a listener may already have started the next prompt
   }
 
@@ -531,6 +569,7 @@ class GeminiChat implements ChatProcess {
     const u = params.update as Json;
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
+    this.hub.emit({ type: 'alive' });
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -568,12 +607,15 @@ class GeminiChat implements ChatProcess {
     this.text = { kind: '', id: '', value: '' };
     if (!kind || !value.trim()) return;
     this.item({ type: kind, text: value });
-    if (kind === 'assistant_text') this.turnLastText = value;
+    if (kind !== 'assistant_text') return;
+    this.lastTexts = this.textOpen ? [...this.lastTexts, value] : [value];
+    this.textOpen = true;
   }
 
   private toolCall(u: Json): void {
     if (this.toolCalls.has(u.toolCallId)) return;
     this.toolCalls.add(u.toolCallId);
+    if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) this.textOpen = false;
     this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });
   }
 

@@ -302,7 +302,48 @@ describe('gemini adapter', () => {
     ]);
   });
 
-  it('ends a prompt with one turn_end that covers a message sent during it, one prompt open at a time', async () => {
+  it('gives agy a message while a command runs; the turn ends once, with the last open prompt, and loses no answer', async () => {
+    const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
+    const call = (id: string, name: string, rawInput: object) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, status: 'in_progress', rawInput } });
+    const { start, requests, records } = setup({
+      turns: [
+        [call('s1', 'run_command', { CommandLine: 'sleep 40' }), { hold: true }, { update: { sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed' } }, say('m1', 'the sleep is over')],
+        [call('t1', 'call_mcp_tool', { ServerName: 'orch', ToolName: 'tell' }), say('m2', 'told Asker'), { respond: { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 1 } } }],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Run it');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'tool_call');
+    chat.sendNow('What is 17 times 3?');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(records().some((r) => r.kind === 'overlap')).toBe(true); // it went in while the command ran
+    expect(requests('session/prompt')[1].prompt[0].text).toBe('What is 17 times 3?'); // the app's instructions go once
+    const ends = events.filter((e) => e.type === 'turn_end');
+    expect(ends).toHaveLength(1);
+    // What started the turn got its answer before the message was handled: both texts come back.
+    expect(ends[0]).toMatchObject({ earlierText: 'the sleep is over', resultText: 'told Asker', usage: { inputTokens: 5 } });
+  });
+
+  it('an interrupt ends the running command and the turn, and the chat takes the next prompt', async () => {
+    const { start } = setup({
+      turns: [
+        [{ update: { sessionUpdate: 'tool_call', toolCallId: 's1', name: 'run_command', title: 'tail', status: 'in_progress', rawInput: { CommandLine: 'tail -f /dev/null' } } }, { hold: true }],
+        [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'READY' } } }],
+      ],
+    });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Run it');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'tool_call');
+    await chat.interrupt();
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    chat.prompt('Say READY');
+    await waitFor((e) => e.type === 'turn_end' && e.resultText === 'READY');
+    expect(events.filter((e) => e.type === 'turn_end')).toHaveLength(2);
+  });
+
+  it('ends a prompt with one turn_end that covers a message held while a permission request was open', async () => {
     const { start, requests, records } = setup({
       turns: [
         [{ permission: { toolCallId: 'c3', title: 'Run', name: 'run_command', rawInput: {} } }],
@@ -330,7 +371,9 @@ describe('gemini adapter', () => {
     await waitFor((e) => e.type === 'state' && e.state === 'idle' && events.filter((x) => x.type === 'turn_end').length === 2);
 
     expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['First', 'Second', 'Third']);
-    expect(records().some((r) => r.kind === 'overlap')).toBe(false);
+    // Second waited for the user's answer to the request, then went in.
+    const order = records().filter((r) => r.kind === 'answer' || (r.kind === 'request' && r.params.prompt?.[0].text === 'Second'));
+    expect(order).toHaveLength(2);
     const ends = events.filter((e) => e.type === 'turn_end');
     expect(ends[0]).toMatchObject({ resultText: 'both done' });
     const states = events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state);

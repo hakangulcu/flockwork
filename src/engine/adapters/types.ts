@@ -23,6 +23,13 @@ export const GEMINI_ASK_WAIT_MS = 150_000;
 // Claude's CLI ends an MCP call that sends no response or progress for 5 minutes, whatever MCP_TOOL_TIMEOUT says: a
 // Claude chat's waiting ask reports progress this often.
 export const ASK_PROGRESS_MS = 60_000;
+// A chat in a turn whose CLI sent nothing for this long counts as quiet: whoever waits on it is told, else the user.
+// Claude's CLI sends a line about every second while it thinks and every 30 s while a command runs (2.1, measured), so
+// this is mostly about agy, which sends nothing while a command runs.
+export const QUIET_MS = 5 * 60_000;
+export const QUIET_CHECK_MS = 5_000;
+// An interrupted turn must end within this; then the CLI and everything below it is ended. Both CLIs took under 1 s.
+export const INTERRUPT_MS = 10_000;
 // Adapters must let a tool call of the app's MCP server run at least this long.
 export const TOOL_TIMEOUT_MS = 15 * 60_000;
 
@@ -77,7 +84,9 @@ export type ChatProcessEvent =
   | { type: 'session'; sessionId: string } // as soon as the CLI reports it
   | { type: 'item'; item: TranscriptItem }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
-  | { type: 'turn_end'; resultText: string; usage: TurnUsage }
+  // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
+  | { type: 'turn_end'; resultText: string; earlierText?: string; usage: TurnUsage }
+  | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
   | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run
   | { type: 'commands'; commands: SlashCommand[] } // the chat's slash commands, whenever the CLI reports them
@@ -88,7 +97,8 @@ export interface ChatProcess {
   readonly provider: Provider;
   // Start a turn. The core calls it only when the chat is not in a turn.
   prompt(text: string, images?: PromptImage[]): void;
-  // A message from the user while a turn runs: delivered as soon as the CLI allows.
+  // A message while a turn runs, from the user or another chat: part of that turn, read at the CLI's next step (Claude:
+  // the next tool boundary, so not while a call runs; agy: also while a command runs).
   sendNow(text: string, images?: PromptImage[]): void;
   answerPermission(requestId: string, allow: boolean): void;
   // The user's answer to a 'question' item: question text -> answer. Null refuses the question (the user skipped it,
@@ -97,7 +107,8 @@ export interface ChatProcess {
   setModel(model: string): Promise<void>;
   setEffort(effort: Effort): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
-  interrupt(): Promise<void>; // end the current turn, keep the chat
+  // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
+  interrupt(): Promise<string[]>;
   stop(): Promise<void>; // end the process; the session can be continued later
   kill(): Promise<void>; // for a stop that takes too long: ends the process and everything below it, in any group
   on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe

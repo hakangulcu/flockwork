@@ -1,6 +1,8 @@
 // A fake `claude` for tests: speaks stream-json from a scenario file and records what it was given.
 // Usage: node fake-claude.mjs <scenario.json> <claude args...>
 // Scenario: { record, version?, init?, initFails?, stubborn?, turns: [[step, ...], ...] }
+// Like the real CLI, a user message it has not taken (its turn's steps have not started) can be withdrawn with
+// cancel_async_message, and one left in the queue runs after an interrupt.
 // initFails: exit with this stderr text instead of answering initialize (a network or CLI error).
 // turns[i] runs when the i-th user message arrives, after turns[i-1] has finished (as the CLI reads
 // queued messages one after another). A step is:
@@ -8,6 +10,7 @@
 //   { echo: true }             replay this user message (--replay-user-messages)
 //   { waitUsers: n }           wait until n user messages have arrived
 //   { ask: { request_id, request } }  a control request; waits for the answer and records it
+//   { hold: true }             a command that never ends: until an interrupt, which also drops the steps after it
 //   { sleep: <ms> }            wait, so tool calls take visible time
 //   { exit: <code> }
 // stubborn: ignore SIGTERM and stdin's end, and start a `sleep` child (its pid is recorded), plus one like Claude Code's
@@ -41,12 +44,16 @@ const out = (line) => process.stdout.write(JSON.stringify(line) + '\n');
 const waiting = new Map();
 const users = [];
 let userWaiters = [];
+let interrupted = () => {};
+const taken = new Set();
+const withdrawn = new Set();
 let chain = Promise.resolve();
 
 async function run(step, message) {
   if (step.out) out(step.out);
   if (step.raw) process.stdout.write(step.raw + '\n');
   if (step.sleep) await new Promise((resolve) => setTimeout(resolve, step.sleep));
+  if (step.hold) await new Promise((resolve) => (interrupted = resolve));
   if (step.echo) out({ ...message, isReplay: true });
   if (step.waitUsers) {
     while (users.length < step.waitUsers) await new Promise((resolve) => userWaiters.push(resolve));
@@ -69,7 +76,14 @@ readline
         process.stderr.write(scenario.initFails + '\n');
         process.exit(1);
       }
-      const response = m.request.subtype === 'initialize' ? (scenario.init ?? {}) : {};
+      let response = m.request.subtype === 'initialize' ? (scenario.init ?? {}) : {};
+      if (m.request.subtype === 'cancel_async_message') {
+        const id = m.request.message_uuid;
+        const cancelled = !taken.has(id);
+        if (cancelled) withdrawn.add(id);
+        response = { cancelled };
+      }
+      if (m.request.subtype === 'interrupt') interrupted();
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
     } else if (m.type === 'control_response') {
       waiting.get(m.response.request_id)?.(m.response.response);
@@ -79,6 +93,8 @@ readline
       userWaiters = [];
       for (const resolve of wake) resolve();
       chain = chain.then(async () => {
+        if (withdrawn.has(m.uuid)) return;
+        taken.add(m.uuid);
         for (const step of scenario.turns?.[index] ?? []) await run(step, m);
       });
     }

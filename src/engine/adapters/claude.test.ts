@@ -295,11 +295,34 @@ describe('claude adapter', () => {
     expect(ends).toEqual([
       {
         type: 'turn_end',
+        earlierText: 'one', // the answer to the first message is not lost
         resultText: 'two',
         usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, sessionCostUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
       },
     ]);
     expect(events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state)).toEqual(['working', 'idle']);
+  });
+
+  it('an interrupt ends the turn without an error, and hands back a message the CLI had not read', async () => {
+    const tail = { out: { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['[ede_diagnostic]'], session_id: SID } };
+    const { start } = setup({
+      turns: [
+        [{ echo: true }, assistant([{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'tail -f /dev/null' } }]), { hold: true }, tail],
+        [{ echo: true }, result({ result: 'must not run' })],
+        [{ echo: true }, result({ result: 'READY' })],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('First');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'tool_call');
+    chat.sendNow('Second');
+    expect(await chat.interrupt()).toEqual(['Second']);
+    await waitFor((e) => e.type === 'turn_end' && e.resultText === '');
+    chat.prompt('Third');
+    await waitFor((e) => e.type === 'turn_end' && e.resultText !== '');
+    expect(events.filter((e) => e.type === 'turn_end').map((e) => (e as { resultText: string }).resultText)).toEqual(['', 'READY']);
+    expect(events.some((e) => e.type === 'item' && e.item.type === 'error')).toBe(false);
   });
 
   it('keeps going after a malformed line from the CLI', async () => {
