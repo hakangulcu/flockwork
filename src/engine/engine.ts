@@ -38,6 +38,7 @@ import {
   nestedWorktrees,
   real,
   runSetup,
+  SETUP_GRACE_MS,
   worktreesRoot,
   type SetupRun,
 } from './worktrees.js';
@@ -129,8 +130,9 @@ export class Engine {
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
   private worktreeQueue: Promise<unknown> = Promise.resolve(); // worktrees are made one at a time: free names stay free
-  private readonly setups = new Map<Id, { done: Promise<void>; stop: SetupRun['stop']; command: string }>(); // its chats start after it
+  private readonly setups = new Map<Id, Pick<SetupRun, 'stop' | 'running' | 'kill'> & { done: Promise<void>; command: string }>(); // its chats start after it
   private readonly starting = new Set<Id>(); // suggested tasks whose worktree is being made
+  private readonly finishing = new Set<Id>(); // tasks whose Finish runs: nothing starts in them meanwhile
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
 
@@ -264,7 +266,7 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
-    for (const setup of this.setups.values()) setup.stop(`Stopped the setup command "${setup.command}": the app closed.`);
+    await this.stopSetups();
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -773,10 +775,15 @@ export class Engine {
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
-  // Why a chat in a done task takes no new work; null for any other chat.
+  // Why a chat in a finishing or done task takes no new work; null for any other chat.
   private doneText(chat: Chat): string | null {
     const task = chat.taskId ? this.tasks.get(chat.taskId) : undefined;
-    return task?.status === 'done' ? `Task "${task.name}" is done.` : null;
+    return task ? this.taskClosed(task) : null;
+  }
+
+  private taskClosed(task: Task): string | null {
+    if (this.finishing.has(task.id)) return `Task "${task.name}" is finishing.`;
+    return task.status === 'done' ? `Task "${task.name}" is done.` : null;
   }
 
   private deliver(chat: Chat, d: Delivery): 'delivered' | 'queued' | 'refused' {
@@ -1239,6 +1246,17 @@ export class Engine {
 
   /* ---------- tasks and their worktrees ---------- */
 
+  // On quit: SIGTERM to every running setup's process group, a grace to end, then SIGKILL to what is left,
+  // so nothing a setup started outlives the app.
+  private async stopSetups(): Promise<void> {
+    const runs = [...this.setups.values()];
+    if (!runs.length) return;
+    for (const s of runs) s.stop(`Stopped the setup command "${s.command}": the app closed.`);
+    const end = Date.now() + SETUP_GRACE_MS;
+    while (runs.some((s) => s.running()) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    for (const s of runs) s.kill();
+  }
+
   private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
     const trimmed = name.trim();
     if (!trimmed) throw new Error('A task needs a name.');
@@ -1310,12 +1328,13 @@ export class Engine {
     const run = runSetup(command, cwd);
     const done = run.done.then(
       (r) => {
+        if (this.closing) return; // the store is closing too
         this.taskLog(task, r.ok ? 'info' : 'warning', r.text);
         this.saveTask(task);
       },
       (err: unknown) => this.log(`setup of "${task.name}" failed: ${String(err)}`),
     );
-    this.setups.set(task.id, { done, stop: run.stop, command });
+    this.setups.set(task.id, { done, stop: run.stop, running: run.running, kill: run.kill, command });
     void done.finally(() => this.setups.delete(task.id));
   }
 
@@ -1350,11 +1369,22 @@ export class Engine {
   }
 
   // Stops the task's chats, then removes its worktree only when nothing in it can be lost; marks it done either way.
-  private async finishTask(task: Task): Promise<FinishResult> {
+  // Nothing starts in the task while it runs, and a second Finish is refused.
+  private async finishTask(task: Task, deleteIgnored?: string[]): Promise<FinishResult> {
+    if (this.finishing.has(task.id)) throw new Error(`Task "${task.name}" is already finishing.`);
     if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
     if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
     // A done task whose worktree was kept can be finished again, e.g. once its branch is pushed.
     if (task.status === 'done' && !task.worktreePath) throw new Error(`Task "${task.name}" is already done.`);
+    this.finishing.add(task.id);
+    try {
+      return await this.runFinish(task, deleteIgnored);
+    } finally {
+      this.finishing.delete(task.id);
+    }
+  }
+
+  private async runFinish(task: Task, deleteIgnored?: string[]): Promise<FinishResult> {
     const setup = this.setups.get(task.id);
     if (setup) {
       setup.stop(`Stopped the setup command "${setup.command}": the task was finished.`);
@@ -1365,15 +1395,18 @@ export class Engine {
     const project = this.projects.get(task.projectId);
     let removed = false;
     let text = 'The task had no worktree.';
+    let ignored: string[] = [];
     if (project && task.worktreePath) {
       const out = await finishWorktree({
         repoPath: project.repoPath,
         worktreePath: task.worktreePath,
         baseBranch: task.baseBranch,
         codeWorktreePath: task.codeWorktreePath,
+        deleteIgnored,
       });
       removed = out.removed;
       text = out.text;
+      ignored = out.ignored;
       for (const w of out.warnings) this.taskLog(task, 'warning', w);
       if (removed) {
         task.worktreePath = null;
@@ -1383,7 +1416,7 @@ export class Engine {
     task.status = 'done';
     this.taskLog(task, removed ? 'info' : 'warning', text);
     this.saveTask(task);
-    return { task: { ...task }, removed, text };
+    return { task: { ...task }, removed, text, ignored };
   }
 
   /* ---------- records the window and the tools create ---------- */
@@ -1615,7 +1648,7 @@ export class Engine {
       case 'finish_task': {
         const task = this.tasks.get(cmd.taskId);
         if (!task) throw new Error(`No task ${cmd.taskId}`);
-        return this.finishTask(task);
+        return this.finishTask(task, cmd.deleteIgnored);
       }
       case 'open_chat': {
         const project = this.projects.get(cmd.projectId);
@@ -1626,6 +1659,8 @@ export class Engine {
         const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
         if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
         if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
+        const closed = task && this.taskClosed(task);
+        if (closed) throw new Error(closed);
         if (cmd.parentId && !this.chats.has(cmd.parentId)) throw new Error(`No chat ${cmd.parentId}`);
         if (cmd.coder) {
           if (!task) throw new Error('Only a chat in a task can answer for the code.');
@@ -1741,6 +1776,12 @@ export class Engine {
         if (!project) throw new Error(`No project ${cmd.projectId}`);
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+        if (cmd.taskId) {
+          const task = this.tasks.get(cmd.taskId);
+          if (!task || task.status !== 'open') throw new Error(`Continue chats in an open task.`);
+          const closed = this.taskClosed(task);
+          if (closed) throw new Error(closed);
+        }
         const existing = (await adapter.listExisting(account)).find((e) => e.sessionId === cmd.sessionId);
         if (!existing) throw new Error(`No chat ${cmd.sessionId} on ${account.name}`);
         // No process yet: it starts with the session on its first message.

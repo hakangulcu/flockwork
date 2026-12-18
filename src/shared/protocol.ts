@@ -86,6 +86,9 @@ export interface FinishResult {
   task: Task;
   removed: boolean; // the worktree was removed; branches always stay
   text: string; // what was removed or kept, and why
+  // Kept only for these files git ignores (paths from the task worktree; a folder ends in /): Finish again with
+  // deleteIgnored set to this list deletes them and removes the worktree. Empty otherwise.
+  ignored: string[];
 }
 
 /* ---------- chats ---------- */
@@ -253,7 +256,9 @@ export type WindowCommandBody =
   | { type: 'create_task'; projectId: Id; name: string; baseBranch?: string }
   | { type: 'start_suggested_task'; taskId: Id } // makes its worktree, as create_task does
   | { type: 'dismiss_task'; taskId: Id } // a suggested task the user does not want
-  | { type: 'finish_task'; taskId: Id } // stops its chats; reply data: FinishResult. Never deletes uncommitted or unpushed work
+  // Stops its chats; reply data: FinishResult. Never deletes uncommitted or unpushed work. deleteIgnored: the ignored
+  // files the user agreed to delete, as a FinishResult listed them; deleted only when they are all that keeps the worktree.
+  | { type: 'finish_task'; taskId: Id; deleteIgnored?: string[] }
   | {
       type: 'open_chat';
       projectId: Id;

@@ -3,7 +3,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -78,13 +78,14 @@ export function copyProblem(repo: string, file: string): string | null {
   const rel = path.normalize(file).replace(/[\\/]+$/, '');
   if (rel === '' || rel === '.') return refuse('that is the whole repository');
   if (rel === '..' || rel.startsWith('..' + path.sep)) return outside;
-  if (rel.split(path.sep)[0] === '.git') return refuse("git's own files are never copied");
+  // macOS file systems ignore case: .GIT is .git.
+  if (rel.split(path.sep)[0]!.toLowerCase() === '.git') return refuse("git's own files are never copied");
   const repoReal = real(repo);
   const from = path.join(repoReal, rel);
   if (existsSync(from)) {
     const target = real(from); // follows links: one pointing outside the repository is refused
     if (!inside(target, repoReal) || target === repoReal) return outside;
-    if (inside(target, path.join(repoReal, '.git'))) return refuse("git's own files are never copied");
+    if (inside(target.toLowerCase(), path.join(repoReal, '.git').toLowerCase())) return refuse("git's own files are never copied");
   }
   return null;
 }
@@ -251,8 +252,12 @@ function readCopies(worktree: string): Record<string, string> {
 
 export interface SetupRun {
   done: Promise<{ ok: boolean; text: string }>;
-  stop(why: string): void; // stops it and everything it started; `why` heads its result
+  stop(why: string): void; // stops it and everything it started (SIGTERM, SIGKILL after a grace); `why` heads its result
+  running(): boolean; // a process of its group still runs, also after the shell ended
+  kill(): void; // SIGKILL to its whole group now
 }
+
+export const SETUP_GRACE_MS = SETUP_KILL_GRACE_MS;
 
 const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 
@@ -260,9 +265,11 @@ const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min
 // process group: a timeout or stop() ends the shell and everything it started, SIGTERM first, then SIGKILL.
 export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT_MS): SetupRun {
   let stop: (why: string) => void = () => {};
+  let group: number | undefined;
   const done = new Promise<{ ok: boolean; text: string }>((resolve) => {
     const shell = process.env.SHELL || '/bin/sh';
     const child = spawn(shell, ['-lc', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    group = child.pid;
     let out = '';
     let stoppedWhy: string | null = null;
     let killTimer: NodeJS.Timeout | null = null;
@@ -302,7 +309,15 @@ export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT
       finish(code === 0, code === 0 ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`);
     });
   });
-  return { done, stop: (why) => stop(why) };
+  const signal = (sig: NodeJS.Signals | 0): boolean => {
+    try {
+      if (group) process.kill(-group, sig);
+      return !!group;
+    } catch {
+      return false; // no process of the group is left
+    }
+  };
+  return { done, stop: (why) => stop(why), running: () => signal(0), kill: () => void signal('SIGKILL') };
 }
 
 /* ---------- worktrees of a repository ---------- */
@@ -400,67 +415,107 @@ function realParent(p: string): string {
 
 /* ---------- finishing ---------- */
 
-// Ignored folders and files that tools make again (caches, dependencies): removing them loses nothing.
-const REGENERABLE = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.DS_Store']);
-const regenerable = (rel: string): string | undefined => rel.split(/[\\/]/).find((part) => REGENERABLE.has(part));
+// Ignored folders that tools make again (caches, dependencies), and .DS_Store files: removing them loses nothing.
+// A folder name counts only for a folder: a file named venv is somebody's file.
+const CACHE_DIRS = new Set(['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox']);
+const CACHE_FILES = new Set(['.DS_Store']);
+function regenerable(rel: string, isDir: boolean): string | undefined {
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  const dirs = isDir ? parts : parts.slice(0, -1);
+  const dir = dirs.find((part) => CACHE_DIRS.has(part));
+  if (dir) return dir;
+  const last = parts.at(-1);
+  return !isDir && last && CACHE_FILES.has(last) ? last : undefined;
+}
 
-// What removing a worktree would lose: the number of changed or untracked files, and the files git ignores
-// (named, up to a few) that are not unchanged copies of the project's files to copy nor caches. `caches` counts
-// the ignored caches and dependency folders that go with it, by name. Worktrees inside it (`skip`) are checked
-// on their own. A string is git's error.
-async function unsavedFiles(
-  wt: string,
-  skip: string[],
-  copies: Record<string, string>,
-): Promise<{ changed: number; ignored: string[]; caches: Map<string, number>; untrackedCopies: string[] } | string> {
-  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored']);
-  if (!status.ok) return status.err;
-  const tokens = status.out.split('\0').filter(Boolean);
-  let changed = 0;
-  const ignored: string[] = [];
-  const caches = new Map<string, number>();
-  const untrackedCopies: string[] = []; // git removes a worktree only without untracked files: these go first
-  const cache = (name: string) => caches.set(name, (caches.get(name) ?? 0) + 1);
-  const isCopy = (file: string) => {
+interface Unsaved {
+  changed: number; // changed or untracked files
+  ignored: string[]; // git's entries (a folder ends in /) with ignored files that are neither caches nor unchanged copies
+  caches: Map<string, number>; // ignored caches and dependency folders, by name
+  untrackedCopies: string[]; // unchanged copies git does not ignore: git removes a worktree only without untracked files
+}
+
+// Is `file` an unchanged copy of one of the project's files to copy?
+function isCopy(wt: string, copies: Record<string, string>, file: string): boolean {
+  const rel = path.relative(wt, file);
+  try {
+    return copies[rel] !== undefined && copies[rel] === fingerprint(file);
+  } catch {
+    return false; // unreadable: not known to be a copy
+  }
+}
+
+// Says whether an ignored file is somebody's work: not an unchanged copy of the project's files to copy, nor a cache.
+function ignoredWork(wt: string, copies: Record<string, string>, caches: Map<string, number> | null) {
+  return (file: string): boolean => {
     const rel = path.relative(wt, file);
-    try {
-      return copies[rel] !== undefined && copies[rel] === fingerprint(file);
-    } catch {
+    if (isCopy(wt, copies, file)) return false;
+    const cache = regenerable(rel, false);
+    if (cache) {
+      caches?.set(cache, (caches.get(cache) ?? 0) + 1);
       return false;
     }
+    return true;
   };
+}
+
+// What removing a worktree would lose. Worktrees inside it (`skip`) are checked on their own. A string is git's error.
+// --untracked-files=normal: a status.showUntrackedFiles=no setting must not hide work (and "all" would list
+// every file inside an ignored node_modules).
+async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>): Promise<Unsaved | string> {
+  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal']);
+  if (!status.ok) return status.err;
+  const tokens = status.out.split('\0').filter(Boolean);
+  const out: Unsaved = { changed: 0, ignored: [], caches: new Map(), untrackedCopies: [] };
+  const work = ignoredWork(wt, copies, out.caches);
   for (let i = 0; i < tokens.length; i++) {
     const code = tokens[i]!.slice(0, 2);
     const rel = tokens[i]!.slice(3);
     if (/[RC]/.test(code)) i++; // a rename or copy carries its old path next
     if (code !== '??' && code !== '!!') {
-      changed++;
+      out.changed++;
       continue;
     }
-    const whole = code === '!!' ? regenerable(rel.replace(/\/$/, '')) : undefined;
+    if (code === '??') {
+      walk(path.join(wt, rel), skip, (file) => {
+        if (isCopy(wt, copies, file)) out.untrackedCopies.push(file);
+        else out.changed++;
+        return true;
+      });
+      continue;
+    }
+    const whole = rel.endsWith('/') ? regenerable(rel, true) : undefined;
     if (whole) {
-      cache(whole); // git lists an ignored folder once: no need to look inside
+      out.caches.set(whole, (out.caches.get(whole) ?? 0) + 1); // git lists an ignored folder once: no need to look inside
       continue;
     }
+    // One file of somebody's work is enough to name the entry.
+    if (!walk(path.join(wt, rel), skip, (file) => !work(file))) out.ignored.push(rel);
+  }
+  out.ignored.sort();
+  return out;
+}
+
+// Deletes the ignored files in `entries` that are somebody's work (the ones the user agreed to lose).
+function deleteIgnoredWork(wt: string, entries: string[], skip: string[], copies: Record<string, string>): void {
+  const work = ignoredWork(wt, copies, null);
+  for (const rel of entries) {
     walk(path.join(wt, rel), skip, (file) => {
-      if (isCopy(file)) {
-        if (code === '??') untrackedCopies.push(file);
-        return true;
-      }
-      if (code === '??') {
-        changed++;
-        return true;
-      }
-      const inCache = regenerable(path.relative(wt, file));
-      if (inCache) {
-        cache(inCache);
-        return true;
-      }
-      ignored.push(path.relative(wt, file));
-      return ignored.length <= 5; // a few names are enough
+      if (work(file)) rmSync(file, { force: true });
+      return true;
     });
   }
-  return { changed, ignored: ignored.sort(), caches, untrackedCopies };
+}
+
+// Moves a file, also to another file system.
+function move(from: string, to: string): void {
+  mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+  } catch {
+    cpSync(from, to, { force: true });
+    rmSync(from, { force: true });
+  }
 }
 
 export interface FinishSpec {
@@ -468,16 +523,20 @@ export interface FinishSpec {
   worktreePath: string;
   baseBranch: string;
   codeWorktreePath: string | null;
+  deleteIgnored?: string[]; // ignored entries the user agreed to delete, as an earlier outcome listed them
 }
 
 export interface FinishOutcome {
   removed: boolean;
   text: string;
   warnings: string[];
+  ignored: string[]; // kept only for these ignored entries (paths from the task worktree): the user may delete them
 }
 
-// Removes the task worktree (and worktrees made inside it) only when none has uncommitted changes and every
-// branch in them, and the code branch, is pushed or merged into <remote>/<base> (the local base without a remote).
+// Removes the task worktree (and worktrees made inside it) only when none has uncommitted changes or ignored files
+// that are somebody's work, and every branch in them, and the code branch, is pushed or merged into <remote>/<base>
+// (the local base without a remote). A code worktree elsewhere (the main checkout, another task's) is checked for
+// uncommitted changes and its branch only, and never removed. Never forces, never deletes a branch.
 export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const repo = spec.repoPath;
   const warnings: string[] = [];
@@ -486,7 +545,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const task = real(where);
   const own = all.find((w) => w.path === task);
   if (!existsSync(where) || !own) {
-    return { removed: false, text: `There was no worktree to remove at ${where}.`, warnings };
+    return { removed: false, text: `There was no worktree to remove at ${where}.`, warnings, ignored: [] };
   }
   const remote = await baseRemote(repo, spec.baseBranch);
   if (remote) {
@@ -495,27 +554,37 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   }
   const nested = all.filter((w) => w.path !== task && inside(w.path, task));
   const code = spec.codeWorktreePath ? all.find((w) => w.path === real(spec.codeWorktreePath!)) : undefined;
-  const toCheck = [...nested, own];
+  const removing = [...nested, own];
+  const toCheck = [...removing];
   if (code && !toCheck.includes(code)) toCheck.push(code);
 
-  const problems: string[] = [];
+  const problems: { text: string; ignoredOnly: boolean }[] = [];
   const copies = readCopies(task);
   const caches = new Map<string, number>();
-  const dropFirst: string[] = [];
+  const putAside: string[] = [];
+  const ignoredBy: { w: WorktreeInfo; entries: string[]; skip: string[] }[] = [];
+  const ignored: string[] = []; // from the task worktree, for the user
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
-    const files = await unsavedFiles(w.path, nested.map((n) => n.path).filter((n) => n !== w.path), w === own ? copies : {});
+    const skip = nested.map((n) => n.path).filter((n) => n !== w.path);
+    const files = await unsavedFiles(w.path, skip, w === own ? copies : {});
     if (typeof files === 'string') {
-      problems.push(`git could not read ${shown}: ${files}`);
+      problems.push({ text: `git could not read ${shown}: ${files}`, ignoredOnly: false });
       continue;
     }
-    const { changed, ignored } = files;
-    for (const [name, n] of files.caches) caches.set(name, (caches.get(name) ?? 0) + n);
-    dropFirst.push(...files.untrackedCopies);
-    if (changed) problems.push(`${shown} has uncommitted changes (${changed} ${changed === 1 ? 'file' : 'files'})`);
-    if (ignored.length) {
-      const names = ignored.slice(0, 5).join(', ') + (ignored.length > 5 ? ', and more' : '');
-      problems.push(`${shown} has files git ignores that removing it would delete: ${names}`);
+    const { changed } = files;
+    if (changed) problems.push({ text: `${shown} has uncommitted changes (${changed} ${changed === 1 ? 'file' : 'files'})`, ignoredOnly: false });
+    if (removing.includes(w)) {
+      // Only what is removed loses its ignored files.
+      for (const [name, n] of files.caches) caches.set(name, (caches.get(name) ?? 0) + n);
+      putAside.push(...files.untrackedCopies);
+      if (files.ignored.length) {
+        const fromTask = files.ignored.map((e) => path.relative(task, path.join(w.path, e)) + (e.endsWith('/') ? '/' : ''));
+        ignoredBy.push({ w, entries: files.ignored, skip });
+        ignored.push(...fromTask);
+        const names = fromTask.slice(0, 10).join(', ') + (fromTask.length > 10 ? ', and more' : '');
+        problems.push({ text: `${shown} has files git ignores that removing it would delete: ${names}`, ignoredOnly: true });
+      }
     }
     const label = branchLabel(w);
     if (!w.head) continue;
@@ -523,31 +592,57 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       ? (await git(repo, ['branch', '-r', '--contains', w.head])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))
       : (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', w.head, spec.baseBranch])).ok;
     if (!safe) {
-      problems.push(
-        remote
-          ? `${label} is not pushed to ${remote} or merged into ${remote}/${spec.baseBranch}`
-          : `${label} is not merged into ${spec.baseBranch}`,
-      );
+      problems.push({
+        text: remote ? `${label} is not pushed to ${remote} or merged into ${remote}/${spec.baseBranch}` : `${label} is not merged into ${spec.baseBranch}`,
+        ignoredOnly: false,
+      });
     }
   }
-  if (problems.length) {
-    return { removed: false, text: `Kept the worktree at ${where}: ${problems.join('; ')}. Nothing was deleted.`, warnings };
+  const onlyIgnored = problems.length > 0 && problems.every((p) => p.ignoredOnly);
+  const approved = onlyIgnored && !!spec.deleteIgnored && ignored.every((e) => spec.deleteIgnored!.includes(e));
+  if (problems.length && !approved) {
+    return {
+      removed: false,
+      text: `Kept the worktree at ${where}: ${problems.map((p) => p.text).join('; ')}. Nothing was deleted.`,
+      warnings,
+      ignored: onlyIgnored ? ignored : [],
+    };
   }
-  // Unchanged copies of the project's files that git does not ignore: copies of what is still in the repository.
-  for (const f of dropFirst) rmSync(f, { force: true });
+  let deleted = '';
+  if (approved) {
+    for (const x of ignoredBy) deleteIgnoredWork(x.w.path, x.entries, x.skip, x.w === own ? copies : {});
+    deleted = ` Deleted as you asked: ${ignored.join(', ')}.`;
+  }
+  // Unchanged copies git does not ignore would stop git: they wait in the worktree's git folder (removed with it),
+  // and go back if git keeps the worktree after all.
+  const aside = path.join(ownGitDir(task) ?? path.join(task, '..'), `orchestrator-aside-${process.pid}-${Date.now()}`);
+  const moved: [string, string][] = [];
+  for (const f of putAside) {
+    const to = path.join(aside, path.relative(task, f));
+    move(f, to);
+    moved.push([f, to]);
+  }
+  const keep = (why: string): FinishOutcome => {
+    for (const [f, to] of moved) move(to, f);
+    rmSync(aside, { recursive: true, force: true });
+    return { removed: false, text: `Kept the worktree at ${where}: ${why}.${deleted}`, warnings, ignored: [] };
+  };
   for (const w of [...nested].sort((a, b) => b.path.length - a.path.length)) {
     const r = await git(repo, ['worktree', 'remove', w.path]);
-    if (!r.ok) return { removed: false, text: `Kept the worktree at ${where}: git did not remove ${w.path} (${r.err}).`, warnings };
+    if (!r.ok) return keep(`git did not remove ${w.path} (${r.err})`);
   }
   const r = await git(repo, ['worktree', 'remove', where]);
-  if (!r.ok) return { removed: false, text: `Kept the worktree at ${where}: git did not remove it (${r.err}).`, warnings };
+  if (!r.ok) return keep(`git did not remove it (${r.err})`);
+  rmSync(aside, { recursive: true, force: true });
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
   const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
   return {
     removed: true,
     text:
       `Removed the worktree at ${where}; nothing in it was unsaved. The branch${toCheck.length > 1 ? 'es' : ''} ${branches} stay${toCheck.length > 1 ? '' : 's'}.` +
+      deleted +
       (also.length ? ` Also removed: ${also.join(', ')}.` : ''),
     warnings,
+    ignored: [],
   };
 }

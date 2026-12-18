@@ -128,6 +128,7 @@ describe('task worktrees', () => {
       ['.', 'that is the whole repository'],
       ['.git', "git's own files are never copied"],
       ['sub/../.git/config', "git's own files are never copied"],
+      ['.GIT/config', "git's own files are never copied"],
       ['/etc/hosts', 'only paths inside the repository can be copied'],
       ['../outside', 'only paths inside the repository can be copied'],
       ['link', 'only paths inside the repository can be copied'],
@@ -210,6 +211,7 @@ describe('task worktrees', () => {
     );
     expect(existsSync(path.join(kept.worktreePath!, 'b.txt'))).toBe(true);
     expect(r1.task).toMatchObject({ status: 'done', worktreePath: kept.worktreePath });
+    expect(r1.ignored).toEqual([]); // other problems than ignored files: no delete offer
     expect(task(kept.id).log.at(-1)?.text).toBe(r1.text);
     expect(h.chat('Coder').state).toBe('stopped');
     // A done task's chats do not start again; asks to them are answered at once.
@@ -265,7 +267,7 @@ describe('task worktrees', () => {
     expect(readFileSync(path.join(edited.worktreePath!, '.env'), 'utf8')).toBe('KEY=changed\n');
 
     // Caches and dependency folders are made again by tools: they do not keep a worktree; anything else ignored does.
-    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), '.venv/\n__pycache__/\nnotes.local\n');
+    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), '.venv/\n__pycache__/\nnotes.local\nvenv\n');
     const made = (wt: string, ...files: string[]) =>
       files.forEach((f) => {
         mkdirSync(path.dirname(path.join(wt, f)), { recursive: true });
@@ -277,9 +279,98 @@ describe('task worktrees', () => {
     expect(r3.removed).toBe(true);
     expect(r3.text).toMatch(/ Also removed: \.venv, __pycache__ \(3\)\.$/);
     const notes = await create(projectId, 'Notes');
-    made(notes.worktreePath!, '.venv/bin/python', 'notes.local');
+    made(notes.worktreePath!, '.venv/bin/python', 'notes.local', 'venv'); // a file named venv is no cache folder
     const r4 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id });
-    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local. Nothing was deleted.`);
+    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local, venv. Nothing was deleted.`);
+    // Only ignored files are left: the user may delete exactly those, with one click, and finish.
+    expect(r4.ignored).toEqual(['notes.local', 'venv']);
+    const partly = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: ['notes.local'] });
+    expect(partly).toMatchObject({ removed: false, ignored: ['notes.local', 'venv'] });
+    expect(existsSync(path.join(notes.worktreePath!, 'notes.local'))).toBe(true);
+    const r5 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: ['notes.local', 'venv'] });
+    expect(r5.removed).toBe(true);
+    expect(r5.text).toMatch(/ Deleted as you asked: notes\.local, venv\. Also removed: \.venv\.$/);
+    expect(existsSync(notes.worktreePath!)).toBe(false);
+  });
+
+  it('Finish sees untracked work even where git is set to hide untracked files', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    git(h.repo, 'config', 'status.showUntrackedFiles', 'no');
+    const t = await create(projectId, 'Hidden work');
+    writeFileSync(path.join(t.worktreePath!, 'work.txt'), 'mine\n');
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    expect(r.removed).toBe(false);
+    expect(r.text).toContain('the worktree has uncommitted changes (1 file)');
+    expect(readFileSync(path.join(t.worktreePath!, 'work.txt'), 'utf8')).toBe('mine\n');
+  });
+
+  it('while Finish runs, nothing starts in the task and a second Finish is refused', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const t = await create(projectId, 'Racing');
+    await openChat(projectId, t.id, 'Coder', true);
+    await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
+    const [first, send, second] = await Promise.allSettled([
+      h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id }),
+      h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'one more thing' }),
+      h.cmd({ type: 'finish_task', taskId: t.id }),
+    ]);
+    expect(first).toMatchObject({ status: 'fulfilled', value: { removed: true } });
+    expect((send as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
+    expect((second as PromiseRejectedResult).reason.message).toBe('Task "Racing" is already finishing.');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.claude.started.filter((s) => s.name === 'Coder')).toHaveLength(1);
+    expect(h.chat('Coder').state).toBe('stopped');
+  });
+
+  it('unchanged copies git does not ignore go with the worktree, and are put back when git cannot remove it', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    writeFileSync(path.join(h.repo, '.env'), 'KEY=made-up\n'); // not ignored: untracked in the worktree
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: null, copyFiles: ['.env'] });
+    const plain = await create(projectId, 'Plain copy');
+    expect((await h.cmd<FinishResult>({ type: 'finish_task', taskId: plain.id })).removed).toBe(true);
+    expect(existsSync(plain.worktreePath!)).toBe(false);
+
+    const locked = await create(projectId, 'Locked');
+    git(h.repo, 'worktree', 'lock', locked.worktreePath!);
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: locked.id });
+    expect(r.removed).toBe(false);
+    expect(r.text).toContain('git did not remove it');
+    expect(readFileSync(path.join(locked.worktreePath!, '.env'), 'utf8')).toBe('KEY=made-up\n');
+  });
+
+  it('a code worktree outside the task worktree is checked for unsaved work only, and never removed', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const t = await create(projectId, 'Code in main');
+    await openChat(projectId, t.id, 'Coder', true);
+    await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
+    writeFileSync(path.join(h.repo, '.git', 'info', 'exclude'), 'local.cfg\n');
+    writeFileSync(path.join(h.repo, 'local.cfg'), 'mine\n');
+    await turn('Coder', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'e', name: 'Edit', input: { file_path: path.join(h.repo, 'README.md') }, subagentOf: null } });
+      return 'edited in the main checkout';
+    });
+    await h.waitFor(() => task(t.id).codeBranch === 'main', 'code on main');
+    const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    expect(r.removed).toBe(true);
+    expect(readFileSync(path.join(h.repo, 'local.cfg'), 'utf8')).toBe('mine\n');
+  });
+
+  it('closing the app stops a setup command with everything it started, also children that ignore SIGTERM', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: "(trap '' TERM; sleep 30) & echo $! > child.pid; wait", copyFiles: [] });
+    const t = await create(projectId, 'Stubborn setup');
+    const pidFile = path.join(t.worktreePath!, 'child.pid');
+    await h.waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim(), 'setup child started');
+    const child = Number(readFileSync(pidFile, 'utf8'));
+    const closing = h;
+    h = undefined as unknown as Harness;
+    await closing.close();
+    expect(alive(child)).toBe(false);
   });
 
   it('Finish stops a setup command that still runs instead of waiting for it', async () => {
