@@ -4,10 +4,12 @@ import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, Rule
 import { RemoveButton } from '../map/MapView';
 import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
+import type { Limits } from '../state/sizes';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
 import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
+import { Splitter } from './Splitter';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -17,6 +19,9 @@ export interface PanelProps {
   panel: Panel;
   sel: string | null;
   view: string;
+  width: number;
+  limits: Limits;
+  onWidth(width: number | null): void;
   run: Run;
   draft: string; // text to put in the chat's input when its panel opens
   onDrafted(): void; // the draft is in the input: do not put it there again
@@ -42,7 +47,8 @@ export function SidePanel(props: PanelProps) {
   else if (panel === 'rules') body = <RulesPanel {...props} />;
   else if (panel === 'project' && model.project(props.view)) body = <ProjectPanel key={props.view} {...props} p={model.project(props.view)!} />;
   return (
-    <aside className="side" aria-label="Details" hidden={!body}>
+    <aside className="side" style={{ width: props.width }} aria-label="Details" hidden={!body}>
+      <Splitter edge="left" label="Width of the details panel" size={props.width} limits={props.limits} onSize={props.onWidth} />
       {body}
     </aside>
   );

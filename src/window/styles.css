@@ -16,11 +16,11 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 
 .bar{display:flex;height:36px;flex:none;background:var(--side);border-bottom:1px solid var(--line)}
 .lights{display:flex;gap:8px;align-items:center;padding:0 14px;flex:none}.lights i{width:11px;height:11px;border-radius:50%;background:var(--line2)}
-.tabs{display:flex;flex:1;overflow-x:auto;scrollbar-width:none}
+.tabs{display:flex;flex:0 1 auto;overflow-x:auto;scrollbar-width:none}
 .tab{display:flex;align-items:center;gap:7px;padding:0 14px;border-right:1px solid var(--line);white-space:nowrap;color:var(--soft);flex:none;border-top:2px solid transparent}
 .tab:hover{color:var(--ink)}.tab[aria-selected=true]{background:var(--bg);color:var(--ink);border-top-color:var(--accent);margin-bottom:-1px}
 .badge{font-size:11px;line-height:16px;min-width:16px;padding:0 5px;border-radius:8px;text-align:center;background:var(--needbg);color:var(--need);font-weight:600}
-.acts{display:flex;gap:6px;align-items:center;padding:0 10px;flex:none}
+.acts{display:flex;gap:6px;align-items:center;padding:0 10px 0 28px;margin-left:auto;flex:none}
 .btn{height:26px;padding:0 11px;border-radius:4px;white-space:nowrap;border:1px solid var(--line2);background:var(--card);text-align:center}
 .btn:hover{background:var(--hover)}.btn.main{background:var(--btn);border-color:var(--btn);color:#fff}.btn.main:hover{filter:brightness(1.12)}
 .btn.need{background:var(--needbg);border-color:var(--need);color:var(--need);font-weight:600}
@@ -71,12 +71,17 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .undos{display:flex;flex-direction:column-reverse;align-items:center;gap:6px;min-height:0;overflow-y:auto}
 .toast{flex:none;max-width:100%;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;overflow-wrap:anywhere;pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
 
-.log{height:164px;flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column}.log.shut{height:32px}
+.log{flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column;position:relative}.log.shut{height:32px}
 .log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1}
 .log .rows{overflow:auto;flex:1}.lr{display:grid;grid-template-columns:52px minmax(130px,1fr) 12px minmax(130px,1fr) minmax(130px,1.5fr) 76px;gap:8px;align-items:center;width:100%;min-width:580px;min-height:25px;padding:2px 12px;white-space:nowrap}
 .lr>*{overflow:hidden;text-overflow:ellipsis}.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time,.lr .s{color:var(--soft);font-size:12px}.lr .who{display:flex;gap:7px;align-items:center}.lr .who>span:last-child{overflow:hidden;text-overflow:ellipsis}.lr .full{grid-column:2/-1;white-space:normal;color:var(--soft);padding:2px 0 6px}
 
-.side{width:372px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--side)}
+.side{flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--side);position:relative}
+/* the edges that resize the two panels */
+.split{position:absolute;z-index:8;touch-action:none;outline:0}.split::after{content:"";position:absolute;background:var(--accent);opacity:0;transition:opacity .12s .08s}
+.split.top{left:0;right:0;top:-4px;height:8px;cursor:row-resize}.split.top::after{left:0;right:0;top:3px;height:2px}
+.split.left{top:0;bottom:0;left:-4px;width:8px;cursor:col-resize}.split.left::after{top:0;bottom:0;left:3px;width:2px}
+.split:hover::after,.split:active::after,.split:focus-visible::after{opacity:1}
 .side>.acc{border-radius:0;height:30px;padding:0 14px;font-size:13px;background:color-mix(in srgb,var(--c) 15%,var(--side))}
 .side header{padding:11px 14px;display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line)}.side header>div{flex:1}.side h2{font-size:15px;font-weight:600}.side header p{color:var(--soft);font-size:12px}
 .x{width:24px;height:24px;border-radius:4px;font-size:16px;line-height:1;color:var(--soft);text-align:center}.x:hover{background:var(--hover)}
@@ -97,7 +102,9 @@ dialog form{display:grid;grid-template-columns:1fr 1fr;gap:10px}dialog .w{grid-c
 
 /* ---------- the app: additions to the prototype ---------- */
 #root{display:contents}
-.bar{-webkit-app-region:drag}.bar button,.bar .tabs{-webkit-app-region:no-drag}
+/* Every empty spot of the top bar moves the window. .tabs is only as wide as its tabs, and .acts keeps a gap before its
+   first button, so there is always one. The tabs take no region of their own: one scrolled out of sight would block it. */
+.bar{-webkit-app-region:drag}.bar .tabs,.bar .acts button{-webkit-app-region:no-drag}
 html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .st.starting{border-color:var(--ok)}.st.unread{background:var(--accent);border-color:var(--accent)}
 .st.blocked{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}
@@ -149,7 +156,7 @@ label small{display:block;font-size:12px;margin-top:3px}
 .tag.ro2{border-color:var(--need);color:var(--need);font-family:var(--font)}
 .err{color:var(--bad);font-size:12px;grid-column:1/-1}
 .mini.go{background:var(--btn);border-color:var(--btn);color:#fff}.mini.go:hover{filter:brightness(1.12)}.mini:disabled,.btn:disabled{opacity:.5;cursor:default}
-@media (max-width:1080px){.side{position:absolute;right:0;top:0;bottom:0;z-index:8;width:min(372px,100%);box-shadow:-6px 0 18px rgb(0 0 0/.2)}}
+@media (max-width:1080px){.side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;box-shadow:-6px 0 18px rgb(0 0 0/.2)}}
 @media (max-width:860px){.status .wk{display:none}.tree,.lights{display:none}.status .opt{display:none}html.electron .lights{display:flex}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 

@@ -1,8 +1,10 @@
 // The parts around the map: project tabs, the chat tree, the Messages log and the status bar.
 import type { Chat, Id, Message } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
+import type { Limits } from '../state/sizes';
 import { Model, ago, clock, isRunning, limitsText, needsYou, preview, restAfterFirst, until } from '../model';
 import { Icon, Own, accColor } from './icons';
+import { Splitter } from './Splitter';
 
 export function TopBar(props: {
   model: Model;
@@ -217,6 +219,9 @@ export function Log(props: {
   view: string;
   sel: string | null;
   shut: boolean;
+  height: number;
+  limits: Limits;
+  onHeight(height: number | null): void;
   loadingOlder: boolean;
   onPick(id: Id): void;
   onToggle(): void;
@@ -237,7 +242,8 @@ export function Log(props: {
     .map((x) => x.m);
   const hidden = model.app.messagesHidden;
   return (
-    <section className={'log' + (shut ? ' shut' : '')} aria-label="Messages">
+    <section className={'log' + (shut ? ' shut' : '')} style={shut ? undefined : { height: props.height }} aria-label="Messages">
+      {!shut && <Splitter edge="top" label="Height of the Messages panel" size={props.height} limits={props.limits} onSize={props.onHeight} />}
       <header onClick={props.onToggle}>
         <strong>Messages</strong>
         <span>

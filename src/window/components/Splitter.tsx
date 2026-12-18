@@ -1,0 +1,65 @@
+// The edge between two panels: drag it, or use the arrow keys, to resize; a double click brings the usual size back.
+// It sits on the top or left edge of the panel it resizes, so dragging up or left makes that panel bigger.
+import { useRef } from 'react';
+import type { Limits } from '../state/sizes';
+
+export function Splitter(props: {
+  edge: 'top' | 'left';
+  label: string;
+  size: number; // as shown now
+  limits: Limits;
+  onSize(size: number | null): void; // null: the usual size
+}) {
+  const { edge, size, limits, onSize } = props;
+  const top = edge === 'top';
+  const drag = useRef<{ from: number; size: number; next: number; frame: number } | null>(null);
+  const to = (n: number) => onSize(Math.round(Math.min(limits.max, Math.max(limits.min, n))));
+  const end = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    cancelAnimationFrame(d.frame);
+    if (d.next !== d.size) to(d.next);
+  };
+  return (
+    <div
+      className={`split ${edge}`}
+      role="separator"
+      tabIndex={0}
+      aria-label={props.label}
+      aria-orientation={top ? 'horizontal' : 'vertical'}
+      aria-valuenow={size}
+      aria-valuemin={limits.min}
+      aria-valuemax={limits.max}
+      title="Drag to resize. Double-click for the usual size."
+      onPointerDown={(e) => {
+        if (e.button) return;
+        e.currentTarget.setPointerCapture(e.pointerId); // the drag, and the click that ends it, stay with this edge
+        drag.current = { from: top ? e.clientY : e.clientX, size, next: size, frame: 0 };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        d.next = d.size + d.from - (top ? e.clientY : e.clientX);
+        // Once per frame: the map lays itself out again for every new size.
+        cancelAnimationFrame(d.frame);
+        d.frame = requestAnimationFrame(() => to(d.next));
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onSize(null)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 80 : 20;
+        const next = {
+          [top ? 'ArrowUp' : 'ArrowLeft']: size + step,
+          [top ? 'ArrowDown' : 'ArrowRight']: size - step,
+          Home: limits.min,
+          End: limits.max,
+        }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        to(next);
+      }}
+    />
+  );
+}
