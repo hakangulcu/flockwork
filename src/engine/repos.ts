@@ -12,8 +12,11 @@ export async function defaultBranch(repo: string): Promise<string | null> {
   return (await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).out || null;
 }
 
+// The app's own task branches, and those coding agents make for their worktrees.
+const AGENT_BRANCH = /^(task\/|worktree-agent-[0-9a-f]+$)/;
+
 // The branches a task can start from, each once: the base first (`base`, or the repository's default), then the usual
-// ones, then by newest commit, then those only the remote has, and the app's own task branches last.
+// ones, then by newest commit, then those only the remote has, and the branches made for agents last.
 // `askRemote` also asks the remote, so branches nobody fetched show too; when it cannot answer, the local list is it.
 export async function listBranches(repo: string, base: string | null, askRemote: boolean): Promise<BranchList> {
   const none = (problem: string): BranchList => ({ branches: [], base, problem });
@@ -27,7 +30,7 @@ export async function listBranches(repo: string, base: string | null, askRemote:
   const rank = (name: string) => {
     if (name === first) return -1;
     const usual = USUAL_BASES.indexOf(name);
-    return usual >= 0 ? usual : name.startsWith('task/') ? USUAL_BASES.length + 1 : USUAL_BASES.length;
+    return usual >= 0 ? usual : AGENT_BRANCH.test(name) ? USUAL_BASES.length + 1 : USUAL_BASES.length;
   };
   const branches = [...new Set([...here, ...there])].sort((a, b) => rank(a) - rank(b)); // stable: newest first within a rank
   if (!branches.length) return { branches, base: first, problem: 'This repository has no branches yet: make a first commit.' };
@@ -54,7 +57,9 @@ export async function findRepos(from: {
 }): Promise<RepoEntry[]> {
   const home = await fs.realpath(from.home);
   const worktrees = await fs.realpath(from.worktrees).catch(() => from.worktrees);
-  const left = (dir: string) => inside(dir, worktrees) || (!inside(dir, home) && TEMP_FOLDERS.some((t) => inside(dir, t)));
+  // Not the user's own repositories: what this and other apps keep for themselves, and temporary folders.
+  const kept = [worktrees, path.join(home, '.orchestrator'), path.join(home, 'Library')];
+  const left = (dir: string) => kept.some((k) => inside(dir, k)) || (!inside(dir, home) && TEMP_FOLDERS.some((t) => inside(dir, t)));
 
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never[]>((resolve) => (timer = setTimeout(resolve, from.waitMs ?? CHATS_WAIT_MS, [])));
@@ -88,32 +93,50 @@ export async function findRepos(from: {
   const closed = PRIVATE_FOLDERS.map((f) => path.join(home, f)).filter((f) => !known.some((k) => inside(k, f)));
   const beside = known.map((k) => path.dirname(k));
   const scan = new Set([...beside, ...CODE_FOLDERS.map((f) => path.join(home, f))]);
-  const children = await Promise.all([...scan].map((dir) => childFolders(dir, (d) => closed.some((c) => inside(d, c)), [home, path.dirname(home), '/'])));
-  await Promise.all([...new Set(children.flat())].map(async (dir) => (await exists(path.join(dir, '.git'))) && add(await mainFolder(dir, home), null)));
+  // The disk does not tell upper from lower case, so neither does this.
+  const isClosed = (dir: string) => closed.some((c) => inside(dir.toLowerCase(), c.toLowerCase()));
+  const children = await Promise.all([...scan].map((dir) => childFolders(dir, isClosed, [home, path.dirname(home), '/'])));
+  await Promise.all([...new Set(children.flat())].map(async (dir) => (await exists(path.join(dir, '.git'))) && add(await mainFolder(dir, home, isClosed), null)));
 
   return [...found.values()].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '') || a.name.localeCompare(b.name));
 }
 
+// The real path of `p`, or null when it or any link on the way leads into a closed folder: every step is checked before
+// the disk is asked about it, so nothing in a closed folder is looked at.
+async function openPath(p: string, closed: (dir: string) => boolean): Promise<string | null> {
+  let at = '/';
+  let links = 0;
+  for (let todo = p.split(path.sep).filter(Boolean); todo.length; ) {
+    const next = path.join(at, todo.shift()!);
+    if (closed(next)) return null;
+    if (!(await fs.lstat(next)).isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    if (++links > 32) return null; // a circle
+    const to = await fs.readlink(next);
+    if (path.isAbsolute(to)) at = '/';
+    todo = [...to.split(path.sep).filter(Boolean), ...todo];
+  }
+  return at;
+}
+
 // The real paths of the folders directly in `dir`; none for a folder in `never`, a closed one, or one that cannot be read.
 async function childFolders(dir: string, closed: (dir: string) => boolean, never: string[]): Promise<string[]> {
-  // A link is followed only after a look at where it points, so it opens no closed folder.
-  const follow = async (p: string, isLink: boolean) => {
-    const to = isLink ? path.resolve(path.dirname(p), await fs.readlink(p)) : p;
-    return closed(to) ? null : fs.realpath(to);
-  };
   try {
-    const at = await follow(dir, (await fs.lstat(dir)).isSymbolicLink());
-    if (!at || never.includes(at) || closed(at)) return [];
+    const at = await openPath(dir, closed);
+    if (!at || never.includes(at)) return [];
     const entries = (await fs.readdir(at, { withFileTypes: true })).filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.'));
-    const real = await Promise.all(entries.map((e) => follow(path.join(at, e.name), e.isSymbolicLink()).catch(() => null)));
+    const real = await Promise.all(entries.map((e) => openPath(path.join(at, e.name), closed).catch(() => null)));
     return real.filter((p): p is string => !!p);
   } catch {
     return [];
   }
 }
 
-// The main folder of the repository `dir` is in, also when that is one of its worktrees; null when there is none.
-async function mainFolder(dir: string, home: string): Promise<string | null> {
+// The main folder of the repository `dir` is in, also when that is one of its worktrees; null when there is none, or
+// when that worktree's repository is in a closed folder.
+async function mainFolder(dir: string, home: string, closed: (dir: string) => boolean = () => false): Promise<string | null> {
   try {
     for (let at = await fs.realpath(dir); at !== home && at !== path.dirname(at); at = path.dirname(at)) {
       const dotGit = path.join(at, '.git');
@@ -122,6 +145,7 @@ async function mainFolder(dir: string, home: string): Promise<string | null> {
       if (!stat?.isFile()) continue;
       // A worktree: .git names its folder in the repository's .git, whose commondir names that .git.
       const own = path.resolve(at, (await fs.readFile(dotGit, 'utf8')).replace(/^gitdir:\s*/, '').trim());
+      if ((await openPath(own, closed).catch(() => own)) === null) return null;
       const common = await fs.readFile(path.join(own, 'commondir'), 'utf8').catch(() => null);
       if (common === null) continue; // a submodule: its parent repository is the one
       const main = path.resolve(own, common.trim());

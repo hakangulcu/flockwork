@@ -1253,6 +1253,15 @@ export class Engine {
     this.updateWaiting(rec.from);
   }
 
+  // A removed chat's asks that still wait in another chat's queue are never run: nobody would read the answer. What it
+  // told stays.
+  private dropAsks(from: Id): void {
+    const asks = (d: Delivery) =>
+      // Without a waiter it is an ask that ended before, when the chat was stopped or crashed.
+      d.waiter ? d.waiter.from === from : d.from === from && !!d.messageId && this.store.getMessage(d.messageId)?.kind === 'ask';
+    for (const r of this.runtimes.values()) r.queue = r.queue.filter((d) => !asks(d));
+  }
+
   // Everything waiting on this chat fails: its current turn, its queue and the questions to it.
   private failPending(chatId: Id, reason: string): void {
     const r = this.runtime(chatId);
@@ -1719,6 +1728,11 @@ export class Engine {
       this.taskLog(task, 'info', `Made ${made.branch} from ${made.startPoint} in ${made.path}.`);
       if (project.removedAt) {
         // Removed while git worked: the worktree stays on its task, which comes back with the project.
+        const skipped = [
+          project.copyFiles.length ? `its files (${project.copyFiles.join(', ')}) were not copied` : '',
+          project.setupCommand?.trim() ? `its setup command "${project.setupCommand.trim()}" did not run` : '',
+        ].filter(Boolean);
+        if (skipped.length) this.taskLog(task, 'warning', `The project was removed from the app while this worktree was made: ${skipped.join(' and ')}.`);
         this.removedTasks.set(task.id, task);
         this.saveTask(task);
         this.project(project.id); // throws
@@ -2019,6 +2033,7 @@ export class Engine {
   // Takes a chat out of the app. Its record stays, so old messages can name it and bringBack() can return it; nothing
   // the CLI saved is touched.
   private async removeChat(chat: Chat): Promise<void> {
+    this.dropAsks(chat.id);
     const stopped = this.stopChat(chat, `The user removed "${chat.name}" from the app.`);
     // All of this before the wait for its process to end: it is gone at once.
     chat.removedAt = this.iso();
@@ -2069,6 +2084,7 @@ export class Engine {
       this.chats.delete(c.id);
       this.removed.set(c.id, c);
     }
+    for (const c of chats) this.dropAsks(c.id);
     const stopped: Promise<unknown>[] = chats.map((c) => this.stopChat(c, this.goneText(c)));
     for (const t of tasks) {
       const setup = this.setups.get(t.id);

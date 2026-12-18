@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { git, makeRepo } from '../../test/engine/harness.js';
 import { findRepos, listBranches } from './repos.js';
+import { remoteBranches } from './worktrees.js';
 
 const made: string[] = [];
 const dir = () => {
@@ -51,6 +52,7 @@ describe('the repositories on this Mac', () => {
     mkdirSync(path.join(shop, 'src'));
     git(docs, 'commit', '-q', '--allow-empty', '-m', 'first');
     const tree = path.join(home, '.orchestrator', 'worktrees', 'docs', 'job');
+    const kept = [repo('.orchestrator', 'made'), repo('Library', 'Application Support', 'Some app', 'scratch')]; // no repositories of the user's
     git(docs, 'worktree', 'add', '-q', '-b', 'job', tree);
 
     const list = await find([
@@ -59,6 +61,7 @@ describe('the repositories on this Mac', () => {
       [tree, '2026-01-05T00:00:00Z'],
       [path.join(home, 'work', 'gone'), '2026-01-09T00:00:00Z'],
       [home, '2026-01-09T00:00:00Z'],
+      ...kept.map((k): [string, string] => [k, '2026-01-09T00:00:00Z']),
     ]);
     expect(list.map((r) => [r.path, r.lastUsedAt])).toEqual([
       [docs, '2026-01-05T00:00:00Z'],
@@ -74,7 +77,16 @@ describe('the repositories on this Mac', () => {
     const beside = repo('Desktop', 'beside');
     const papers = repo('Documents', 'papers');
     mkdirSync(path.join(home, 'code'));
-    symlinkSync(papers, path.join(home, 'code', 'papers')); // a link is no way in
+    // Links are no way in: straight, over another link, through a linked folder, or in other letters.
+    const link = (to: string, ...at: string[]) => symlinkSync(to, path.join(home, ...at));
+    link(papers, 'code', 'papers');
+    link(papers, 'hop');
+    link('../hop', 'code', 'hop');
+    link(path.join(home, 'Documents'), 'all');
+    link('../all/papers', 'code', 'through');
+    link(papers.replace('Documents', 'documents'), 'code', 'lower');
+    git(papers, 'commit', '-q', '--allow-empty', '-m', 'first');
+    git(papers, 'worktree', 'add', '-q', '-b', 'job', path.join(home, 'code', 'job')); // nor is a worktree
     expect(await find([])).toEqual([]);
     expect((await find([], [app])).map((r) => [r.path, r.projectId])).toEqual([[app, 'p1'], [beside, null]]);
   });
@@ -104,17 +116,33 @@ describe('the branches to pick a base from', () => {
   it('lists local and remote branches once each, the base first; asks the remote for unfetched ones and does without it', async () => {
     const root = dir();
     const { origin, repo } = makeRepo(root);
-    for (const [branch, day] of [['task/old-job', 9], ['older', 2], ['newer', 5], ['develop', 1], ['release', 3]] as const) commitOn(repo, branch, day);
+    for (const [branch, day] of [['task/old-job', 9], ['worktree-agent-a15ed957d4189d9f0', 8], ['worktree-agent-notes', 6], ['older', 2], ['newer', 5], ['develop', 1], ['release', 3]] as const) commitOn(repo, branch, day);
     git(repo, 'push', '-q', 'origin', 'newer', 'release', 'develop');
     git(repo, 'branch', '-D', 'release'); // only origin/release is left
     git(repo, 'remote', 'set-head', 'origin', 'main'); // makes refs/remotes/origin/HEAD
     git(origin, 'branch', 'unfetched', 'main');
 
-    const local = ['release', 'main', 'develop', 'newer', 'older', 'task/old-job'];
+    const local = ['release', 'main', 'develop', 'worktree-agent-notes', 'newer', 'older', 'task/old-job', 'worktree-agent-a15ed957d4189d9f0'];
     expect((await listBranches(repo, 'release', false)).branches).toEqual(local);
-    expect((await listBranches(repo, 'release', true)).branches).toEqual([...local.slice(0, -1), 'unfetched', 'task/old-job']);
+    expect((await listBranches(repo, 'release', true)).branches).toEqual([...local.slice(0, -2), 'unfetched', ...local.slice(-2)]);
 
     git(repo, 'remote', 'set-url', 'origin', path.join(root, 'gone.git'));
     expect(await listBranches(repo, 'release', true)).toEqual({ branches: local, base: 'release', problem: null });
+  });
+
+  it('leaves nothing running when the remote does not answer in time', async () => {
+    const root = dir();
+    const { repo } = makeRepo(root);
+    const pid = path.join(root, 'pid');
+    writeFileSync(path.join(root, 'ssh'), `#!/bin/sh\necho $$ > '${pid}.new' && mv '${pid}.new' '${pid}'\nexec sleep 30\n`, { mode: 0o755 });
+    git(repo, 'remote', 'set-url', 'origin', 'ssh://example.invalid/x.git');
+    vi.stubEnv('GIT_SSH_COMMAND', path.join(root, 'ssh'));
+    try {
+      expect(await remoteBranches(repo, 'origin', 500)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(pid)).toBe(true);
+    expect(() => process.kill(Number(readFileSync(pid, 'utf8')), 0)).toThrow('ESRCH');
   });
 });

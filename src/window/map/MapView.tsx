@@ -222,6 +222,7 @@ export function MapView(props: MapProps) {
       setTimeout(() => (skip.current = false));
     };
     const wheel = (e: WheelEvent) => {
+      if ((e.target as Element).closest('.undos')) return; // a long stack scrolls
       e.preventDefault();
       const b = map.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - b.left, e.clientY - b.top);

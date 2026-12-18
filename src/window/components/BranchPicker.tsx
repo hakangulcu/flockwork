@@ -40,9 +40,14 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
-  const fill = value ? null : list && (list.base ?? 'main');
+  const emptied = useRef(false); // by the user, who is typing another name: not filled again
+  const key = JSON.stringify(from);
   useEffect(() => {
-    if (fill) onChange(fill);
+    emptied.current = false;
+  }, [key]);
+  useEffect(() => {
+    if (value || !list || (emptied.current && !list.branches.length)) return;
+    onChange(list.base ?? 'main');
   });
 
   const close = () => {
@@ -54,7 +59,15 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
     return (
       <label className={wide ? 'w' : undefined}>
         Base branch
-        <input required maxLength={100} value={value} onChange={(e) => onChange(e.target.value)} />
+        <input
+          required
+          maxLength={100}
+          value={value}
+          onChange={(e) => {
+            emptied.current = !e.target.value;
+            onChange(e.target.value);
+          }}
+        />
         <small>{list.problem}</small>
       </label>
     );

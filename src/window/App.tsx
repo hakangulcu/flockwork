@@ -13,9 +13,11 @@ import { forget, useSession } from './state/session';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
+  id: number;
   text: string;
   undo?: () => void;
 }
+const TOAST_MS = 6000; // also how long Undo works
 
 export function App({ conn, demo, bridge }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge }) {
   const [client, dispatch] = useReducer(reduce, initialState);
@@ -28,6 +30,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [only, setOnly] = useState<Id | null>(null);
   const [shut, setShut] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
@@ -38,6 +41,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
   const transcriptsRef = useRef(client.transcripts);
   transcriptsRef.current = client.transcripts;
@@ -50,10 +54,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
 
-  const say = useCallback((text: string, undo?: () => void) => {
+  const say = useCallback((text: string) => {
     clearTimeout(toastTimer.current);
-    setToast({ text, undo });
-    toastTimer.current = setTimeout(() => setToast(null), 6000);
+    setToast({ id: ++toastId.current, text });
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
   // Every command goes through here: errors show as a toast, a success text if given.
@@ -258,12 +262,19 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         return n;
       });
     setHidden((h) => new Set([...h, id]));
-    const timer = setTimeout(() => void commit().catch(() => {}).finally(show), 6000);
-    say(text, () => {
+    const toastOf = ++toastId.current;
+    const close = () => setUndos((all) => all.filter((t) => t.id !== toastOf));
+    const timer = setTimeout(() => {
+      close();
+      void commit().catch(() => {}).finally(show);
+    }, TOAST_MS);
+    const undo = () => {
       clearTimeout(timer);
+      close();
       show();
       undone();
-    });
+    };
+    setUndos((all) => [{ id: toastOf, text, undo }, ...all]);
   };
 
   const remove = (chatId: Id) => {
@@ -399,19 +410,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
     </div>
   );
-  const toastBox = toast && (
-    <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
-      <span>{toast.text}</span>
-      {toast.undo && (
-        <button
-          onClick={() => {
-            toast.undo!();
-            setToast(null);
-          }}
-        >
-          Undo
-        </button>
+  const toastBox = (toast || undos.length > 0) && (
+    <div className="toasts" onClick={(e) => e.stopPropagation()}>
+      {toast && (
+        <div key={toast.id} className="toast" role="status">
+          <span>{toast.text}</span>
+        </div>
       )}
+      <div className="undos">
+        {undos.map((t) => (
+          <div key={t.id} className="toast" role="status">
+            <span>{t.text}</span>
+            <button onClick={t.undo}>Undo</button>
+          </div>
+        ))}
+      </div>
     </div>
   );
   const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel));

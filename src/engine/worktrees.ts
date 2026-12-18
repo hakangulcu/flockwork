@@ -1,11 +1,12 @@
 // Git worktrees for tasks: made from the newest origin/<base>, found again when the code moves to another
 // worktree, and removed on Finish only when nothing in them can be lost. Never deletes a branch, never forces.
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { killTree } from './adapters/common.js';
 
 const GIT_TIMEOUT_MS = 60_000;
 const LS_REMOTE_TIMEOUT_MS = 10_000;
@@ -35,15 +36,17 @@ interface GitResult {
   err: string;
 }
 
-export function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS, env: NodeJS.ProcessEnv = {}): Promise<GitResult> {
-  return new Promise((resolve) => {
-    execFile(
-      'git',
-      args,
-      { cwd, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env } },
-      (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout).trim(), err: String(stderr).trim() || (error ? error.message : '') }),
-    );
-  });
+export function git(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolve) => void startGit(cwd, args, { timeout: GIT_TIMEOUT_MS }, resolve));
+}
+
+function startGit(cwd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv }, done: (r: GitResult) => void): ChildProcess {
+  return execFile(
+    'git',
+    args,
+    { cwd, timeout: opts.timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...opts.env } },
+    (error, stdout, stderr) => done({ ok: !error, out: String(stdout).trim(), err: String(stderr).trim() || (error ? error.message : '') }),
+  );
 }
 
 async function gitOrThrow(cwd: string, args: string[], what: string): Promise<string> {
@@ -82,10 +85,17 @@ export async function branchesOf(repo: string): Promise<{ name: string; remote: 
 }
 
 // The branches the remote has now, fetched or not; none when it does not answer in time. Never asks for a password.
-export async function remoteBranches(repo: string, remote: string): Promise<string[]> {
+export async function remoteBranches(repo: string, remote: string, timeoutMs = LS_REMOTE_TIMEOUT_MS): Promise<string[]> {
   const ssh = process.env.GIT_SSH_COMMAND || (await git(repo, ['config', '--get', 'core.sshCommand'])).out || 'ssh';
   const quiet = { GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes` };
-  const r = await git(repo, ['ls-remote', '--heads', '--end-of-options', remote], LS_REMOTE_TIMEOUT_MS, quiet);
+  const r = await new Promise<GitResult>((resolve) => {
+    const child = startGit(repo, ['ls-remote', '--heads', '--end-of-options', remote], { env: quiet }, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    // Its ssh too: that would outlive git alone. Git itself last, so ssh is still found below it.
+    const timer = setTimeout(() => void killTree(child).then(() => child.kill('SIGKILL')), timeoutMs);
+  });
   if (!r.ok) return [];
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
 }

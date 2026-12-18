@@ -66,7 +66,10 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 
 .tools{position:absolute;left:12px;bottom:12px;display:flex;gap:6px}.seg{display:flex;border:1px solid var(--line2);border-radius:4px;overflow:hidden;background:var(--card)}
 .seg button{height:24px;min-width:26px;padding:0 9px;font-size:12px;color:var(--soft);text-align:center}.seg button+button{border-left:1px solid var(--line)}.seg button:hover{background:var(--hover);color:var(--ink)}.seg button[aria-pressed=true]{background:var(--pick);color:var(--ink)}
-.toast{position:absolute;left:50%;bottom:48px;translate:-50% 0;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;white-space:nowrap;z-index:9;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
+.toasts{position:absolute;inset:12px 12px 48px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;z-index:9;pointer-events:none}.toasts>*{align-self:center;max-width:100%}
+/* The newest at the bottom, where it opens scrolled to; one that ends moves none of the newer ones. */
+.undos{display:flex;flex-direction:column-reverse;align-items:center;gap:6px;min-height:0;overflow-y:auto}
+.toast{flex:none;max-width:100%;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;overflow-wrap:anywhere;pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
 
 .log{height:164px;flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column}.log.shut{height:32px}
 .log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1}
