@@ -1,7 +1,7 @@
 // Parts of a chat that the side panel and the full-size view share: its settings, the composer (with the "/" menu
 // and images), permission and question cards, who sent a message, images and diffs.
 import { useEffect, useRef, useState } from 'react';
-import { IMAGE_MAX_BYTES, IMAGE_TYPES, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { Model, inputText, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
@@ -75,7 +75,6 @@ interface Pasted {
   name: string;
 }
 
-const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 // Why images cannot go to this chat, or null.
 export function imageRefusal(model: Model, c: Chat): string | null {
@@ -86,18 +85,18 @@ export function imageRefusal(model: Model, c: Chat): string | null {
   return null;
 }
 
-function readImage(file: File): Promise<Pasted> {
-  return new Promise((resolve, reject) => {
-    if (!IMAGE_TYPES.includes(file.type)) return reject(new Error(`${file.name || 'That file'} is not a PNG, JPEG, GIF or WebP image.`));
-    if (file.size > IMAGE_MAX_BYTES) return reject(new Error(`${file.name || 'That image'} is ${mb(file.size)}; images up to ${mb(IMAGE_MAX_BYTES)} can be sent.`));
+// The type comes from the file's first bytes (the name and the browser's guess do not count); the engine checks again.
+async function readImage(file: File): Promise<Pasted> {
+  const type = imageTypeOf(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+  if (!type) throw new Error(`${file.name || 'That file'} is not a PNG, JPEG, GIF or WebP image.`);
+  if (file.size > IMAGE_MAX_BYTES) throw new Error(`${file.name || 'That image'} is ${megabytes(file.size)}; images up to ${megabytes(IMAGE_MAX_BYTES)} can be sent.`);
+  const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve({ mimeType: file.type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' });
-    };
+    reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('The image could not be read.'));
     reader.readAsDataURL(file);
   });
+  return { mimeType: type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' };
 }
 
 export function Composer(props: {
@@ -420,7 +419,7 @@ export function Img({ image, run }: { image: ImageRef; run: Run }) {
   if (!url) return <span className="img wait">Loading image…</span>;
   return (
     <button type="button" className={'img' + (big ? ' big' : '')} title={big ? 'Smaller' : 'Larger'} onClick={() => setBig((b) => !b)}>
-      <img src={url} alt={`Image, ${mb(image.bytes)}`} />
+      <img src={url} alt={`Image, ${megabytes(image.bytes)}`} />
     </button>
   );
 }

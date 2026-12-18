@@ -44,7 +44,7 @@ export interface StartOptions {
   mcp: { name: string; url: string; headers: Record<string, string> };
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
   // null when it is not kept (too large, an unknown type): the adapter then says so in the result text.
-  saveImage(mimeType: string, base64: string): ImageRef | null;
+  saveImage(mimeType: string, base64: string): ImageRef | null; // the engine reads the type from the bytes
 }
 
 // An image the user sends with a message.

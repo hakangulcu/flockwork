@@ -27,7 +27,7 @@ import {
 import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
 import { commandRefusal, usableCommands } from './commands.js';
 import { slashName } from './adapters/common.js';
-import { ImageStore, imageProblem } from './images.js';
+import { ImageStore, inspectImage } from './images.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
@@ -542,7 +542,7 @@ export class Engine {
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
         },
-        saveImage: (mimeType, base64) => this.images?.trySave(mimeType, base64) ?? null,
+        saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
       }),
     );
     r.startPromise = started.then(
@@ -1704,11 +1704,12 @@ export class Engine {
     if (chat.imageInput === false) throw new Error(`"${chat.name}" does not take images: its CLI did not offer image input.`);
     if (pasted.length > 10) throw new Error('At most 10 images go with one message.');
     for (const p of pasted) {
-      const problem = imageProblem(p.mimeType, Math.floor((p.data.length * 3) / 4));
-      if (problem) throw new Error(problem);
+      const found = inspectImage(p.data);
+      if ('problem' in found) throw new Error(found.problem);
     }
-    const refs = pasted.map((p) => this.images!.save(p.mimeType, p.data));
-    return { refs, data: pasted.map((p) => ({ mimeType: p.mimeType, data: p.data })) };
+    const refs = pasted.map((p) => this.images!.save(p.data));
+    // The CLI gets the type the bytes show, not the one the window claimed.
+    return { refs, data: pasted.map((p, i) => ({ mimeType: refs[i]!.mimeType, data: p.data })) };
   }
 
   private async stopChat(chat: Chat): Promise<void> {

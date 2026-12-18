@@ -207,8 +207,11 @@ describe('the full-size chat view', () => {
   it('keeps pasted images as files and sends them with the text; refuses large ones and chats without image input', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', G: 'Gemini' });
-    const png = Buffer.from('a small png').toString('base64');
-    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'What is this?', images: [{ mimeType: 'image/png', data: png }] });
+    // The type comes from the bytes, not from the name or what the window says.
+    const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const pngOf = (size: number) => Buffer.concat([Buffer.from(PNG_HEAD), Buffer.alloc(size - PNG_HEAD.length)]).toString('base64');
+    const png = pngOf(11);
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'What is this?', images: [{ mimeType: 'image/jpeg', data: png }] });
     const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result !== null));
     expect(turn.images).toEqual([{ mimeType: 'image/png', data: png }]);
     const items = await h.cmd<{ item: { type: string; images?: { id: string }[] } }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 });
@@ -220,11 +223,10 @@ describe('the full-size chat view', () => {
     expect(await windowCommand({ type: 'get_image', imageId: said.images![0]!.id })).toEqual({ mimeType: 'image/png', data: png });
     await expect(h.cmd({ type: 'get_image', imageId: '../orchestrator.db' })).rejects.toThrow('No such image.');
 
-    const big = Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64');
-    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType: 'image/png', data: big }] })).rejects.toThrow(
-      'The image is 5.0 MB; images up to 5.0 MB can be sent.',
-    );
-    await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType: 'image/tiff', data: png }] })).rejects.toThrow(/PNG, JPEG, GIF or WebP/);
+    // Base64 of at most 5 MB reaches the model: 3.75 MB of image.
+    const send = (data: string, mimeType = 'image/png') => h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'x', images: [{ mimeType, data }] });
+    await expect(send(pngOf(3.75 * 1024 * 1024 + 1))).rejects.toThrow('The image is 3.8 MB; images up to 3.75 MB can be sent.');
+    await expect(send(Buffer.from('a text file').toString('base64'))).rejects.toThrow('That file is not a PNG, JPEG, GIF or WebP image.');
     h.proc('G').emit({ type: 'image_input', supported: false });
     await expect(h.cmd({ type: 'send', chatId: h.chat('G').id, text: 'x', images: [{ mimeType: 'image/png', data: png }] })).rejects.toThrow(/does not take images/);
     expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);

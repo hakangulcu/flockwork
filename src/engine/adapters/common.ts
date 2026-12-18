@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatProcessEvent } from './types.js';
+import { IMAGE_MAX_BYTES, megabytes } from '../../shared/protocol.js';
 
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
 // to the first listener, so the core never misses the 'session' event that comes right after start().
@@ -146,7 +147,6 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-// What a tool result says in place of an image the app did not keep.
 // The command's name when the text is a slash command ("/compact keep the plan"), else null. A path such as
 // "/Users/me/a.txt is broken" is no command. A command must reach the CLI as the whole prompt: nothing goes in
 // front of it, and it is never joined with other messages.
@@ -154,7 +154,8 @@ export function slashName(text: string): string | null {
   return /^\/([A-Za-z][\w:.-]*)(?=\s|$)/.exec(text.trimStart())?.[1] ?? null;
 }
 
+// What a tool result says in place of an image the app did not keep.
 export function imageNote(base64: string): string {
-  const mb = ((base64.length * 3) / 4 / 1024 / 1024).toFixed(1);
-  return `[An image of ${mb} MB was not kept: the app keeps PNG, JPEG, GIF and WebP images up to 5 MB.]`;
+  const size = megabytes(Math.floor((base64.length * 3) / 4));
+  return `[An image of ${size} was not kept: the app keeps PNG, JPEG, GIF and WebP images up to ${megabytes(IMAGE_MAX_BYTES)}.]`;
 }

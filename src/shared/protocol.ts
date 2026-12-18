@@ -200,9 +200,24 @@ export interface ImageRef {
   bytes: number;
 }
 
-// Images larger than this are not kept or sent.
-export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+// Images larger than this are not kept or sent: the model takes at most 5 MB of base64 per image (3.75 MB of image).
+export const IMAGE_MAX_BYTES = (5 * 1024 * 1024 * 3) / 4;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
+// The image type its first bytes show (PNG, JPEG, GIF or WebP), or null: never the file name or a claimed type.
+export function imageTypeOf(head: Uint8Array): string | null {
+  const at = (offset: number, bytes: number[]) => bytes.every((b, i) => head[offset + i] === b);
+  if (at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (at(0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (at(0, [0x47, 0x49, 0x46, 0x38]) && (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61) return 'image/gif';
+  if (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50])) return 'image/webp';
+  return null;
+}
+
+// "3.8 MB", and the limit as "3.75 MB".
+export function megabytes(bytes: number): string {
+  return `${bytes === IMAGE_MAX_BYTES ? '3.75' : (bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
 // A unified diff of one file. Each line starts with ' ' (context), '+' (added) or '-' (removed).
 export interface FileDiff {
