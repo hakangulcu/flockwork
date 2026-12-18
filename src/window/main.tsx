@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
+import { NewBuildBar } from './components/chrome';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './styles.css';
@@ -21,10 +22,17 @@ async function start() {
     info = { mode: 'demo', reason: `The app could not reach the engine: ${e instanceof Error ? e.message : String(e)}` };
   }
   const root = createRoot(document.getElementById('root')!);
+  const render = (page: React.ReactNode) =>
+    root.render(
+      <>
+        {page}
+        {bridge && <NewBuildBar bridge={bridge} />}
+      </>,
+    );
   if (info.mode === 'failed' && bridge) {
     // No engine: say so. Demo data only on the user's choice. A started engine reloads the page.
     const show = (reason: string, retrying: boolean) =>
-      root.render(retrying ? <Waiting text={reason} /> : <EngineDown reason={reason} bridge={bridge} />);
+      render(retrying ? <Waiting text={reason} /> : <EngineDown reason={reason} bridge={bridge} />);
     show(info.retrying ? `The engine did not start: ${info.reason} Trying again…` : info.reason, info.retrying);
     bridge.onEngineState((s) => {
       if (s.state === 'restarting') show(`${s.reason} Trying again (attempt ${s.attempt} of ${s.of})…`, true);
@@ -40,7 +48,7 @@ async function start() {
           new URLSearchParams(location.search).has('empty'),
           new URLSearchParams(location.search).has('crowd') && (new URLSearchParams(location.search).get('crowd') === 'task' ? 'task' : 'shared'),
         );
-  root.render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
+  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
 }
 
 function Waiting({ text }: { text: string }) {
