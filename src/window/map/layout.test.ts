@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { chooseLayout, fitTransform, pairs, placeMap, routeMap, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { chooseLayout, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
 const AREA = { width: 1194, height: 676 };
 
-const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, tall: false, subs: 0 });
+const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, subs: 0 });
 const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
   view: 'p',
   projects: [{ id: 'p' }],
@@ -116,7 +116,6 @@ function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] }
       project: 'p',
       task,
       parent,
-      tall: r() < 0.15,
       subs: r() < 0.2 ? 2 : 0,
     });
   }
@@ -132,7 +131,6 @@ function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] }
       project: 'q',
       task: null,
       parent: null,
-      tall: false,
       subs: 0,
     });
   const msgs: MapMsg[] = [];
@@ -213,9 +211,9 @@ describe('map layout', () => {
       expect(Object.keys(L.pos)).toHaveLength(15);
       expect(fit(L), task ? 'in a task' : 'shared').toBeGreaterThanOrEqual(0.74);
       expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
-      // The Fit button with the side panel over the map: all of it in the area left, also with a card selected.
+      // The Fit button with the side panel over the map: all of it in the area left.
       const narrow = { width: AREA.width - 372, height: AREA.height };
-      const f = fitTransform(L, narrow, Object.values(L.pos).at(-1), true);
+      const f = fitTransform(L, narrow, true);
       expect(L.x0 * f.scale + f.tx).toBeGreaterThanOrEqual(0);
       expect((L.x0 + L.w) * f.scale + f.tx).toBeLessThanOrEqual(narrow.width);
       expectClean(L, i);
@@ -283,5 +281,75 @@ describe('map layout', () => {
       if (task) expect(L.regs).toHaveLength(1);
       expectClean(L, i);
     }
+  });
+});
+
+describe('a map laid out before', () => {
+  const moved = (a: Board, b: Board) => Object.keys(a.pos).filter((k) => b.pos[k] && (a.pos[k]!.x !== b.pos[k]!.x || a.pos[k]!.y !== b.pos[k]!.y));
+  const helpers = (n: number) => Array.from({ length: n }, (_, k) => chat(`h${k}`, 'lead'));
+  const lone = (n: number) => Array.from({ length: n }, (_, k) => chat(`x${k}`));
+  const before = input([chat('lead'), ...helpers(4), chat('boss'), chat('b1', 'boss'), ...lone(5)]);
+  const board = placeMap(before, AREA);
+
+  it('moves no card when a chat gets or loses chips, and none when a new chat stands on its own', () => {
+    const chips = { ...before, chats: before.chats.map((c, n) => ({ ...c, subs: n % 2 })) };
+    expect(moved(board, placeMap(chips, AREA))).toEqual([]);
+    const more = { ...before, chats: [...before.chats, chat('new')] };
+    const next = placeMap(more, AREA, board.kept);
+    expect(next.pos.new).toBeDefined();
+    expect(moved(board, next)).toEqual([]);
+  });
+
+  it('gives a task its box before it has a chat, and the first chat moves nothing', () => {
+    const task = { ...before, tasks: [{ id: 't', project: 'p' }] };
+    const empty = placeMap(task, AREA, board.kept);
+    expect(empty.regs.map((r) => r.t)).toEqual(['t']);
+    expect(moved(board, empty)).toEqual([]);
+    const first = placeMap({ ...task, chats: [...task.chats, chat('coder', null, 't')] }, AREA, empty.kept);
+    expect(first.regs).toEqual(empty.regs);
+    expect(moved(empty, first)).toEqual([]);
+  });
+
+  it('moves only what a new helper pushes away, and a removed chat that comes back finds its place again', () => {
+    const helped = placeMap({ ...before, chats: [...before.chats, chat('b2', 'boss')] }, AREA, board.kept);
+    expect(moved(board, helped).filter((k) => k.startsWith('h') || k === 'lead')).toEqual([]);
+    const gone = placeMap({ ...before, chats: before.chats.filter((c) => c.id !== 'boss' && c.id !== 'b1') }, AREA, board.kept);
+    expect(moved(board, gone).filter((k) => k.startsWith('h') || k === 'lead')).toEqual([]);
+    expect(moved(board, placeMap(before, AREA, gone.kept))).toEqual([]);
+  });
+
+  it('stays in a smaller window until a new layout would show it clearly larger', () => {
+    expect(moved(board, placeMap(before, { width: AREA.width * 0.9, height: AREA.height * 0.9 }, board.kept))).toEqual([]);
+    const six = input(lone(6));
+    const wide = placeMap(six, AREA);
+    expect(moved(wide, placeMap(six, { width: 420, height: 1400 }, wide.kept))).not.toEqual([]);
+  });
+
+  it('draws as cleanly after chats came and went as on a first layout', () => {
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 120; seed++) {
+      const { i, msgs } = randomMap(seed);
+      let kept: Board['kept'] | undefined;
+      for (const n of [0.4, 0.6, 0.8, 0.5, 1]) {
+        const ids = new Set(i.chats.slice(0, Math.max(1, Math.round(i.chats.length * n))).map((c) => c.id));
+        const part = { ...i, chats: i.chats.filter((c) => ids.has(c.id)).map((c) => ({ ...c, parent: c.parent && ids.has(c.parent) ? c.parent : null })) };
+        const b = placeMap(part, AREA, kept);
+        kept = b.kept;
+        try {
+          expectClean(routeMap(part, b, pairs(part, msgs.filter((m) => ids.has(m.a) && ids.has(m.b)))), part);
+        } catch (e) {
+          bad.push(`seed ${seed}, ${n}: ${(e as Error).message.split('\n')[0]}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  }, 60_000);
+
+  it('pans only as far as it takes to show a card beside the panel', () => {
+    const v = { scale: 1, tx: 0, ty: 0 };
+    const card = { x: 700, y: 300, w: 252, h: 106 };
+    expect(reveal(v, card, AREA)).toEqual(v);
+    expect(reveal(v, card, { width: 822, height: AREA.height })).toEqual({ scale: 1, tx: -146, ty: 0 });
+    expect(reveal({ ...v, tx: -900 }, card, AREA)).toEqual({ scale: 1, tx: -684, ty: 0 });
   });
 });

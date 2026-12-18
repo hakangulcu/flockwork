@@ -15,7 +15,7 @@
     "engine": "npm run build:engine && node dist/engine/main.js",
     "build:window": "vite build",
     "build": "npm run build:engine && npm run build:window",
-    "app": "npm run build && electron dist/main/main.js",
+    "app": "npm run build && node scripts/app.mjs",
     "dev": "npm run build:engine && node scripts/dev.mjs"
   },
   "dependencies": {
