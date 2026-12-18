@@ -4,7 +4,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { closeSync, constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,36 +36,45 @@ interface GitResult {
 
 interface GitOptions {
   limitMs?: number;
-  signal?: AbortSignal; // ends it when the app quits
+  signal?: AbortSignal; // ends it: the app quits, or the user cancels
   env?: NodeJS.ProcessEnv;
   input?: string;
+  outlive?: boolean; // it goes on when the engine dies: what it says goes to a file (read into err), as a lost pipe would end it
+  mayEnd?: () => Promise<boolean>; // asked at the limit; false: it gets that long again
 }
 
+// Git repeats a remote's address in its messages, with a password or token that is in it. Rather too much is cut than
+// too little: up to the last @ (a password may hold a slash), and everything after a ? or #.
+export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.-]*:\/\/)\S*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s'"?#]*)[?#][^\s'"]*/gi, '$1');
+
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
-export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input }: GitOptions = {}): Promise<GitResult> {
+export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
   return new Promise((resolve) => {
+    const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
+    const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
     const child = spawn('git', args, {
       cwd,
       detached: true,
-      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
+      stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let ended: string | null = null; // why it was ended before it was done
     let failed: string | null = null; // why it could not start
+    if (file !== null) closeSync(file); // git has its own copy
     child.stdin?.on('error', () => {}); // git ended before it read all of it: its exit code says so
     child.stdin?.end(input);
-    child.stdout!.on('data', (d: Buffer) => out.push(d));
-    child.stderr!.on('data', (d: Buffer) => err.push(d));
+    child.stdout?.on('data', (d: Buffer) => out.push(d));
+    child.stderr?.on('data', (d: Buffer) => err.push(d));
     const end = async (why: string) => {
       // When only something a hook left running still holds its output, git itself is done: its result counts.
       if (child.exitCode === null && child.signalCode === null) {
         ended ??= why;
         await killTree(child);
       }
-      child.stdout!.destroy();
-      child.stderr!.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     };
     // Something a hook left running may hold the output open after git has ended: read what is there, then go on.
     let grace: NodeJS.Timeout | undefined;
@@ -75,8 +84,12 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       }, OUTPUT_GRACE_MS);
     };
     child.once('exit', () => settle(out.length + err.length));
-    const timer = setTimeout(() => void end(`timed out after ${duration(limitMs)}`), limitMs);
-    const quit = () => void end('the app is closing');
+    const late = async () => {
+      if (!mayEnd || (await mayEnd())) await end(`timed out after ${duration(limitMs)}`);
+      else if (child.exitCode === null && child.signalCode === null) timer = setTimeout(() => void late(), limitMs);
+    };
+    let timer = setTimeout(() => void late(), limitMs);
+    const quit = () => void end((signal!.reason as Error).message);
     if (signal?.aborted) quit();
     signal?.addEventListener('abort', quit);
     child.once('error', (e) => (failed = e.message));
@@ -85,7 +98,8 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       clearTimeout(grace);
       signal?.removeEventListener('abort', quit);
       const raw = Buffer.concat(out).toString();
-      const said = Buffer.concat(err).toString().trim();
+      const said = withoutLogins(dir ? readFileSync(path.join(dir, 'out'), 'utf8') : Buffer.concat(err).toString()).trim();
+      if (dir) rmSync(dir, { recursive: true, force: true });
       const ok = code === 0 && !ended && !failed;
       resolve({ ok, raw, out: raw.trim(), err: ended ?? failed ?? (said || (ok ? '' : `git ${args[0]} failed`)), timedOut: !!ended?.startsWith('timed out') });
     });
@@ -100,7 +114,7 @@ export const real = (p: string): string => {
   }
 };
 
-const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
+export const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
 
 // Null when `name` is a branch name git takes as given; otherwise why not. Names reach git as arguments,
 // so one that starts with "-" could be read as an option.
@@ -140,10 +154,15 @@ export async function branchesOf(repo: string): Promise<{ name: string; remote: 
   });
 }
 
+// For a git command that reaches a remote: it fails where it would ask for a password or a key's passphrase.
+export async function quietSsh(repo: string): Promise<NodeJS.ProcessEnv> {
+  const ssh = process.env.GIT_SSH_COMMAND || (await git(repo, ['config', '--get', 'core.sshCommand'])).out || 'ssh';
+  return { GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes` };
+}
+
 // The branches the remote has now, fetched or not; none when it does not answer in time. Never asks for a password.
 export async function remoteBranches(repo: string, remote: string, timeoutMs = LS_REMOTE_TIMEOUT_MS): Promise<string[]> {
-  const ssh = process.env.GIT_SSH_COMMAND || (await git(repo, ['config', '--get', 'core.sshCommand'])).out || 'ssh';
-  const quiet = { GIT_ASKPASS: '', SSH_ASKPASS: '', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes` };
+  const quiet = await quietSsh(repo);
   const r = await git(repo, ['ls-remote', '--heads', '--end-of-options', remote], { env: quiet, limitMs: timeoutMs });
   if (!r.ok) return [];
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
@@ -214,7 +233,7 @@ export async function remoteOf(repo: string, base?: string): Promise<string | nu
   return remotes.includes('origin') ? 'origin' : remotes[0]!;
 }
 
-const hasRef = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).ok;
+export const hasRef = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).ok;
 
 export interface WorktreeSpec {
   repoPath: string;
@@ -453,7 +472,7 @@ function walk(p: string, skip: string[], visit: (file: string) => boolean): bool
 }
 
 // The worktree's own git folder (.git/worktrees/<name> of the repository), or null.
-function ownGitDir(worktree: string): string | null {
+export function ownGitDir(worktree: string): string | null {
   try {
     const dotGit = path.join(worktree, '.git');
     if (statSync(dotGit).isDirectory()) return dotGit;
@@ -464,7 +483,7 @@ function ownGitDir(worktree: string): string | null {
   }
 }
 
-function readCopies(worktree: string): Record<string, string> {
+export function readCopies(worktree: string): Record<string, string> {
   const dir = ownGitDir(worktree);
   try {
     return dir ? (JSON.parse(readFileSync(path.join(dir, COPIES_FILE), 'utf8')) as Record<string, string>) : {};
@@ -711,7 +730,7 @@ function ignoredWork(wt: string, copies: Record<string, string>, caches: Map<str
 // What removing a worktree would lose. Worktrees inside it (`skip`) are checked on their own. A string is git's error.
 // --untracked-files=normal: a status.showUntrackedFiles=no setting must not hide work (and "all" would list
 // every file inside an ignored node_modules).
-async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>, limitMs: number): Promise<Unsaved | string> {
+export async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>, limitMs: number): Promise<Unsaved | string> {
   const status = await git(wt, ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal'], { limitMs });
   if (!status.ok) return status.err;
   const index = await git(wt, ['ls-files', '-v', '-s', '-z'], { limitMs });
@@ -752,7 +771,7 @@ async function unsavedFiles(wt: string, skip: string[], copies: Record<string, s
 }
 
 // Undefined when nothing is there, also when a file stands where one of its folders was.
-function onDisk(p: string): Stats | undefined {
+export function onDisk(p: string): Stats | undefined {
   try {
     return lstatSync(p, { throwIfNoEntry: false });
   } catch (err) {
@@ -772,21 +791,30 @@ async function hiddenEdits(wt: string, files: { tag: string; mode: string; hash:
     if (st.isFile() && f.mode !== '120000') flagged.push(f);
     else if (!st.isSymbolicLink() || f.mode !== '120000' || blobHash(readlinkSync(path.join(wt, f.file), 'buffer'), f.hash.length) !== f.hash) edited.push(f.file);
   }
-  for (let i = 0; i < flagged.length; i += 500) {
-    const some = flagged.slice(i, i + 500);
-    const now = (await git(wt, ['hash-object', '--', ...some.map((f) => f.file)], { limitMs })).out.split('\n');
-    edited.push(...some.filter((f, n) => now[n] !== f.hash).map((f) => f.file));
-  }
+  const now = await hashes(wt, flagged.map((f) => f.file), limitMs);
+  edited.push(...flagged.filter((f, n) => now[n] !== f.hash).map((f) => f.file));
   return edited.sort();
 }
 
+// The names git would give to what is in these files now; undefined where it could not read them.
+export async function hashes(wt: string, files: string[], limitMs: number): Promise<(string | undefined)[]> {
+  const found: (string | undefined)[] = [];
+  for (let i = 0; i < files.length; i += 500) {
+    const some = files.slice(i, i + 500);
+    const r = await git(wt, ['hash-object', '--', ...some], { limitMs });
+    const now = r.ok ? r.out.split('\n') : [];
+    found.push(...some.map((_, n) => now[n]));
+  }
+  return found;
+}
+
 // The name git gives to this content, in a repository with names of this length.
-const blobHash = (content: Buffer, length: number) =>
+export const blobHash = (content: Buffer, length: number) =>
   createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
 
 // What git is in the middle of in a worktree; null for nothing. Its git folder then holds work of its own (a rebase's
 // autostash, what is still to be picked), and a clean status says nothing about that.
-function inProgress(worktree: string): string | null {
+export function inProgress(worktree: string): string | null {
   const dir = ownGitDir(worktree);
   if (!dir) return 'git operation that could not be read';
   const signs: [file: string, what: string][] = [
@@ -917,7 +945,7 @@ export interface FinishOutcome {
 }
 
 const SHOWN_ITEMS = 20;
-const some = (items: string[]): string[] => [...items.slice(0, SHOWN_ITEMS), ...(items.length > SHOWN_ITEMS ? [`and ${items.length - SHOWN_ITEMS} more`] : [])];
+export const some = (items: string[]): string[] => [...items.slice(0, SHOWN_ITEMS), ...(items.length > SHOWN_ITEMS ? [`and ${items.length - SHOWN_ITEMS} more`] : [])];
 const said = (b: FinishBlocker) => b.text + (b.items.length ? `: ${b.items.slice(0, 10).join(', ')}${b.items.length > 10 ? ', and more' : ''}` : '');
 
 // Removes the task worktree (and worktrees made inside it) only when none has uncommitted changes or ignored files
