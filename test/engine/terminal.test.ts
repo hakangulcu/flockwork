@@ -1,8 +1,10 @@
 // What the terminal view adds to the engine: the user's own shell commands ("!command"), and text shown while it is written.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -125,6 +127,49 @@ describe('a shell command of the user', () => {
     expect(alive(pid!)).toBe(false);
     expect(existsSync(cwd)).toBe(false);
     await expect(run('Coder', 'mkdir -p back')).rejects.toThrow('is done');
+  });
+
+  it('ends when its chat or its project leaves the app', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work' });
+    for (const name of ['Alpha', 'Beta']) await run(name, `echo $$ > '${path.join(h.dataDir, name)}'; exec sleep 60`);
+    const [alpha, beta] = await pids(h.dataDir, 'Alpha', 'Beta');
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Alpha').id });
+    expect([alpha!, beta!].map(alive)).toEqual([false, true]);
+    await h.cmd({ type: 'remove_project', projectId });
+    expect(alive(beta!)).toBe(false);
+  });
+
+  it('is ended by the next engine when its own was killed, also what it left in the background; not a group from before the Mac started', async () => {
+    h = await startHarness();
+    await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work' });
+    const store = new Store(h.dataDir);
+    let next: Harness | null = null;
+    try {
+      for (const name of ['Alpha', 'Beta']) await run(name, `sleep 60 & echo $! > '${path.join(h.dataDir, name)}'`);
+      const [alpha, beta] = await pids(h.dataDir, 'Alpha', 'Beta');
+      const records = await h.waitFor(() => (store.listProcesses().length === 2 ? store.listProcesses() : null), 'the records');
+      await h.waitFor(() => !records.some((r) => alive(r.pid)), 'the shells ended');
+      // The data as a killed engine leaves it.
+      store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
+      const left = new Store(copy);
+      for (const r of records) {
+        const before = r.chatId === h.chat('Beta').id;
+        left.putProcess({ ...r, engine: { pid: 99_999_999, startedAt: before ? 'Sat Jan  1 00:00:00 2000' : r.engine.startedAt } });
+      }
+      left.close();
+      next = await startHarness({ dataDir: copy });
+      expect(next.chat('Alpha').shell).toBeNull();
+      for (const name of ['Alpha', 'Beta']) await next.cmd({ type: 'send', chatId: next.chat(name).id, text: 'hi' });
+      await next.waitFor(() => next!.turns.length === 2, 'the turns'); // a chat starts only once its leftovers are gone
+      expect(next.turns.find((t) => t.chat === 'Alpha')!.prompt).toContain('(The app closed before it was done.)');
+      expect([alpha!, beta!].map(alive)).toEqual([false, true]);
+    } finally {
+      store.close();
+      await next?.close();
+    }
   });
 
   it('starts from nothing but the window\'s own command: no message that begins with "!" runs one', async () => {
