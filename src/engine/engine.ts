@@ -2042,11 +2042,13 @@ export class Engine {
         ...open,
       ].join('; ');
     });
-    // The job goes with the role: what the user asked the old master since it formed this team (else its last few
-    // messages), and its last report.
+    // The job goes with the role: what the user asked the old master from the message whose turn formed this team (its
+    // last message before the first child), and everything after (else its last few messages); and its last report.
     const teamSince = team.map((c) => c.createdAt).sort()[0];
     const asked = this.store.lastMessagesTo(from.id, 'user', 5);
-    const sinceTeam = teamSince ? asked.filter((m) => m.at >= teamSince) : [];
+    // (at <=: the first child can be made in the same millisecond as the message.)
+    const formed = teamSince ? asked.map((m) => m.at <= teamSince).lastIndexOf(true) : -1;
+    const sinceTeam = teamSince ? asked.slice(Math.max(formed, 0)) : [];
     const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
     const report = this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
     if (team.length || job.length) {

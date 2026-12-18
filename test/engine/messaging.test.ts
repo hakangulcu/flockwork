@@ -315,19 +315,25 @@ describe('hand over master', () => {
   it('tells the new master its team, the old master to stop directing it, and the child its new master; answers follow', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
-    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Old').id, name: 'Kid', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     const hold = gate();
     h.scripts.set('Kid', async () => {
       await hold.promise;
       return 'kid result';
     });
     const job = 'Step 1: Kid adds the docstring. Step 2, after step 1: Kid documents timer.py.';
+    const next = 'Next: Kid also adds a test.';
     h.scripts.set('Old', async (p, ctx) => {
-      if (p !== job) return 'read it';
+      // The job's own turn forms the team; the user's next message puts it to work.
+      if (p === job) return (await ctx.call('open_chat', { name: 'Kid', account: 'Claude Work', purpose: 'does the steps', reason: 'the job' })).text;
+      if (p !== next) return 'read it';
       ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'Step 1 goes to Kid first.' } });
       return (await ctx.call('ask', { chat: 'Kid', message: 'do the job' })).text;
     });
-    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: job });
+    for (const [n, text] of ['earlier small talk', job].entries()) {
+      await h.cmd({ type: 'send', chatId: h.chat('Old').id, text });
+      await h.waitFor(resultOf('Old', n), `Old's turn ${n}`);
+    }
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: next });
     await h.waitFor(() => h.chat('Old').waitingFor === h.chat('Kid').id, 'Old waits on Kid');
 
     // Only chats in the same place can take over: here, shared chats.
@@ -343,7 +349,7 @@ describe('hand over master', () => {
     expect(h.chat('Kid').parentId).toBe(h.chat('Heir').id);
     // The old master, mid-turn, reads it at once; its waiting ask ends and its answer goes to the new master.
     expect(h.proc('Old').sentNow.join()).toContain('You no longer manage "Kid"');
-    expect(await h.waitFor(resultOf('Old'), 'Old call ended')).toContain('the answer of "Kid" goes to "Heir"');
+    expect(await h.waitFor(resultOf('Old', 2), 'Old call ended')).toContain('the answer of "Kid" goes to "Heir"');
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
     // Kid is mid-turn too: it reads its new master at once, so its report goes to the heir, not the old master.
     expect(notes.find((m) => m.to === h.chat('Kid').id)).toMatchObject({ status: 'delivered', text: expect.stringContaining('"Heir" manages you now') });
@@ -353,12 +359,13 @@ describe('hand over master', () => {
     const wake = await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir'), 'Heir woken by the answer');
     expect(wake.prompt).toMatch(/You now manage these chats.*\n- "Kid" \(Claude Work, shared, .*last asked: "do the job"; open ask "do the job"/);
     // The job itself moves too: what the user asked the old master, its last words, and where to go on from.
-    expect(wake.prompt).toContain(`The user asked "Old":\n- ${JSON.stringify(job)}`);
+    expect(wake.prompt).toContain(`The user asked "Old":\n- ${JSON.stringify(job)}\n- ${JSON.stringify(next)}\n`);
+    expect(wake.prompt).not.toContain('earlier small talk');
     expect(wake.prompt).toContain('Its last report: "Step 1 goes to Kid first."');
     expect(wake.prompt).toContain('Continue the job from here.');
     expect(wake.prompt).toContain('kid result');
     await new Promise((r) => setTimeout(r, 50));
-    expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(1);
+    expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(3);
   });
 });
 
