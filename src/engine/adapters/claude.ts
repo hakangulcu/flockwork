@@ -29,16 +29,15 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
+import type { Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, num, ownPids, parseLine, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
-import { fromStructuredPatch, lineDiff } from './diff.js';
+import { EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir } from './common.js';
 import {
-  TOOL_TIMEOUT_MS,
   type AccountProbe,
   type Adapter,
   type ChatProcess,
@@ -51,12 +50,16 @@ import {
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352'];
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-// A reading chat (every chat but a task's coder) runs without these: the edit tools, and the tools that start subagents,
-// which would write the code for it. 2.1.352 lists the subagent tool as "Task" in its init message and calls it "Agent"
-// in tool calls; Workflow runs scripts of subagents.
-export const READER_DISALLOWED_TOOLS = [...EDIT_TOOLS, 'Agent', 'Task', 'Workflow'];
-const QUESTION_TOOL = 'AskUserQuestion';
+// How the app talks to a CLI without a screen.
+const STREAM_ARGS = [
+  '-p',
+  '--input-format', 'stream-json',
+  '--output-format', 'stream-json',
+  '--verbose',
+  '--replay-user-messages',
+  '--include-partial-messages',
+  '--permission-prompt-tool', 'stdio',
+];
 const CONTROL_TIMEOUT_MS = 30_000;
 
 export interface ClaudeAdapterOptions {
@@ -66,11 +69,6 @@ export interface ClaudeAdapterOptions {
   configDir?: string; // a folder of this adapter's own for the chats' MCP config files; emptied when the adapter is made
   stopGraceMs?: number; // stop(): how long the CLI may take to end by itself before it is killed (default 1 s)
 }
-
-// Process ids of every `claude` this app started: they are not "open elsewhere".
-const ownPids = new Set<number>();
-
-type Json = Record<string, any>;
 
 export const CLAUDE_MISSING = 'claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.';
 
@@ -112,7 +110,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       if (!command) throw new Error(CLAUDE_MISSING);
       const sessionId = startOptions.resumeSessionId ?? randomUUID();
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
-      const args = [...commandArgs, ...claudeArgs(startOptions, sessionId, config)];
+      const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
       const child = spawn(command, args, {
         cwd: startOptions.cwd,
         env: claudeEnv(startOptions.account, home),
@@ -134,56 +132,6 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       return listClaudeChats(account, home, ownPids);
     },
   };
-}
-
-// The app's MCP server for one chat, with the chat's token: in a file that only the user can read, as every program on
-// the Mac can list a command line. Returns the file.
-function writeMcpConfig(options: StartOptions, dir: string): string {
-  const mcpConfig = {
-    mcpServers: {
-      // timeout: how long the CLI lets a call of this server run silent (its default ends one after 5 minutes).
-      [options.mcp.name]: { type: 'http', url: options.mcp.url, headers: options.mcp.headers, timeout: TOOL_TIMEOUT_MS },
-    },
-  };
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, `${randomUUID()}.json`);
-  writeFileSync(file, JSON.stringify(mcpConfig), { mode: 0o600, flag: 'wx' });
-  return file;
-}
-
-function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string): string[] {
-  const args = [
-    '-p',
-    '--input-format', 'stream-json',
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--replay-user-messages',
-    '--include-partial-messages',
-    '--permission-prompt-tool', 'stdio',
-    '--model', options.model,
-    '--permission-mode', cliPermissionMode(options.permissionMode),
-    // Never --strict-mcp-config: the chat's own MCP servers stay loaded next to the app's.
-    '--mcp-config', mcpConfigFile,
-    '--allowedTools', `mcp__${options.mcp.name}__*`,
-  ];
-  if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.join(','));
-  if (options.effort) args.push('--effort', options.effort);
-  if (options.instructions) args.push('--append-system-prompt', options.instructions);
-  if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
-  else args.push('--session-id', sessionId);
-  return args;
-}
-
-function cliPermissionMode(mode: PermissionMode): string {
-  return mode === 'auto' ? 'auto' : 'manual';
-}
-
-export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
-  const env = chatEnv();
-  if (account.configDir) env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
-  else delete env.CLAUDE_CONFIG_DIR; // the account that runs on ~/.claude
-  if (!(Number(env.MCP_TOOL_TIMEOUT) >= TOOL_TIMEOUT_MS)) env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
-  return env;
 }
 
 // Asks a short-lived CLI for its `initialize` answer: account, plan and models. No model call;
@@ -236,48 +184,9 @@ function toModelInfo(m: Json): ModelInfo {
   };
 }
 
-function toQuestions(input: unknown): UserQuestion[] {
-  const list = (input as Json | null)?.questions;
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((q): q is Json => !!q && typeof q === 'object' && typeof q.question === 'string')
-    .map((q) => ({
-      question: q.question,
-      header: typeof q.header === 'string' ? q.header : '',
-      options: (Array.isArray(q.options) ? q.options : [])
-        .filter((o: unknown): o is Json => !!o && typeof o === 'object' && typeof (o as Json).label === 'string')
-        .map((o: Json) => ({ label: o.label, description: typeof o.description === 'string' ? o.description : '' })),
-      multiSelect: q.multiSelect === true,
-    }));
-}
-
-function parseLine(line: string): Json | null {
-  try {
-    const value = JSON.parse(line);
-    return value && typeof value === 'object' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function epochToIso(value: unknown): string | null {
-  return typeof value === 'number' && value > 0 ? new Date(value * 1000).toISOString() : null;
-}
-
 function toWindow(w: Json | undefined): LimitWindow | null {
   if (!w || typeof w.utilization !== 'number') return null;
   return { usedPct: Math.round(w.utilization * 1000) / 10, resetsAt: epochToIso(w.resetsAt ?? w.resets_at) };
-}
-
-function blockText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((b) => (b && typeof b === 'object' && typeof b.text === 'string' ? b.text : ''))
-      .filter(Boolean)
-      .join('\n');
-  }
-  return '';
 }
 
 // The command list of initialize or commands_changed: [{ name, description, argumentHint, descriptionEnding? }].
@@ -293,30 +202,6 @@ function toCommands(list: unknown): SlashCommand[] | null {
       const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a: unknown): a is string => typeof a === 'string' && a !== '') : [];
       return { name: c.name, description, hint: typeof c.argumentHint === 'string' ? c.argumentHint : '', ...(aliases.length ? { aliases } : {}) };
     });
-}
-
-// The diff an edit tool made, from the CLI's own tool_use_result, else from the tool's input.
-function editDiff(name: string, input: Json | undefined, result: Json | undefined): FileDiff | null {
-  const path = String(result?.filePath ?? input?.file_path ?? '');
-  if (!path) return null;
-  if (result?.type === 'create' && typeof result.content === 'string') return lineDiff(path, null, result.content);
-  const patched = fromStructuredPatch(path, result?.structuredPatch, false);
-  if (patched) return patched;
-  if (!input) return null;
-  if (name === 'Write' && typeof input.content === 'string') return lineDiff(path, null, input.content);
-  if (name === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
-    return lineDiff(path, input.old_string, input.new_string);
-  }
-  if (name === 'MultiEdit' && Array.isArray(input.edits)) {
-    const edits = (input.edits as Json[]).filter((e) => typeof e?.old_string === 'string' && typeof e?.new_string === 'string');
-    const parts = edits.map((e) => lineDiff(path, e.old_string, e.new_string));
-    return parts.length ? { path, created: false, truncated: parts.some((p) => p.truncated), hunks: parts.flatMap((p) => p.hunks) } : null;
-  }
-  return null;
-}
-
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 interface PendingControl {
@@ -641,27 +526,10 @@ class ClaudeChat implements ChatProcess {
     if (!Array.isArray(content)) return;
     const results = content.filter((b) => b?.type === 'tool_result');
     for (const block of results) {
-      const callId = String(block.tool_use_id);
-      let text = blockText(block.content);
-      const images: ImageRef[] = [];
-      for (const b of Array.isArray(block.content) ? block.content : []) {
-        if (b?.type !== 'image' || b.source?.type !== 'base64' || typeof b.source.data !== 'string') continue;
-        const ref = this.saveImage(String(b.source.media_type ?? ''), b.source.data);
-        if (ref) images.push(ref);
-        else text = [text, imageNote(b.source.data)].filter(Boolean).join('\n');
-      }
-      const edit = this.edits.get(callId);
-      this.edits.delete(callId);
+      const edit = this.edits.get(String(block.tool_use_id));
+      this.edits.delete(String(block.tool_use_id));
       // tool_use_result describes the message's one result.
-      const diff = edit && !block.is_error ? editDiff(edit.name, edit.input, results.length === 1 ? m.tool_use_result : undefined) : null;
-      this.item({
-        type: 'tool_result',
-        callId,
-        ok: !block.is_error,
-        text,
-        ...(images.length ? { images } : {}),
-        ...(diff ? { diffs: [diff] } : {}),
-      });
+      this.item(toolResult(block, edit, results.length === 1 ? m.tool_use_result : undefined, this.saveImage));
     }
   }
 
