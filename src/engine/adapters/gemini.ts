@@ -266,13 +266,13 @@ class GeminiChat implements ChatProcess {
   private sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
   private limitHit = false;
   private text = { kind: '' as '' | 'assistant_text' | 'thinking', id: '', value: '' };
-  // The turn's last texts with no tool call between them (the app's tell aside): once a message came during the turn,
-  // each may be a final answer, one to what started the turn and one to the message.
+  // The turn's last texts with no tool call between them (the app's tell aside).
   private lastTexts: string[] = [];
   private textOpen = false; // no tool call since the last text
   private sentDuring = false;
-  private kept: string[] = []; // texts of this turn that stay in its answer whatever tools follow
-  private keepOpen = false; // a message came while the chat wrote its answer: that text is kept
+  // Every text since a message came during the turn, and the one being written then: agy ends the earlier prompt at once
+  // and goes on under the new one, so any of them may be the final answer to what came before.
+  private kept: string[] = [];
   private context: { used: number | null; size: number | null } = { used: null, size: null };
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private permissionCounter = 0;
@@ -370,7 +370,6 @@ class GeminiChat implements ChatProcess {
     this.lastTexts = [];
     this.textOpen = false;
     this.kept = [];
-    this.keepOpen = false;
     this.sentDuring = false;
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
@@ -389,7 +388,6 @@ class GeminiChat implements ChatProcess {
   private sendQueued(): void {
     if (!this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
     this.sentDuring = true;
-    if (this.textOpen || this.text.kind === 'assistant_text') this.keepOpen = true;
     void this.send(this.nextQueued()!);
   }
 
@@ -490,7 +488,6 @@ class GeminiChat implements ChatProcess {
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
       this.sentDuring = true;
-      if (this.textOpen) this.keepOpen = true;
       void this.send(more);
       return;
     }
@@ -624,8 +621,7 @@ class GeminiChat implements ChatProcess {
     if (this.toolCalls.has(u.toolCallId)) return;
     this.toolCalls.add(u.toolCallId);
     if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) {
-      if (this.keepOpen) this.kept.push(...this.lastTexts.splice(0));
-      this.keepOpen = false;
+      if (this.sentDuring && this.textOpen) this.kept.push(...this.lastTexts.splice(0));
       this.textOpen = false;
     }
     this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });

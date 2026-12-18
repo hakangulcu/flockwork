@@ -345,6 +345,25 @@ describe('gemini adapter', () => {
     expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ earlierText: 'the answer is 42', resultText: 'told Asker' });
   });
 
+  it('keeps every text after a message came: each may answer what came before; a plain turn gives only its last', async () => {
+    const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
+    const call = (id: string, status: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', title: 'run', status, rawInput: { CommandLine: 'sleep 40' } } });
+    const job = [say('m0', 'I run it'), call('r1', 'in_progress'), { hold: true }, { update: { sessionUpdate: 'tool_call_update', toolCallId: 'r1', status: 'completed' } }, say('m1', 'the sleep is over')];
+    const { start } = setup({ turns: [job, [call('r2', 'completed'), say('m2', 'told Asker')], [say('m3', 'I look'), call('r3', 'completed'), say('m4', 'done')]] });
+    const chat = await start({ permissionMode: 'auto' });
+    const { events, waitFor } = recorder(chat);
+    const ends = () => events.filter((e) => e.type === 'turn_end');
+    chat.prompt('Run it');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'tool_call');
+    chat.sendNow('What is 17 times 3?');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(ends()[0]).toMatchObject({ earlierText: 'the sleep is over', resultText: 'told Asker' });
+    chat.prompt('Look');
+    while (ends().length < 2) await new Promise((r) => setTimeout(r, 5));
+    expect(ends()[1]).toMatchObject({ resultText: 'done' });
+    expect(ends()[1]).not.toHaveProperty('earlierText');
+  });
+
   it('an interrupt ends the running command and the turn, and the chat takes the next prompt', async () => {
     const { start } = setup({
       turns: [
