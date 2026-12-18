@@ -35,7 +35,11 @@ async function start() {
   const conn: Connection =
     info.mode === 'engine'
       ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}`)
-      : new DemoEngine(3600, new URLSearchParams(location.search).has('empty'));
+      : new DemoEngine(
+          3600,
+          new URLSearchParams(location.search).has('empty'),
+          new URLSearchParams(location.search).has('crowd') && (new URLSearchParams(location.search).get('crowd') === 'task' ? 'task' : 'shared'),
+        );
   root.render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
 }
 

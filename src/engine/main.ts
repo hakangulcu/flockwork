@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
-import { loadAccountEntries } from './accounts.js';
+import { loadAccountEntries, updateAccountEntry } from './accounts.js';
 import { Engine } from './engine.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { parseOrigins, startServer } from './server.js';
@@ -39,7 +39,14 @@ async function main(): Promise<void> {
     log(`no providers: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const engine = new Engine({ store, adapters, accounts, log, imagesDir: path.join(dataDir, 'images') });
+  const engine = new Engine({
+    store,
+    adapters,
+    accounts,
+    log,
+    imagesDir: path.join(dataDir, 'images'),
+    saveAccount: (entry) => updateAccountEntry(dataDir, entry),
+  });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({
     engine,

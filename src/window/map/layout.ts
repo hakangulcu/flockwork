@@ -1,5 +1,13 @@
 // The map's layout and line routing, ported from the approved prototype (design/prototype.html).
-// Pure: takes plain data, returns boxes and polylines. Keep it close to the prototype's code.
+// Pure: takes plain data, returns boxes and polylines.
+//
+// Chats sit by who opened whom: a chat's children under it, siblings side by side, every shared chat
+// that heads its own chats as a tree of its own. A chat with many helpers shows them in a grid.
+// Lines keep the prototype's shapes where those are clear of other cards; a line that would cross a
+// card it does not connect is routed around the cards instead, and each label sits on its own line
+// where it covers no card, header or other label: where no line has room for it, the label's place is
+// found first and the line drawn through it.
+// Card places depend on chats and tasks only (placeMap); message lines are drawn on top (routeMap).
 
 export type Pt = [number, number];
 
@@ -17,6 +25,7 @@ export interface MapMsg {
   a: string; // from chat id
   b: string; // to chat id
   order: number; // newer is larger
+  lw?: number; // width of its label on the map, in px; the widest label when not given
 }
 
 export interface MapInput {
@@ -37,6 +46,7 @@ export interface Box {
   port?: boolean;
   suggest?: boolean;
   reg?: Box;
+  foot?: number; // room the chips under a card take
 }
 
 export interface Region extends Box {
@@ -54,8 +64,9 @@ export interface MapPair<M extends MapMsg = MapMsg> {
 export interface Route<M extends MapMsg = MapMsg> {
   p: MapPair<M>;
   pts: Pt[];
-  px: number;
+  px: number; // the label's centre, on the line
   py: number;
+  lw: number; // the label's width
   ar: string;
 }
 
@@ -63,6 +74,7 @@ export interface Layout<M extends MapMsg = MapMsg> {
   pos: Record<string, Box>; // chat ids, 'proj:<id>', 'port:<id>', 'sug:<id>'
   regs: Region[];
   rs: Route<M>[];
+  boss: Pt[][]; // a line from each master down to each chat it manages
   x0: number;
   y0: number;
   w: number;
@@ -70,15 +82,32 @@ export interface Layout<M extends MapMsg = MapMsg> {
   n: number;
 }
 
+// How a project is packed: the widest row of boxes, and the columns of a grid of helpers and of lone chats.
+export interface Shape {
+  wrap: number;
+  leaf: number;
+  single: number;
+  stack: boolean; // a task's lone chats under its trees, not beside them
+}
+
 export const W = 252;
 export const PROJ_W = 330;
 export const PORT_H = 44;
 export const SUGGEST_H = 112;
 export const SUGGEST_W = 300;
-const GX = 24;
-const GY = 88;
+export const LABEL_H = 21;
+export const LABEL_W = 224; // the widest label (CSS max-width)
+const GX = 40; // between sibling trees
+const GY = 88; // from a chat down to its chats
+const LGX = 40; // between columns of a grid
+const LGY = 60; // between rows of a grid of helpers
+const SGX = 96; // between lone chats: room for a label on a line between two of them
+const SGY = 48; // between rows of lone chats
 const PAD = 20;
-const HEAD = 52;
+const HEAD = 52; // a task region's header and the room under it
+const RHEAD = 34; // the drawn header: task name and branch
+const FOOT = 26; // chips under a card
+const M = 6; // lines keep this far from cards they do not connect
 
 export const nodeH = (c: MapChat) => 106 + (c.tall ? 28 : 0);
 export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
@@ -86,7 +115,7 @@ export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a)
 export function projH(input: MapInput, projectId: string): number {
   const tasks = input.tasks.filter((t) => t.project === projectId).length;
   const lone = input.chats.some((c) => c.project === projectId && !c.task) ? 1 : 0;
-  return 112 + 22 * Math.max(1, tasks + lone);
+  return 126 + 22 * Math.max(1, tasks + lone);
 }
 
 // Which two boxes a message connects in this view, or null when it is not drawn.
@@ -115,6 +144,8 @@ export function pairs<M extends MapMsg>(input: MapInput, msgs: M[], all = false)
   return all ? l : l.slice(0, 6);
 }
 
+/* ---------- boxes ---------- */
+
 interface Item {
   w: number;
   h: number;
@@ -122,187 +153,832 @@ interface Item {
   put: (x: number, y: number) => void;
 }
 
-export function build<M extends MapMsg>(input: MapInput, cols: number, ps: MapPair<M>[]): Layout<M> {
-  const pos: Record<string, Box> = {};
-  const regs: Region[] = [];
-  const items: Item[] = [];
-  const byId = new Map(input.chats.map((c) => [c.id, c]));
-  const chat = (id: string) => byId.get(id);
-  const kids = (id: string) => input.chats.filter((c) => c.parent === id);
-  const sib = (t: string) =>
-    ps.filter((p) => {
-      const a = chat(p.from);
-      const b = chat(p.to);
-      return a && b && a.task === t && a.parent && a.parent === b.parent;
-    }).length;
-  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: nodeH(c), root, reg });
+interface Placed {
+  pos: Record<string, Box>;
+  regs: Region[];
+  n: number;
+}
+
+const chunk = <T>(l: T[], n: number): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < l.length; i += n) out.push(l.slice(i, i + n));
+  return out;
+};
+
+const footOf = (c: MapChat) => (c.subs ? FOOT : 0);
+
+interface Forest {
+  roots: MapChat[];
+  kids: (id: string) => MapChat[];
+  size: (c: MapChat) => { w: number; h: number };
+  place: (c: MapChat, x: number, y: number, put: (c: MapChat, x: number, y: number, top: boolean) => void) => void;
+}
+
+// One group of chats (a task, or the shared chats) as trees: children under their chat, side by side;
+// more than `leaf` children that head no chats of their own go in a grid of `leaf` columns.
+function forest(group: MapChat[], leaf: number): Forest {
+  const ids = new Set(group.map((c) => c.id));
+  const kidsOf = new Map<string, MapChat[]>();
+  for (const c of group)
+    if (c.parent && ids.has(c.parent) && c.parent !== c.id) {
+      const l = kidsOf.get(c.parent);
+      if (l) l.push(c);
+      else kidsOf.set(c.parent, [c]);
+    }
+  const none: MapChat[] = [];
+  const kids = (id: string) => kidsOf.get(id) ?? none;
+  // Chats whose master is not in the group, and any left in a loop of masters, head a tree.
+  const reach = new Set<string>();
+  const walk = (c: MapChat) => {
+    const stack = [c];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (reach.has(x.id)) continue;
+      reach.add(x.id);
+      stack.push(...kids(x.id));
+    }
+  };
+  const roots = group.filter((c) => !c.parent || !ids.has(c.parent));
+  roots.forEach(walk);
+  for (const c of group) if (!reach.has(c.id)) (roots.push(c), walk(c));
+  const grid = (c: MapChat) => {
+    const k = kids(c.id);
+    return k.length > leaf && k.every((x) => !kids(x.id).length) ? leaf : 0;
+  };
+  const rowH = (row: MapChat[]) => Math.max(...row.map((x) => nodeH(x) + footOf(x)));
+  const memo = new Map<string, { w: number; h: number }>();
+  const size = (c: MapChat, seen = new Set<string>()): { w: number; h: number } => {
+    const hit = memo.get(c.id);
+    if (hit) return hit;
+    seen.add(c.id);
+    const k = kids(c.id).filter((x) => !seen.has(x.id));
+    let s: { w: number; h: number };
+    if (!k.length) s = { w: W, h: nodeH(c) + footOf(c) };
+    else if (grid(c)) {
+      const g = grid(c);
+      const rows = chunk(k, g);
+      s = {
+        w: Math.max(W, g * W + (g - 1) * LGX),
+        h: nodeH(c) + GY + rows.reduce((t, r) => t + rowH(r), 0) + LGY * (rows.length - 1),
+      };
+    } else {
+      const ks = k.map((x) => size(x, seen));
+      s = {
+        w: Math.max(W, ks.reduce((t, x) => t + x.w, 0) + GX * (k.length - 1)),
+        h: nodeH(c) + GY + Math.max(...ks.map((x) => x.h)),
+      };
+    }
+    memo.set(c.id, s);
+    return s;
+  };
+  const place = (root: MapChat, x0: number, y0: number, put: (c: MapChat, x: number, y: number, top: boolean) => void) => {
+    const done = new Set<string>(); // each chat is placed once, also in a loop of masters
+    const go = (c: MapChat, x: number, y: number, top: boolean) => {
+      if (done.has(c.id)) return;
+      done.add(c.id);
+      const s = size(c);
+      put(c, x + (s.w - W) / 2, y, top);
+      const k = kids(c.id).filter((x1) => !done.has(x1.id));
+      const ky = y + nodeH(c) + GY;
+      const g = grid(c);
+      if (g) {
+        const n = Math.min(k.length, g);
+        const gx0 = x + (s.w - (n * W + (n - 1) * LGX)) / 2;
+        let ry = ky;
+        for (const row of chunk(k, g)) {
+          row.forEach((x1, j) => {
+            done.add(x1.id);
+            put(x1, gx0 + j * (W + LGX), ry, false);
+          });
+          ry += rowH(row) + LGY;
+        }
+        return;
+      }
+      const kw = k.reduce((t, x1) => t + size(x1).w, 0) + GX * (k.length - 1);
+      let kx = x + (s.w - kw) / 2;
+      for (const x1 of k) {
+        go(x1, kx, ky, false);
+        kx += size(x1).w + GX;
+      }
+    };
+    go(root, x0, y0, true);
+  };
+  return { roots, kids, size: (c) => size(c), place };
+}
+
+// Chats that head no chats, in rows of `single`.
+function loneGrid(lone: MapChat[], single: number) {
+  const rows = chunk(lone, Math.max(1, single));
+  const rh = (row: MapChat[]) => Math.max(...row.map((c) => nodeH(c) + footOf(c)));
+  const cols = Math.min(lone.length, Math.max(1, single));
+  return {
+    w: cols * W + (cols - 1) * SGX,
+    h: rows.reduce((s, r) => s + rh(r), 0) + SGY * (rows.length - 1),
+    put: (x: number, y: number, node: (c: MapChat, x: number, y: number) => void) => {
+      for (const row of rows) {
+        row.forEach((c, j) => node(c, x + j * (W + SGX), y));
+        y += rh(row) + SGY;
+      }
+    },
+  };
+}
+
+interface Prep {
+  input: MapInput;
+  groups: { task: string | null; chats: MapChat[] }[];
+  forests: (leaf: number) => Forest[];
+}
+
+function prepare(input: MapInput): Prep {
+  const groups: Prep['groups'] = [];
+  if (input.view !== 'all') {
+    const byTask = new Map<string | null, MapChat[]>();
+    for (const c of input.chats) {
+      if (c.project !== input.view) continue;
+      const l = byTask.get(c.task);
+      if (l) l.push(c);
+      else byTask.set(c.task, [c]);
+    }
+    for (const t of input.tasks) if (t.project === input.view && byTask.has(t.id)) groups.push({ task: t.id, chats: byTask.get(t.id)! });
+    groups.push({ task: null, chats: byTask.get(null) ?? [] });
+  }
+  const cache = new Map<number, Forest[]>();
+  const forests = (leaf: number) => {
+    let f = cache.get(leaf);
+    if (!f) cache.set(leaf, (f = groups.map((g) => forest(g.chats, leaf))));
+    return f;
+  };
+  return { input, groups, forests };
+}
+
+// The boxes of a view as items to pack in rows. Chats only: lines and the ports for other projects
+// come later, so cards keep their places as messages come and go.
+function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
+  const { input } = prep;
+  const out: Placed = { pos: {}, regs: [], n: 0 };
+  const pos = out.pos;
+  const list: Item[] = [];
+  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: nodeH(c), root, reg, foot: footOf(c) });
 
   if (input.view === 'all') {
     for (const p of input.projects) {
       const h = projH(input, p.id);
-      items.push({
+      list.push({
         w: PROJ_W,
         h,
         put: (x, y) => {
-          const o: Box = (pos['proj:' + p.id] = { x, y, w: PROJ_W, h, root: true, proj: true });
+          const o: Box = (pos['proj:' + p.id] = {
+            x,
+            y,
+            w: PROJ_W,
+            h,
+            root: true,
+            proj: true,
+          });
           o.reg = o;
         },
       });
     }
-  } else {
-    const cs = input.chats.filter((c) => c.project === input.view);
-    for (const t of input.tasks.filter((t) => t.project === input.view)) {
-      const mine = cs.filter((c) => c.task === t.id);
-      const roots = mine.filter((c) => !mine.some((k) => k.id === c.parent));
-      if (!roots.length) continue;
-      const wide = (c: MapChat): number => {
-        const k = kids(c.id);
-        return k.length ? Math.max(W, k.reduce((s, x) => s + wide(x), 0) + GX * (k.length - 1)) : W;
-      };
-      const deep = (c: MapChat): number => nodeH(c) + (kids(c.id).length ? GY + Math.max(...kids(c.id).map(deep)) : 0);
-      const n = sib(t.id);
-      const w = Math.max(380, roots.reduce((s, c) => s + wide(c), 0) + GX * (roots.length - 1) + PAD * 2);
-      const h = HEAD + Math.max(...roots.map(deep)) + (n ? 46 + 32 * n : mine.some((c) => c.subs) ? 34 : PAD);
-      items.push({
-        w,
-        h,
-        put: (x, y) => {
-          const r: Region = { t: t.id, x, y, w, h };
-          regs.push(r);
-          const place = (c: MapChat, cx: number, cy: number, root: boolean) => {
-            const cw = wide(c);
-            node(c, cx + (cw - W) / 2, cy, root, r);
-            let kx = cx;
-            for (const k of kids(c.id)) {
-              place(k, kx, cy + nodeH(c) + GY, false);
-              kx += wide(k) + GX;
-            }
-          };
-          const tw = roots.reduce((s, c) => s + wide(c), 0) + GX * (roots.length - 1);
-          let rx = x + (w - tw) / 2;
-          for (const c of roots) {
-            place(c, rx, y + HEAD, true);
-            rx += wide(c) + GX;
-          }
-        },
-      });
+    out.n = list.length;
+    return { items: list, out };
+  }
+
+  const fs = prep.forests(shape.leaf);
+  prep.groups.forEach((g, gi) => {
+    const f = fs[gi]!;
+    const trees = f.roots.filter((c) => f.kids(c.id).length);
+    const lone = f.roots.filter((c) => !f.kids(c.id).length);
+    if (g.task === null) {
+      // Shared chats: a chat with chats under it is a tree of its own; the others sit together in a grid.
+      for (const c of trees) {
+        const s = f.size(c);
+        list.push({
+          w: s.w,
+          h: s.h,
+          put: (x, y) =>
+            f.place(c, x, y, (k, kx, ky, top) => {
+              const o = node(k, kx, ky, top);
+              if (top) o.reg = o;
+            }),
+        });
+      }
+      if (lone.length) {
+        const gr = loneGrid(lone, shape.single);
+        list.push({
+          w: gr.w,
+          h: gr.h,
+          mid: true,
+          put: (x, y) =>
+            gr.put(x, y, (c, cx1, cy1) => {
+              const o = node(c, cx1, cy1, true);
+              o.reg = o;
+            }),
+        });
+      }
+      return;
     }
-    // A suggested task sits with the task regions, after the shared chats, waiting for one click to start.
-    const sugg: Item[] = [];
-    for (const s of input.suggested.filter((s) => s.project === input.view)) {
-      sugg.push({
-        w: SUGGEST_W,
-        h: SUGGEST_H,
-        mid: true,
-        put: (x, y) => {
-          const o: Box = (pos['sug:' + s.id] = { x, y, w: SUGGEST_W, h: SUGGEST_H, root: true, suggest: true });
-          o.reg = o;
-        },
-      });
-    }
-    const lone = cs.filter((c) => !c.task);
-    const ports = [...new Set(ps.flatMap((p) => [p.from, p.to]).filter((e) => e.startsWith('port:')))];
-    const col: { h: number; put: (x: number, y: number) => void }[] = [
-      ...lone.map((c) => ({
-        h: nodeH(c),
-        put: (x: number, y: number) => {
-          const o = node(c, x, y, true);
-          o.reg = o;
-        },
-      })),
-      ...ports.map((k) => ({
-        h: PORT_H,
-        put: (x: number, y: number) => {
-          const o: Box = (pos[k] = { x, y, w: W, h: PORT_H, root: true, port: true });
-          o.reg = o;
-        },
-      })),
-    ];
-    if (col.length)
-      items.push({
-        w: W,
-        h: col.reduce((s, i) => s + i.h, 0) + 44 * (col.length - 1),
-        mid: true,
-        put: (x, y) => {
-          for (const i of col) {
-            i.put(x, y);
-            y += i.h + 44;
-          }
-        },
-      });
-    items.push(...sugg);
+    // A task: its trees side by side, and its lone chats in the same grid as shared ones, beside or under them.
+    const tid = g.task;
+    const tw = trees.reduce((s, c) => s + f.size(c).w, 0) + GX * Math.max(0, trees.length - 1);
+    const th = trees.length ? Math.max(...trees.map((c) => f.size(c).h)) : 0;
+    const gr = lone.length ? loneGrid(lone, shape.single) : null;
+    const stack = !!gr && trees.length > 0 && shape.stack;
+    const cw = !gr ? tw : !trees.length ? gr.w : stack ? Math.max(tw, gr.w) : tw + GX + gr.w;
+    const ch = !gr ? th : !trees.length ? gr.h : stack ? th + SGY + gr.h : Math.max(th, gr.h);
+    const w = Math.max(380, cw + PAD * 2);
+    const h = HEAD + ch + PAD;
+    list.push({
+      w,
+      h,
+      put: (x, y) => {
+        const r: Region = { t: tid, x, y, w, h };
+        out.regs.push(r);
+        let rx = x + (w - (stack ? tw : cw)) / 2;
+        for (const c of trees) {
+          f.place(c, rx, y + HEAD, (k, kx, ky, top) => node(k, kx, ky, top, r));
+          rx += f.size(c).w + GX;
+        }
+        if (gr) {
+          const gx = stack ? x + (w - gr.w) / 2 : x + (w - cw) / 2 + (trees.length ? tw + GX : 0);
+          gr.put(gx, y + HEAD + (stack ? th + SGY : 0), (c, cx1, cy1) => node(c, cx1, cy1, true, r));
+        }
+      },
+    });
+  });
+  // A suggested task waits for one click to start.
+  for (const s of input.suggested.filter((s) => s.project === input.view)) {
+    list.push({
+      w: SUGGEST_W,
+      h: SUGGEST_H,
+      mid: true,
+      put: (x, y) => {
+        const o: Box = (pos['sug:' + s.id] = {
+          x,
+          y,
+          w: SUGGEST_W,
+          h: SUGGEST_H,
+          root: true,
+          suggest: true,
+        });
+        o.reg = o;
+      },
+    });
   }
-  const gx = input.view === 'all' ? 250 : 72;
-  const gy = input.view === 'all' ? 70 : 40;
-  let y = 0;
-  for (let i = 0; i < items.length; i += cols) {
-    const row = items.slice(i, i + cols);
-    const rh = Math.max(...row.map((r) => r.h));
-    let x = 0;
-    for (const r of row) {
-      r.put(x, r.mid && row.length > 1 ? y + (rh - r.h) / 2 : y);
-      x += r.w + gx;
-    }
-    y += rh + gy;
-  }
-  // Lines go around task regions and suggested-task cards.
-  const rs = route(pos, [...regs, ...Object.values(pos).filter((b) => b.suggest)], ps, chat);
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const r of [...Object.values(pos), ...regs]) {
-    xs.push(r.x, r.x + r.w);
-    ys.push(r.y, r.y + r.h);
-  }
-  for (const r of rs) {
-    for (const p of r.pts) {
-      xs.push(p[0]);
-      ys.push(p[1]);
-    }
-    xs.push(r.px - 100, r.px + 100);
-    ys.push(r.py - 14, r.py + 14);
-  }
-  if (!xs.length) {
-    xs.push(0, 400);
-    ys.push(0, 200);
-  }
-  const x0 = Math.min(...xs);
-  const y0 = Math.min(...ys);
-  return { pos, regs, rs, x0, y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0, n: items.length };
+  out.n = list.length;
+  return { items: list, out };
 }
 
-export function route<M extends MapMsg>(
-  pos: Record<string, Box>,
-  regs: Box[], // obstacles: lines between other boxes go around these
-  ps: MapPair<M>[],
-  chat: (id: string) => MapChat | undefined,
-): Route<M>[] {
-  const out: Route<M>[] = [];
-  const trunk: Record<string, number> = {};
-  const lev: Record<string, number> = {};
-  let g = 0;
-  const cx = (n: Box) => n.x + n.w / 2;
-  const bot = (n: Box) => n.y + n.h;
-  const pc: { p: MapPair<M>; P: Box; K: Box; pid: string; down: boolean }[] = [];
-  const rest: { p: MapPair<M>; a: Box; b: Box; ca?: MapChat; cb?: MapChat }[] = [];
-  for (const p of ps) {
-    const a = pos[p.from];
-    const b = pos[p.to];
-    if (!a || !b) continue;
-    const ca = chat(p.from);
-    const cb = chat(p.to);
-    if (ca && cb && (ca.parent === cb.id || cb.parent === ca.id)) {
-      const down = cb.parent === ca.id;
-      pc.push({ p, P: down ? a : b, K: down ? b : a, pid: down ? ca.id : cb.id, down });
-    } else rest.push({ p, a, b, ca, cb });
+const gaps = (input: MapInput) => (input.view === 'all' ? { gx: 250, gy: 70 } : { gx: 72, gy: 40 });
+
+// Rows of boxes, each row as wide as `wrap` at most; places them when `put`. Returns the size.
+function pack(input: MapInput, list: Item[], wrap: number, put: boolean): { w: number; h: number } {
+  const { gx, gy } = gaps(input);
+  let y = 0;
+  let i = 0;
+  let w = 0;
+  while (i < list.length) {
+    const row = [list[i++]!];
+    let rw = row[0]!.w;
+    while (i < list.length && rw + gx + list[i]!.w <= wrap + 0.5) {
+      rw += gx + list[i]!.w;
+      row.push(list[i++]!);
+    }
+    const rh = Math.max(...row.map((r) => r.h));
+    if (put) {
+      let x = 0;
+      for (const r of row) {
+        r.put(x, r.mid && row.length > 1 ? y + (rh - r.h) / 2 : y);
+        x += r.w + gx;
+      }
+    }
+    w = Math.max(w, rw);
+    y += rh + gy;
   }
-  pc.sort((x, y) => Math.abs(cx(x.K) - cx(x.P)) - Math.abs(cx(y.K) - cx(y.P)));
-  for (const { p, P, K, pid, down } of pc) {
+  return { w, h: Math.max(0, y - gy) };
+}
+
+// Every packing worth trying: grid widths for helpers and lone chats, lone chats of a task beside or
+// under its trees, and row widths.
+function shapesOf(prep: Prep): { shape: Shape; list: Item[]; out: Placed }[] {
+  const { input } = prep;
+  const out: { shape: Shape; list: Item[]; out: Placed }[] = [];
+  const base = prep.forests(Infinity);
+  let many = 0;
+  let lone = 0;
+  let both = false;
+  base.forEach((f, gi) => {
+    let l = 0;
+    let t = 0;
+    for (const c of f.roots)
+      if (f.kids(c.id).length) t++;
+      else l++;
+    lone = Math.max(lone, l);
+    if (prep.groups[gi]!.task !== null && l && t) both = true;
+  });
+  const kidCount = new Map<string, number>();
+  for (const g of prep.groups) for (const c of g.chats) if (c.parent) kidCount.set(c.parent, (kidCount.get(c.parent) ?? 0) + 1);
+  for (const v of kidCount.values()) many = Math.max(many, v);
+  const leafs = many > 3 ? [3, 4, 5, 6, Infinity] : [Infinity];
+  const singles = lone > 1 ? [1, 2, 3, 4, 6].filter((s) => s <= lone) : [1];
+  const stacks = both ? [false, true] : [false];
+  const { gx } = gaps(input);
+  for (const leaf of leafs)
+    for (const single of singles)
+      for (const stack of stacks) {
+        const { items: list, out: placed } = items(prep, {
+          wrap: 0,
+          leaf,
+          single,
+          stack,
+        });
+        const ws = new Set<number>();
+        let w = -gx;
+        for (const it of list.slice(0, 8)) {
+          w += gx + it.w;
+          ws.add(w);
+        }
+        if (!list.length) ws.add(0);
+        for (const wrap of ws) out.push({ shape: { wrap, leaf, single, stack }, list, out: placed });
+      }
+  return out;
+}
+
+export function shapes(input: MapInput): Shape[] {
+  return shapesOf(prepare(input)).map((x) => x.shape);
+}
+
+/* ---------- lines ---------- */
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const cx = (n: Box) => n.x + n.w / 2;
+const bot = (n: Box) => n.y + n.h;
+const grow = (r: Rect, m: number): Rect => ({
+  x: r.x - m,
+  y: r.y - m,
+  w: r.w + 2 * m,
+  h: r.h + 2 * m,
+});
+// A card and the chips under it.
+const solid = (b: Box): Rect => ({
+  x: b.x,
+  y: b.y,
+  w: b.w,
+  h: b.h + (b.foot ?? 0),
+});
+const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// A straight segment that passes through the inside of a rectangle.
+function cuts(p: Pt, q: Pt, r: Rect): boolean {
+  const x1 = Math.min(p[0], q[0]);
+  const x2 = Math.max(p[0], q[0]);
+  const y1 = Math.min(p[1], q[1]);
+  const y2 = Math.max(p[1], q[1]);
+  return x1 < r.x + r.w && x2 > r.x && y1 < r.y + r.h && y2 > r.y;
+}
+
+export function crosses(pts: Pt[], rs: Rect[]): boolean {
+  for (let i = 1; i < pts.length; i++) for (const r of rs) if (cuts(pts[i - 1]!, pts[i]!, r)) return true;
+  return false;
+}
+
+// Rectangles in buckets, to find the few near a point or a line quickly.
+class Grid {
+  readonly rs: Rect[] = [];
+  readonly tag: string[] = [];
+  private readonly cells = new Map<number, number[]>();
+  private readonly seen: number[] = [];
+  private tick = 0;
+  private static readonly S = 192;
+  add(r: Rect, tag: string): void {
+    const i = this.rs.length;
+    this.rs.push(r);
+    this.tag.push(tag);
+    this.seen.push(0);
+    this.each(r, (k) => {
+      const l = this.cells.get(k);
+      if (l) l.push(i);
+      else this.cells.set(k, [i]);
+      return false;
+    });
+  }
+  private each(r: Rect, f: (k: number) => boolean): boolean {
+    const S = Grid.S;
+    const x1 = Math.floor(r.x / S);
+    const x2 = Math.floor((r.x + r.w) / S);
+    const y1 = Math.floor(r.y / S);
+    const y2 = Math.floor((r.y + r.h) / S);
+    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) if (f((x + 50_000) * 100_000 + (y + 50_000))) return true;
+    return false;
+  }
+  // Calls `f` once for each rectangle in a bucket that `q` touches, until `f` says to stop.
+  some(q: Rect, f: (i: number) => boolean): boolean {
+    const t = ++this.tick;
+    return this.each(q, (k) => {
+      const l = this.cells.get(k);
+      if (!l) return false;
+      for (const i of l) {
+        if (this.seen[i] === t) continue;
+        this.seen[i] = t;
+        if (f(i)) return true;
+      }
+      return false;
+    });
+  }
+}
+
+const segRect = (p: Pt, q: Pt): Rect => ({
+  x: Math.min(p[0], q[0]),
+  y: Math.min(p[1], q[1]),
+  w: Math.abs(q[0] - p[0]),
+  h: Math.abs(q[1] - p[1]),
+});
+
+// Whether the line runs through a box or header other than `own`, kept `m` away from them.
+function hitsAny(g: Grid, pts: Pt[], own: string[], m: number): boolean {
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i - 1]!;
+    const q = pts[i]!;
+    if (g.some(grow(segRect(p, q), m + 1), (k) => !own.includes(g.tag[k]!) && cuts(p, q, grow(g.rs[k]!, m)))) return true;
+  }
+  return false;
+}
+
+interface Port {
+  p: Pt;
+  d: Pt; // outwards
+}
+
+const ports4 = (b: Box): Port[] => [
+  { p: [cx(b), bot(b) + (b.foot ?? 0)], d: [0, 1] },
+  { p: [cx(b), b.y], d: [0, -1] },
+  { p: [b.x + b.w, b.y + b.h / 2], d: [1, 0] },
+  { p: [b.x, b.y + b.h / 2], d: [-1, 0] },
+];
+
+const DX = [1, 0, -1, 0];
+const DY = [0, 1, 0, -1];
+const dirOf = (d: Pt) => (d[0] > 0 ? 0 : d[1] > 0 ? 1 : d[0] < 0 ? 2 : 3);
+const STUB = M + 10;
+const BEND = 40;
+const r2 = (v: number) => Math.round(v * 2) / 2;
+
+// Sorted lanes: one between every two neighbouring edges, the window's sides, and the given extras.
+function lanes(edges: number[], lo: number, hi: number, extra: number[]): number[] {
+  const s = [lo, hi, ...edges.filter((v) => v > lo && v < hi)].sort((a, b) => a - b);
+  const out: number[] = [lo, hi];
+  for (let i = 1; i < s.length; i++) if (s[i]! - s[i - 1]! > 0.01) out.push((s[i]! + s[i - 1]!) / 2);
+  for (const v of extra) if (v >= lo && v <= hi) out.push(v);
+  const r = out.map(r2).sort((a, b) => a - b);
+  return r.filter((v, i) => !i || v !== r[i - 1]);
+}
+
+// First index with l[i] > v (strict), by binary search.
+function above(l: number[], v: number): number {
+  let a = 0;
+  let b = l.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (l[m]! > v) b = m;
+    else a = m + 1;
+  }
+  return a;
+}
+
+// The shortest line with few bends from one of `from` to one of `to` that keeps M clear of every box
+// and header in `g` and of `extra`, running in the middle of the gaps between them. It looks near the
+// ends first and further out only when it must. Null when there is none.
+function orth(from: Port[], to: Port[], g: Grid, extra: Rect[], world: Rect): Pt[] | null {
+  const stub = (p: Port): Pt => [p.p[0] + p.d[0] * STUB, p.p[1] + p.d[1] * STUB];
+  const ss = [...from, ...to].map(stub);
+  const bx = Math.min(...ss.map((p) => p[0]));
+  const by = Math.min(...ss.map((p) => p[1]));
+  const box: Rect = {
+    x: bx,
+    y: by,
+    w: Math.max(...ss.map((p) => p[0])) - bx,
+    h: Math.max(...ss.map((p) => p[1])) - by,
+  };
+  const x0 = Math.min(world.x, box.x);
+  const y0 = Math.min(world.y, box.y);
+  const outer = grow(
+    {
+      x: x0,
+      y: y0,
+      w: Math.max(world.x + world.w, box.x + box.w) - x0,
+      h: Math.max(world.y + world.h, box.y + box.h) - y0,
+    },
+    80,
+  );
+  // Near the two ends first; failing that, everywhere.
+  for (const m of [140, Infinity]) {
+    const near = grow(box, m);
+    const last = !Number.isFinite(m) || (near.x <= outer.x && near.y <= outer.y && near.x + near.w >= outer.x + outer.w && near.y + near.h >= outer.y + outer.h);
+    const win = last ? outer : near;
+    const r = search(from, to, stub, g, extra, win);
+    if (r || last) return r;
+  }
+  return null;
+}
+
+function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, extra: Rect[], win: Rect): Pt[] | null {
+  const obs: Rect[] = [];
+  g.some(win, (k) => (obs.push(grow(g.rs[k]!, M)), false));
+  for (const r of extra) if (hits(r, win)) obs.push(grow(r, M));
+  const ss = [...from, ...to].map(stub);
+  const xs = lanes(
+    obs.flatMap((r) => [r.x, r.x + r.w]),
+    win.x,
+    win.x + win.w,
+    ss.map((p) => r2(p[0])),
+  );
+  const ys = lanes(
+    obs.flatMap((r) => [r.y, r.y + r.h]),
+    win.y,
+    win.y + win.h,
+    ss.map((p) => r2(p[1])),
+  );
+  const nx = xs.length;
+  const ny = ys.length;
+  const blocked = new Uint8Array(nx * ny);
+  for (const r of obs) {
+    const i1 = above(xs, r.x);
+    const i2 = above(xs, r.x + r.w - 1e-9);
+    const j1 = above(ys, r.y);
+    const j2 = above(ys, r.y + r.h - 1e-9);
+    for (let i = i1; i < i2; i++) {
+      if (xs[i]! >= r.x + r.w) break;
+      for (let j = j1; j < j2; j++) if (ys[j]! < r.y + r.h) blocked[i * ny + j] = 1;
+    }
+  }
+  const idx = (v: number, l: number[]) => {
+    const i = above(l, r2(v) - 0.01);
+    return i < l.length && l[i] === r2(v) ? i : -1;
+  };
+  const N = nx * ny * 4;
+  const cost = new Float64Array(N).fill(Infinity);
+  const prev = new Int32Array(N).fill(-1);
+  // A binary heap of states by cost plus the distance still to go (A*).
+  let cap = 1024;
+  let hk = new Float64Array(cap);
+  let hs = new Int32Array(cap);
+  let hn = 0;
+  const push = (c: number, s: number) => {
+    if (hn === cap) {
+      cap *= 2;
+      const k2 = new Float64Array(cap);
+      k2.set(hk);
+      hk = k2;
+      const s2 = new Int32Array(cap);
+      s2.set(hs);
+      hs = s2;
+    }
+    let i = hn++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (hk[p]! <= c) break;
+      hk[i] = hk[p]!;
+      hs[i] = hs[p]!;
+      i = p;
+    }
+    hk[i] = c;
+    hs[i] = s;
+  };
+  const pop = (): number => {
+    const top = hs[0]!;
+    hn--;
+    if (hn > 0) {
+      const lk = hk[hn]!;
+      const ls = hs[hn]!;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        if (l >= hn) break;
+        const m = l + 1 < hn && hk[l + 1]! < hk[l]! ? l + 1 : l;
+        if (hk[m]! >= lk) break;
+        hk[i] = hk[m]!;
+        hs[i] = hs[m]!;
+        i = m;
+      }
+      hk[i] = lk;
+      hs[i] = ls;
+    }
+    return top;
+  };
+  const goal = new Map<number, Port>();
+  const gx: number[] = [];
+  const gy: number[] = [];
+  for (const t of to) {
+    const s = stub(t);
+    const i = idx(s[0], xs);
+    const j = idx(s[1], ys);
+    if (i >= 0 && j >= 0 && !blocked[i * ny + j]) {
+      goal.set(i * ny + j, t);
+      gx.push(xs[i]!);
+      gy.push(ys[j]!);
+    }
+  }
+  if (!goal.size) return null;
+  // The least still to go: the distance, and a bend when the goal is not straight ahead.
+  const h = (x: number, y: number) => {
+    let b = Infinity;
+    for (let k = 0; k < gx.length; k++) {
+      const dx = Math.abs(gx[k]! - x);
+      const dy = Math.abs(gy[k]! - y);
+      b = Math.min(b, dx + dy + (dx > 0.1 && dy > 0.1 ? BEND : 0));
+    }
+    return b;
+  };
+  // cost so far plus the least still to go; on a tie, the state further along first
+  const key = (c: number, i: number, j: number) => c + h(xs[i]!, ys[j]!) - c * 1e-7;
+  const sid = (i: number, j: number, d: number) => ((i * ny + j) << 2) | d;
+  for (const f of from) {
+    const s = stub(f);
+    const i = idx(s[0], xs);
+    const j = idx(s[1], ys);
+    if (i < 0 || j < 0 || blocked[i * ny + j]) continue;
+    const id = sid(i, j, dirOf(f.d));
+    if (STUB < cost[id]!) {
+      cost[id] = STUB;
+      push(key(STUB, i, j), id);
+    }
+  }
+  let best = Infinity;
+  let end = -1;
+  let endPort: Port | null = null;
+  while (hn) {
+    const f0 = hk[0]!;
+    if (f0 >= best) break;
+    const s = pop();
+    const d = s & 3;
+    const cell = s >> 2;
+    const i = Math.floor(cell / ny);
+    const j = cell % ny;
+    const c = cost[s]!;
+    if (f0 > key(c, i, j) + 1e-9) continue; // an old entry
+    const gp = goal.get(cell);
+    if (gp) {
+      const total = c + STUB + (d === dirOf([-gp.d[0], -gp.d[1]]) ? 0 : BEND);
+      if (total < best) {
+        best = total;
+        end = s;
+        endPort = gp;
+      }
+    }
+    for (let nd = 0; nd < 4; nd++) {
+      if (nd === (d + 2) % 4) continue;
+      const ni = i + DX[nd]!;
+      const nj = j + DY[nd]!;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[ni * ny + nj]) continue;
+      const nc = c + Math.abs(xs[ni]! - xs[i]!) + Math.abs(ys[nj]! - ys[j]!) + (nd === d ? 0 : BEND);
+      const id = sid(ni, nj, nd);
+      if (nc < cost[id]!) {
+        cost[id] = nc;
+        prev[id] = s;
+        push(key(nc, ni, nj), id);
+      }
+    }
+  }
+  if (end < 0 || !endPort) return null;
+  const path: Pt[] = [];
+  for (let s = end; s >= 0; s = prev[s]!) {
+    const cell = s >> 2;
+    path.push([xs[Math.floor(cell / ny)]!, ys[cell % ny]!]);
+  }
+  path.reverse();
+  const start = from.find((f) => {
+    const s = stub(f);
+    return Math.abs(r2(s[0]) - path[0]![0]) < 0.6 && Math.abs(r2(s[1]) - path[0]![1]) < 0.6;
+  })!;
+  return simplify([start.p, ...path, endPort.p]);
+}
+
+// Drops repeated points and points in the middle of a straight run.
+function simplify(pts: Pt[]): Pt[] {
+  const out: Pt[] = [];
+  for (const p of pts) {
+    const a = out[out.length - 1];
+    if (a && Math.abs(a[0] - p[0]) < 0.5 && Math.abs(a[1] - p[1]) < 0.5) continue;
+    const b = out[out.length - 2];
+    // a is dropped only on a straight run that keeps its direction, not where the line turns back
+    const v = a && b && Math.abs(b[0] - a[0]) < 0.5 && Math.abs(a[0] - p[0]) < 0.5 && (a[1] - b[1]) * (p[1] - a[1]) >= 0;
+    const h = a && b && Math.abs(b[1] - a[1]) < 0.5 && Math.abs(a[1] - p[1]) < 0.5 && (a[0] - b[0]) * (p[0] - a[0]) >= 0;
+    if (v || h) out.pop();
+    out.push(p);
+  }
+  return out;
+}
+
+const onLine = (pts: Pt[], c: Pt) =>
+  pts.slice(1).some((q, i) => {
+    const p = pts[i]!;
+    return c[0] >= Math.min(p[0], q[0]) - 0.5 && c[0] <= Math.max(p[0], q[0]) + 0.5 && c[1] >= Math.min(p[1], q[1]) - 0.5 && c[1] <= Math.max(p[1], q[1]) + 0.5;
+  });
+
+// Points along a line, nearest first to the point `at` (0 its start, 1 its end) of the way along it.
+function along(pts: Pt[], at: number): Pt[] {
+  const seg = pts.slice(1).map((q, i) => Math.abs(q[0] - pts[i]![0]) + Math.abs(q[1] - pts[i]![1]));
+  const total = seg.reduce((s, x) => s + x, 0);
+  const step = Math.max(6, total / 240);
+  const out: { c: Pt; d: number }[] = [];
+  let run = 0;
+  seg.forEach((len, i) => {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    for (let t = 0; t <= len; t += step) {
+      const f = len ? t / len : 0;
+      out.push({
+        c: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f],
+        d: Math.abs(run + t - total * at),
+      });
+    }
+    run += len;
+  });
+  return out.sort((x, y) => x.d - y.d).map((x) => x.c);
+}
+
+const labelRect = (c: Pt, w: number): Rect => ({
+  x: c[0] - w / 2 - 3,
+  y: c[1] - LABEL_H / 2 - 3,
+  w: w + 6,
+  h: LABEL_H + 6,
+});
+const widths = (lw: number) => [...new Set([lw, Math.min(lw, 150), Math.min(lw, 110), Math.min(lw, 98), Math.min(lw, 72)])];
+
+// The label's centre and width: on its own line, covering no card, header or other label. The preferred
+// point first, then the free point nearest `at` along the line; a narrower label (its text is cut short)
+// when the full one fits nowhere.
+function label(pts: Pt[], lw: number, free: (r: Rect) => boolean, prefer: Pt, at: number): { c: Pt; w: number; ok: boolean } {
+  const cands = [...(onLine(pts, prefer) ? [prefer] : []), ...along(pts, at)];
+  for (const w of widths(lw)) {
+    const c = cands.find((x) => free(labelRect(x, w)));
+    if (c) return { c, w, ok: true };
+  }
+  return { c: cands[0] ?? prefer, w: Math.min(lw, 72), ok: false };
+}
+
+// Free places for a label of width `w` near `near`, nearest first, with room for a line to run
+// straight through it from both sides.
+function spots(near: Pt, w: number, free: (r: Rect) => boolean, inside: Rect, max = 4, reach = 1500): Pt[] {
+  const S = 24;
+  const out: Pt[] = [];
+  const spare: Pt[] = []; // outside the boxes: the map grows for these, so only when there is no other
+  const room = (c: Pt): Rect => ({
+    x: c[0] - w / 2 - STUB - M - 1,
+    y: c[1] - LABEL_H / 2 - 3,
+    w: w + 2 * (STUB + M + 1),
+    h: LABEL_H + 6,
+  });
+  const x0 = Math.round(near[0]);
+  const y0 = Math.round(near[1]);
+  for (let k = 0; k * S <= reach && out.length < max; k++) {
+    const ring: Pt[] = [];
+    if (!k) ring.push([x0, y0]);
+    for (let t = -k; t <= k && k; t++) {
+      ring.push([x0 + t * S, y0 - k * S], [x0 + t * S, y0 + k * S]);
+      if (Math.abs(t) < k) ring.push([x0 - k * S, y0 + t * S], [x0 + k * S, y0 + t * S]);
+    }
+    ring.sort((p, q) => Math.hypot(p[0] - x0, p[1] - y0) - Math.hypot(q[0] - x0, q[1] - y0));
+    for (const c of ring) {
+      if (out.length >= max) break;
+      const r = room(c);
+      const within = r.x >= inside.x && r.y >= inside.y && r.x + r.w <= inside.x + inside.w && r.y + r.h <= inside.y + inside.h;
+      if (!within && (spare.length >= max || k * S > 3 * Math.max(inside.w, inside.h))) continue;
+      if (free(r)) (within ? out : spare).push(c);
+    }
+    if (!out.length && spare.length >= max && k * S > Math.max(inside.w, inside.h)) break;
+  }
+  return [...out, ...spare];
+}
+
+// The prototype's line for a pair, and where it put the label; null where it has no line for one.
+function classic<M extends MapMsg>(
+  pos: Record<string, Box>,
+  regs: Box[],
+  p: MapPair<M>,
+  chat: (id: string) => MapChat | undefined,
+  st: { trunk: Record<string, number>; lev: Record<string, number>; g: number },
+): { pts: Pt[]; px: number; py: number; ar: string } | null {
+  const a = pos[p.from]!;
+  const b = pos[p.to]!;
+  const ca = chat(p.from);
+  const cb = chat(p.to);
+  if (ca && cb && (ca.parent === cb.id || cb.parent === ca.id)) {
+    const down = cb.parent === ca.id;
+    const P = down ? a : b;
+    const K = down ? b : a;
+    const pid = down ? ca.id : cb.id;
     const d = cx(K) - cx(P);
     const s = Math.abs(d) < 4 ? 0 : Math.sign(d);
-    const k = (trunk[pid + s] = (trunk[pid + s] ?? -1) + 1);
+    const k = (st.trunk[pid + s] = (st.trunk[pid + s] ?? -1) + 1);
     const o = 8 + 7 * k;
     const m = bot(P) + 38 - o;
-    const side = trunk[pid + 1] != null ? -10 : 10;
+    const side = st.trunk[pid + 1] != null ? -10 : 10;
     const pts: Pt[] = s
       ? [
           [cx(P) + s * o, bot(P)],
@@ -314,101 +990,389 @@ export function route<M extends MapMsg>(
           [cx(P) + side, bot(P)],
           [cx(K) + side, K.y],
         ];
-    out.push({ p, pts: down ? pts : pts.reverse(), px: cx(K), py: K.y - 20, ar: down ? '↓' : '↑' });
+    return {
+      pts: down ? pts : pts.reverse(),
+      px: cx(K) + (s ? s * 10 : side),
+      py: K.y - 20,
+      ar: down ? '↓' : '↑',
+    };
   }
-  for (const { p, a, b, ca, cb } of rest) {
-    const right = cx(b) > cx(a);
-    if (ca && cb && ca.task && ca.task === cb.task && ca.parent && ca.parent === cb.parent) {
-      const k = (lev[ca.task] = (lev[ca.task] ?? -1) + 1);
-      const y = Math.max(bot(a), bot(b)) + 46 + 32 * k;
-      out.push({
-        p,
-        pts: [
-          [cx(a) + 64, bot(a)],
-          [cx(a) + 64, y],
-          [cx(b) + 64, y],
-          [cx(b) + 64, bot(b)],
-        ],
-        px: (cx(a) + cx(b)) / 2 + 64,
-        py: y,
-        ar: right ? '→' : '←',
-      });
-      continue;
+  const right = cx(b) > cx(a);
+  if (ca && cb && ca.task && ca.task === cb.task && ca.parent && ca.parent === cb.parent) {
+    const k = (st.lev[ca.task] = (st.lev[ca.task] ?? -1) + 1);
+    const y = Math.max(bot(a), bot(b)) + 46 + 32 * k;
+    return {
+      pts: [
+        [cx(a) + 64, bot(a)],
+        [cx(a) + 64, y],
+        [cx(b) + 64, y],
+        [cx(b) + 64, bot(b)],
+      ],
+      px: (cx(a) + cx(b)) / 2 + 64,
+      py: y,
+      ar: right ? '→' : '←',
+    };
+  }
+  const ra = a.reg;
+  const rb = b.reg;
+  if (!ra || !rb) return null;
+  const off = (st.g++ % 4) * 10;
+  if (a.proj && Math.abs(cx(a) - cx(b)) < 4) {
+    const dn = b.y > a.y;
+    const x = cx(a) + off;
+    const pts: Pt[] = dn
+      ? [
+          [x, bot(a)],
+          [x, b.y],
+        ]
+      : [
+          [x, a.y],
+          [x, bot(b)],
+        ];
+    return {
+      pts,
+      px: x,
+      py: (pts[0]![1] + pts[1]![1]) / 2,
+      ar: dn ? '↓' : '↑',
+    };
+  }
+  const exit = (n: Box, gx: number): Pt[] =>
+    n.root
+      ? [
+          [gx > cx(n) ? n.x + n.w : n.x, n.y + n.h / 2 + off],
+          [gx, n.y + n.h / 2 + off],
+        ]
+      : [
+          [cx(n) + (gx > cx(n) ? 84 : -84), bot(n)],
+          [cx(n) + (gx > cx(n) ? 84 : -84), n.reg!.y + n.reg!.h - 12],
+          [gx, n.reg!.y + n.reg!.h - 12],
+        ];
+  const L = ra.x + ra.w <= rb.x;
+  const R = rb.x + rb.w <= ra.x;
+  let pts: Pt[] | undefined;
+  if (L || R) {
+    const lo = L ? ra.x + ra.w : rb.x + rb.w;
+    const hi = L ? rb.x : ra.x;
+    const near = regs.filter((r) => r !== ra && r !== rb);
+    const via = (gx: number) => [...exit(a, gx), ...exit(b, gx).reverse()];
+    pts = [(lo + hi) / 2 + off - 10, hi - 40 - off, lo + 26 + off].map(via).find(
+      (q) =>
+        !crosses(
+          q,
+          near.map((r) => grow(r, 8)),
+        ),
+    );
+    if (!pts) {
+      const yb = Math.max(ra.y + ra.h, rb.y + rb.h, ...near.map((r) => r.y + r.h)) + 24 + off;
+      const ga = L ? ra.x + ra.w + 26 + off : ra.x - 26 - off;
+      const gb = L ? rb.x - 26 - off : rb.x + rb.w + 26 + off;
+      pts = [...exit(a, ga), [ga, yb], [gb, yb], ...exit(b, gb).reverse()];
     }
-    const ra = a.reg!;
-    const rb = b.reg!;
-    const off = (g++ % 4) * 10;
-    if (a.proj && Math.abs(cx(a) - cx(b)) < 4) {
-      const dn = b.y > a.y;
-      const x = cx(a) + off;
-      const pts: Pt[] = dn
-        ? [
-            [x, bot(a)],
-            [x, b.y],
-          ]
-        : [
-            [x, a.y],
-            [x, bot(b)],
-          ];
-      out.push({ p, pts, px: x, py: (pts[0]![1] + pts[1]![1]) / 2, ar: dn ? '↓' : '↑' });
-      continue;
+  } else {
+    const gx = Math.max(ra.x + ra.w, rb.x + rb.w) + 26 + off;
+    pts = [...exit(a, gx), ...exit(b, gx).reverse()];
+  }
+  const mid = longest(pts);
+  return { pts, px: mid[0], py: mid[1], ar: right ? '→' : '←' };
+}
+
+// The middle of the longest segment, preferring short horizontal ones (the prototype's label spot).
+function longest(pts: Pt[]): Pt {
+  let best = -1;
+  let out: Pt = pts[0]!;
+  for (let i = 1; i < pts.length; i++) {
+    const w = Math.abs(pts[i]![0] - pts[i - 1]![0]);
+    const l = w + Math.abs(pts[i]![1] - pts[i - 1]![1]) + (w > 200 ? 1e4 : 0);
+    if (l > best) {
+      best = l;
+      out = [(pts[i]![0] + pts[i - 1]![0]) / 2, (pts[i]![1] + pts[i - 1]![1]) / 2];
     }
-    const exit = (n: Box, gx: number): Pt[] =>
-      n.root
-        ? [
-            [gx > cx(n) ? n.x + n.w : n.x, n.y + n.h / 2 + off],
-            [gx, n.y + n.h / 2 + off],
-          ]
-        : [
-            [cx(n) + (gx > cx(n) ? 84 : -84), bot(n)],
-            [cx(n) + (gx > cx(n) ? 84 : -84), n.reg!.y + n.reg!.h - 12],
-            [gx, n.reg!.y + n.reg!.h - 12],
-          ];
-    const L = ra.x + ra.w <= rb.x;
-    const R = rb.x + rb.w <= ra.x;
-    let pts: Pt[] | undefined;
-    if (L || R) {
-      const lo = L ? ra.x + ra.w : rb.x + rb.w;
-      const hi = L ? rb.x : ra.x;
-      const near = regs.filter((r) => r !== ra && r !== rb);
-      const free = (q: Pt[]) =>
-        near.every((r) =>
-          q.every(
-            (v, i) =>
-              !i ||
-              Math.max(v[0], q[i - 1]![0]) < r.x - 8 ||
-              Math.min(v[0], q[i - 1]![0]) > r.x + r.w + 8 ||
-              Math.max(v[1], q[i - 1]![1]) < r.y - 8 ||
-              Math.min(v[1], q[i - 1]![1]) > r.y + r.h + 8,
-          ),
-        );
-      const via = (gx: number) => [...exit(a, gx), ...exit(b, gx).reverse()];
-      pts = [(lo + hi) / 2 + off - 10, hi - 40 - off, lo + 26 + off].map(via).find(free);
-      if (!pts) {
-        const yb = Math.max(ra.y + ra.h, rb.y + rb.h, ...near.map((r) => r.y + r.h)) + 24 + off;
-        const ga = L ? ra.x + ra.w + 26 + off : ra.x - 26 - off;
-        const gb = L ? rb.x - 26 - off : rb.x + rb.w + 26 + off;
-        pts = [...exit(a, ga), [ga, yb], [gb, yb], ...exit(b, gb).reverse()];
-      }
-    } else {
-      const gx = Math.max(ra.x + ra.w, rb.x + rb.w) + 26 + off;
-      pts = [...exit(a, gx), ...exit(b, gx).reverse()];
-    }
-    let best = -1;
-    let px = 0;
-    let py = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const w = Math.abs(pts[i]![0] - pts[i - 1]![0]);
-      const l = w + Math.abs(pts[i]![1] - pts[i - 1]![1]) + (w > 200 ? 1e4 : 0);
-      if (l > best) {
-        best = l;
-        px = (pts[i]![0] + pts[i - 1]![0]) / 2;
-        py = (pts[i]![1] + pts[i - 1]![1]) / 2;
-      }
-    }
-    out.push({ p, pts, px, py, ar: right ? '→' : '←' });
   }
   return out;
+}
+
+// The boxes of a view and where they are, with the line from each master to each chat it manages.
+// It does not depend on messages: lines for those are drawn on top of it (routeMap).
+export interface Board {
+  pos: Record<string, Box>;
+  regs: Region[];
+  boss: Pt[][];
+  n: number;
+}
+
+// Every box and task header, to keep lines and labels off them.
+function cardGrid(pos: Record<string, Box>, regs: Region[]): Grid {
+  const g = new Grid();
+  for (const [k, b] of Object.entries(pos)) g.add(solid(b), k);
+  for (const r of regs) g.add({ x: r.x, y: r.y, w: r.w, h: RHEAD }, 'head:' + r.t);
+  return g;
+}
+
+function worldOf(pos: Record<string, Box>, regs: Region[]): Rect {
+  const rs = [...Object.values(pos).map(solid), ...regs];
+  if (!rs.length) return { x: 0, y: 0, w: 400, h: 200 };
+  const x = Math.min(...rs.map((r) => r.x));
+  const y = Math.min(...rs.map((r) => r.y));
+  return {
+    x,
+    y,
+    w: Math.max(...rs.map((r) => r.x + r.w)) - x,
+    h: Math.max(...rs.map((r) => r.y + r.h)) - y,
+  };
+}
+
+function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Rect): Pt[][] {
+  const boss: Pt[][] = [];
+  for (const c of input.chats) {
+    const n = pos[c.id];
+    const b = c.parent ? pos[c.parent] : undefined;
+    if (!n || !b || b.proj || b.port) continue;
+    const x = cx(b);
+    const y = bot(b);
+    const X = cx(n);
+    const pref: Pt[] =
+      Math.abs(X - x) < 2
+        ? [
+            [x, y],
+            [X, n.y],
+          ]
+        : [
+            [x, y],
+            [x, y + 38],
+            [X, y + 38],
+            [X, n.y],
+          ];
+    // The prototype's line where it is clear: a chat under its master, in the same tree.
+    if (n.y >= y + 38 + 12 && !hitsAny(g, pref, [c.id, c.parent!], M - 2)) {
+      boss.push(pref);
+      continue;
+    }
+    // A master that staffs a task, or a loop of masters after a hand-over: around the cards.
+    const side = (k: Box): Port[] => [
+      { p: [k.x + k.w, k.y + k.h / 2], d: [1, 0] },
+      { p: [k.x, k.y + k.h / 2], d: [-1, 0] },
+    ];
+    const r = orth([{ p: [x, y + (b.foot ?? 0)], d: [0, 1] }, ...side(b)], [{ p: [X, n.y], d: [0, -1] }, ...side(n)], g, [], world);
+    boss.push(r ?? pref);
+  }
+  return boss;
+}
+
+function boardOf(input: MapInput, placed: Placed): Board {
+  const world = worldOf(placed.pos, placed.regs);
+  return {
+    ...placed,
+    boss: bossLines(input, placed.pos, cardGrid(placed.pos, placed.regs), world),
+  };
+}
+
+// Lines for the messages on a board, each with its label; boxes for chats of other projects that
+// message this one go in a column to the right.
+export function routeMap<M extends MapMsg>(input: MapInput, board: Board, ps: MapPair<M>[]): Layout<M> {
+  const pos: Record<string, Box> = { ...board.pos };
+  const { regs } = board;
+  const ports = [...new Set(ps.flatMap((p) => [p.from, p.to]).filter((e) => e.startsWith('port:')))];
+  if (ports.length) {
+    const w0 = worldOf(board.pos, regs);
+    let y = w0.y;
+    const x = Object.keys(board.pos).length ? w0.x + w0.w + gaps(input).gx : 0;
+    for (const k of ports) {
+      const o: Box = (pos[k] = {
+        x,
+        y,
+        w: W,
+        h: PORT_H,
+        root: true,
+        port: true,
+      });
+      o.reg = o;
+      y += PORT_H + 44;
+    }
+  }
+  const byId = new Map(input.chats.map((c) => [c.id, c]));
+  const chat = (id: string) => byId.get(id);
+  const g = cardGrid(pos, regs);
+  const world = worldOf(pos, regs);
+  const labels = new Grid();
+  const free = (r: Rect) => !g.some(r, (k) => hits(r, g.rs[k]!)) && !labels.some(r, (k) => hits(r, labels.rs[k]!));
+
+  const rs: Route<M>[] = [];
+  const st = {
+    trunk: {} as Record<string, number>,
+    lev: {} as Record<string, number>,
+    g: 0,
+  };
+  const obstacles = [...regs, ...Object.values(pos).filter((b) => b.suggest)];
+  // Lines between a chat and its master first, nearest first, as the prototype stacks their trunks.
+  const order = ps
+    .map((p) => ({ p, a: pos[p.from], b: pos[p.to] }))
+    .filter((x): x is { p: MapPair<M>; a: Box; b: Box } => !!x.a && !!x.b)
+    .map((x) => {
+      const ca = chat(x.p.from);
+      const cb = chat(x.p.to);
+      const pc = !!ca && !!cb && (ca.parent === cb.id || cb.parent === ca.id);
+      return { ...x, pc, d: pc ? Math.abs(cx(x.a) - cx(x.b)) : Infinity };
+    })
+    .sort((x, y) => x.d - y.d);
+  for (const { p, a, b, pc } of order) {
+    const lw = Math.min(LABEL_W, p.m.lw ?? LABEL_W);
+    const own = [p.from, p.to];
+    const down = pc && chat(p.to)?.parent === p.from;
+    const up = pc && !down;
+    const K = down ? b : a; // the managed chat, for a line between a chat and its master
+    const at = pc ? (down ? 0.85 : 0.15) : 0.5;
+    const ar = pc ? (down ? '↓' : '↑') : cx(b) > cx(a) ? '→' : '←';
+    const routed = (exact: boolean) => {
+      const from: Port[] = exact && down ? [{ p: [cx(a) + 10, bot(a) + (a.foot ?? 0)], d: [0, 1] }] : exact && up ? [{ p: [cx(a) + 10, a.y], d: [0, -1] }] : ports4(a);
+      const to: Port[] = exact && down ? [{ p: [cx(b) + 10, b.y], d: [0, -1] }] : exact && up ? [{ p: [cx(b) + 10, bot(b) + (b.foot ?? 0)], d: [0, 1] }] : ports4(b);
+      const pts = orth(from, to, g, [], world);
+      if (!pts) return null;
+      const end = down ? pts[pts.length - 1]! : pts[0]!;
+      const prefer: Pt = pc ? [end[0], K.y - 20] : longest(pts);
+      return { pts, px: prefer[0], py: prefer[1], ar };
+    };
+    // The prototype's line if it is clear, else one around the cards.
+    const tries = [() => classic(pos, obstacles, p, chat, st), ...(pc ? [() => routed(true)] : []), () => routed(false)];
+    let pick: {
+      r: { pts: Pt[]; ar: string };
+      l: { c: Pt; w: number; ok: boolean };
+    } | null = null;
+    for (const t of tries) {
+      const r = t();
+      // not through another card, nor back through its own two
+      if (!r || hitsAny(g, r.pts, own, M - 2) || crosses(r.pts, [grow(a, -1), grow(b, -1)])) continue;
+      const l = label(r.pts, lw, free, [r.px, r.py], at);
+      if (!pick || (l.ok && !pick.l.ok)) pick = { r, l };
+      if (l.ok) break;
+    }
+    // No room for the label on those: find room for it first, and draw the line through it.
+    if (!pick?.l.ok) {
+      const mid: Pt = [(cx(a) + cx(b)) / 2, (a.y + a.h / 2 + b.y + b.h / 2) / 2];
+      search: for (const w of [...new Set([lw, Math.min(lw, 110), Math.min(lw, 72)])])
+        for (const c of spots(mid, w, free, world)) {
+          const box: Rect = {
+            x: c[0] - w / 2,
+            y: c[1] - LABEL_H / 2,
+            w,
+            h: LABEL_H,
+          };
+          const l: Port = { p: [box.x, c[1]], d: [-1, 0] };
+          const r: Port = { p: [box.x + w, c[1]], d: [1, 0] };
+          // Through the label from left to right or from right to left, whichever is shorter.
+          let best: { pts: Pt[]; len: number; ltr: boolean } | null = null;
+          for (const ltr of [true, false]) {
+            const h1 = orth(ports4(a), [ltr ? l : r], g, [box], world);
+            const h2 = h1 && orth([ltr ? r : l], ports4(b), g, [box], world);
+            if (!h1 || !h2) continue;
+            const pts = simplify([...h1, ...h2]);
+            const len = pts.slice(1).reduce((t, q, i) => t + Math.abs(q[0] - pts[i]![0]) + Math.abs(q[1] - pts[i]![1]), 0);
+            if (!best || len < best.len) best = { pts, len, ltr };
+          }
+          if (!best) continue;
+          pick = {
+            r: { pts: best.pts, ar: pc ? ar : best.ltr ? '→' : '←' },
+            l: { c, w, ok: true },
+          };
+          break search;
+        }
+    }
+    if (!pick) {
+      const q: Pt[] = [
+        [cx(a), a.y + a.h / 2],
+        [cx(b), b.y + b.h / 2],
+      ];
+      pick = {
+        r: { pts: q, ar },
+        l: label(q, lw, free, [(q[0]![0] + q[1]![0]) / 2, (q[0]![1] + q[1]![1]) / 2], 0.5),
+      };
+    }
+    const { r, l } = pick;
+    labels.add({ x: l.c[0] - l.w / 2, y: l.c[1] - LABEL_H / 2, w: l.w, h: LABEL_H }, p.k);
+    rs.push({ p, pts: r.pts, px: l.c[0], py: l.c[1], lw: l.w, ar: r.ar });
+  }
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const r of [...Object.values(pos).map(solid), ...regs]) {
+    xs.push(r.x, r.x + r.w);
+    ys.push(r.y, r.y + r.h);
+  }
+  for (const l of [...rs.map((r) => r.pts), ...board.boss])
+    for (const q of l) {
+      xs.push(q[0]);
+      ys.push(q[1]);
+    }
+  for (const r of rs) {
+    xs.push(r.px - r.lw / 2, r.px + r.lw / 2);
+    ys.push(r.py - LABEL_H, r.py + LABEL_H);
+  }
+  if (!xs.length) {
+    xs.push(0, 400);
+    ys.push(0, 200);
+  }
+  const lo = (l: number[]) => l.reduce((m, v) => (v < m ? v : m), Infinity);
+  const hi = (l: number[]) => l.reduce((m, v) => (v > m ? v : m), -Infinity);
+  const x0 = lo(xs);
+  const y0 = lo(ys);
+  return {
+    pos,
+    regs,
+    rs,
+    boss: board.boss,
+    x0,
+    y0,
+    w: hi(xs) - x0,
+    h: hi(ys) - y0,
+    n: board.n + (ports.length ? 1 : 0),
+  };
+}
+
+function placeShape(input: MapInput, prep: Prep, shape: Shape): Board {
+  const { items: list, out } = items(prep, shape);
+  pack(input, list, shape.wrap, true);
+  return boardOf(input, out);
+}
+
+export interface Area {
+  width: number;
+  height: number;
+}
+
+const fitOf = (l: { w: number; h: number }, box: Area) => Math.min((box.width - 48) / l.w, (box.height - 76) / l.h);
+
+// Tries the packings and keeps the one that shows the map largest in the area; among those that all
+// fit at full size, the most compact one.
+export function placeMap(input: MapInput, box: Area): Board {
+  const prep = prepare(input);
+  let best: { shape: Shape; list: Item[]; out: Placed } | null = null;
+  let score: [number, number] = [-1, -1];
+  for (const x of shapesOf(prep)) {
+    const e = pack(input, x.list, x.shape.wrap, false);
+    // Room for labels on lines that leave the boxes.
+    const f = e.w ? fitOf({ w: e.w + 40, h: e.h + 24 }, box) : 1;
+    const sc: [number, number] = [Math.min(1, f), f];
+    if (sc[0] > score[0] + 0.001 || (Math.abs(sc[0] - score[0]) <= 0.001 && sc[1] > score[1] + 0.001)) {
+      best = x;
+      score = sc;
+    }
+  }
+  if (!best)
+    return placeShape(input, prep, {
+      wrap: Infinity,
+      leaf: Infinity,
+      single: 1,
+      stack: false,
+    });
+  pack(input, best.list, best.shape.wrap, true);
+  return boardOf(input, best.out);
+}
+
+export function build<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], shape: Shape): Layout<M> {
+  return routeMap(input, placeShape(input, prepare(input), shape), ps);
+}
+
+export function chooseLayout<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], box: Area): Layout<M> {
+  return routeMap(input, placeMap(input, box), ps);
 }
 
 // An SVG path through the points with rounded corners.
@@ -427,64 +1391,14 @@ export function round(input: Pt[], r = 8): string {
   return d + `L${pts[pts.length - 1]}`;
 }
 
-// Lines from each master down to the chats it manages.
-export function bossLines(L: Layout, input: MapInput): string[] {
-  const out: string[] = [];
-  for (const c of input.chats) {
-    const n = L.pos[c.id];
-    const b = c.parent ? L.pos[c.parent] : undefined;
-    if (!n || !b || b.proj || b.port) continue;
-    const x = b.x + W / 2;
-    const y = b.y + b.h;
-    const X = n.x + W / 2;
-    out.push(
-      round(
-        Math.abs(X - x) < 2
-          ? [
-              [x, y],
-              [X, n.y],
-            ]
-          : [
-              [x, y],
-              [x, y + 38],
-              [X, y + 38],
-              [X, n.y],
-            ],
-      ),
-    );
-  }
-  return out;
-}
-
-export interface Area {
-  width: number;
-  height: number;
-}
-
-const fitOf = (l: Layout, box: Area) => Math.min((box.width - 48) / l.w, (box.height - 76) / l.h);
-
-// Try one to four columns and keep the one that fits the area best.
-export function chooseLayout<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], box: Area): Layout<M> {
-  let L = build(input, 1, ps);
-  for (let i = 2; i <= Math.min(4, L.n); i++) {
-    const t = build(input, i, ps);
-    if (Math.min(1, fitOf(t, box)) > Math.min(1, fitOf(L, box)) + 0.001) L = t;
-  }
-  return L;
-}
-
 // Scale and offset that fit the map in the area; a selected box stays in view when it does not fit.
 export function fitTransform(L: Layout, box: Area, sel?: Box): { scale: number; tx: number; ty: number } {
   const scale = Math.max(0.74, Math.min(1, (box.width - 48) / L.w, (box.height - 76) / L.h));
   const w = L.w * scale;
   const h = L.h * scale;
   const hold = (v: number, size: number, room: number) => Math.max(room - size - 16, Math.min(16, v));
-  let tx =
-    w > box.width - 32 ? hold(sel ? box.width / 2 - (sel.x + sel.w / 2 - L.x0) * scale : 16, w, box.width) : (box.width - w) / 2;
-  let ty =
-    h > box.height - 60
-      ? hold(sel ? box.height / 2 - (sel.y + sel.h / 2 - L.y0) * scale : 16, h, box.height - 36)
-      : Math.max(16, (box.height - 36 - h) / 2);
+  let tx = w > box.width - 32 ? hold(sel ? box.width / 2 - (sel.x + sel.w / 2 - L.x0) * scale : 16, w, box.width) : (box.width - w) / 2;
+  let ty = h > box.height - 60 ? hold(sel ? box.height / 2 - (sel.y + sel.h / 2 - L.y0) * scale : 16, h, box.height - 36) : Math.max(16, (box.height - 36 - h) / 2);
   tx -= L.x0 * scale;
   ty -= L.y0 * scale;
   return { scale, tx, ty };

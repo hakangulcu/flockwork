@@ -44,7 +44,14 @@ const csp = (connection: ConnectionInfo) =>
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.setName('Orchestrator');
 
+// One app per data folder: Electron keeps its own files next to the engine's data (the default folder
+// is the same for both), so an app on another ORCHESTRATOR_DATA_DIR runs beside this one.
+if (process.env.ORCHESTRATOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.ORCHESTRATOR_DATA_DIR));
 if (!app.requestSingleInstanceLock()) {
+  console.error(
+    `Orchestrator already runs with its data in ${app.getPath('userData')}, so this one quits. ` +
+      'To run another beside it, give it its own ORCHESTRATOR_DATA_DIR.',
+  );
   app.quit(); // one app, one engine
 } else {
   main();

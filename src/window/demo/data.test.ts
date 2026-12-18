@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '../../shared/protocol';
 import { mapInput, mapMessages } from '../map/MapView';
-import { build, pairs } from '../map/layout';
+import { build, chooseLayout, crosses, pairs, shapes } from '../map/layout';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
+import { withCrowd } from './crowd';
 import { makeDemo } from './data';
 
 // Demo data is typed against protocol.ts (npm run typecheck); these tests check it hangs together,
 // so demo mode never draws a card for a chat, account or task that does not exist.
-const demo = makeDemo(Date.parse('2026-12-17T12:00:00Z'));
-const state = demo.events.reduce(reduce, initialState);
-const app = state.app!;
+const T = Date.parse('2026-12-17T12:00:00Z');
 
-describe('demo data', () => {
+describe.each([
+  ['demo data', makeDemo(T)],
+  ['demo data with the busy project', withCrowd(makeDemo(T), T)],
+  ['demo data with the busy project in a task', withCrowd(makeDemo(T), T, true)],
+])('%s', (_, demo) => {
+  const state = demo.events.reduce(reduce, initialState);
+  const app = state.app!;
+
   it('starts with a snapshot and refers only to things in it', () => {
     expect(demo.events[0]!.type).toBe('snapshot');
     const chats = new Set(app.chats.map((c) => c.id));
@@ -41,21 +47,24 @@ describe('demo data', () => {
     }
   });
 
-  it('lays out every project without cards overlapping', () => {
-    const model = new Model(app, state.transcripts, new Set(), Date.parse('2026-12-17T12:00:00Z'));
+  it('lays out every project without cards overlapping, and draws no line through a card it does not connect', () => {
+    const model = new Model(app, state.transcripts, new Set(), T);
     for (const view of ['all', ...app.projects.map((p) => p.id)]) {
       const input = mapInput(model, view);
       const ps = pairs(input, mapMessages(model));
-      for (let cols = 1; cols <= 4; cols++) {
-        const L = build(input, cols, ps);
+      for (const shape of shapes(input)) {
+        const L = build(input, ps, shape);
         const boxes = Object.entries(L.pos);
         for (const [i, [ka, a]] of boxes.entries())
           for (const [kb, b] of boxes.slice(i + 1)) {
             const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-            expect(apart, `${view} cols=${cols}: ${ka} and ${kb} overlap`).toBe(true);
+            expect(apart, `${view} ${JSON.stringify(shape)}: ${ka} and ${kb} overlap`).toBe(true);
           }
         for (const r of L.rs) for (const p of r.pts) expect(Number.isFinite(p[0]) && Number.isFinite(p[1])).toBe(true);
       }
+      const L = chooseLayout(input, ps, { width: 1194, height: 676 });
+      const others = (own: string[]) => Object.entries(L.pos).filter(([k]) => !own.includes(k)).map(([, b]) => ({ ...b, h: b.h + (b.foot ?? 0) }));
+      for (const r of L.rs) expect(crosses(r.pts, others([r.p.from, r.p.to])), `${view}: line ${r.p.k}`).toBe(false);
     }
   });
 });

@@ -11,15 +11,19 @@ export interface ClientState {
   // Permission requests the user answered, per chat, with the chat's last transcript seq at that moment:
   // an answer counts only in the turn it was given (a new process may reuse the id).
   answered: Record<Id, { requestId: string; seq: number }[]>;
+  // Chats the engine reported idle between starting and working: shown as starting until they work,
+  // or until the window lets go of them ('start_settled').
+  held: Record<Id, true>;
 }
 
 export type ClientAction =
   | EngineEvent
   | { type: 'older_messages'; messages: Message[] } // reply to get_messages
   | { type: 'transcript_batch'; events: TranscriptEvent[] } // reply to get_transcript
-  | { type: 'permission_answered'; chatId: Id; requestId: string }; // the engine took the answer
+  | { type: 'permission_answered'; chatId: Id; requestId: string } // the engine took the answer
+  | { type: 'start_settled'; chatId: Id }; // a chat held as starting is shown as the engine has it
 
-export const initialState: ClientState = { app: null, transcripts: {}, liveMessageId: null, answered: {} };
+export const initialState: ClientState = { app: null, transcripts: {}, liveMessageId: null, answered: {}, held: {} };
 
 function upsert<T>(list: T[], item: T, same: (a: T, b: T) => boolean): T[] {
   const i = list.findIndex((x) => same(x, item));
@@ -52,7 +56,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     const ids = new Set(action.state.chats.map((c) => c.id));
     const transcripts: Record<Id, TranscriptEvent[]> = {};
     for (const [id, list] of Object.entries(state.transcripts)) if (ids.has(id)) transcripts[id] = list;
-    return { app: action.state, transcripts, liveMessageId: null, answered: state.answered };
+    return { app: action.state, transcripts, liveMessageId: null, answered: state.answered, held: {} };
   }
   const app = state.app;
   if (!app) return state; // nothing to apply to before the first snapshot
@@ -66,8 +70,26 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, projects: upsert(app.projects, action.project, (a, b) => a.id === b.id) } };
     case 'task':
       return { ...state, app: { ...app, tasks: upsert(app.tasks, action.task, (a, b) => a.id === b.id) } };
-    case 'chat':
-      return { ...state, app: { ...app, chats: upsert(app.chats, action.chat, (a, b) => a.id === b.id) } };
+    case 'chat': {
+      // A chat that starts goes starting, idle, working: the idle in between is not shown.
+      const was = app.chats.find((c) => c.id === action.chat.id)?.state;
+      const hold = action.chat.state === 'idle' && was === 'starting';
+      const chat = hold ? { ...action.chat, state: 'starting' as const } : action.chat;
+      let held = state.held;
+      if (hold !== !!held[chat.id]) {
+        held = { ...held };
+        if (hold) held[chat.id] = true;
+        else delete held[chat.id];
+      }
+      return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id) }, held };
+    }
+    case 'start_settled': {
+      if (!state.held[action.chatId]) return state;
+      const held = { ...state.held };
+      delete held[action.chatId];
+      const chats = app.chats.map((c) => (c.id === action.chatId && c.state === 'starting' ? { ...c, state: 'idle' as const } : c));
+      return { ...state, app: { ...app, chats }, held };
+    }
     case 'pair':
       return { ...state, app: { ...app, pairs: upsert(app.pairs, action.pair, (a, b) => a.a === b.a && a.b === b.b) } };
     case 'rules':

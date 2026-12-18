@@ -1,7 +1,7 @@
 // The parts around the map: project tabs, the chat tree, the Messages log and the status bar.
 import type { Chat, Id, Message } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
-import { Model, ago, firstSentence, isRunning, needsYou, restAfterFirst, until } from '../model';
+import { Model, ago, clock, isRunning, limitsText, needsYou, preview, restAfterFirst, until } from '../model';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -277,7 +277,7 @@ export function Log(props: {
                 <Who model={model} id={m.from} view={view} />
                 <span className="s">→</span>
                 <Who model={model} id={m.to} view={view} />
-                <span>{firstSentence(m.text)}</span>
+                <span>{preview(m.text)}</span>
                 <span className="s">{status}</span>
                 {o && (
                   <span className="full">
@@ -312,8 +312,7 @@ export function Log(props: {
 
 export function StatusBar({ model, status, engineNote }: { model: Model; status: ConnectionStatus; engineNote: string }) {
   const live = model.chats.filter((c) => model.live(c));
-  const how = model.messages.map(Model.how).filter((h) => h);
-  const same = how.filter((h) => h!.k === 'same').length;
+  const jobs = model.handedOut();
   return (
     <div className="status">
       {model.offline ? (
@@ -327,42 +326,25 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
           {live.filter((c) => c.state === 'working').length} working
         </span>
       )}
-      <span className="opt">
-        Work handed out: {same} to a chat that knew it, {how.length - same} to a new chat
+      <span className="opt" title="Jobs a master gave its chats: to a chat it already had, or to a chat it opened for it">
+        Jobs: {jobs.same} to a chat that knew it, {jobs.fresh} to a new chat
       </span>
       <span className="r" />
       {model.accounts.map((a) => {
-        const l = model.limits(a.id);
-        const w = (label: string, x: { usedPct: number; resetsAt: string | null } | null | undefined) => {
-          if (!x) return null;
-          const left = Math.max(0, 100 - Math.round(x.usedPct));
-          return (
-            <span
-              className={left === 0 ? 'out' : left <= 20 ? 'low' : ''}
-              title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}
-            >
-              {label} {left}% left
-            </span>
-          );
-        };
+        const l = limitsText(a, model.limits(a.id), model.now);
         return (
-          <span
-            key={a.id}
-            className="lim"
-            title={l?.reported === false ? `${a.name}: its CLI reports no limits` : l ? `${a.name}: limit left, as of ${ago(l.updatedAt, model.now)}` : `${a.name}: limit left`}
-          >
+          <span key={a.id} className="lim" title={`${a.name}: limit left${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`}>
             <Own account={a} />
-            {l?.reported === false ? (
-              <span>limits not reported</span>
-            ) : l ? (
-              <>
-                {w('5h', l.fiveHour)}
-                {l.fiveHour && l.weekly && <span className="wk">·</span>}
-                {l.weekly && <span className="wk">{w('week', l.weekly)}</span>}
-              </>
-            ) : (
-              <span>limit unknown</span>
-            )}
+            {l.parts.map((x, i) => (
+              <span key={x.label} className={i ? 'wk' : ''}>
+                {i > 0 && '· '}
+                <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''} title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}>
+                  {x.label} {x.left}% left
+                </span>
+              </span>
+            ))}
+            {l.asOf && <span className="wk">as of {clock(l.asOf)}</span>}
+            {l.none && <span>{l.none}</span>}
           </span>
         );
       })}

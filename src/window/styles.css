@@ -193,3 +193,8 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .permit.ask{display:block;margin:2px 0 12px;padding:8px 10px;border-radius:6px} /* not the map card's .ask strip */
 .cvw>div[data-key]{display:flow-root} /* a row's height includes its children's margins */
 .cv .set .row2.w{order:10;grid-column:1/-1;max-width:760px} /* the hand-over row goes under the settings, after the hint */
+.pill{overflow:hidden}.pill b{flex:none}
+.permit pre.writes,.permit details.writes pre{margin:0 0 8px;padding:6px 8px;max-height:220px;overflow:auto;font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:4px}
+.permit details.writes{margin:-4px 0 8px}.permit details.writes summary{cursor:pointer;font-size:12px;color:var(--soft);margin-bottom:4px}.permit details.writes pre{border-radius:0 0 4px 4px;margin-top:-1px}
+.acct{padding:8px 0 12px;border-bottom:1px solid var(--line);margin-bottom:6px}.acct .icons{display:flex;gap:4px;align-items:flex-end;border:0;padding:0;margin:0}.acct .icons legend{font-size:12px;color:var(--soft);margin-bottom:4px;width:100%}.acct .icons .mini[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.permit pre.writes .add,.permit details.writes .add{color:var(--ok)}.permit pre.writes .del,.permit details.writes .del{color:var(--bad)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatState, TranscriptItem } from '../shared/protocol';
+import type { ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model } from './model';
+import { Model, accountBlocked, effectiveRules, limitsText, readNow, taskRun, writePreview } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -50,5 +50,106 @@ describe('open questions to the user', () => {
     expect(asks(s)).toEqual(['q1']);
     s = add(s, { type: 'question_answered', requestId: 'q1', text: 'meanwhile' });
     expect(asks(s)).toEqual([]);
+  });
+});
+
+describe('one-line previews', () => {
+  const said = (text: string) => {
+    const s = setState(add(start(), { type: 'assistant_text', text }), 'finished_unread');
+    return info(s).doing;
+  };
+
+  it('show the first meaningful line, not the text up to the first "."', () => {
+    expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. `number()` callers: three.');
+    expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Finished: The loop ends early.');
+    expect(said('## Summary\n\n**Verdict: OK**')).toBe('Finished: Summary');
+  });
+});
+
+describe('rules for a new chat', () => {
+  const app = start().app!;
+  const set = (scope: RuleSet['scope'], x: Partial<RuleSet>): RuleSet => ({
+    scope, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, maxChatAgeMinutes: null, text: '', ...x,
+  });
+  const gemini = app.accounts.find((a) => a.provider === 'gemini')!;
+
+  it('merge as the engine does: the lower level wins, and the dialog says why an account is left out', () => {
+    const rules = [set({ level: 'app' }, { allowedProviders: ['claude'] }), set({ level: 'project', projectId: 'p-shop' }, { allowedProviders: ['claude', 'gemini'] })];
+    expect(accountBlocked(effectiveRules(rules, 'p-shop', null), gemini)).toBeNull();
+    expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by the app rules');
+    const project = [set({ level: 'project', projectId: 'p-shop' }, { allowedProviders: ['claude'] })];
+    expect(accountBlocked(effectiveRules(project, 'p-shop', null), gemini)).toBe('Gemini is not allowed in this project');
+  });
+});
+
+describe('the window', () => {
+  const s = start();
+  const chats = s.app!.chats;
+
+  it('says Idle on an open task whose chats only finished, Stopped when the user stopped them all', () => {
+    const idle = chats.filter((c) => c.taskId === 't-totals').map((c) => ({ ...c, state: 'finished_unread' as const }));
+    expect(taskRun(idle)).toBe('Idle');
+    expect(taskRun(idle.map((c) => ({ ...c, state: 'stopped' as const })))).toBe('Stopped');
+    expect(taskRun([{ ...idle[0]!, state: 'working' }])).toBe('Stop');
+  });
+
+  it('marks read a chat that finishes while its panel is open, and only while the window shows', () => {
+    const done = chats.map((c) => (c.id === 'c-cli' ? { ...c, state: 'finished_unread' as const, unread: true } : c));
+    expect(readNow(done, 'c-cli', true)).toEqual(['c-cli']);
+    expect(readNow(done, 'c-cli', false)).toEqual([]);
+    expect(readNow(done, 'c-fix', true)).toEqual([]);
+  });
+
+  it('counts the jobs masters hand out, not every ask between chats', () => {
+    let n = 0;
+    const msg = (from: string, to: string, kind: Message['kind']): Message => ({ id: `m${++n}`, from, to, kind, text: 'x', replyTo: null, status: 'answered', reason: null, at });
+    const app = {
+      ...s.app!,
+      messages: [
+        // A1: a master opens two chats, gives each its first job, then a follow-up each.
+        msg('c-fix', 'c-code', 'open_chat'),
+        msg('c-fix', 'c-data', 'open_chat'),
+        msg('c-fix', 'c-code', 'ask'), // the new chat's first job: counted as a new chat already
+        msg('c-fix', 'c-data', 'tell'),
+        msg('c-fix', 'c-code', 'ask'), // a follow-up to a chat that knows the work
+        msg('c-fix', 'c-data', 'ask'),
+        msg('c-code', 'c-fix', 'ask'), // a helper asking its master: no job handed out
+        msg('c-data', 'c-style', 'ask'), // two chats that manage none: peers
+        msg('user', 'c-fix', 'user'),
+      ],
+    };
+    expect(new Model(app, {}, new Set(), NOW).handedOut()).toEqual({ same: 2, fresh: 2 });
+  });
+
+  it('shows how old a limit reading is, and that Gemini does not report one', () => {
+    const work = s.app!.accounts.find((a) => a.id === 'acc-work')!;
+    const gemini = s.app!.accounts.find((a) => a.provider === 'gemini')!;
+    const l = { accountId: work.id, fiveHour: null, weekly: { usedPct: 30, resetsAt: null }, updatedAt: new Date(NOW - 3 * 3_600_000).toISOString() };
+    expect(limitsText(work, l, NOW)).toMatchObject({ parts: [{ label: 'week', left: 70 }], asOf: l.updatedAt, none: null });
+    expect(limitsText(work, { ...l, updatedAt: at }, NOW).asOf).toBeNull();
+    expect(limitsText(gemini, { ...l, accountId: gemini.id, weekly: null, reported: false }, NOW)).toMatchObject({ parts: [], none: 'limits not reported' });
+    expect(limitsText(gemini, undefined, NOW).none).toBe('limits not reported');
+    expect(limitsText(work, undefined, NOW).none).toBe('limit unknown');
+  });
+
+  it('shows the first lines of what an ask-first Write would write', () => {
+    const p = writePreview('Write', { file_path: 'notes/one.txt', content: Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') }, 3);
+    expect(p).toMatchObject({ path: 'notes/one.txt', edit: false, total: 12 });
+    expect(p!.head.map((r) => r.t)).toEqual(['line 1', 'line 2', 'line 3']);
+    expect(p!.rest.at(-1)).toEqual({ k: ' ', t: 'line 12' });
+    expect(writePreview('Bash', { command: 'ls' })).toBeNull();
+  });
+
+  it('shows an ask-first Edit as what it takes out and what it puts in', () => {
+    const p = writePreview('Edit', { file_path: 'a.ts', old_string: 'const a = 1;\nconst b = 2;\nconst c = 3;', new_string: 'const a = 1;\nconst b = 20;\nconst c = 3;' });
+    expect(p).toMatchObject({ path: 'a.ts', edit: true, total: 4, rest: [] });
+    expect(p!.head).toEqual([
+      { k: ' ', t: 'const a = 1;' },
+      { k: '-', t: 'const b = 2;' },
+      { k: '+', t: 'const b = 20;' },
+      { k: ' ', t: 'const c = 3;' },
+    ]);
+    const multi = writePreview('MultiEdit', { file_path: 'a.ts', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: '' }] });
+    expect(multi!.head).toEqual([{ k: '-', t: 'x' }, { k: '+', t: 'y' }, { k: '-', t: 'p' }, { k: '+', t: '' }]);
   });
 });

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
-import { Model, ago, effectiveRules, shortPath } from '../model';
+import { Model, accountBlocked, ago, effectiveRules, shortPath } from '../model';
 import { Own } from './icons';
 import { useSession } from '../state/session';
 import { idOf, openNewChat, taskOfPlace } from './newChat';
@@ -49,9 +49,9 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
   // "Answers for the code" is offered only where a task has no coder yet.
   const canCode = place === '+' || (!!placeTask && !placeTask.coderChatId);
   const rules = effectiveRules(model.app.rules, projectId, placeTask?.id ?? null);
-  const accounts = model.accounts.filter(
-    (a) => (!rules.accounts || rules.accounts.includes(a.id)) && (!rules.providers || rules.providers.includes(a.provider)),
-  );
+  const accounts = model.accounts.filter((a) => !accountBlocked(rules, a));
+  // Why an account is not offered, once per reason.
+  const blocked = [...new Set(model.accounts.map((a) => accountBlocked(rules, a)).filter((x): x is string => !!x))];
   const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
   const [modelId, setModelId] = useSession('newchat:model', '');
@@ -164,6 +164,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened 
             ))}
           </select>
         </label>
+        {blocked.length > 0 && <p className="note w">{blocked.map((b) => b + '.').join(' ')}</p>}
         <label>
           Model
           <select value={mi?.id ?? ''} onChange={(e) => setModelId(e.target.value)}>

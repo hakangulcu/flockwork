@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
-import type { AccountEntry } from '../../src/engine/accounts.js';
+import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { Engine } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
@@ -271,7 +271,17 @@ export async function startHarness(
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
   const gemini = new FakeAdapter('gemini', scripts, turns);
-  const engine = new Engine({ store, adapters: { claude, gemini }, accounts: ACCOUNTS, askWaitMs: opts.askWaitMs, stopTimeoutMs: opts.stopTimeoutMs, now: opts.now, worktreesDir: worktrees, imagesDir: path.join(dataDir, 'images') });
+  const engine = new Engine({
+    store,
+    adapters: { claude, gemini },
+    accounts: ACCOUNTS,
+    askWaitMs: opts.askWaitMs,
+    stopTimeoutMs: opts.stopTimeoutMs,
+    now: opts.now,
+    worktreesDir: worktrees,
+    imagesDir: path.join(dataDir, 'images'),
+    saveAccount: (entry) => updateAccountEntry(dataDir, entry),
+  });
   await engine.probeAccounts();
   const token = randomUUID();
   const server = await startServer({ engine, token, allowedOrigins: opts.allowedOrigins ?? [] });
