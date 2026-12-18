@@ -175,6 +175,14 @@ export class Store {
     ).map((r) => parse<Message>(r)!);
   }
 
+  // The newest message of one of these kinds to a chat.
+  lastMessageTo(toId: Id, kinds: Message['kind'][]): Message | undefined {
+    const marks = kinds.map(() => '?').join(', ');
+    return parse<Message>(
+      this.db.prepare(`SELECT data FROM messages WHERE to_id = ? AND kind IN (${marks}) ORDER BY seq DESC LIMIT 1`).get(toId, ...kinds) as Row | undefined,
+    );
+  }
+
   messagesWithStatus(statuses: Message['status'][]): Message[] {
     const marks = statuses.map(() => '?').join(', ');
     return (

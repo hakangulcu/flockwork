@@ -23,7 +23,8 @@ export interface ToolReply {
 export interface TurnContext {
   chat: string;
   cwd: string;
-  call(tool: string, args?: Record<string, unknown>): Promise<ToolReply>;
+  // idleMs: like Claude's CLI, give up on a call silent that long (no answer, no progress) and send a cancel.
+  call(tool: string, args?: Record<string, unknown>, opts?: { idleMs?: number }): Promise<ToolReply>;
   emit(event: ChatProcessEvent): void; // as the CLI would, during the turn
 }
 
@@ -82,10 +83,11 @@ export class FakeProcess implements ChatProcess {
       chat: this.name,
       cwd: this.options.cwd,
       emit: (e) => this.emit(e),
-      call: async (tool, args = {}) => {
+      call: async (tool, args = {}, opts = {}) => {
         // ask, tell and open_chat need a reason: tests about other things get one unless they pass the key.
         if (['ask', 'tell', 'open_chat'].includes(tool) && !('reason' in args)) args = { ...args, reason: 'test' };
-        const r = (await (await this.mcp()).callTool({ name: tool, arguments: args }, undefined, { timeout: 30_000 })) as {
+        const timing = opts.idleMs ? { timeout: opts.idleMs, resetTimeoutOnProgress: true, onprogress: () => {} } : { timeout: 30_000 };
+        const r = (await (await this.mcp()).callTool({ name: tool, arguments: args }, undefined, timing)) as {
           content: { type: string; text: string }[];
           isError?: boolean;
         };
@@ -266,6 +268,7 @@ export async function startHarness(
     dataDir?: string;
     askWaitMs?: number;
     geminiAskWaitMs?: number;
+    askProgressMs?: number;
     openElsewhereCheckMs?: number;
     stopTimeoutMs?: number;
     now?: () => number;
@@ -296,6 +299,7 @@ export async function startHarness(
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
     geminiAskWaitMs: opts.geminiAskWaitMs,
+    askProgressMs: opts.askProgressMs,
     openElsewhereCheckMs: opts.openElsewhereCheckMs,
     stopTimeoutMs: opts.stopTimeoutMs,
     now: opts.now,

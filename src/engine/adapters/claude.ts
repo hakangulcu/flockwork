@@ -14,6 +14,10 @@
 //   with allow and updatedInput { questions, answers: { <question text>: <label(s), comma separated> } };
 //   the CLI's own schema for the tool's input describes `answers` that way. Checked with the fake CLI only.
 // - --disallowedTools takes a comma separated list; those tools are not offered to the model at all.
+// - The CLI ends an MCP tool call that sends no response or progress for 300 s, whatever MCP_TOOL_TIMEOUT says; it then
+//   sends notifications/cancelled and keeps the HTTP connection open. A per-server "timeout" (ms) in --mcp-config
+//   raises that limit, and progress notifications on an SSE answer reset it (it sends a progressToken with each call):
+//   an ask held 6 min 10 s returned its answer in the call, with either one.
 // - The `initialize` control request (as the SDK sends first) answers with the slash commands and their descriptions;
 //   it keeps --append-system-prompt. `system/commands_changed` and the init's `slash_commands` update the list.
 //   A command runs when its text ("/compact") is sent as a user message; a local one (/cost) answers with a
@@ -45,8 +49,11 @@ import {
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352'];
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-// A reading chat (every chat but a task's coder) runs without these.
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+// A reading chat (every chat but a task's coder) runs without these: the edit tools, and the tools that start subagents,
+// which would write the code for it. 2.1.352 lists the subagent tool as "Task" in its init message and calls it "Agent"
+// in tool calls; Workflow runs scripts of subagents.
+export const READER_DISALLOWED_TOOLS = [...EDIT_TOOLS, 'Agent', 'Task', 'Workflow'];
 const QUESTION_TOOL = 'AskUserQuestion';
 const CONTROL_TIMEOUT_MS = 30_000;
 
@@ -123,7 +130,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
 export function claudeArgs(options: StartOptions, sessionId: string): string[] {
   const mcpConfig = {
     mcpServers: {
-      [options.mcp.name]: { type: 'http', url: options.mcp.url, headers: options.mcp.headers },
+      // timeout: how long the CLI lets a call of this server run silent (its default ends one after 5 minutes).
+      [options.mcp.name]: { type: 'http', url: options.mcp.url, headers: options.mcp.headers, timeout: TOOL_TIMEOUT_MS },
     },
   };
   const args = [
@@ -139,7 +147,7 @@ export function claudeArgs(options: StartOptions, sessionId: string): string[] {
     '--mcp-config', JSON.stringify(mcpConfig),
     '--allowedTools', `mcp__${options.mcp.name}__*`,
   ];
-  if (options.readOnly) args.push('--disallowedTools', EDIT_TOOLS.join(','));
+  if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.join(','));
   if (options.effort) args.push('--effort', options.effort);
   if (options.instructions) args.push('--append-system-prompt', options.instructions);
   if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);

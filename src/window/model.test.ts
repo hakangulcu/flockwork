@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview } from './model';
+import { Model, accountBlocked, effectiveRules, knowsParts, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -63,6 +63,21 @@ describe('one-line previews', () => {
     expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. `number()` callers: three.');
     expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Finished: The loop ends early.');
     expect(said('## Summary\n\n**Verdict: OK**')).toBe('Finished: Summary');
+  });
+});
+
+describe('what a chat already knows', () => {
+  it('shows a short list as chips and keeps sentences whole', () => {
+    expect(knowsParts('the parser, its tests, the CI logs')).toEqual(['the parser', 'its tests', 'the CI logs']);
+    // Tester E's card: commas inside a sentence and in brackets never cut it.
+    const card =
+      'Master for task e2-draws-msg. Job: draw_count() says "not " with nothing after it when --draws is empty. ' +
+      'Open its own coder (account Claude Personal, model haiku, effort low, coder: true) in this task.';
+    expect(knowsParts(card)).toEqual([
+      'Master for task e2-draws-msg.',
+      'Job: draw_count() says "not " with nothing after it when --draws is empty.',
+      'Open its own coder (account Claude Personal, model haiku, effort low, coder: true) in this task.',
+    ]);
   });
 });
 
@@ -168,5 +183,9 @@ describe('the window', () => {
     ]);
     const multi = writePreview('MultiEdit', { file_path: 'a.ts', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: '' }] });
     expect(multi!.head).toEqual([{ k: '-', t: 'x' }, { k: '+', t: 'y' }, { k: '-', t: 'p' }, { k: '+', t: '' }]);
+    // Gemini's (agy) edit_file asks with Path, Target and Replacement.
+    const agy = writePreview('edit_file', { Path: '/w/timer.py', Target: '"In seconds."', Replacement: '"In seconds, rounded to ms."' });
+    expect(agy).toMatchObject({ path: '/w/timer.py', edit: true });
+    expect(agy!.head).toEqual([{ k: '-', t: '"In seconds."' }, { k: '+', t: '"In seconds, rounded to ms."' }]);
   });
 });

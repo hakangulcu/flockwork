@@ -100,13 +100,19 @@ export function Tree(props: {
       </button>
       {model
         .kids(c.id)
-        .filter((k) => model.live(k))
+        .filter((k) => model.live(k) && k.taskId === c.taskId)
         .map((k) => leaf(k, d + 1))}
     </div>
   );
   const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
   const lone = cs.filter((c) => !c.taskId);
+  // A chat sits under its task, never under the shared chats, even when a shared chat manages it: a group's roots are
+  // its chats whose master is not in the same group.
+  const rootOf = (taskId: Id | null) => (c: Chat) => {
+    const master = model.chat(c.parentId);
+    return c.taskId === taskId && (!master || master.taskId !== taskId);
+  };
   return (
     <nav className="tree" aria-label="Chats">
       {view === 'all' ? (
@@ -127,7 +133,7 @@ export function Tree(props: {
         <>
           {tasks.length > 0 && <h3>Tasks</h3>}
           {tasks.map((t) => {
-            const roots = cs.filter((c) => c.taskId === t.id && !model.chat(c.parentId));
+            const roots = cs.filter(rootOf(t.id));
             return (
               <div key={t.id} style={{ display: 'contents' }}>
                 <button className={'tr task' + (sel === 't:' + t.id ? ' on' : '')} onClick={() => props.onTask(t.id)}>
@@ -142,7 +148,7 @@ export function Tree(props: {
           {lone.length > 0 && (
             <>
               <h3>Shared chats</h3>
-              {lone.filter((c) => !model.chat(c.parentId)).map((c) => leaf(c, 0))}
+              {lone.filter(rootOf(null)).map((c) => leaf(c, 0))}
             </>
           )}
           {done.length > 0 && (

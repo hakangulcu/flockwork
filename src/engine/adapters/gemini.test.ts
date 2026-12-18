@@ -226,6 +226,24 @@ describe('gemini adapter', () => {
     ]);
   });
 
+  it("reads the Gemini quotas from agy's /usage output as the account's limits", async () => {
+    // agy 1.6.0's /usage answer, as tester E saw it.
+    const usage =
+      '### Session\n- Context: 17691 / 1048576 tokens (2%)\n\n### Quota\n- **Gemini Models**\n' +
+      '  - Weekly Limit Remaining: 89% (resets 2026-12-21 17:06 CET)\n  - Five Hour Limit Remaining: 90% (resets 2026-12-18 03:41 CET)\n' +
+      '- **Claude and GPT models**\n  - Weekly Limit Remaining: 100%\n  - Five Hour Limit Remaining: 100%';
+    const { start } = setup({ turns: [[{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: usage } } }]] });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('/usage');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'limits')).toEqual({
+      type: 'limits',
+      weekly: { usedPct: 11, resetsAt: new Date(2026, 11, 21, 17, 6).toISOString() },
+      fiveHour: { usedPct: 10, resetsAt: new Date(2026, 11, 18, 3, 41).toISOString() },
+    });
+  });
+
   it('sends a message without its images when agy does not take images, and says so', async () => {
     const { start, requests } = setup({ turns: [[]] });
     const chat = await start();

@@ -508,6 +508,20 @@ describe('suggested tasks', () => {
     const notes = h.engine.snapshot().messages.filter((m) => m.to === h.chat('Master').id && m.text.includes('"While limited"'));
     expect(notes.map((m) => [m.kind, m.status])).toEqual([['note', 'queued']]);
   });
+
+  it('new_task with startNow starts the task only in a turn the user started; asked by another chat it stays a suggestion', async () => {
+    h = await startHarness();
+    await h.setup({ Master: 'Claude Work', Boss: 'Claude Personal' });
+    const now = await turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Both one', reason: 'The user asked for two tasks', startNow: true })).text);
+    expect(now).toMatch(/^Started the task "Both one" \(id [\w-]+, branch task\/both-one\)/);
+    const one = h.engine.snapshot().tasks.find((x) => x.name === 'Both one')!;
+    expect(git(one.worktreePath!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('task/both-one');
+
+    h.scripts.set('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Not now', reason: 'Boss wants it', startNow: true })).text);
+    const asked = await turn('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Master', message: 'start a task' })).text);
+    expect(asked).toMatch(/^Suggested the task "Not now" .* not started: startNow counts only in a turn the user started/);
+    expect(task(h.engine.snapshot().tasks.find((x) => x.name === 'Not now')!.id).status).toBe('suggested');
+  });
 });
 
 describe('a shared master staffs a task', () => {

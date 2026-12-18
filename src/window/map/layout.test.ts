@@ -213,6 +213,11 @@ describe('map layout', () => {
       expect(Object.keys(L.pos)).toHaveLength(15);
       expect(fit(L), task ? 'in a task' : 'shared').toBeGreaterThanOrEqual(0.74);
       expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
+      // The Fit button with the side panel over the map: all of it in the area left, also with a card selected.
+      const narrow = { width: AREA.width - 372, height: AREA.height };
+      const f = fitTransform(L, narrow, Object.values(L.pos).at(-1), true);
+      expect(L.x0 * f.scale + f.tx).toBeGreaterThanOrEqual(0);
+      expect((L.x0 + L.w) * f.scale + f.tx).toBeLessThanOrEqual(narrow.width);
       expectClean(L, i);
       fits.push(fit(L));
     }

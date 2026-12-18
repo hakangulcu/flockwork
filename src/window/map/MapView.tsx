@@ -103,7 +103,9 @@ export function MapView(props: MapProps) {
   const mapRef = useRef<HTMLElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const flyRef = useRef<SVGGElement>(null);
-  const t = useRef({ scale: 1, tx: 0, ty: 0, manual: false, first: true });
+  // whole: the Fit button was pressed: everything fits the visible area until the view changes.
+  const t = useRef({ scale: 1, tx: 0, ty: 0, manual: false, first: true, whole: false });
+  const [allPairs, setAllPairs] = useState(false);
   const skip = useRef(false);
   const [box, setBox] = useState<Area>({ width: 0, height: 0 });
 
@@ -123,7 +125,10 @@ export function MapView(props: MapProps) {
   );
   const input = useMemo(() => mapInput(model, view), [model, view]);
   const msgs = useMemo(() => mapMessages(model), [model]);
-  const ps = useMemo(() => pairs(input, msgs), [input, msgs]);
+  const every = useMemo(() => pairs(input, msgs, true), [input, msgs]);
+  // Only the six newest pairs of chats get lines, unless the user asks for all.
+  const ps = useMemo(() => (allPairs ? every : every.slice(0, 6)), [every, allPairs]);
+  const pairsHidden = every.length - ps.length;
   // Cards move only when chats, tasks or the area change, not with messages or a chat's state;
   // a new message only draws the lines again (cheap).
   const boardKey = JSON.stringify([input, area]);
@@ -142,12 +147,13 @@ export function MapView(props: MapProps) {
   };
   const fit = (ease: boolean) => {
     if (!area.width) return;
-    Object.assign(t.current, fitTransform(L, area, sel ? L.pos[sel] : undefined));
+    Object.assign(t.current, fitTransform(L, area, sel ? L.pos[sel] : undefined, t.current.whole));
     move(ease);
   };
 
   useEffect(() => {
     t.current.manual = false;
+    t.current.whole = false;
   }, [props.fitKey, view]);
 
   useLayoutEffect(() => {
@@ -426,6 +432,7 @@ export function MapView(props: MapProps) {
           <button
             onClick={() => {
               t.current.manual = false;
+              t.current.whole = true;
               fit(true);
             }}
           >
@@ -435,6 +442,14 @@ export function MapView(props: MapProps) {
             +
           </button>
         </div>
+        {(pairsHidden > 0 || allPairs) && (
+          <span className="note">
+            {allPairs ? 'Lines for every pair of chats' : `${pairsHidden} older ${pairsHidden === 1 ? 'pair of chats' : 'pairs of chats'} hidden`}
+            <button className="lnk" onClick={() => setAllPairs(!allPairs)}>
+              {allPairs ? 'Newest only' : 'Show'}
+            </button>
+          </span>
+        )}
         {model.app.messagesHidden > 0 && (
           <span className="note" title="The map and the log show the newest messages only">
             {model.app.messagesHidden} older {model.app.messagesHidden === 1 ? 'message' : 'messages'} hidden

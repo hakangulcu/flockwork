@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
-import { Model, inputText, shortPath } from '../model';
+import { Model, inputText, knowsParts, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
 import { Own } from './icons';
@@ -11,6 +11,10 @@ import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
 
 export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+
+// agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
+// commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
+export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands your agy settings allow run without asking.';
 
 /* ---------- settings ---------- */
 
@@ -67,6 +71,7 @@ export function ChatSettings({ model, c, run, children }: { model: Model; c: Cha
           <option value="manual">Ask first</option>
         </select>
       </label>
+      {a.provider === 'gemini' && c.permissionMode === 'manual' && <p className="hintw">{GEMINI_ASK_FIRST}</p>}
       {children}
     </div>
   );
@@ -401,12 +406,15 @@ export function mergeTarget(model: Model, c: Chat): Chat | undefined {
   return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
 }
 
-// Hand its managed chats to another chat of the project (only for a chat that manages some).
+// Hand its managed chats to another chat in the same place (only for a chat that manages some): in the same task, or
+// another shared chat for a shared master. The engine refuses any other.
 export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   const [heir, setHeir] = useState('');
   const k = model.kids(c.id).filter((x) => model.live(x));
   if (!k.length) return null;
-  const heirs = model.chats.filter((x) => x.projectId === c.projectId && x.id !== c.id && model.live(x) && x.state !== 'stopped');
+  const heirs = model.chats.filter(
+    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped',
+  );
   return (
     <div className="row2 w">
       <label>
@@ -441,7 +449,7 @@ export function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run })
 export function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
   const up = model.chat(c.parentId);
   const target = c.openReason ? mergeTarget(model, c) : undefined;
-  const knows = c.card.knows.split(/,\s+/).filter(Boolean);
+  const knows = knowsParts(c.card.knows);
   return (
     <div className="mem">
       {c.openReason && up && (
