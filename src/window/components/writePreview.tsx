@@ -1,5 +1,20 @@
-// The tool input on an ask-first card: for a Write or Edit, the file and the first lines it would write.
-import { inputText, writePreview } from '../model';
+// The tool input on an ask-first card: for a Write, the file and the first lines it would write;
+// for an Edit, the lines it takes out and puts in.
+import { inputText, writePreview, type DiffRow } from '../model';
+
+function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
+  if (!edit) return <>{rows.map((r) => r.t).join('\n')}</>;
+  return (
+    <>
+      {rows.map((r, i) => (
+        <span key={i} className={r.k === '+' ? 'add' : r.k === '-' ? 'del' : undefined}>
+          {r.k} {r.t}
+          {'\n'}
+        </span>
+      ))}
+    </>
+  );
+}
 
 export function ToolInput({ tool, input }: { tool: string; input: unknown }) {
   const p = writePreview(tool, input);
@@ -7,15 +22,17 @@ export function ToolInput({ tool, input }: { tool: string; input: unknown }) {
   return (
     <>
       {p.path && <code>{p.path}</code>}
-      <pre className="writes" aria-label="What it will write">
-        {p.head || '(empty)'}
+      <pre className="writes" aria-label={p.edit ? 'What it will change' : 'What it will write'}>
+        {p.head.length ? <Rows rows={p.head} edit={p.edit} /> : '(empty)'}
       </pre>
-      {p.rest && (
+      {p.rest.length > 0 && (
         <details className="writes">
           <summary>
-            {p.rest.split('\n').length} more {p.rest.split('\n').length === 1 ? 'line' : 'lines'}, {p.lines} in all
+            {p.rest.length} more {p.rest.length === 1 ? 'line' : 'lines'}, {p.total} in all
           </summary>
-          <pre>{p.rest}</pre>
+          <pre>
+            <Rows rows={p.rest} edit={p.edit} />
+          </pre>
         </details>
       )}
     </>

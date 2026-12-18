@@ -229,14 +229,62 @@ export function readNow(chats: Chat[], openChatId: Id | null, visible: boolean):
   return chats.filter((c) => c.id === openChatId && (c.unread || c.state === 'finished_unread')).map((c) => c.id);
 }
 
-// What a Write or Edit would put in a file, for the ask-first card: the first lines, and how many there are.
-export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; head: string; rest: string; lines: number } | null {
+export type DiffRow = { k: ' ' | '+' | '-'; t: string };
+
+// Lines taken out and put in, with the lines both share: a plain LCS over lines, kept small.
+export function lineDiff(a: string, b: string): DiffRow[] {
+  const x = a.split('\n');
+  const y = b.split('\n');
+  let s = 0;
+  while (s < x.length && s < y.length && x[s] === y[s]) s++;
+  let e = 0;
+  while (e < x.length - s && e < y.length - s && x[x.length - 1 - e] === y[y.length - 1 - e]) e++;
+  const xs = x.slice(s, x.length - e);
+  const ys = y.slice(s, y.length - e);
+  const mid: DiffRow[] = [];
+  if (xs.length * ys.length > 200_000) {
+    mid.push(...xs.map((t) => ({ k: '-' as const, t })), ...ys.map((t) => ({ k: '+' as const, t })));
+  } else {
+    const n = xs.length;
+    const m = ys.length;
+    const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i]![j] = xs[i] === ys[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && xs[i] === ys[j]) {
+        mid.push({ k: ' ', t: xs[i]! });
+        i++;
+        j++;
+      } else if (j < m && (i === n || L[i]![j + 1]! >= L[i + 1]![j]!)) {
+        // removed lines first within a change, then added ones
+        if (i < n && L[i + 1]![j]! === L[i]![j + 1]!) mid.push({ k: '-', t: xs[i++]! });
+        else mid.push({ k: '+', t: ys[j++]! });
+      } else mid.push({ k: '-', t: xs[i++]! });
+    }
+  }
+  return [...x.slice(0, s).map((t) => ({ k: ' ' as const, t })), ...mid, ...x.slice(x.length - e).map((t) => ({ k: ' ' as const, t }))];
+}
+
+// What an ask-first Write or Edit would do to its file: a Write's first lines, an Edit's lines out and in.
+export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; edit: boolean; head: DiffRow[]; rest: DiffRow[]; total: number } | null {
+  if (!/write|edit|create|replace/i.test(tool)) return null;
   const i = (input ?? {}) as Record<string, unknown>;
-  const text = [i.content, i.new_string, i.newText, i.text].find((x): x is string => typeof x === 'string');
-  if (text === undefined || !/write|edit|create|replace/i.test(tool)) return null;
-  const path = [i.file_path, i.filePath, i.path, i.notebook_path].find((x): x is string => typeof x === 'string') ?? null;
-  const lines = text.split('\n');
-  return { path, head: lines.slice(0, first).join('\n'), rest: lines.slice(first).join('\n'), lines: lines.length };
+  const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
+  const path = str(i.file_path, i.filePath, i.path, i.notebook_path) ?? null;
+  const pairs = (Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]).flatMap((e) => {
+    const was = str(e?.old_string, e?.oldString, e?.old_text);
+    const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText);
+    return was !== undefined && now !== undefined ? [[was, now] as const] : [];
+  });
+  let rows: DiffRow[];
+  if (pairs.length) rows = pairs.flatMap(([a, b]) => lineDiff(a, b));
+  else {
+    const text = str(i.content, i.new_string, i.newText, i.text);
+    if (text === undefined) return null;
+    rows = text.split('\n').map((t) => ({ k: ' ', t }));
+  }
+  return { path, edit: pairs.length > 0, head: rows.slice(0, first), rest: rows.slice(first), total: rows.length };
 }
 
 // An account's limits for the status bar: the windows it reports, and when it last did.
@@ -245,8 +293,11 @@ export function limitsText(account: Account, l: AccountLimits | undefined, now: 
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
   ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
-  if (!parts.length) return { parts, asOf: null, none: account.provider === 'gemini' ? 'limit not reported' : 'limit unknown' };
-  // A reading no chat has refreshed for a while (one kept from an earlier run) says when it is from.
+  // reported false: the account's CLI reports no limits at all (agy); an older engine says nothing, so go by provider.
+  if (l?.reported === false || (!l && account.provider === 'gemini')) return { parts: [], asOf: null, none: 'limits not reported' };
+  if (!parts.length) return { parts, asOf: null, none: 'limit unknown' };
+  // The engine keeps the last reading across restarts, with its time: one no chat has refreshed for a while
+  // (often from an earlier run) says when it is from.
   const old = !!l && now - Date.parse(l.updatedAt) > 15 * MIN;
   return { parts, asOf: old ? l!.updatedAt : null, none: null };
 }
@@ -445,10 +496,18 @@ export class Model {
     for (const m of this.app.messages) if (m.kind === 'open_chat' && m.from !== 'user') masters.add(m.from);
     let same = 0;
     let fresh = 0;
+    const parent = new Map(this.app.chats.map((c) => [c.id, c.parentId]));
+    const firstJob = new Set<string>(); // open_chat carries no job: the next ask or tell to that chat is its first
     for (const m of this.app.messages) {
-      if (m.from === 'user' || m.to === 'user' || !masters.has(m.from)) continue;
-      if (m.kind === 'open_chat') fresh++;
-      else if ((m.kind === 'ask' || m.kind === 'tell') && this.app.chats.find((c) => c.id === m.from)?.parentId !== m.to) same++;
+      if (m.from === 'user' || m.from === 'app' || m.to === 'user' || !masters.has(m.from)) continue;
+      const pair = `${m.from}>${m.to}`;
+      if (m.kind === 'open_chat') {
+        fresh++;
+        firstJob.add(pair);
+      } else if ((m.kind === 'ask' || m.kind === 'tell') && parent.get(m.from) !== m.to) {
+        if (firstJob.delete(pair)) continue;
+        same++;
+      }
     }
     return { same, fresh };
   }
