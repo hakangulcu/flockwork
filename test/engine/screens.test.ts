@@ -179,11 +179,15 @@ it('Esc on the screen ends the turn, also before the first word: then the prompt
   await until('a word', async () => (await said()).includes('working'));
   await keys('\x1b');
   await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+  await send('HOLD again');
+  await until('a word', async () => (await said()).filter((t) => t === 'working').length === 2);
+  await keys('\x1b'); // the second one, but no double press
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
   await send('MUTE this');
-  await h.waitFor(() => prompts().length === 2, 'taken');
+  await h.waitFor(() => prompts().length === 3, 'taken');
   await keys('\x1b');
   await h.waitFor(() => h.chat('A').state === 'finished_unread' && !h.chat('A').step, 'the end');
-  expect((await items()).filter(({ item }) => item.type === 'note' && item.text === 'You interrupted it on its screen.')).toHaveLength(2);
+  expect((await items()).filter(({ item }) => item.type === 'note' && item.text === 'You interrupted it on its screen.')).toHaveLength(3);
   await keys(' too');
   await send('next');
   await answered('done: next');

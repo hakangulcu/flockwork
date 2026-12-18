@@ -32,7 +32,7 @@ test('follows what is half typed on the screen, and says when it cannot', () => 
 
 test('a line it cannot prove empty is unknown, until Ctrl+C or a sign that the CLI took it', () => {
   // A suggestion taken, an image, an undo, what was cut pasted back, and keys nobody has looked at.
-  for (const keys of [['\t'], ['\x1b[C'], ['\x16'], ['\x1b[200~\x1b[201~'], ['\x1f'], ['short', '\x15', '\x19'], ['\x1b', '\x1b'], ['\x1b[99;5u'], ['\x1bp']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
+  for (const keys of [['\t'], ['\x1b[C'], ['\x16'], ['\x1b[200~\x1b[201~'], ['\x1f'], ['short', '\x15', '\x19'], ['\x1b[99;5u'], ['\x1bp']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
   // Deleted from the middle, or more or less at once than was followed; an Enter that only picks a file or a command.
   for (const keys of [['ab', '\x1b[D', '\x7f', '\x7f'], ['foo-bar', '\x17'], ['\x1b[200~a\tb\x1b[201~', '\x7f', '\x7f', '\x7f'], ['one\ntwo', '\x15'], ['see @sr', '\r'], ['/mod', '\r']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
   expect(after('\t', '\x03')).toBe('empty');
@@ -63,6 +63,43 @@ test('knows what a Ctrl+C, a menu and an Enter did', () => {
   line.push('\x03late\r');
   now = 20_000;
   expect(line.entered()).toBe(false);
+});
+
+test('two Esc count as one double press only where the CLI takes them as one', () => {
+  let mode: 'menu' | 'busy' | null = null;
+  let now = 0;
+  let line = new InputLine(() => mode, () => 80, () => now);
+  const esc = (as: typeof mode, gap: number) => ((mode = as), (now += gap), line.push('\x1b'));
+  const enter = () => ((mode = 'menu'), line.push('\r'), (mode = null), line.state);
+  const fresh = () => ((now += 60_000), (line = new InputLine(() => mode, () => 80, () => now)));
+
+  // Each ended a turn or closed a menu, however close together: nothing stands in the line.
+  for (const as of ['busy', 'menu'] as const) {
+    fresh();
+    esc(as, 0);
+    esc(null, 200);
+    expect([line.state, enter()]).toEqual(['empty', 'empty']);
+  }
+  // The rewind menu: closed, it leaves nothing. Only an Enter in it brings a prompt back, also after three Esc in a turn.
+  for (const presses of [[null, null], ['busy', 'busy', null], ['busy', null, null]] as const) {
+    fresh();
+    for (const as of presses) esc(as, 200);
+    expect(line.state).toBe('empty');
+    esc('menu', 900);
+    expect([line.state, enter()]).toEqual(['empty', 'empty']);
+    fresh();
+    for (const as of presses) esc(as, 200);
+    expect(enter()).toBe('unknown');
+  }
+  // A draft goes with a double press. Near the CLI's limit it cannot be known.
+  for (const [gap, state] of [[200, 'empty'], [900, 'unknown'], [2_000, 'text']] as const) {
+    fresh();
+    mode = null;
+    line.push('draft');
+    esc(null, 0);
+    esc(null, gap);
+    expect([gap, line.state]).toEqual([gap, state]);
+  }
 });
 
 test('the mouse, the terminal and keys for an open menu are no typing', () => {

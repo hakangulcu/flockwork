@@ -20,6 +20,12 @@ const RIGHT = new Set(['\x1b[C', '\x1bOC', '\x1b[F', '\x1bOF', '\x05', '\x06', '
 const FORWARD = new Set(['\x04', '\x0b', '\x1b[3~']);
 const REWIND = ['rewind', 'checkpoint', 'undo']; // the one menu that puts an earlier prompt into the line
 const ENTER_MS = 10_000; // the CLI says within this that it took a prompt
+const ARROWS = new Set(['\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB']);
+// Two Esc on an idle chat within some 800 ms, whatever is pressed between them, are a double press: a draft goes, or
+// without one the rewind menu opens. One that ends a turn or closes a menu is not the first of two.
+const SURELY_DOUBLE_MS = 600;
+const MAYBE_DOUBLE_MS = 1_200;
+const LAG_MS = 2_000; // the app knows within this that a turn ended, or that a menu opened or closed
 
 export class InputLine {
   lastKey = 0; // when the user last pressed one
@@ -30,7 +36,10 @@ export class InputLine {
   private lost = false;
   private overlay = false; // Ctrl+O shows the whole transcript over the line
   private command: string | null = null; // its name was sent: the CLI may run it, or only write it out and wait for more
-  private escaped = false; // the last key was Esc: a second one clears the line or opens the rewind menu
+  private escaped = false; // the last key was an Esc on an idle chat
+  private escAt = -Infinity; // the last Esc that the CLI may take as the first of two
+  private endedAt = -Infinity; // the last Esc that ended a turn or closed a menu
+  private rewind = false; // the rewind menu may be open: an Enter in it puts an earlier prompt into the line
   private enters: number[] = []; // when the user pressed Enter in it
 
   // mode: menu: a question or a menu takes the keys now, not the line. busy: Ctrl+C ends the turn, and a draft stays.
@@ -56,7 +65,7 @@ export class InputLine {
   set(text: string): void {
     this.text = text;
     this.exact = !text;
-    this.lost = this.overlay = this.appText = false;
+    this.lost = this.overlay = this.appText = this.rewind = false;
     this.command = null;
   }
 
@@ -72,7 +81,7 @@ export class InputLine {
 
   // The CLI took a message of the app's, and brought back what was put away for it.
   took(): void {
-    this.appText = false;
+    this.appText = this.rewind = false;
     if (!this.text) this.unstash();
   }
 
@@ -102,7 +111,7 @@ export class InputLine {
       rest = rest.slice(key.length);
       if (paste) this.paste(paste[1]!);
       else this.press(key);
-      this.escaped = key === '\x1b';
+      if (key !== '\x1b') this.escaped = false;
     }
   }
 
@@ -111,14 +120,18 @@ export class InputLine {
     if (mode === 'menu') {
       // A draft stays under it. One that a command opened means that the command ran.
       if (this.command && !REWIND.some((name) => name.includes(this.command!.slice(1)))) this.ran();
+      if (key === '\x1b') this.escape(mode);
+      else if (this.rewind && !ARROWS.has(key)) this.lost = true;
       return;
     }
+    if (this.rewind && key === '\r' && this.now() - this.escAt < LAG_MS) this.lost = true;
     if (key === '\x03') {
       if (mode !== 'busy') this.set(''); // it also closes what is over the line
       return;
     }
     if (this.overlay) {
       if (key === '\x0f' || key === '\x1b' || key === 'q') this.overlay = false;
+      if (key === '\x1b') this.escAt = this.now();
       return;
     }
     if (HARMLESS.has(key)) return;
@@ -156,13 +169,33 @@ export class InputLine {
         this.overlay = true;
         return;
       case '\x1b':
-        if (this.escaped) this.lost = true;
-        else this.exact &&= !this.text; // in the CLI's vim mode the keys now mean something else
-        return;
+        return this.escape(mode);
     }
     if (key === '?' && !this.text) return; // shows the shortcuts
     if (key < ' ' || key.startsWith('\x1b')) this.lost = true; // e.g. an earlier prompt, a suggestion, an image, an undo
     else this.insert(key);
+  }
+
+  private escape(mode: 'menu' | 'busy' | null): void {
+    const now = this.now();
+    if (mode === 'menu' && this.rewind) {
+      this.rewind = false; // closed, with nothing taken from it
+      this.endedAt = now;
+      return;
+    }
+    // It ends the turn or closes the menu. The next one may find the chat idle before the app knows.
+    if (mode && now - this.endedAt > LAG_MS) {
+      this.endedAt = now;
+      return;
+    }
+    const gap = now - this.escAt;
+    const sure = this.escaped && !mode && gap < SURELY_DOUBLE_MS;
+    this.escAt = now;
+    this.escaped = !mode;
+    if (gap > MAYBE_DOUBLE_MS) this.exact &&= !this.text; // in the CLI's vim mode the keys now mean something else
+    else if (!this.text) this.rewind = true;
+    else if (sure && !/^[/!]|@/.test(this.text)) [this.text, this.exact] = ['', true]; // with those it may close a list first
+    else this.lost = true;
   }
 
   private enter(): void {
