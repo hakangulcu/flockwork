@@ -39,6 +39,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
+  const [showKey, setShowKey] = useState(0);
   const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
   const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
   const [olderBusy, setOlderBusy] = useState(false);
@@ -221,6 +222,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         setFitKey((k) => k + 1);
       }
       setSel(id);
+      setShowKey((k) => k + 1);
       setPanel('chat');
       loadTranscript(id);
       if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
@@ -250,6 +252,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setSel(null);
     setPanel('');
     setFitKey((k) => k + 1);
+  };
+  const newChatIn = (taskId: Id) => {
+    forget('newchat:');
+    sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
+    setDialog('new');
   };
   const shutAll = () => {
     setSel(null);
@@ -352,7 +359,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const boss = model?.chat(c?.parentId);
     if (!c || !to || !boss) return;
     setSel(toId);
-    setFitKey((k) => k + 1);
     hideThen(
       chatId,
       `${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`,
@@ -468,8 +474,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
-  // A project with no chats and no tasks yet: the map says what to do next.
-  const emptyProject = view !== 'all' && !model.chats.some((c) => c.projectId === view) && !model.tasks.some((t) => t.projectId === view && t.status !== 'dismissed');
+  // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
+  const emptyProject =
+    view !== 'all' &&
+    !model.chats.some((c) => c.projectId === view && model.live(c)) &&
+    !model.tasks.some((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   // No account can run a chat: say so before the user tries.
   const noAccount = model.offline || model.usableAccounts.length
     ? null
@@ -576,6 +585,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             only={only}
             overlay={overlay}
             fitKey={fitKey}
+            showKey={showKey}
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
             onFullChat={openFull}
@@ -584,6 +594,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               setSel('t:' + id);
               setPanel('task');
             }}
+            onNewChatIn={newChatIn}
             onGo={go}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
@@ -598,7 +609,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                 {offbar}
                 {emptyProject && (
                   <div className="empty" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                    <h2>Nothing here yet</h2>
+                    <h2>{model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}</h2>
                     <p>
                       Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
                       branch and worktree, and one chat in it writes the code.
@@ -653,11 +664,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
           starting={startingTasks}
           onStartTask={startSuggested}
-          onNewChatIn={(taskId) => {
-            forget('newchat:');
-            sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
-            setDialog('new');
-          }}
+          onNewChatIn={newChatIn}
         />
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} />
@@ -683,10 +690,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onClose={() => {
             setDialog('');
             forget('newchat:');
-          }}
-          onUse={(id) => {
-            open(id);
-            setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
           }}
           onOpened={openSoon}
           onSetup={openSetup}
