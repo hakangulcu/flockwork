@@ -18,6 +18,11 @@ const summary = z
   .describe('One short line for the user, who follows along: what you want from this chat, in plain words and in the language the user writes in');
 const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 
+// Claude's CLI (2.1.352) runs the MCP calls of one step one after another, unless a tool says it only reads: then they run
+// side by side. Without the mark a chat that asks two chats at once starts the second only when the first has answered,
+// and cannot answer a question that comes between. None of the marked tools changes files; the order of the others matters.
+const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'tell'];
+
 const TOOLS = {
   list_chats: {
     description:
@@ -145,6 +150,7 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
       name,
       description: TOOLS[name].description,
       inputSchema: inputSchema(TOOLS[name].schema) as { type: 'object' },
+      ...(SIDE_BY_SIDE.includes(name) ? { annotations: { readOnlyHint: true } } : {}),
       // Claude defers MCP tools unless told to load them.
       _meta: { 'anthropic/alwaysLoad': true },
     })),
