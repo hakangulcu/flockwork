@@ -155,15 +155,23 @@ export class FakeAdapter implements Adapter {
     readonly turns: Turn[],
   ) {}
 
+  // What probe() reports for an account, by name, in place of a signed-in CLI (a missing or signed-out one).
+  probeAs: Record<string, Partial<AccountProbe>> = {};
+  // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
+  probeFails = new Set<string>();
+
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
+    if (this.probeFails.has(account.name)) throw new Error('probe broke');
     const models = this.provider === 'claude' ? ['sonnet', 'haiku'] : ['gemini-neon'];
     return {
+      installed: true,
       signedIn: true,
       plan: 'max',
       models: models.map((id) => ({ id, efforts: ['low', 'medium', 'high'], ...this.probeModel(account, id) })),
       cliVersion: '1.0.0',
       testedVersion: true,
+      ...this.probeAs[account.name],
     };
   }
 
@@ -254,7 +262,17 @@ export interface Harness {
 }
 
 export async function startHarness(
-  opts: { dataDir?: string; askWaitMs?: number; stopTimeoutMs?: number; now?: () => number; allowedOrigins?: string[] } = {},
+  opts: {
+    dataDir?: string;
+    askWaitMs?: number;
+    geminiAskWaitMs?: number;
+    openElsewhereCheckMs?: number;
+    stopTimeoutMs?: number;
+    now?: () => number;
+    allowedOrigins?: string[];
+    accounts?: AccountEntry[];
+    rescanAccounts?: () => AccountEntry[];
+  } = {},
 ): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
   const store = new Store(dataDir);
@@ -274,8 +292,11 @@ export async function startHarness(
   const engine = new Engine({
     store,
     adapters: { claude, gemini },
-    accounts: ACCOUNTS,
+    accounts: opts.accounts ?? ACCOUNTS,
+    rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
+    geminiAskWaitMs: opts.geminiAskWaitMs,
+    openElsewhereCheckMs: opts.openElsewhereCheckMs,
     stopTimeoutMs: opts.stopTimeoutMs,
     now: opts.now,
     worktreesDir: worktrees,

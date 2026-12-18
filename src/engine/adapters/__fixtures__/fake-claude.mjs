@@ -1,6 +1,7 @@
 // A fake `claude` for tests: speaks stream-json from a scenario file and records what it was given.
 // Usage: node fake-claude.mjs <scenario.json> <claude args...>
-// Scenario: { record, version?, init?, stubborn?, turns: [[step, ...], ...] }
+// Scenario: { record, version?, init?, initFails?, stubborn?, turns: [[step, ...], ...] }
+// initFails: exit with this stderr text instead of answering initialize (a network or CLI error).
 // turns[i] runs when the i-th user message arrives, after turns[i-1] has finished (as the CLI reads
 // queued messages one after another). A step is:
 //   { out: <line> }            print a stream-json line        { raw: <text> }  print a raw line
@@ -61,6 +62,10 @@ readline
     const m = JSON.parse(line);
     record({ kind: 'stdin', message: m });
     if (m.type === 'control_request') {
+      if (m.request.subtype === 'initialize' && scenario.initFails) {
+        process.stderr.write(scenario.initFails + '\n');
+        process.exit(1);
+      }
       const response = m.request.subtype === 'initialize' ? (scenario.init ?? {}) : {};
       out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
     } else if (m.type === 'control_response') {

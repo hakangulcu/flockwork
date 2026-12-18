@@ -28,7 +28,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
+import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
 
@@ -36,6 +36,9 @@ import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage,
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
 export const TESTED_AGY_VERSIONS = ['1.6.0'];
+// What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
+// else that fails says nothing about the sign-in.
+const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
 
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -52,7 +55,7 @@ let lastPlan: string | null = null; // the subscription tier agy reported on the
 
 export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter {
   const commandArgs = options.commandArgs ?? [];
-  const command = () => options.command ?? findAgy();
+  const command = () => findCli(options.command ?? 'agy'); // looked up on every use: an install is found without a restart
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopGraceMs = options.stopGraceMs ?? 3_000;
 
@@ -62,16 +65,22 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     // `agy --version` and `agy models`, in an empty folder: no session, no tokens.
     async probe() {
       const agy = command();
-      if (!agy) return { signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
+      if (!agy) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
       return withEmptyDir(async (dir) => {
         const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
           .then(parseVersion)
           .catch(() => null);
+        let signedOut = false;
         const models = await runCommand(agy, [...commandArgs, 'models'], { cwd: dir, env: chatEnv(), timeoutMs: 60_000 })
           .then(parseModels)
-          .catch(() => null);
+          .catch((error: Error) => {
+            signedOut = SIGNED_OUT.test(error.message);
+            return null;
+          });
         return {
-          signedIn: !!models && models.length > 0,
+          installed: true,
+          // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
+          signedIn: models?.length ? true : signedOut ? false : null,
           plan: lastPlan,
           models: models ?? [],
           cliVersion,
@@ -151,23 +160,6 @@ async function spawnAcp(agy: string, commandArgs: string[], cwd: string): Promis
   });
   child.on('error', () => {}); // later errors (a failed kill) show up as the exit event
   return child;
-}
-
-// agy on PATH, else ~/.local/bin/agy; null when neither exists.
-function findAgy(): string | null {
-  const candidates = [
-    ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, 'agy')),
-    path.join(os.homedir(), '.local', 'bin', 'agy'),
-  ];
-  for (const candidate of candidates) {
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // keep looking
-    }
-  }
-  return null;
 }
 
 function acpStream(child: ChildProcessWithoutNullStreams): acp.Stream {

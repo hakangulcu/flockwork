@@ -125,6 +125,7 @@ describe('claude adapter', () => {
           outputTokens: 50,
           cacheReadTokens: 2000,
           costUsd: 0.01,
+          sessionCostUsd: 0.01,
           contextTokens: 1115,
           contextWindow: 1_000_000,
         },
@@ -295,7 +296,7 @@ describe('claude adapter', () => {
       {
         type: 'turn_end',
         resultText: 'two',
-        usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
+        usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, sessionCostUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
       },
     ]);
     expect(events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state)).toEqual(['working', 'idle']);
@@ -452,6 +453,20 @@ describe('claude adapter', () => {
     expect(costs.map((c) => Math.round(c * 1000) / 1000)).toEqual([0.01, 0.02]);
   });
 
+  it("costs a resumed session's first turn from the total its last process reported", async () => {
+    const turnCost = async (base: number | undefined, total: number) => {
+      const { start } = setup({ turns: [[result({ total_cost_usd: total })]] });
+      const chat = await start({ sessionCostUsd: base });
+      const { events, waitFor } = recorder(chat);
+      chat.prompt('Again');
+      await waitFor((e) => e.type === 'turn_end');
+      const usage = (events.find((e) => e.type === 'turn_end') as { usage: { costUsd: number; sessionCostUsd: number } }).usage;
+      return [Math.round(usage.costUsd * 1000) / 1000, usage.sessionCostUsd];
+    };
+    expect(await turnCost(0.3, 0.32)).toEqual([0.02, 0.32]); // the CLI's total holds the earlier turns
+    expect(await turnCost(0.3, 0.02)).toEqual([0.02, 0.02]); // a CLI that counts from zero again
+  });
+
   it('probes the account without a model call', async () => {
     const signedIn = setup({
       init: {
@@ -465,6 +480,7 @@ describe('claude adapter', () => {
       },
     });
     expect(await signedIn.adapter.probe(account('claude'))).toEqual({
+      installed: true,
       signedIn: true,
       plan: 'Claude Max',
       models: [
@@ -479,7 +495,25 @@ describe('claude adapter', () => {
     expect(start.args).toContain('--no-session-persistence');
 
     const signedOut = setup({ init: { account: { tokenSource: 'none' }, models: [] }, version: '2.0.1' });
-    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ signedIn: false, plan: null, testedVersion: false });
+    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: false, plan: null, testedVersion: false });
+    // A CLI that fails before it says who is signed in leaves the question open: "could not check", not signed out.
+    const failed = setup({ initFails: 'API Error: Connection error.' });
+    expect(await failed.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null, plan: null, cliVersion: '2.1.352' });
+  });
+
+  it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {
+    const home = tempDir();
+    const before = process.env.PATH;
+    process.env.PATH = home; // neither on PATH nor in <home>/.local/bin
+    try {
+      const missing = createClaudeAdapter({ home });
+      expect(await missing.probe(account('claude'))).toEqual({ installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false });
+      await expect(
+        missing.start({ account: account('claude'), cwd: home, model: 'haiku', effort: null, permissionMode: 'auto', readOnly: true, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null }),
+      ).rejects.toThrow('claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.');
+    } finally {
+      process.env.PATH = before;
+    }
   });
 
   it('lists the chats on disk with titles, models and the ones open elsewhere', async () => {

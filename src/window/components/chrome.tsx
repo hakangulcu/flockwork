@@ -326,12 +326,16 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
           {live.filter((c) => c.state === 'working').length} working
         </span>
       )}
-      <span className="opt" title="Jobs a master gave its chats: to a chat it already had, or to a chat it opened for it">
-        Jobs: {jobs.same} to a chat that knew it, {jobs.fresh} to a new chat
-      </span>
+      {jobs.same + jobs.fresh > 0 && (
+        <span className="opt" title="Jobs a master chat gave other chats: to a chat it already had, or to a chat it opened for the job">
+          Jobs: {jobs.same} to a chat that knew it, {jobs.fresh} to a new chat
+        </span>
+      )}
       <span className="r" />
       {model.accounts.map((a) => {
-        const l = limitsText(a, model.limits(a.id), model.now);
+        const problem =
+          a.installed === false ? 'not installed' : a.signedIn === false ? 'not signed in' : a.installed && a.signedIn === null && !model.limits(a.id) ? 'sign-in not checked' : null;
+        const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
         return (
           <span key={a.id} className="lim" title={`${a.name}: limit left${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`}>
             <Own account={a} />

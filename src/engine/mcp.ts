@@ -16,7 +16,8 @@ const TOOLS = {
   list_chats: {
     description:
       'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
-      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first). Also the limit left per account, ' +
+      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first). Also the accounts you can open chats on, with the limit left on each ' +
+      '("not known yet" until the account has run a turn), the accounts that cannot run chats now and why, ' +
       'and the tasks of your project (id, name, status, branch, coder): open_chat with taskId opens a chat in one.',
     schema: z.object({}),
   },

@@ -46,6 +46,8 @@ async function main(): Promise<void> {
     log,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
+    rescanAccounts: () => loadAccountEntries(dataDir, os.homedir(), process.env.PATH ?? ''),
+    accountsFile: path.join(dataDir, 'accounts.json'),
   });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({

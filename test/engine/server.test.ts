@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -109,8 +110,16 @@ describe('the chats MCP server', () => {
     expect(await init.json()).toMatchObject({ id: 2, result: { serverInfo: { name: 'orchestrator' } } });
 
     const list = await rpc(url, headers, { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} });
-    const tools = ((await list.json()) as { result: { tools: { name: string; _meta: Record<string, unknown> }[] } }).result.tools;
+    type Listed = { name: string; _meta: Record<string, unknown>; inputSchema: { properties?: Record<string, unknown>; required?: string[] } };
+    const tools = ((await list.json()) as { result: { tools: Listed[] } }).result.tools;
     expect(tools.map((t) => t.name)).toEqual([...CHAT_TOOLS]);
+    // Gemini is told every tool's arguments, as the tools take them, so it calls them without reading schema files.
+    const signature = (t: Listed) => {
+      const all = Object.keys(t.inputSchema.properties ?? {});
+      const required = t.inputSchema.required ?? [];
+      return `${t.name} {${[...required, ...all.filter((a) => !required.includes(a)).map((a) => a + '?')].join(', ')}}`;
+    };
+    expect(h.gemini.started[0]!.options.instructions).toContain(tools.map(signature).join('; '));
     expect(tools.every((t) => t._meta['anthropic/alwaysLoad'] === true)).toBe(true);
   });
 
@@ -235,7 +244,7 @@ describe('the full-size chat view', () => {
 
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
     h = await startHarness();
-    await h.setup({ A: 'Claude Work' });
+    await h.setup({ A: 'Claude Work', G: 'Gemini' });
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
@@ -246,6 +255,10 @@ describe('the full-size chat view', () => {
     for (const text of ['/goal tests pass', '/loop 5m /compact', '/proactive', '/fast', '/advisor', '/output-style', '/usage-credits', '/plan', '/allowed-tools', '/__remote-workflow']) {
       await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text }), text).rejects.toThrow('does not run in the app.');
     }
+    // agy's own list: what would run the chat on its own, change its mode or agy's settings is refused.
+    const agy = ['goal', 'compact', 'schedule', 'browser', 'plan', 'grill-me', 'teamwork', 'learn', 'boost', 'agy-customizations', 'antigravity-guide', 'run-workflow', 'swarm', 'usage'];
+    h.proc('G').emit({ type: 'commands', commands: agy.map(command) });
+    expect(h.chat('G').commands.map((c) => c.name)).toEqual(agy.filter((n) => !['goal', 'schedule', 'plan', 'agy-customizations'].includes(n)));
     // A command the CLI lists under a new name with a refused alias is refused by its new name too.
     h.proc('A').emit({ type: 'commands', commands: [...['compact', 'review'].map(command), { ...command('fresh-start'), aliases: ['clear'] }] });
     expect(h.chat('A').commands.map((c) => c.name)).toEqual(['compact', 'review']);
@@ -287,12 +300,106 @@ describe('accounts', () => {
     await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: 'gemini', look })).rejects.toThrow('already called "Gemini"');
     await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: '  ', look })).rejects.toThrow('needs a name');
   });
+
+  // A Mac home with the default Claude folder, a ~/.claude-personal with a config, and agy in ~/.local/bin.
+  const fakeHome = () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    mkdirSync(path.join(home, '.claude'));
+    mkdirSync(path.join(home, '.claude-personal'));
+    writeFileSync(path.join(home, '.claude-personal', 'settings.json'), '{}');
+    mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+    writeFileSync(path.join(home, '.local', 'bin', 'agy'), '#!/bin/sh\n');
+    chmodSync(path.join(home, '.local', 'bin', 'agy'), 0o755);
+    return home;
+  };
+
+  it('adds the accounts found on this Mac that accounts.json lacks, on every start and on a rescan, keeping what the user wrote', async () => {
+    const home = fakeHome();
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-data-'));
+    const file = path.join(dataDir, 'accounts.json');
+    // Written on a first start before anything was installed: it must not freeze detection.
+    writeFileSync(file, '[]');
+    expect(loadAccountEntries(dataDir, home, '').map((a) => [a.name, a.configDir, a.look])).toEqual([
+      ['Claude', null, { color: 'blue', icon: 'briefcase' }],
+      ['Claude Personal', path.join(home, '.claude-personal'), { color: 'orange', icon: 'person' }],
+      ['Gemini', null, { color: 'green', icon: 'star' }],
+    ]);
+    // A partial file the user wrote: their entry and its own fields stay, the same folder is not added twice,
+    // and an entry without a look gets the one of its provider and folder, not of its position.
+    writeFileSync(file, JSON.stringify([{ name: 'Home', provider: 'claude', configDir: '~/.claude-personal', note: 'mine' }]));
+    const entries = loadAccountEntries(dataDir, home, '');
+    expect(entries.map((a) => [a.name, a.look.icon])).toEqual([['Home', 'person'], ['Claude', 'briefcase'], ['Gemini', 'star']]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))[0]).toEqual({ name: 'Home', provider: 'claude', configDir: '~/.claude-personal', note: 'mine' });
+    expect(loadAccountEntries(dataDir, home, '')).toEqual(entries);
+    // A folder named through a link is the same folder.
+    symlinkSync(path.join(home, '.claude-personal'), path.join(dataDir, 'personal-link'));
+    writeFileSync(file, JSON.stringify([{ name: 'Linked', provider: 'claude', configDir: path.join(dataDir, 'personal-link') }]));
+    expect(loadAccountEntries(dataDir, home, '').map((a) => a.name)).toEqual(['Linked', 'Claude', 'Gemini']);
+
+    // Nothing found at start; Rescan in Setup adds what was installed since, without a restart, and checks it.
+    const bare = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    let scanHome = bare;
+    h = await startHarness({ accounts: [], rescanAccounts: () => loadAccountEntries(h.dataDir, scanHome, '') });
+    expect(h.engine.snapshot().accounts).toEqual([]);
+    scanHome = home;
+    const found = await h.cmd<Account[]>({ type: 'rescan_accounts' });
+    expect(found.map((a) => [a.name, a.installed, a.signedIn])).toEqual([['Claude', true, true], ['Claude Personal', true, true], ['Gemini', true, true]]);
+    expect(h.events.filter((e) => e.type === 'account').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('never starts a chat on an account whose CLI is missing or signed out, and says why and what to do', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work', Helper: 'Claude Personal' });
+    h.claude.probeAs['Claude Personal'] = { installed: false, signedIn: false, models: [], cliVersion: null };
+    h.gemini.probeAs['Gemini'] = { signedIn: false, models: [] };
+    const accounts = await h.cmd<Account[]>({ type: 'rescan_accounts' });
+    expect(accounts.find((a) => a.name === 'Claude Personal')).toMatchObject({ installed: false, signedIn: false, cliVersion: null });
+    const open = (account: string, name: string) =>
+      h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: Claude Code (claude) is not installed.');
+    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. In a terminal run `agy` and sign in');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
+    expect(h.gemini.started).toEqual([]);
+
+    // Masters: list_chats leaves them out of the usable accounts, open_chat and asks are refused with the reason.
+    const listed = JSON.parse(h.engine.toolListChats(h.chat('Master').id).text);
+    expect(listed.limitsLeft.map((l: { account: string }) => l.account)).toEqual(['Claude Work']);
+    expect(listed.limitsLeft[0]).toMatchObject({ fiveHour: 'not known yet', weekly: 'not known yet' });
+    expect(listed.accountsThatCannotRun.map((a: { account: string }) => a.account)).toEqual(['Claude Personal', 'Gemini']);
+    expect(() => h.engine.toolOpenChat(h.chat('Master').id, { name: 'C', account: 'Gemini', purpose: 'p', reason: 'r' })).toThrow('Gemini is not signed in');
+
+    // A crashed chat on that account restarts only once its CLI is back.
+    h.proc('Helper').emit({ type: 'exit', code: 1, error: 'boom' });
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Helper').id, text: 'hi' })).rejects.toThrow('Claude Code (claude) is not installed');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id })).rejects.toThrow('Claude Code (claude) is not installed');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
+    h.claude.probeAs = {};
+    await h.cmd({ type: 'rescan_accounts' });
+    await h.cmd({ type: 'restart_chat', chatId: h.chat('Helper').id });
+    await h.waitFor(() => h.chat('Helper').state === 'idle', 'Helper restarted');
+    expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper', 'Helper']);
+
+    // A probe that fails or throws says nothing about the sign-in: "could not check", and chats still open.
+    h.gemini.probeAs = { Gemini: { signedIn: null, models: [] } };
+    expect((await h.cmd<Account[]>({ type: 'rescan_accounts' })).find((a) => a.name === 'Gemini')).toMatchObject({ installed: true, signedIn: null });
+    h.gemini.probeAs = {};
+    h.gemini.probeFails.add('Gemini');
+    expect((await h.cmd<Account[]>({ type: 'rescan_accounts' })).find((a) => a.name === 'Gemini')).toMatchObject({ installed: true, signedIn: null });
+    await open('Gemini', 'B');
+    expect(h.gemini.started.map((s) => s.name)).toEqual(['B']);
+
+    // A limit window the CLI does not report is "not reported", not "not known yet".
+    h.proc('Master').emit({ type: 'limits', fiveHour: null, weekly: { usedPct: 30, resetsAt: null } });
+    const after = JSON.parse(h.engine.toolListChats(h.chat('Master').id).text);
+    expect(after.limitsLeft.find((l: { account: string }) => l.account === 'Claude Work')).toMatchObject({ fiveHour: 'not reported', weekly: { leftPct: 70 } });
+  });
 });
 
 describe('restart', () => {
   it('lists every chat without starting a process, and continues a chat with its session on its first message', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Gemini' });
+    h.claude.turnUsage = { sessionCostUsd: 0.3 };
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'remember 7' });
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
     const before = h.engine.snapshot().chats;
@@ -308,32 +415,54 @@ describe('restart', () => {
     await h.cmd({ type: 'send', chatId: a.id, text: 'what was it?' });
     await h.waitFor(() => h.claude.started[0], 'A started');
     expect(h.claude.started[0]!.options.resumeSessionId).toBe(a.sessionId);
+    expect(h.claude.started[0]!.options.sessionCostUsd).toBe(0.3); // its first turn costs only what it adds
     expect(a.sessionId).not.toBeNull();
     expect(h.gemini.started).toHaveLength(0);
   });
 
-  it('an ask still queued when the app closed fails, and its asker reads a note on its next turn instead of a wake', async () => {
+  it('after a restart a delivered tell stays done, queued messages go in with their chat\'s next turn, and only a cut ask is lost', async () => {
     h = await startHarness();
-    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal' });
+    await h.setup({ Asker: 'Claude Work', Busy: 'Claude Personal', Teller: 'Claude Work', Slow: 'Gemini' });
     const hold = gate();
-    h.scripts.set('Busy', async () => {
-      await hold.promise;
-      return 'done';
+    h.scripts.set('Busy', async (p) => {
+      if (p === 'long job') await hold.promise;
+      return `busy did: ${p.split('\n').at(-1)}`;
     });
-    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text);
+    h.scripts.set('Slow', async () => {
+      await hold.promise;
+      return 'slow done';
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Busy', message: 'status?' })).text : `asker read: ${p}`));
+    h.scripts.set('Teller', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      await ctx.call('tell', { chat: 'Asker', message: 'fyi, done earlier' }); // delivered: Asker is free
+      await ctx.call('ask', { chat: 'Slow', message: 'cut me' }).catch(() => null); // delivered, then cut by the quit
+      return 'told';
+    });
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'long job' });
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'cut me'), 'Teller asked Slow');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.result), 'Asker took the tell');
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
-    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask'), 'ask queued');
+    await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.kind === 'ask' && m.text === 'status?'), 'ask queued');
     const dataDir = h.dataDir;
     await h.close(true);
 
     h = await startHarness({ dataDir });
-    const state = h.engine.snapshot();
-    expect(state.messages.find((m) => m.kind === 'ask')!.status).toBe('failed');
-    expect(h.claude.started).toHaveLength(0);
-    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'next' });
-    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker'), 'Asker turn');
-    expect(turn.prompt).toContain('was lost when the app closed');
-    expect(turn.prompt).toContain('"Busy"');
+    const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
+    expect([status('fyi, done earlier'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'failed']);
+    const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
+    expect(notes.map((n) => h.engine.snapshot().chats.find((c) => c.id === n.to)!.name)).toEqual(['Teller']);
+    expect(notes[0]!.text).toMatch(/^Your ask to "Slow" was lost when the app closed/);
+    expect(h.claude.started.length + h.gemini.started.length).toBe(0);
+
+    // Busy runs again when the user writes: their message first, then the ask that waited; its answer wakes the asker.
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'next' });
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Busy' && t.result).length === 2, 'Busy took the ask');
+    expect(h.turns.filter((t) => t.chat === 'Busy').map((t) => t.prompt.split('\n').at(-1))).toEqual(['next', 'status?']);
+    const woken = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('[Answer to your ask')), 'Asker woken');
+    expect(woken.prompt).toContain('From chat "Busy"'); // a fresh harness: Busy answers "done: <its prompt>"
+    expect(woken.prompt).toContain('status?');
+    expect(status('status?')).toBe('answered');
   });
 });

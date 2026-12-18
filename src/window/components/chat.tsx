@@ -16,7 +16,10 @@ export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 export function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
   const a = model.account(c.accountId);
-  const models = a.models.some((m) => m.id === c.model) ? a.models : [{ id: c.model, label: c.model, efforts: [], contextWindow: null }, ...a.models];
+  // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
+  const models = a.models.some((m) => m.id === c.model)
+    ? a.models
+    : [{ ...(model.modelInfo(c) ?? { efforts: [], contextWindow: null }), id: c.model, label: model.modelLabel(c) }, ...a.models];
   const efforts = model.modelInfo(c)?.efforts ?? [];
   return (
     <div className="set">

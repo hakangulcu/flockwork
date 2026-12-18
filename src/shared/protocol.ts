@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /* ---------- basics ---------- */
 
@@ -20,9 +20,32 @@ export interface Account {
   provider: Provider;
   configDir: string | null; // Claude: the CLAUDE_CONFIG_DIR value; null means unset (~/.claude). Gemini: null.
   look: { color: 'blue' | 'orange' | 'green' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'circle' };
+  installed: boolean | null; // the account's CLI (claude or agy) was found; null = not checked yet
   signedIn: boolean | null; // null = not checked yet
   plan: string | null; // as the CLI reports it
   models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
+  cliVersion: string | null; // as the CLI reports it; null = not installed, not checked yet or unreadable
+  testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
+}
+
+// Why chats cannot run on this account, and what the user does about it; null when they can, or before the engine
+// has checked. The engine refuses with this text and Setup shows it, so both say the same.
+export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn'>): { what: string; fix: string } | null {
+  const claude = a.provider === 'claude';
+  const rescan = 'then press Rescan in Setup';
+  if (a.installed === false) {
+    return claude
+      ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
+      : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
+  }
+  if (a.signedIn === false) {
+    const run = claude ? `${a.configDir ? `CLAUDE_CONFIG_DIR=${a.configDir} ` : ''}claude` : 'agy';
+    return {
+      what: `${a.name} is not signed in`,
+      fix: claude ? `In a terminal run \`${run}\` and type /login, ${rescan}.` : `In a terminal run \`${run}\` and sign in, ${rescan}.`,
+    };
+  }
+  return null;
 }
 
 export interface ModelInfo {
@@ -280,6 +303,7 @@ export interface AppState {
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
   rules: RuleSet[];
+  accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
 }
 
 export type EngineEvent =
@@ -329,6 +353,8 @@ export type WindowCommandBody =
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
   | { type: 'stop_chat'; chatId: Id }
+  // Starts a crashed or stopped chat's CLI again, without a message. Refused while its account cannot run chats.
+  | { type: 'restart_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
   | { type: 'set_model'; chatId: Id; model: string }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
@@ -337,6 +363,9 @@ export type WindowCommandBody =
   | { type: 'mark_read'; chatId: Id }
   // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
+  // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
+  // Reply data: Account[], once every check is done.
+  | { type: 'rescan_accounts' }
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones

@@ -29,7 +29,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import type { Account, Effort, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { listClaudeChats } from './claude-history.js';
-import { EventHub, StderrTail, chatEnv, expandHome, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
+import { EventHub, StderrTail, chatEnv, expandHome, findCli, imageNote, parseVersion, runCommand, stopProcessGroup, withEmptyDir } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import {
   TOOL_TIMEOUT_MS,
@@ -51,7 +51,7 @@ const QUESTION_TOOL = 'AskUserQuestion';
 const CONTROL_TIMEOUT_MS = 30_000;
 
 export interface ClaudeAdapterOptions {
-  command?: string; // default: `claude` on PATH
+  command?: string; // default: `claude` on PATH, else ~/.local/bin/claude
   commandArgs?: string[]; // put before the CLI's own arguments (tests run a fake CLI through node)
   home?: string; // default: the user's home folder
   stopGraceMs?: number; // stop(): wait this long before SIGTERM, twice this before SIGKILL (default 5 s)
@@ -62,23 +62,31 @@ const ownPids = new Set<number>();
 
 type Json = Record<string, any>;
 
+export const CLAUDE_MISSING = 'claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.';
+
 export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter {
-  const command = options.command ?? 'claude';
   const commandArgs = options.commandArgs ?? [];
   const home = options.home ?? os.homedir();
+  // Looked up on every use: a CLI installed while the app runs is found without a restart.
+  const findCommand = () => findCli(options.command ?? 'claude', home);
 
   return {
     provider: 'claude',
 
     async probe(account) {
+      const command = findCommand();
+      if (!command) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
       const env = claudeEnv(account, home);
       const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env })
         .then(parseVersion)
         .catch(() => null);
       const init = await withEmptyDir((dir) => initializeOnly(command, commandArgs, env, dir)).catch(() => null);
       const info = (init?.account ?? null) as Json | null;
-      const signedIn = !!info && info.tokenSource !== 'none' && !!(info.email || info.subscriptionType || info.organization || info.tokenSource);
+      // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
+      const signedIn =
+        info?.tokenSource === 'none' ? false : info && (info.email || info.subscriptionType || info.organization || info.tokenSource) ? true : null;
       return {
+        installed: true,
         signedIn,
         plan: signedIn ? (info?.subscriptionType ?? null) : null,
         models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
@@ -88,6 +96,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     },
 
     async start(startOptions) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
       const sessionId = startOptions.resumeSessionId ?? randomUUID();
       const args = [...commandArgs, ...claudeArgs(startOptions, sessionId)];
       const child = spawn(command, args, {
@@ -100,7 +110,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage);
+      const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 5_000, startOptions.saveImage, costSoFar);
     },
 
     listExisting(account) {
@@ -300,7 +311,6 @@ class ClaudeChat implements ChatProcess {
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private lastModel: string | null = null;
   private lastContextTokens: number | null = null;
-  private costSoFar = 0; // the last total_cost_usd of this process
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
   private turnOpen = false; // between prompt() and its one turn_end
   private interrupted = false;
@@ -316,6 +326,7 @@ class ClaudeChat implements ChatProcess {
     sessionId: string,
     private readonly stopGraceMs: number,
     private readonly saveImage: (mimeType: string, base64: string) => ImageRef | null,
+    private costSoFar: number, // the last total_cost_usd reported for this session
   ) {
     if (child.pid) ownPids.add(child.pid);
     this.reportSession(sessionId);
@@ -616,10 +627,11 @@ class ClaudeChat implements ChatProcess {
     this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
     this.turn.output = add(this.turn.output, u.output_tokens);
     this.turn.cacheRead = add(this.turn.cacheRead, u.cache_read_input_tokens);
-    // total_cost_usd is the process's running total, not this result's cost.
+    // total_cost_usd is a running total, not this result's cost: the session's, also across a --resume.
+    // A total below the last one means the CLI counted from zero again: then all of it is this turn's.
     const total = num(m.total_cost_usd);
     if (total !== null) {
-      this.turn.cost = (this.turn.cost ?? 0) + Math.max(0, total - this.costSoFar);
+      this.turn.cost = (this.turn.cost ?? 0) + (total >= this.costSoFar ? total - this.costSoFar : total);
       this.costSoFar = total;
     }
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
@@ -645,6 +657,7 @@ class ClaudeChat implements ChatProcess {
       outputTokens: this.turn.output,
       cacheReadTokens: this.turn.cacheRead,
       costUsd: this.turn.cost,
+      sessionCostUsd: this.costSoFar,
       contextTokens: this.lastContextTokens,
       contextWindow: num(mainModel?.contextWindow),
     };

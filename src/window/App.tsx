@@ -138,7 +138,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // The cards of chats that need you show the request, so load those transcripts.
   useEffect(() => {
     if (status !== 'open' || !app) return;
-    for (const c of app.chats) if (needsYou(c) && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+    // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
+    for (const c of app.chats) {
+      if ((needsYou(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+    }
   }, [app, status, client.transcripts, loadTranscript]);
 
   // A chat that finishes while you look at it is read.
@@ -357,6 +360,19 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const overlay = panelOpen && width <= 1080 ? Math.min(372, width) : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
+  // A project with no chats and no tasks yet: the map says what to do next.
+  const emptyProject = view !== 'all' && !model.chats.some((c) => c.projectId === view) && !model.tasks.some((t) => t.projectId === view && t.status !== 'dismissed');
+  // No account can run a chat: say so before the user tries.
+  const noAccount = model.offline || model.usableAccounts.length
+    ? null
+    : model.accounts.length
+      ? 'No account can run a chat yet: Setup says what to install or sign in to.'
+      : 'Chats need Claude Code (claude) or the Antigravity CLI (agy), installed and signed in. Setup says how.';
+  const openSetup = () => {
+    setSel(null);
+    setPanel('setup');
+  };
+
   return (
     <>
       <TopBar
@@ -370,10 +386,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         onRules={() => {
           setPanel('rules');
         }}
-        onSetup={() => {
-          setSel(null);
-          setPanel('setup');
-        }}
+        onSetup={openSetup}
         onExisting={() => setDialog('existing')}
         onNewProject={() => setDialog('project')}
         onNewTask={() => {
@@ -439,6 +452,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                 <button className="btn main" onClick={() => setDialog('project')}>
                   New project
                 </button>
+                {noAccount && (
+                  <p>
+                    {noAccount}{' '}
+                    <button className="btn" onClick={openSetup}>
+                      Open Setup
+                    </button>
+                  </p>
+                )}
               </div>
               {toast && (
                 <div className="toast" role="status">
@@ -472,10 +493,29 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
+            onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
               <>
                 {offbar}
+                {emptyProject && (
+                  <div className="empty" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+                    <h2>Nothing here yet</h2>
+                    <p>
+                      Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
+                      branch and worktree, and one chat in it writes the code.
+                    </p>
+                    <p style={{ display: 'flex', gap: 8, pointerEvents: 'auto' }}>
+                      <button className="btn main" onClick={() => setDialog('new')}>
+                        New chat
+                      </button>
+                      <button className="btn" onClick={() => setDialog('task')}>
+                        New task
+                      </button>
+                    </p>
+                    {noAccount && <p style={{ pointerEvents: 'auto' }}>{noAccount} <button className="btn" onClick={openSetup}>Open Setup</button></p>}
+                  </div>
+                )}
                 {toast && (
                 <div className="toast" role="status" onClick={(e) => e.stopPropagation()}>
                   <span>{toast.text}</span>
@@ -561,6 +601,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setTimeout(() => document.querySelector<HTMLTextAreaElement>('.say textarea')?.focus());
           }}
           onOpened={openSoon}
+          onSetup={openSetup}
         />
       )}
       {dialog === 'task' && projectForNew && (

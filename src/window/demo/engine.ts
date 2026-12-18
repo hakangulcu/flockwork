@@ -145,6 +145,11 @@ export class DemoEngine implements Connection {
       case 'stop_chat':
         this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
         return null;
+      case 'restart_chat':
+        this.updateChat(body.chatId, { state: 'idle', waitingFor: null });
+        return this.chat(body.chatId);
+      case 'rescan_accounts':
+        return this.app.accounts;
       case 'stop_task':
         for (const c of this.app.chats.filter((c) => c.taskId === body.taskId)) this.updateChat(c.id, { state: 'stopped', waitingFor: null });
         return null;

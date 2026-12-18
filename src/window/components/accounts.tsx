@@ -1,6 +1,6 @@
 // One account in Setup: what the engine read from its CLI, and its name and look, which the user can change.
 import { useState } from 'react';
-import type { Account, WindowCommandBody } from '../../shared/protocol';
+import { accountProblem, type Account, type WindowCommandBody } from '../../shared/protocol';
 import { COLORS, shortPath } from '../model';
 import { Icon, Own } from './icons';
 
@@ -21,18 +21,7 @@ export function AccountSetup({ a, run }: { a: Account; run: (body: WindowCommand
     >
       <div className="w">
         <Own account={{ ...a, name: name.trim() || a.name, look }} full />
-        <p className="note">
-          {a.signedIn === false ? 'Not signed in' : (a.plan ?? 'Plan unknown')}
-          <br />
-          {a.models.length} {a.models.length === 1 ? 'model' : 'models'}
-          {a.models.length ? `: ${a.models.map((m) => m.label).join(', ')}` : ''}
-          {a.configDir && (
-            <>
-              <br />
-              {shortPath(a.configDir)}
-            </>
-          )}
-        </p>
+        <AccountStatus a={a} />
       </div>
       <label className="w">
         Name
@@ -62,5 +51,49 @@ export function AccountSetup({ a, run }: { a: Account; run: (body: WindowCommand
         </button>
       </div>
     </form>
+  );
+}
+
+// What the engine found out about an account's CLI: installed, signed in, its version, where its folder is, and
+// what to do when chats cannot run on it.
+export function AccountStatus({ a }: { a: Account }) {
+  const cli = a.provider === 'claude' ? 'claude' : 'agy';
+  const problem = accountProblem(a);
+  const folder = a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : 'agy keeps its own sign-in (~/.gemini)';
+  const checking = a.installed === null && a.signedIn === null;
+  return (
+    <div className="note acst">
+      {checking ? (
+        <p>Checking {cli}…</p>
+      ) : problem ? (
+        <p className="err" role="status">
+          <b>{problem.what[0]!.toUpperCase() + problem.what.slice(1)}.</b> {problem.fix}
+        </p>
+      ) : a.signedIn === null ? (
+        <p role="status">
+          <b>Could not check whether {cli} is signed in</b> (it failed or did not answer). Chats can still start; press
+          Rescan to check again.
+        </p>
+      ) : (
+        <p>
+          Installed and signed in{a.plan ? `: ${a.plan}` : ''}
+        </p>
+      )}
+      {a.installed && (
+        <p>
+          {cli} {a.cliVersion ?? 'version unknown'}
+          {a.cliVersion && (a.testedVersion ? ', tested with this app' : ', not tested with this app: it may still work')}
+        </p>
+      )}
+      {a.installed && (
+        <p>
+          {a.models.length} {a.models.length === 1 ? 'model' : 'models'}
+          {a.models.length ? `: ${a.models.map((m) => m.label).join(', ')}` : ''}
+        </p>
+      )}
+      <p>
+        Folder: <code>{folder}</code>
+      </p>
+    </div>
   );
 }

@@ -1,0 +1,115 @@
+# Orchestrator
+
+A Mac app that runs your Claude Code and Gemini (Antigravity) chats side by side. Chats can ask each other
+questions and hand out work, and a live map shows who manages whom and who asked whom what. Code is written in
+tasks: each task gets its own git branch and worktree, and one chat in it writes the code.
+
+![The map, with demo data](docs/screenshot.png)
+
+The screenshot shows the demo data (`--demo`), not real chats.
+
+## Requirements
+
+- macOS.
+- Node.js 22.13 or newer, and npm.
+- git, for tasks (each task is a git worktree).
+- Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then
+  run `claude` in a terminal and type `/login`. The app was tested with Claude Code 2.1.352; other versions
+  usually work, and Setup says when yours is not the tested one.
+- Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
+  Tested with agy 1.6.0.
+
+The app never installs, updates or signs in to a CLI for you, and never handles logins or billing.
+
+## Start
+
+```sh
+npm install        # also downloads Electron (about 100 MB)
+npm run app        # builds, then opens the app
+```
+
+- `npm run dev` runs the window from the Vite dev server, for working on the app.
+- `npm run app -- --demo` (or `npm run dev -- --demo`) opens the app with made-up demo data and no engine: nothing
+  runs, nothing is spent.
+- `npm test` runs the tests (fake CLIs, no tokens). `npm run typecheck` checks the types.
+
+On the first start the app looks for your CLIs. If it finds none, Setup says what to install. After installing or
+signing in, press **Rescan** in Setup; no restart is needed.
+
+## Accounts
+
+An account is one CLI with one config folder. The app finds them on every start and on Rescan:
+
+- **Claude**: `~/.claude` (the CLI's default), when the folder exists or `claude` is on your PATH or in `~/.local/bin`.
+- **Claude <name>**: every `~/.claude-<name>` folder that holds a Claude Code config, e.g. `~/.claude-personal`.
+  The app runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder. To sign in to it, run
+  `CLAUDE_CONFIG_DIR=~/.claude-personal claude` and type `/login`.
+- **Gemini**: `agy` on your PATH or in `~/.local/bin`. agy keeps its own sign-in.
+
+The accounts are listed in `accounts.json` in the data folder (Setup shows where). Accounts found later are added
+to it; nothing you wrote there is removed or renamed. Rename an account or change its colour and icon in Setup, or
+edit the file:
+
+```json
+[
+  { "name": "Claude Work", "provider": "claude", "configDir": null },
+  { "name": "Claude Personal", "provider": "claude", "configDir": "~/.claude-personal" },
+  { "name": "Gemini", "provider": "gemini", "configDir": null }
+]
+```
+
+`configDir: null` means the CLI's default folder. To keep an account from being used, leave it in the file and
+leave it out of the allowed accounts in Rules.
+
+Setup shows, per account, whether its CLI is installed and signed in, its version and its folder. An account
+whose CLI is missing or signed out is never offered for a new chat, and the app refuses to start chats on it.
+
+## Where your data lives
+
+- `~/Library/Application Support/Orchestrator`: the app's database (projects, chats, messages, rules),
+  `accounts.json`, images pasted into chats, and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
+  folder; two apps with different data folders run side by side.
+- `~/.orchestrator/worktrees/<project>/<task>`: the tasks' worktrees. Set `ORCHESTRATOR_WORKTREES_DIR` to use
+  another folder.
+
+## What goes where
+
+- The app starts a local engine that listens on 127.0.0.1 only. The window connects with a random token, and the
+  engine refuses any other origin.
+- Each chat is your own CLI (`claude` or `agy`), running as you, talking to its own provider with your own
+  account. The app sends nothing anywhere else and has no telemetry.
+- Each chat gets the app's tools (list_chats, ask, tell, open_chat, new_task) from the engine as an MCP server on
+  127.0.0.1.
+- Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills and MCP servers, and
+  agy's own settings.
+
+## Behaviour to know
+
+- **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
+  edit tools turned off: it reads, researches and reports. Code is written only in a task, by the one chat that
+  answers for its code, in the task's worktree. A reading chat can still run shell commands, so this is not a
+  sandbox.
+- **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
+  questions between your message and the result. Ask first shows each request in the app.
+- **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
+  Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
+- Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
+  continued when the app opens again.
+
+## What it leaves behind, and how to remove it
+
+- **Chat sessions** stay where the CLIs keep them, like terminal chats: Claude's in `~/.claude*/projects`, agy's
+  in its own folder under `~/.gemini`. They show in each CLI's own resume list.
+- **agy** saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/orchestrator/`. Delete that folder
+  to remove them.
+- **Task worktrees** in `~/.orchestrator/worktrees`, and their `task/<name>` branches in your repositories.
+  Finish in the app removes a task's worktree when nothing in it is unsaved or unpushed; branches always stay.
+  To remove the rest by hand: `git worktree remove <path>` in the repository, then `git branch -D task/<name>`.
+- **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
+  message.
+
+The app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

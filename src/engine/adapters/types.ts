@@ -17,11 +17,15 @@ import type {
 // An ask waits this long for the answer inside the tool call, then returns a ticket
 // and the asker is woken once when the answer comes.
 export const ASK_WAIT_MS = 8 * 60_000;
+// agy ends any MCP tool call after 3 minutes and ACP gives no way to raise that: a Gemini chat's ask returns its
+// ticket before then.
+export const GEMINI_ASK_WAIT_MS = 150_000;
 // Adapters must let a tool call of the app's MCP server run at least this long.
 export const TOOL_TIMEOUT_MS = 15 * 60_000;
 
 export interface AccountProbe {
-  signedIn: boolean;
+  installed: boolean; // the CLI was found; false: nothing else could be read
+  signedIn: boolean | null; // null: the CLI could not be asked, or did not say
   plan: string | null;
   models: ModelInfo[];
   cliVersion: string | null;
@@ -37,6 +41,9 @@ export interface StartOptions {
   // Every chat but a task's coder reads only: its edit tools are off (plan rule 1). Shell commands stay allowed.
   readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
+  // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the
+  // session's total, so the first turn costs only what it adds.
+  sessionCostUsd?: number;
   // The app's intro, the chat's card and the merged rule text.
   // Claude: appended to the system prompt. Gemini: sent ahead of the first prompt of a new session.
   instructions: string;
@@ -58,6 +65,7 @@ export interface TurnUsage {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   costUsd: number | null;
+  sessionCostUsd?: number | null; // Claude: the CLI's running cost total after this turn, kept for the next process
   contextTokens: number | null;
   contextWindow: number | null;
 }

@@ -130,7 +130,19 @@ describe('task worktrees', () => {
     await expect(h.cmd({ ...project, baseBranch: 'two..dots' })).rejects.toThrow('"two..dots" is not a valid branch name.');
     await expect(create(projectId, 'Evil', evil)).rejects.toThrow('is not a valid branch name.');
     expect(existsSync(marker)).toBe(false);
-    expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main']);
+    // A base branch the repository does not have, and a second project on the same folder, are refused at once.
+    const clone = path.join(path.dirname(h.repo), 'clone');
+    git(path.dirname(h.repo), 'clone', '--quiet', h.origin, 'clone');
+    await expect(h.cmd({ type: 'create_project', name: 'Staging', repoPath: clone, baseBranch: 'staging' })).rejects.toThrow(
+      `${clone} has no branch "staging". Branches found: main.`,
+    );
+    await expect(h.cmd({ type: 'create_project', name: 'Again', repoPath: h.repo + '/', baseBranch: 'main' })).rejects.toThrow(
+      `Project "Demo" already uses ${h.repo}/: open it, or pick another folder.`,
+    );
+    // Two calls for one new folder at the same time: one project.
+    const both = await Promise.allSettled(['One', 'Two'].map((name) => h.cmd({ type: 'create_project', name, repoPath: clone, baseBranch: 'main' })));
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(h.engine.snapshot().projects.map((p) => p.baseBranch)).toEqual(['main', 'main']);
     expect(h.engine.snapshot().tasks).toEqual([]);
 
     mkdirSync(path.join(h.dataDir, 'outside'));
@@ -227,6 +239,7 @@ describe('task worktrees', () => {
     expect(h.chat('Coder').state).toBe('stopped');
     // A done task's chats do not start again; asks to them are answered at once.
     await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Task "Unpushed" is done.');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id })).rejects.toThrow('Task "Unpushed" is done.');
     await openChat(projectId, null, 'Asker');
     expect(await turn('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'status?' })).text)).toBe('Task "Unpushed" is done.');
     expect(h.chat('Coder').state).toBe('stopped');
@@ -322,13 +335,17 @@ describe('task worktrees', () => {
     const t = await create(projectId, 'Racing');
     await openChat(projectId, t.id, 'Coder', true);
     await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'coder started');
-    const [first, send, second] = await Promise.allSettled([
-      h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id }),
+    const finished = h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
+    await h.waitFor(() => h.chat('Coder').state === 'stopped', 'Finish stopped the coder');
+    const [first, send, second, restart] = await Promise.allSettled([
+      finished,
       h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'one more thing' }),
       h.cmd({ type: 'finish_task', taskId: t.id }),
+      h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id }),
     ]);
     expect(first).toMatchObject({ status: 'fulfilled', value: { removed: true } });
     expect((send as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
+    expect((restart as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
     expect((second as PromiseRejectedResult).reason.message).toBe('Task "Racing" is already finishing.');
     await new Promise((r) => setTimeout(r, 100));
     expect(h.claude.started.filter((s) => s.name === 'Coder')).toHaveLength(1);
@@ -438,6 +455,7 @@ describe('suggested tasks', () => {
       await ctx.call('new_task', { name: 'Rename helpers', reason: 'Not now' });
       return 'suggested two';
     });
+    h.scripts.set('Master', () => 'staffing it');
     const [split, rename] = h.engine.snapshot().tasks;
     expect(split).toMatchObject({ status: 'suggested', suggestedBy: h.chat('Master').id, reason: 'A separate coding job', worktreePath: null });
     expect(h.engine.snapshot().messages.filter((m) => m.kind === 'new_task').map((m) => [m.from, m.to, m.text])).toEqual([
@@ -463,6 +481,9 @@ describe('suggested tasks', () => {
     ]);
     expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['rename-helpers', 'split-the-parser']);
     expect(task(rename!.id).status).toBe('open');
+    // Each Start gives the master a turn to staff its task.
+    const told = () => h.turns.filter((t) => t.chat === 'Master' && t.prompt.includes('The user started the task you suggested') && t.result);
+    await h.waitFor(() => told().length === 2, 'Master told of both starts');
 
     await turn('Master', async (_p, ctx) => {
       await ctx.call('new_task', { name: 'Not wanted', reason: 'Not now' });
@@ -474,6 +495,18 @@ describe('suggested tasks', () => {
     await expect(h.cmd({ type: 'start_suggested_task', taskId: unwanted.id })).rejects.toThrow('not a suggestion');
     const next = await turn('Master', (p) => p);
     expect(next).toContain('The user dismissed the task you suggested, "Not wanted".');
+
+    // Started while the master is at its account limit: it reads the news once the limit resets.
+    await turn('Master', async (_p, ctx) => {
+      await ctx.call('new_task', { name: 'While limited', reason: 'Later' });
+      return 'suggested';
+    });
+    h.proc('Master').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await h.waitFor(() => h.chat('Master').state === 'account_limit', 'Master at its limit');
+    const limited = h.engine.snapshot().tasks.find((x) => x.name === 'While limited')!;
+    await h.cmd({ type: 'start_suggested_task', taskId: limited.id });
+    const notes = h.engine.snapshot().messages.filter((m) => m.to === h.chat('Master').id && m.text.includes('"While limited"'));
+    expect(notes.map((m) => [m.kind, m.status])).toEqual([['note', 'queued']]);
   });
 });
 
@@ -484,7 +517,8 @@ describe('a shared master staffs a task', () => {
     const master = h.chat('Master').id;
     const open = (name: string, taskId: string, account = 'Claude Personal') => () =>
       h.engine.toolOpenChat(master, { name, account, purpose: 'p', reason: 'r', taskId });
-    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: h.repo, baseBranch: 'main' });
+    git(path.dirname(h.repo), 'clone', '--quiet', h.origin, 'other');
+    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: path.join(path.dirname(h.repo), 'other'), baseBranch: 'main' });
     const elsewhere = await create(other.id, 'Elsewhere');
     expect(open('A', elsewhere.id)).toThrow('No task "' + elsewhere.id + '" in your project. list_chats lists the tasks.');
     h.engine.toolNewTask(master, { name: 'Later', reason: 'r' });
@@ -520,7 +554,7 @@ describe('a shared master staffs a task', () => {
     const { projectId } = await h.setup({ Master: 'Claude Work' });
     const replies: Record<string, { text: string; isError: boolean }> = {};
     const master: Script = async (p, ctx) => {
-      if (!p.includes('[Note from the app]')) {
+      if (!p.includes('started the task you suggested')) {
         await ctx.call('new_task', { name: 'Small fix', reason: 'A coding job' });
         return 'suggested; waiting for the user to start it';
       }
@@ -534,12 +568,12 @@ describe('a shared master staffs a task', () => {
     };
     await turn('Master', master);
     const suggested = h.engine.snapshot().tasks[0]!;
+    // The user's Start alone gives the master its turn: no "Go on" needed.
     const started = await h.cmd<Task>({ type: 'start_suggested_task', taskId: suggested.id });
-    await h.cmd({ type: 'send', chatId: h.chat('Master').id, text: 'I started the task. Go on.' });
     await h.waitFor(() => h.turns.filter((t) => t.chat === 'Master')[1]?.result, 'Master staffed it');
 
     expect(h.turns.filter((t) => t.chat === 'Master')[1]!.prompt).toContain(
-      `[Note from the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
+      `[From the app] The user started the task you suggested, "Small fix" (task id ${started.id}, branch task/small-fix).`,
     );
     expect(JSON.parse(replies.listed!.text)).toEqual([{ id: started.id, name: 'Small fix', status: 'open', branch: 'task/small-fix', coder: null }]);
     expect(replies.coder!.isError).toBe(false);

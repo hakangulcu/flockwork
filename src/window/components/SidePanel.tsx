@@ -95,6 +95,11 @@ function ChatPanel({ model, run, onClose, onMerge, onAnswered, onDrafted, onFull
             Stop
           </button>
         )}
+        {c.state === 'crashed' && (
+          <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
+            Restart
+          </button>
+        )}
         <Close onClose={onClose} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
@@ -430,27 +435,57 @@ function ProjectPanel({ run, onClose, p }: PanelProps & { p: Project }) {
 }
 
 function SetupPanel({ model, run, onClose }: PanelProps) {
+  const [scanning, setScanning] = useState(false);
+  const file = model.app.accountsFile;
+  const rescan = async () => {
+    setScanning(true);
+    try {
+      await run({ type: 'rescan_accounts' }, 'Accounts checked again');
+    } finally {
+      setScanning(false);
+    }
+  };
   return (
     <>
       <header>
         <div>
           <h2>Setup</h2>
-          <p>Models and plans read from your own tools; names kept in accounts.json</p>
+          <p>Your own signed-in CLIs, one account per config folder</p>
         </div>
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
+        {model.accounts.length === 0 ? <NoAccounts /> : model.usableAccounts.length === 0 && <p className="note">No account can run a chat yet: see below.</p>}
         {model.accounts.map((a) => (
           <AccountSetup key={a.id + a.name + a.look.color + a.look.icon} a={a} run={run} />
         ))}
         <p className="note" style={{ margin: '10px 0' }}>
-          The engine reads your setup when it starts. Your projects, chats and messages stay.
+          The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
+          Antigravity CLI (<code>agy</code>) on your PATH or in <code>~/.local/bin</code>. Accounts are listed in{' '}
+          <code>{file ? shortPath(file) : 'accounts.json in the data folder'}</code>: add one there with a name, <code>"provider": "claude"</code> and its{' '}
+          <code>"configDir"</code>. Installed or signed in since? Rescan; your projects, chats and messages stay.
         </p>
-        <button className="btn" onClick={() => void run({ type: 'hello' }, 'Shown as the engine has it now')}>
-          Refresh this view
+        <button className="btn" disabled={scanning} onClick={() => void rescan()}>
+          {scanning ? 'Checking…' : 'Rescan'}
         </button>
       </div>
     </>
+  );
+}
+
+// What to install when the app found no account at all.
+export function NoAccounts() {
+  return (
+    <div className="note acst">
+      <p className="err">
+        <b>No Claude Code or Antigravity CLI found on this Mac.</b>
+      </p>
+      <p>
+        Install Claude Code as its official "Set up Claude Code" page says, then run <code>claude</code> in a terminal and type{' '}
+        <code>/login</code>. Gemini is optional: install the Antigravity CLI from Google's official Antigravity page and sign in with{' '}
+        <code>agy</code>. Then press Rescan.
+      </p>
+    </div>
   );
 }
 
@@ -486,6 +521,8 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
   const acc = d?.defaults.accountId ? model.account(d.defaults.accountId) : undefined;
   const modelOpts = acc?.models ?? [];
   const effortOpts = modelOpts.find((m) => m.id === d?.defaults.model)?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max'];
+  // Only the providers the user has accounts for, and any a saved rule already names.
+  const providers = PROVIDERS.filter((p) => model.accounts.some((a) => a.provider === p.id) || d?.allowedProviders?.includes(p.id));
   const set = (patch: Partial<RuleSet>) => d && setDraft({ ...d, ...patch });
   const toggle = <T,>(list: T[] | null, x: T, all: T[]): T[] => {
     const cur = list ?? all;
@@ -560,16 +597,16 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
               <legend>Providers</legend>
               <div className="checks">
                 <label>
-                  <input type="checkbox" checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : PROVIDERS.map((p) => p.id) })} />
+                  <input type="checkbox" checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : providers.map((p) => p.id) })} />
                   Any
                 </label>
-                {PROVIDERS.map((p) => (
+                {providers.map((p) => (
                   <label key={p.id}>
                     <input
                       type="checkbox"
                       disabled={d.allowedProviders === null}
                       checked={d.allowedProviders === null || d.allowedProviders.includes(p.id)}
-                      onChange={() => set({ allowedProviders: toggle(d.allowedProviders, p.id, PROVIDERS.map((x) => x.id)) })}
+                      onChange={() => set({ allowedProviders: toggle(d.allowedProviders, p.id, providers.map((x) => x.id)) })}
                     />
                     {p.name}
                   </label>
@@ -632,7 +669,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
               Anything else, in your words
               <textarea
                 value={d.text}
-                placeholder="No Gemini in this task. Ask before pushing."
+                placeholder={providers.length > 1 ? 'No Gemini in this task. Ask before pushing.' : 'Ask before pushing. Keep answers short.'}
                 onChange={(e) => set({ text: e.target.value })}
               />
             </label>

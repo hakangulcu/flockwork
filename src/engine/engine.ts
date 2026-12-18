@@ -5,6 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   PROTOCOL_VERSION,
+  accountProblem,
   type Account,
   type AccountLimits,
   type AppState,
@@ -24,7 +25,7 @@ import {
   type WindowCommand,
   type Effort,
 } from '../shared/protocol.js';
-import { ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
+import { ASK_WAIT_MS, GEMINI_ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
@@ -33,6 +34,7 @@ import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { scopeKey, type Store } from './store.js';
 import { buildInstructions } from './instructions.js';
 import {
+  baseBranchProblem,
   branchNameProblem,
   copyIntoWorktree,
   copyProblem,
@@ -79,10 +81,10 @@ interface Delivery {
   images?: { refs: ImageRef[]; data: PromptImage[] }; // pasted by the user: kept in the data folder, sent with the text
 }
 
-// Whom a turn works for. 'user': the user started it or wrote during it. 'own': the answer to one of the chat's own
-// tickets woke it, so it goes on with its own job. 'chat': it answers or takes a message from another chat.
+// Whom a turn works for. 'user': the user started it or wrote during it. 'own': it goes on with its own job, woken by
+// the answer to one of its tickets or by another chat's tell (a worker's report). 'chat': it answers another chat's ask.
 type TurnFor = 'user' | 'own' | 'chat';
-const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter || d.messageId ? 'chat' : 'own');
+const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter ? 'chat' : 'own');
 
 interface Runtime {
   token: string;
@@ -113,12 +115,18 @@ export interface EngineOptions {
   adapters: Partial<Adapters>;
   accounts: AccountEntry[];
   askWaitMs?: number;
+  geminiAskWaitMs?: number; // a Gemini chat's ask gets its ticket after the shorter of the two (agy's 3-minute tool limit)
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
+  // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
+  rescanAccounts?: () => AccountEntry[];
+  accountsFile?: string | null; // shown in Setup
+  // How often chats open elsewhere are checked again, so one closed outside the app becomes writable (default 10 s).
+  openElsewhereCheckMs?: number;
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
@@ -132,6 +140,7 @@ export class Engine {
   private readonly store: Store;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
+  private readonly geminiAskWaitMs: number;
   private readonly stopTimeoutMs: number;
   private closing = false;
   private readonly now: () => number;
@@ -156,33 +165,28 @@ export class Engine {
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
+  private readonly rescan: (() => AccountEntry[]) | null;
+  private readonly elsewhereTimer: NodeJS.Timeout;
+  private checkingElsewhere = false;
+  private readonly accountsFile: string | null;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
     this.adapters = options.adapters;
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
+    this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
+    this.rescan = options.rescanAccounts ?? null;
+    this.accountsFile = options.accountsFile ?? null;
+    this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
+    this.elsewhereTimer.unref();
 
-    for (const entry of options.accounts) {
-      const key = accountKey(entry);
-      const account: Account = {
-        id: this.store.accountIdForKey(key) ?? randomUUID(),
-        name: entry.name,
-        provider: entry.provider,
-        configDir: entry.configDir,
-        look: entry.look,
-        signedIn: null,
-        plan: null,
-        models: [],
-      };
-      this.store.putAccount(key, account);
-      this.accounts.set(account.id, account);
-    }
+    for (const entry of options.accounts) this.addAccount(entry);
     for (const p of this.store.listProjects()) this.projects.set(p.id, p);
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -213,14 +217,30 @@ export class Engine {
       this.store.putChat(chat);
       this.chats.set(chat.id, chat);
     }
-    // Asks and tells that were on their way when the engine stopped are not delivered now: a restart spends no tokens.
-    // Each sender reads a note on its next turn instead of being woken.
+    // Messages between chats that were on their way when the engine stopped. A restart spends no tokens, so nothing
+    // is started now:
+    // - a delivered tell is done;
+    // - a queued ask or tell never reached its chat: it waits in that chat's queue and goes in with its next turn
+    //   (an ask's answer then wakes the asker, as a ticket's does);
+    // - a delivered ask whose answer never came was cut with its target's turn: it failed, and the asker reads a note
+    //   on its next turn instead of being woken.
     for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
       if (m.kind !== 'ask' && m.kind !== 'tell') continue;
+      const from = m.from === 'user' || m.from === 'app' ? undefined : this.chats.get(m.from);
+      const to = m.to === 'user' ? undefined : this.chats.get(m.to);
+      if (m.status === 'delivered' && m.kind === 'tell') continue;
+      if (m.status === 'queued' && from && to && to.state !== 'stopped') {
+        const waiter: AskRec | null =
+          m.kind === 'ask'
+            ? { id: randomUUID(), from: from.id, to: to.id, messageId: m.id, question: false, silent: false, resumes: null, call: null, timer: null, done: false }
+            : null;
+        if (waiter) this.runtime(from.id).outgoing.push(waiter);
+        this.runtime(to.id).queue.push({ text: `${this.header(from)}\n${m.text}`, from: from.id, waiter, messageId: m.id });
+        continue;
+      }
       this.store.putMessage({ ...m, status: 'failed' });
-      if (m.from === 'user' || !this.chats.has(m.from)) continue;
-      const to = m.to === 'user' ? 'the user' : `"${this.chats.get(m.to)?.name ?? m.to}"`;
-      const what = m.kind === 'ask' ? `Your ask to ${to}` : `Your message to ${to}`;
+      if (!from) continue;
+      const what = m.kind === 'ask' ? `Your ask to ${to ? `"${to.name}"` : 'the user'}` : `Your message to ${to ? `"${to.name}"` : 'the user'}`;
       this.store.putMessage({
         id: randomUUID(),
         from: 'app',
@@ -264,6 +284,47 @@ export class Engine {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
+  // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, name and look
+  // from the entry. Returns it when it is new.
+  private addAccount(entry: AccountEntry): Account | null {
+    const key = accountKey(entry);
+    const id = this.store.accountIdForKey(key);
+    const known = id ? this.accounts.get(id) : undefined;
+    if (known) {
+      Object.assign(known, { name: entry.name, look: entry.look });
+      return null;
+    }
+    const account: Account = {
+      id: id ?? randomUUID(),
+      name: entry.name,
+      provider: entry.provider,
+      configDir: entry.configDir,
+      look: entry.look,
+      installed: null,
+      signedIn: null,
+      plan: null,
+      models: [],
+      cliVersion: null,
+      testedVersion: null,
+    };
+    this.store.putAccount(key, account);
+    this.accounts.set(account.id, account);
+    return account;
+  }
+
+  // Setup's Rescan: accounts found since the start join, and every account is checked again.
+  async rescanAccounts(): Promise<Account[]> {
+    if (this.rescan) {
+      for (const entry of this.rescan()) {
+        const added = this.addAccount(entry);
+        if (added) this.log(`found a new account: ${added.name}`);
+      }
+      for (const a of this.accounts.values()) this.emit({ type: 'account', account: a });
+    }
+    await this.probeAccounts();
+    return [...this.accounts.values()];
+  }
+
   async probeAccounts(): Promise<void> {
     await Promise.all(
       [...this.accounts.values()].map(async (account) => {
@@ -271,11 +332,24 @@ export class Engine {
         if (!adapter) return;
         try {
           const probe = await adapter.probe(account);
-          Object.assign(account, { signedIn: probe.signedIn, plan: probe.plan, models: probe.models });
-          if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion ?? 'unknown'} is untested`);
+          Object.assign(account, {
+            installed: probe.installed,
+            signedIn: probe.signedIn,
+            plan: probe.plan,
+            models: probe.models,
+            cliVersion: probe.cliVersion,
+            testedVersion: probe.installed ? probe.testedVersion : null,
+          });
+          const problem = accountProblem(account);
+          if (problem) this.log(`${account.name}: ${problem.what}`);
+          else if (!probe.cliVersion) this.log(`${account.name}: could not read the CLI version`);
+          else if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion} is untested`);
         } catch (err) {
+          // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
+          // "not installed" without throwing, so a probe that throws found its CLI.
           this.log(`${account.name}: probe failed: ${String(err)}`);
-          account.signedIn = false;
+          account.installed = account.installed ?? true;
+          account.signedIn = null;
         }
         // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
         const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
@@ -330,6 +404,7 @@ export class Engine {
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
       pairs: this.store.listPairs(),
       rules: [...this.rules.values()],
+      accountsFile: this.accountsFile,
     };
   }
 
@@ -347,6 +422,7 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
+    clearInterval(this.elsewhereTimer);
     const setupsStopped = this.stopSetups(); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
@@ -494,9 +570,17 @@ export class Engine {
     ]);
   }
 
-  // Throws when no adapter can run chats of this account's provider.
+  // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing or signed out.
+  private cannotRun(account: Account): string | null {
+    if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
+    const problem = accountProblem(account);
+    return problem ? `Chats on ${account.name} cannot run: ${problem.what}. ${problem.fix}` : null;
+  }
+
+  // Throws, before any CLI is started, when chats on this account cannot run.
   private assertRunnable(account: Account, error: (m: string) => Error = (m) => new Error(m)): void {
-    if (!this.adapters[account.provider]) throw error(`No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`);
+    const why = this.cannotRun(account);
+    if (why) throw error(why);
   }
 
   private notify(chat: Chat, title: string, body: string): void {
@@ -543,6 +627,7 @@ export class Engine {
         permissionMode: chat.permissionMode,
         readOnly: !chat.isCoder,
         resumeSessionId: chat.sessionId,
+        sessionCostUsd: chat.sessionId ? this.store.sessionCost(chat.sessionId) : undefined,
         instructions: this.instructionsFor(chat),
         mcp: {
           name: MCP_SERVER_NAME,
@@ -657,6 +742,7 @@ export class Engine {
           this.log(`"${chat.name}" sent a turn_end outside a turn; dropped`);
           return;
         }
+        if (chat.sessionId && event.usage.sessionCostUsd != null) this.store.putSessionCost(chat.sessionId, event.usage.sessionCostUsd);
         // The turn's end is written before anything that follows it.
         this.transcript(chatId, {
           type: 'turn_end',
@@ -1005,7 +1091,8 @@ export class Engine {
     let resolve!: (r: ToolResult) => void;
     const result = new Promise<ToolResult>((res) => (resolve = res));
     rec.call = { resolve };
-    rec.timer = setTimeout(() => this.ticket(rec), this.askWaitMs);
+    const gemini = this.accounts.get(this.chats.get(rec.from)?.accountId ?? '')?.provider === 'gemini';
+    rec.timer = setTimeout(() => this.ticket(rec), gemini ? this.geminiAskWaitMs : this.askWaitMs);
     // A call the chat gave up on (its CLI ended the request) becomes a ticket.
     signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
     this.updateWaiting(rec.from);
@@ -1199,11 +1286,18 @@ export class Engine {
           card: c.card,
         };
       });
-    const limitsLeft = [...this.accounts.values()].map((a) => {
+    // Accounts chats can be opened on, with the limit left: "not known yet" until the account's CLI reports it
+    // (after a turn), "not reported" when it does not report that window. Accounts that cannot run are listed apart.
+    const usable = [...this.accounts.values()].filter((a) => !this.cannotRun(a));
+    const limitsLeft = usable.map((a) => {
       const l = this.limits.get(a.id);
-      const left = (w: AccountLimits['fiveHour'] | undefined) => (w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : null);
+      const silent = a.provider === 'gemini' || l?.reported === false;
+      const left = (w: AccountLimits['fiveHour'] | undefined) =>
+        w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : silent || l ? 'not reported' : 'not known yet';
       return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly) };
     });
+    const unusable = [...this.accounts.values()].filter((a) => !usable.includes(a));
+    const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
     // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
@@ -1214,7 +1308,7 @@ export class Engine {
         branch: t.branch,
         coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
       }));
-    return { text: JSON.stringify({ chats, limitsLeft, tasks }, null, 1) };
+    return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
   }
 
   async toolAsk(chatId: Id, args: { chat: string; message: string; reason: string }, signal?: AbortSignal): Promise<ToolResult> {
@@ -1621,6 +1715,19 @@ export class Engine {
   }
 
   // A chat continued from outside the app stays read only while it is open there. Checked again before writing to it.
+  // Chats continued while open in a terminal become writable here once that terminal chat has closed.
+  private async recheckOpenElsewhere(): Promise<void> {
+    if (this.checkingElsewhere || this.closing) return;
+    this.checkingElsewhere = true;
+    try {
+      for (const chat of [...this.chats.values()].filter((c) => c.openElsewhere)) await this.stillOpenElsewhere(chat);
+    } catch (err) {
+      this.log(`checking chats open elsewhere failed: ${String(err)}`);
+    } finally {
+      this.checkingElsewhere = false;
+    }
+  }
+
   private async stillOpenElsewhere(chat: Chat): Promise<boolean> {
     if (!chat.openElsewhere) return false;
     const account = this.accounts.get(chat.accountId);
@@ -1799,6 +1906,12 @@ export class Engine {
       case 'create_project': {
         const badName = await branchNameProblem(cmd.baseBranch.trim());
         if (badName) throw new Error(badName);
+        const noBase = await baseBranchProblem(cmd.repoPath, cmd.baseBranch.trim());
+        if (noBase) throw new Error(noBase);
+        // Checked after the last wait, so two calls for one folder at the same time cannot both pass.
+        const folder = real(cmd.repoPath);
+        const same = [...this.projects.values()].find((p) => real(p.repoPath) === folder);
+        if (same) throw new Error(`Project "${same.name}" already uses ${cmd.repoPath}: open it, or pick another folder.`);
         const project: Project = {
           id: randomUUID(),
           name: cmd.name.trim(),
@@ -1845,17 +1958,28 @@ export class Engine {
         try {
           // A failure leaves it suggested, with nothing made.
           const started = await this.startTask({ ...task, log: [...task.log] });
-          if (started.suggestedBy && this.chats.has(started.suggestedBy)) {
-            // The chat that suggested it reads this on its next turn, without being woken: it can staff the task now.
-            this.newMessage({
-              from: 'app',
-              to: started.suggestedBy,
-              kind: 'note',
-              text:
-                `The user started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
-                'You can open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
-              status: 'queued',
-            });
+          const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
+          if (by) {
+            // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it. A chat that
+            // cannot run now (stopped, at its limit, its task done, its account banned or signed out) reads it on its
+            // next turn instead.
+            const text =
+              `The user started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
+              'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.';
+            const r = this.runtime(by.id);
+            const blocked =
+              by.state === 'stopped' ||
+              this.doneText(by) ||
+              this.limitText(by) ||
+              accountRefusal(this.rulesFor(by.projectId, by.taskId), this.accountOf(by)) ||
+              this.cannotRun(this.accountOf(by)) ||
+              (!r.proc && !existsSync(by.cwd));
+            if (blocked) {
+              this.newMessage({ from: 'app', to: by.id, kind: 'note', text, status: 'queued' });
+            } else {
+              const message = this.newMessage({ from: 'user', to: by.id, kind: 'user', text, status: 'queued' });
+              this.deliver(by, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id });
+            }
           }
           return { ...started };
         } finally {
@@ -1946,6 +2070,22 @@ export class Engine {
         this.answerUserQuestion(this.chat(cmd.chatId), this.runtime(cmd.chatId), cmd.requestId, cmd.answers, text);
         return null;
       }
+      case 'restart_chat': {
+        const chat = this.chat(cmd.chatId);
+        const r = this.runtime(chat.id);
+        if (r.proc || r.starting) throw new Error(`"${chat.name}" is running.`);
+        // The same guards as a message from the user: it would start the CLI just the same.
+        if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+        const done = this.doneText(chat);
+        if (done) throw new Error(done);
+        this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
+        this.assertRunnable(this.accountOf(chat));
+        if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
+        this.ensureProcess(chat);
+        return chat;
+      }
+      case 'rescan_accounts':
+        return this.rescanAccounts();
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
         return null;
@@ -1958,6 +2098,8 @@ export class Engine {
       case 'set_effort':
       case 'set_permission_mode': {
         const chat = this.chat(cmd.chatId);
+        // Its settings belong to the session the terminal runs: the next turn there would run on what was set here.
+        if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
         const proc = this.runtimes.get(chat.id)?.proc;
         if (cmd.type === 'set_model') {
           await proc?.setModel(cmd.model);
@@ -2028,6 +2170,7 @@ export class Engine {
         const adapter = this.adapters[account.provider];
         if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
         this.assertAllowed(project.id, cmd.taskId, account);
+        this.assertRunnable(account);
         const holder = this.holder(account.id, cmd.sessionId);
         if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
         if (cmd.taskId) {
@@ -2042,8 +2185,13 @@ export class Engine {
         const taken = this.holder(account.id, cmd.sessionId);
         if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
         // No process yet: it starts with the session on its first message.
+        // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
+        const title = existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`;
+        const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && c.name.toLowerCase() === n.toLowerCase());
+        let name = title;
+        for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
         const chat = this.createChat({
-          name: existing.title.slice(0, 60) || `Chat ${short(existing.sessionId)}`,
+          name,
           accountId: account.id,
           projectId: project.id,
           taskId: cmd.taskId,

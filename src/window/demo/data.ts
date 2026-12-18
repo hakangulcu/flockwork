@@ -52,9 +52,12 @@ export function makeDemo(now = Date.now()): DemoData {
       provider: 'claude',
       configDir: null,
       look: { color: 'blue', icon: 'briefcase' },
+      installed: true,
       signedIn: true,
       plan: 'Team plan',
       models: CLAUDE_MODELS,
+      cliVersion: '2.1.352',
+      testedVersion: true,
     },
     {
       id: 'acc-personal',
@@ -62,9 +65,12 @@ export function makeDemo(now = Date.now()): DemoData {
       provider: 'claude',
       configDir: `${HOME}/.claude-personal`,
       look: { color: 'orange', icon: 'person' },
+      installed: true,
       signedIn: true,
       plan: 'Max plan',
       models: CLAUDE_MODELS,
+      cliVersion: '2.1.352',
+      testedVersion: true,
     },
     {
       id: 'acc-gemini',
@@ -72,9 +78,12 @@ export function makeDemo(now = Date.now()): DemoData {
       provider: 'gemini',
       configDir: null,
       look: { color: 'green', icon: 'star' },
+      installed: true,
       signedIn: true,
       plan: 'Antigravity',
       models: GEMINI_MODELS,
+      cliVersion: '1.6.0',
+      testedVersion: true,
     },
   ];
 
@@ -327,6 +336,7 @@ export function makeDemo(now = Date.now()): DemoData {
     messagesHidden: older.length,
     pairs,
     rules,
+    accountsFile: `${HOME}/Library/Application Support/Orchestrator/accounts.json`,
   };
 
   // Transcripts: what each chat said and did. The cards read their current activity from these.
@@ -448,7 +458,7 @@ export function makeDemo(now = Date.now()): DemoData {
   const existing: Record<Id, ExistingChat[]> = {
     'acc-work': [
       { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/shop-api`, title: 'Why are refunds slow on Mondays?', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false },
-      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'sonnet-5.5', lastUsedAt: ago(35), openElsewhere: true },
+      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'claude-sonnet-5-5', lastUsedAt: ago(35), openElsewhere: true },
     ],
     'acc-personal': [
       { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs-site`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false },

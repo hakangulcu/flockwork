@@ -211,6 +211,29 @@ describe('existing chats', () => {
     expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Twice']);
   });
 
+  it('a chat open in a terminal is read only here, settings too, until it closes there; names stay unique', async () => {
+    h = await startHarness({ openElsewhereCheckMs: 20 });
+    const { projectId } = await h.setup({});
+    const base = { accountId: h.account('Claude Work').id, cwd: h.repo, model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', inAppChat: null };
+    h.claude.existing = [
+      { ...base, sessionId: 'held', title: 'Same', openElsewhere: true },
+      { ...base, sessionId: 'free', title: 'Same', openElsewhere: false },
+    ];
+    const go = (sessionId: string) => h.cmd<{ id: string; name: string }>({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Claude Work').id, sessionId });
+    const held = await go('held');
+    expect((await go('free')).name).toBe('Same (2)');
+    await expect(h.cmd({ type: 'set_model', chatId: held.id, model: 'haiku' })).rejects.toThrow('"Same" is open elsewhere: read only until it is closed there.');
+    await expect(h.cmd({ type: 'set_effort', chatId: held.id, effort: 'low' })).rejects.toThrow('open elsewhere');
+    await expect(h.cmd({ type: 'restart_chat', chatId: held.id })).rejects.toThrow('"Same" is open elsewhere');
+    expect(h.claude.started).toEqual([]);
+
+    // Closed in the terminal: the app sees it by itself and tells the window, without anyone writing to it first.
+    h.claude.existing[0] = { ...h.claude.existing[0]!, openElsewhere: false };
+    await h.waitFor(() => h.events.some((e) => e.type === 'chat' && e.chat.id === held.id && !e.chat.openElsewhere), 'writable again');
+    await h.cmd({ type: 'set_model', chatId: held.id, model: 'haiku' });
+    expect(h.engine.snapshot().chats.find((c) => c.id === held.id)!.model).toBe('haiku');
+  });
+
   it('a continued chat whose model is unknown says which model it uses now', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});

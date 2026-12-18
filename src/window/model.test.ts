@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatState, Message, RuleSet, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, limitsText, readNow, taskRun, writePreview } from './model';
+import { Model, accountBlocked, effectiveRules, limitsText, matchModel, modelLabelOf, readNow, taskRun, writePreview } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -63,6 +63,13 @@ describe('one-line previews', () => {
     expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. `number()` callers: three.');
     expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Finished: The loop ends early.');
     expect(said('## Summary\n\n**Verdict: OK**')).toBe('Finished: Summary');
+  });
+});
+
+describe('a chat card after a restart', () => {
+  it('says a turn the quit cut off was cut off, not finished', () => {
+    const cut = setState(add(start(), { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' }), 'finished_unread');
+    expect(info(cut).doing).toBe('Cut off when the app quit: your last message may not have been handled');
   });
 });
 
@@ -129,7 +136,17 @@ describe('the window', () => {
     expect(limitsText(work, { ...l, updatedAt: at }, NOW).asOf).toBeNull();
     expect(limitsText(gemini, { ...l, accountId: gemini.id, weekly: null, reported: false }, NOW)).toMatchObject({ parts: [], none: 'limits not reported' });
     expect(limitsText(gemini, undefined, NOW).none).toBe('limits not reported');
-    expect(limitsText(work, undefined, NOW).none).toBe('limit unknown');
+    // Claude reports its limits with a turn: none yet is "not known yet"; a reading without a window, "not reported".
+    expect(limitsText(work, undefined, NOW).none).toBe('limit not known yet');
+    expect(limitsText(work, { ...l, weekly: null, updatedAt: at }, NOW).none).toBe('limits not reported');
+  });
+
+  it('names a model read from disk by its label and finds its efforts, not the raw id', () => {
+    const models = s.app!.accounts.find((a) => a.id === 'acc-work')!.models;
+    expect(modelLabelOf('claude-opus-5-5', models)).toBe('Opus 5.5');
+    expect(matchModel('claude-haiku-5-5-20261001', models)?.efforts).toEqual(['low', 'medium', 'high']);
+    expect(modelLabelOf('claude-fable-6', [])).toBe('Fable 6');
+    expect(modelLabelOf('gemini-4-neon', [])).toBe('gemini-4-neon');
   });
 
   it('shows the first lines of what an ask-first Write would write', () => {

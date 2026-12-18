@@ -330,7 +330,7 @@ describe('gemini adapter', () => {
 
   it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {
     const missing = createGeminiAdapter({ command: '/nonexistent/agy' });
-    expect(await missing.probe(account('gemini'))).toMatchObject({ signedIn: false, models: [], cliVersion: null });
+    expect(await missing.probe(account('gemini'))).toMatchObject({ installed: false, signedIn: false, models: [], cliVersion: null });
     expect(await missing.listExisting(account('gemini'))).toEqual([]);
     const dir = tempDir();
     await expect(
@@ -350,6 +350,12 @@ describe('gemini adapter', () => {
 
     const { start } = setup({ crash: 'agy: not signed in' });
     await expect(start()).rejects.toThrow(/agy: not signed in/);
+
+    // `agy models` failing says nothing about the sign-in unless agy says so.
+    const offline = setup({ modelsFail: 'Error: request timed out' });
+    expect(await offline.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: null, models: [], cliVersion: '1.6.0' });
+    const signedOut = setup({ modelsFail: 'You are not signed in. Run agy to sign in.' });
+    expect(await signedOut.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: false });
   });
 
   it('probes and lists without creating a session, in an empty folder', async () => {
@@ -360,6 +366,7 @@ describe('gemini adapter', () => {
       ],
     });
     expect(await adapter.probe(account('gemini'))).toEqual({
+      installed: true,
       signedIn: true,
       plan: null,
       models: [
