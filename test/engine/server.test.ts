@@ -1,9 +1,10 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import type { EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
+import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -265,6 +266,26 @@ describe('the full-size chat view', () => {
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go on' });
     const next = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1]);
     expect(next.prompt).toMatch(/^\[Note from the app\] The user wrote to your chat "B": use ISO dates\n\ngo on$/);
+  });
+});
+
+describe('accounts', () => {
+  it('rename_account renames an account and its look in accounts.json, keeping its id and the other entries', async () => {
+    h = await startHarness();
+    const file = path.join(h.dataDir, 'accounts.json');
+    writeFileSync(file, JSON.stringify([{ name: 'Claude Work', provider: 'claude', configDir: null, note: 'mine' }, { name: 'Gemini', provider: 'gemini', configDir: null }]));
+    const work = h.account('Claude Work');
+    const look = { color: 'purple', icon: 'star' } as const;
+    const renamed = await h.cmd<Account>({ type: 'rename_account', accountId: work.id, name: ' Office ', look });
+    expect(renamed).toMatchObject({ id: work.id, name: 'Office', look });
+    expect(h.events).toContainEqual({ type: 'account', account: expect.objectContaining({ id: work.id, name: 'Office' }) });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([
+      { name: 'Office', provider: 'claude', configDir: null, note: 'mine', look },
+      { name: 'Gemini', provider: 'gemini', configDir: null },
+    ]);
+    expect(loadAccountEntries(h.dataDir, h.dataDir, '')[0]).toMatchObject({ name: 'Office', look });
+    await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: 'gemini', look })).rejects.toThrow('already called "Gemini"');
+    await expect(h.cmd({ type: 'rename_account', accountId: work.id, name: '  ', look })).rejects.toThrow('needs a name');
   });
 });
 

@@ -335,6 +335,8 @@ export type WindowCommandBody =
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
+  // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
+  | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones

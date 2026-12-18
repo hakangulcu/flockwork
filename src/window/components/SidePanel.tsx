@@ -4,6 +4,7 @@ import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, Rule
 import { Model, clock, describeTool, inputText, shortPath, tok } from '../model';
 import { sameScope } from '../state/reducer';
 import { ChatMemory, ChatSettings, Composer, ComposerFooter, HandOver, PermissionCard, QuestionCard, Sender } from './chat';
+import { AccountSetup } from './accounts';
 import { Icon, Own, accColor } from './icons';
 
 export type Panel = '' | 'chat' | 'task' | 'setup' | 'rules' | 'project';
@@ -434,27 +435,13 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
       <header>
         <div>
           <h2>Setup</h2>
-          <p>Read from your own tools, not stored here</p>
+          <p>Models and plans read from your own tools; names kept in accounts.json</p>
         </div>
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
         {model.accounts.map((a) => (
-          <div key={a.id} style={{ padding: '8px 0 12px', borderBottom: '1px solid var(--line)', marginBottom: 6 }}>
-            <Own account={a} full />
-            <p className="note">
-              {a.signedIn === false ? 'Not signed in' : (a.plan ?? 'Plan unknown')}
-              <br />
-              {a.models.length} {a.models.length === 1 ? 'model' : 'models'}
-              {a.models.length ? `: ${a.models.map((m) => m.label).join(', ')}` : ''}
-              {a.configDir && (
-                <>
-                  <br />
-                  {shortPath(a.configDir)}
-                </>
-              )}
-            </p>
-          </div>
+          <AccountSetup key={a.id + a.name + a.look.color + a.look.icon} a={a} run={run} />
         ))}
         <p className="note" style={{ margin: '10px 0' }}>
           The engine reads your setup when it starts. Your projects, chats and messages stay.
@@ -636,7 +623,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                   .sort((x, y) => x - y)
                   .map((m) => (
                     <option key={m} value={m}>
-                      {m < 60 ? `${m} min` : m < 1440 ? `${m / 60} h` : m < 10080 ? `${m / 1440} d` : `${m / 10080} weeks`}
+                      {m < 60 ? `${m} min` : m < 1440 ? `${m / 60} h` : m < 10080 ? `${m / 1440} d` : m === 10080 ? '1 week' : `${m / 10080} weeks`}
                     </option>
                   ))}
               </select>

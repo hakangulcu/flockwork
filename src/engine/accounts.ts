@@ -2,7 +2,7 @@
 // If it is missing, the engine detects the accounts on this Mac and writes the file so the user can rename them.
 // It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
 
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, Provider } from '../shared/protocol.js';
 
@@ -83,4 +83,20 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   const entries = detectAccounts(home, pathEnv);
   writeFileSync(file, JSON.stringify(entries, null, 2) + '\n');
   return entries;
+}
+
+// Writes one account's name and look into accounts.json, matched by provider and config folder.
+// Other entries, and fields the app does not know, stay as they are.
+export function updateAccountEntry(dataDir: string, entry: AccountEntry): void {
+  const file = path.join(dataDir, 'accounts.json');
+  const raw = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as unknown) : [];
+  if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
+  const list = raw as Partial<AccountEntry>[];
+  const k = accountKey(entry);
+  const i = list.findIndex((a) => a.provider === entry.provider && accountKey({ provider: entry.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }) === k);
+  if (i < 0) list.push(entry);
+  else list[i] = { ...list[i], name: entry.name, look: entry.look };
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(list, null, 2) + '\n');
+  renameSync(tmp, file);
 }

@@ -7,6 +7,7 @@ import { Model, inputText, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
 import { useSession } from '../state/session';
 import { Own } from './icons';
+import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
 
 export type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -288,7 +289,7 @@ export function PermissionCard({ tool, input, onAnswer }: { tool: string; input:
   return (
     <div className="permit">
       <p>Wants to {tool === 'Bash' ? 'run a command' : `use ${tool}`}</p>
-      <code>{inputText(input)}</code>
+      <ToolInput tool={tool} input={input} />
       <div>
         <button className="btn main" onClick={() => onAnswer(true)}>
           Allow

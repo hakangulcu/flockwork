@@ -6,7 +6,7 @@ import { Log, StatusBar, Tree, TopBar, runningCount } from './components/chrome'
 import { ChatView } from './components/ChatView';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
-import { Model, needsYou } from './model';
+import { Model, needsYou, readNow } from './model';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { forget, useSession } from './state/session';
@@ -45,7 +45,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const openChatRef = useRef<Id | null>(null);
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  openChatRef.current = panel === 'chat' ? sel : null;
+  const openChat = panel === 'chat' ? sel : null;
+  openChatRef.current = openChat;
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
 
   const say = useCallback((text: string, undo?: () => void) => {
     clearTimeout(toastTimer.current);
@@ -137,6 +140,30 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (status !== 'open' || !app) return;
     for (const c of app.chats) if (needsYou(c) && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
   }, [app, status, client.transcripts, loadTranscript]);
+
+  // A chat that finishes while you look at it is read.
+  useEffect(() => {
+    const v = () => setVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', v);
+    return () => document.removeEventListener('visibilitychange', v);
+  }, []);
+  useEffect(() => {
+    if (!app || offline) return;
+    for (const id of marking.current) if (!readNow(app.chats, id, true).length) marking.current.delete(id);
+    for (const id of readNow(app.chats, openChat, visible)) {
+      if (marking.current.has(id)) continue;
+      marking.current.add(id);
+      void conn.send({ type: 'mark_read', chatId: id }).catch(() => marking.current.delete(id));
+    }
+  }, [app, openChat, visible, offline, conn]);
+
+  // A chat held as starting that has not started working shows as the engine has it after a moment.
+  useEffect(() => {
+    const ids = Object.keys(client.held);
+    if (!ids.length) return;
+    const t = setTimeout(() => ids.forEach((chatId) => dispatch({ type: 'start_settled', chatId })), 4000);
+    return () => clearTimeout(t);
+  }, [client.held]);
 
   const running = app && !offline ? runningCount(app.chats) : 0;
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
-import { Model, firstSentence, inputText, isRunning, jobsText, needsYou, shortPath, tok } from '../model';
-import { bossLines, chooseLayout, ends, fitTransform, key, pairs, round, type Area, type MapInput, type MapMsg } from './layout';
+import { Model, inputText, jobsText, needsYou, preview, shortPath, taskRun, tok } from '../model';
+import { LABEL_W, chooseLayout, ends, fitTransform, key, pairs, round, type Area, type MapInput, type MapMsg } from './layout';
 
 type MM = MapMsg & { msg: Message };
 
@@ -53,10 +53,21 @@ export function mapInput(model: Model, view: string): MapInput {
   };
 }
 
+// About how wide a message's label is on the map (11.5px text, CSS max-width 224px), so the layout can
+// keep it off cards: the arrow or both account icons, the preview, and the round trips.
+export function labelWidth(model: Model, msg: Message, withText = true): number {
+  const a = model.chat(msg.from);
+  const b = model.chat(msg.to);
+  const icons = a && b && a.accountId !== b.accountId ? 50 : 14;
+  const trips = a && b ? model.roundTrips(a.id, b.id) : 0;
+  return Math.min(LABEL_W, Math.ceil(22 + icons + (withText ? preview(msg.text).length * 6.3 : 0) + (trips ? 26 : 0)));
+}
+
 export function mapMessages(model: Model): MM[] {
   return model.messages
     .map((msg, order) => ({ id: msg.id, a: msg.from, b: msg.to, order, msg }))
-    .filter((m) => m.a !== 'user' && m.b !== 'user' && m.a !== 'app');
+    .filter((m) => m.a !== 'user' && m.b !== 'user' && m.a !== 'app')
+    .map((m) => ({ ...m, lw: labelWidth(model, m.msg) }));
 }
 
 export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number }) {
@@ -108,8 +119,10 @@ export function MapView(props: MapProps) {
   const input = useMemo(() => mapInput(model, view), [model, view]);
   const msgs = useMemo(() => mapMessages(model), [model]);
   const ps = useMemo(() => pairs(input, msgs), [input, msgs]);
-  const L = useMemo(() => chooseLayout(input, ps, area), [input, ps, area]);
-  const boss = useMemo(() => bossLines(L, input), [L, input]);
+  // The layout changes only with what it is made from, not with every state change of a chat.
+  const shape = JSON.stringify([input, ps.map((p) => [p.k, p.from, p.to, p.m.id, p.m.lw]), area]);
+  const L = useMemo(() => chooseLayout(input, ps, area), [shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
 
   const move = (ease: boolean) => {
     const w = worldRef.current;
@@ -251,7 +264,7 @@ export function MapView(props: MapProps) {
   for (const r of L.regs) {
     const task = model.task(r.t)!;
     const cs = model.chats.filter((c) => c.taskId === r.t);
-    const running = cs.some(isRunning);
+    const run = taskRun(cs);
     els.push(
       <section
         key={'r:' + r.t}
@@ -274,8 +287,13 @@ export function MapView(props: MapProps) {
           <span className="tok" title="Tokens in context now">
             {tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}
           </span>
-          <button className="mini" disabled={!running} onClick={guard(() => props.onStopTask(r.t))}>
-            {running ? 'Stop' : 'Stopped'}
+          <button
+            className="mini"
+            disabled={run !== 'Stop'}
+            title={run === 'Stop' ? 'Stop every chat in this task' : run === 'Idle' ? 'No chat in this task is running' : 'Every chat in this task is stopped'}
+            onClick={guard(() => props.onStopTask(r.t))}
+          >
+            {run}
           </button>
         </div>
       </section>,
@@ -346,7 +364,7 @@ export function MapView(props: MapProps) {
       <button
         key={'p:' + r.p.k}
         className={'pill' + (hot(r.p) ? ' hot' : '')}
-        style={{ left: r.px, top: r.py, zIndex: 3 }}
+        style={{ left: r.px, top: r.py, maxWidth: r.lw, zIndex: 3 }}
         title={r.p.m.msg.text}
         onClick={guard(() => props.onPickMsg(r.p.m.id))}
       >
@@ -363,7 +381,7 @@ export function MapView(props: MapProps) {
         ) : (
           r.ar
         )}{' '}
-        <span>{firstSentence(r.p.m.msg.text)}</span>
+        {r.lw - labelWidth(model, r.p.m.msg, false) >= 28 && <span>{preview(r.p.m.msg.text)}</span>}
         {trips > 0 && (
           <span className="rt" title={`${trips} round ${trips === 1 ? 'trip' : 'trips'} between these chats`}>
             ×{trips}

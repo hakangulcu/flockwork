@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppState, EngineEvent, Message } from '../../shared/protocol';
+import type { AppState, ChatState, EngineEvent, Message } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { MESSAGE_CAP, initialState, reduce, type ClientAction, type ClientState } from './reducer';
 
@@ -86,6 +86,19 @@ describe('reduce', () => {
   it('remembers which permission requests the user answered', () => {
     const s = apply(start(), { type: 'permission_answered', chatId: 'c-code', requestId: 'perm-1' });
     expect(s.answered['c-code']!.map((a) => a.requestId)).toEqual(['perm-1']);
+  });
+
+  it('shows a chat that starts as starting until it works, not idle in between', () => {
+    const s0 = start();
+    const c = app(s0).chats.find((x) => x.id === 'c-data')!;
+    const state = (s: ClientState) => app(s).chats.find((x) => x.id === c.id)!.state;
+    const as = (st: ChatState): ClientAction => ({ type: 'chat', chat: { ...c, state: st } });
+    const blip = apply(s0, as('starting'), as('idle'));
+    expect(state(blip)).toBe('starting');
+    expect(state(apply(blip, as('working')))).toBe('working');
+    // Nothing came after the start: the window lets go and shows it as the engine has it.
+    expect(state(apply(blip, { type: 'start_settled', chatId: c.id }))).toBe('idle');
+    expect(state(apply(s0, as('working'), as('idle')))).toBe('idle');
   });
 
   it('puts older messages in front and lowers the hidden count', () => {

@@ -118,12 +118,15 @@ export interface EngineOptions {
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
+  saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
 const EDIT_TOOL = /^(Edit|Write|MultiEdit|NotebookEdit)$|edit|write|replace|create_file|patch/i;
 
 const short = (id: string): string => id.slice(0, 8);
+const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
+const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
 
 export class Engine {
   private readonly store: Store;
@@ -152,6 +155,7 @@ export class Engine {
   private readonly finishing = new Set<Id>(); // tasks whose Finish runs: nothing starts in them meanwhile
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
+  private readonly saveAccount: (entry: AccountEntry) => void;
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -162,6 +166,7 @@ export class Engine {
     this.log = options.log ?? (() => {});
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
+    this.saveAccount = options.saveAccount ?? (() => {});
 
     for (const entry of options.accounts) {
       const key = accountKey(entry);
@@ -1976,6 +1981,21 @@ export class Engine {
         if (chat.state === 'finished_unread') chat.state = 'idle';
         this.saveChat(chat);
         return null;
+      }
+      case 'rename_account': {
+        const account = this.accounts.get(cmd.accountId);
+        if (!account) throw new Error(`No account ${cmd.accountId}`);
+        const name = cmd.name.trim();
+        if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
+        // Chats name an account in open_chat: two with one name could not be told apart.
+        const clash = [...this.accounts.values()].find((a) => a.id !== account.id && a.name.toLowerCase() === name.toLowerCase());
+        if (clash) throw new Error(`Another account is already called "${clash.name}".`);
+        if (!LOOK_COLORS.includes(cmd.look.color) || !LOOK_ICONS.includes(cmd.look.icon)) throw new Error('Unknown colour or icon.');
+        this.saveAccount({ name, provider: account.provider, configDir: account.configDir, look: { color: cmd.look.color, icon: cmd.look.icon } });
+        account.name = name;
+        account.look = { color: cmd.look.color, icon: cmd.look.icon };
+        this.emit({ type: 'account', account });
+        return account;
       }
       case 'get_transcript':
         this.chat(cmd.chatId);

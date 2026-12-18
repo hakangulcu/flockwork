@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import { chooseLayout, fitTransform, pairs, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+
+// The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
+const AREA = { width: 1194, height: 676 };
+
+const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, tall: false, subs: 0 });
+const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
+  view: 'p',
+  projects: [{ id: 'p' }],
+  tasks: tasks.map((id) => ({ id, project: 'p' })),
+  chats,
+  suggested: [],
+});
+let order = 0;
+const msg = (a: string, b: string, lw = 160): MapMsg => ({ id: `m${++order}`, a, b, order, lw });
+const lay = (i: MapInput, msgs: MapMsg[] = []) => chooseLayout(i, pairs(i, msgs), AREA);
+
+const inside = (r: { x: number; y: number; w: number; h: number }, p: Pt) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
+const cuts = (p: Pt, q: Pt, r: Box) =>
+  Math.min(p[0], q[0]) < r.x + r.w && Math.max(p[0], q[0]) > r.x && Math.min(p[1], q[1]) < r.y + r.h && Math.max(p[1], q[1]) > r.y;
+const onLine = (pts: Pt[], c: Pt) =>
+  pts.slice(1).some((q, i) => {
+    const p = pts[i]!;
+    return c[0] >= Math.min(p[0], q[0]) - 1 && c[0] <= Math.max(p[0], q[0]) + 1 && c[1] >= Math.min(p[1], q[1]) - 1 && c[1] <= Math.max(p[1], q[1]) + 1;
+  });
+
+// What the map must never draw: overlapping cards, a line through a card it does not connect,
+// a label off its own line or over a card, a task header or another label.
+function expectClean(L: Layout, i: MapInput) {
+  const boxes = Object.entries(L.pos);
+  for (const [n, [ka, a]] of boxes.entries())
+    for (const [kb, b] of boxes.slice(n + 1)) {
+      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h + (a.foot ?? 0) <= b.y || b.y + b.h + (b.foot ?? 0) <= a.y;
+      expect(apart, `${ka} and ${kb} overlap`).toBe(true);
+    }
+  const crossed = (pts: Pt[], own: string[]) =>
+    boxes.filter(([k, b]) => !own.includes(k) && pts.slice(1).some((q, n) => cuts(pts[n]!, q, { ...b, h: b.h + (b.foot ?? 0) }))).map(([k]) => k);
+  const byId = new Map(i.chats.map((c) => [c.id, c]));
+  let n = 0;
+  for (const c of i.chats) if (c.parent && L.pos[c.parent]) expect(crossed(L.boss[n++]!, [c.id, c.parent]), `line ${c.parent} to ${c.id}`).toEqual([]);
+  expect(L.boss).toHaveLength(n);
+  const labels: { k: string; x: number; y: number; w: number; h: number }[] = [];
+  for (const r of L.rs) {
+    expect(crossed(r.pts, [r.p.from, r.p.to]), `line ${r.p.k}`).toEqual([]);
+    expect(onLine(r.pts, [r.px, r.py]), `label of ${r.p.k} sits on its line`).toBe(true);
+    const box = { k: r.p.k, x: r.px - r.lw / 2, y: r.py - 10.5, w: r.lw, h: 21 };
+    const heads = L.regs.map((g) => ({ ...g, h: 34 }));
+    for (const [k, b] of [...boxes, ...heads.map((h) => [h.t, h] as const)])
+      expect(cuts([box.x, box.y], [box.x + box.w, box.y + box.h], { ...b, h: b.h + ((b as Box).foot ?? 0) }), `label of ${r.p.k} over ${k}`).toBe(false);
+    for (const o of labels) expect(cuts([box.x, box.y], [box.x + box.w, box.y + box.h], o), `labels ${r.p.k} and ${o.k}`).toBe(false);
+    labels.push(box);
+  }
+  expect(byId.size).toBe(i.chats.length);
+}
+
+const fit = (L: Layout) => Math.min(1, (AREA.width - 48) / L.w, (AREA.height - 76) / L.h);
+
+describe('map layout', () => {
+  it('draws one chat on its own', () => {
+    const i = input([chat('a')]);
+    const L = lay(i);
+    expect(Object.keys(L.pos)).toEqual(['a']);
+    expect(L.boss).toEqual([]);
+    expect(fit(L)).toBe(1);
+  });
+
+  it("puts a master's chats side by side under it, not under each other", () => {
+    const i = input([chat('m'), chat('work', 'm'), chat('personal', 'm')]);
+    const L = lay(i, [msg('m', 'work'), msg('m', 'personal'), msg('personal', 'm')]);
+    const { m, work, personal } = L.pos as Record<string, Box>;
+    expect(work!.y).toBe(personal!.y);
+    expect(work!.y).toBeGreaterThan(m!.y + m!.h);
+    expect(m!.x + m!.w / 2).toBeCloseTo((work!.x + personal!.x + personal!.w) / 2);
+    expectClean(L, i);
+  });
+
+  it('keeps chats that run their own helpers apart: every tree on its own, lone chats beside them', () => {
+    const i = input([chat('a'), chat('a1', 'a'), chat('a2', 'a'), chat('b'), chat('b1', 'b'), chat('lone')]);
+    const L = lay(i, [msg('a', 'a1'), msg('b1', 'b'), msg('a1', 'b1'), msg('lone', 'a2')]);
+    const span = (ids: string[]) => {
+      const bs = ids.map((id) => L.pos[id]!);
+      return { x: Math.min(...bs.map((b) => b.x)), y: Math.min(...bs.map((b) => b.y)), w: 0, h: 0, x2: Math.max(...bs.map((b) => b.x + b.w)), y2: Math.max(...bs.map((b) => b.y + b.h)) };
+    };
+    const A = span(['a', 'a1', 'a2']);
+    const B = span(['b', 'b1']);
+    expect(A.x2 <= B.x || B.x2 <= A.x || A.y2 <= B.y || B.y2 <= A.y).toBe(true);
+    expectClean(L, i);
+  });
+
+  it('fits a master with 8 helpers among 15 chats in the window, with no line through another card', () => {
+    const helpers = Array.from({ length: 8 }, (_, n) => chat(`h${n}`, 'master'));
+    const others = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].map((id) => chat(id));
+    const i = input([chat('master'), ...helpers, ...others]);
+    const msgs = [
+      ...helpers.flatMap((h) => [msg('master', h.id), msg(h.id, 'master')]),
+      msg('x1', 'x2'),
+      msg('x2', 'x3'),
+      msg('x3', 'x1'),
+      msg('h6', 'master'),
+      msg('master', 'h7'),
+      msg('x4', 'h1'),
+    ];
+    const L = lay(i, msgs);
+    expect(Object.keys(L.pos)).toHaveLength(15);
+    expect(fit(L)).toBeGreaterThanOrEqual(0.74);
+    expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
+    expectClean(L, i);
+  });
+
+  it('lays out a three-level tree in a task and as shared chats', () => {
+    for (const task of ['t', null]) {
+      const i = input(
+        [chat('lead', null, task), chat('ui', 'lead', task), chat('api', 'lead', task), chat('ui-tests', 'ui', task), chat('ui-copy', 'ui', task), chat('api-db', 'api', task)],
+        task ? [task] : [],
+      );
+      const L = lay(i, [msg('lead', 'ui'), msg('ui', 'ui-tests'), msg('ui-copy', 'ui'), msg('api-db', 'lead'), msg('ui-tests', 'api-db'), msg('ui', 'api')]);
+      const p = L.pos as Record<string, Box>;
+      expect(p.lead!.y).toBeLessThan(p.ui!.y);
+      expect(p.ui!.y).toBe(p.api!.y);
+      expect(p.ui!.y).toBeLessThan(p['ui-tests']!.y);
+      expect(p['ui-tests']!.y).toBe(p['ui-copy']!.y);
+      // ui's chats sit under ui, api's under api
+      const under = (k: string, b: string) => inside({ x: p[b]!.x - 200, y: 0, w: p[b]!.w + 400, h: 1e5 }, [p[k]!.x + p[k]!.w / 2, 1]);
+      expect(under('ui-tests', 'ui') && under('ui-copy', 'ui') && under('api-db', 'api')).toBe(true);
+      expect(p['ui-copy']!.x).toBeLessThan(p['api-db']!.x);
+      if (task) expect(L.regs).toHaveLength(1);
+      expectClean(L, i);
+    }
+  });
+});

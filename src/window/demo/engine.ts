@@ -3,6 +3,7 @@
 import type { Chat, EngineEvent, Id, Message, PairCount, Project, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
+import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
 
 const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
@@ -17,11 +18,13 @@ export class DemoEngine implements Connection {
   private readonly data: DemoData;
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
+  // `crowd`: add a busy project, to try the map with many chats.
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
+    crowd = false,
   ) {
-    this.data = makeDemo();
+    this.data = crowd ? withCrowd(makeDemo()) : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
@@ -314,6 +317,13 @@ export class DemoEngine implements Connection {
       case 'set_rules':
         this.emit({ type: 'rules', rules: body.rules });
         return null;
+      case 'rename_account': {
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        if (!a) throw new Error(`No account ${body.accountId}`);
+        const account = { ...a, name: body.name.trim(), look: body.look };
+        this.emit({ type: 'account', account });
+        return account;
+      }
       case 'get_transcript':
         return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
       case 'get_messages': {

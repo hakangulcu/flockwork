@@ -76,17 +76,44 @@ export const until = (iso: string, now = Date.now()) => {
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, '~');
 export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
 
-// The first sentence of a text, for one-line summaries.
-export const firstSentence = (text: string) => {
-  const line = text.trim().split('\n')[0] ?? '';
-  const m = /^(.+?[.?!])(\s|$)/.exec(line);
-  return (m ? m[1]! : line).replace(/[.]$/, '');
-};
-// The rest after the first sentence, for the log's detail line.
+// Markdown that says nothing on its own line: rules, table borders, lone bullets.
+const BARE = /^[\s\-*_=|:#>`~]*$/;
+const clean = (line: string) =>
+  line
+    .replace(/^\s{0,3}(#{1,6}\s+|>\s*|[-*+]\s+)/, '')
+    .replace(/\*\*|__/g, '')
+    .trim();
+
+// Where the first meaningful line of a text is: not blank, not bare markdown, not inside a code block
+// unless the text has nothing else.
+function firstLineAt(text: string): { line: string; at: number } {
+  const lines = text.split('\n');
+  let code = false;
+  let firstCode: { line: string; at: number } | null = null;
+  for (const [i, raw] of lines.entries()) {
+    if (/^\s*(```|~~~)/.test(raw)) {
+      code = !code;
+      continue;
+    }
+    if (code) {
+      if (!firstCode && raw.trim()) firstCode = { line: raw.trim(), at: i };
+      continue;
+    }
+    if (BARE.test(raw)) continue;
+    const line = clean(raw);
+    if (line) return { line, at: i };
+  }
+  return firstCode ?? { line: '', at: -1 };
+}
+
+// A one-line preview of a reply or message: its first meaningful line ("1. Add a test", not "1").
+export const preview = (text: string) => firstLineAt(text).line;
+// The rest after the preview line, for the log's detail line; the whole text when the preview is not its start.
 export const restAfterFirst = (text: string) => {
-  const t = text.trim();
-  const m = /^(.+?[.?!])(\s+)([\s\S]*)$/.exec(t);
-  return m ? m[3]! : '';
+  const { at } = firstLineAt(text);
+  const lines = text.split('\n');
+  if (at < 0 || lines.slice(0, at).some((l) => l.trim())) return text.trim();
+  return lines.slice(at + 1).join('\n').trim();
 };
 
 function basename(p: unknown): string {
@@ -144,10 +171,13 @@ export interface ChatInfo {
   jobs: number;
 }
 
-// Effective rules for a new chat at a level: lower levels add to higher ones and win a clash.
+type Level = RuleSet['scope']['level'];
+
+// Effective rules for a new chat at a level, merged as the engine does (rules.ts): a lower level adds
+// to a higher one and wins a clash, so a project may allow what the app does not.
 export interface Effective {
-  accounts: Id[] | null;
-  providers: Provider[] | null;
+  accounts: { ids: Id[]; level: Level } | null;
+  providers: { ids: Provider[]; level: Level } | null;
   accountId: Id | null;
   model: string | null;
   effort: Effort | null;
@@ -163,14 +193,62 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
   const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null };
   for (const r of chain) {
     if (!r) continue;
-    if (r.allowedAccounts) out.accounts = out.accounts ? out.accounts.filter((a) => r.allowedAccounts!.includes(a)) : r.allowedAccounts;
-    if (r.allowedProviders) out.providers = out.providers ? out.providers.filter((p) => r.allowedProviders!.includes(p)) : r.allowedProviders;
+    const level = r.scope.level;
+    if (r.allowedAccounts) out.accounts = { ids: r.allowedAccounts, level };
+    if (r.allowedProviders) out.providers = { ids: r.allowedProviders, level };
     out.accountId = r.defaults.accountId ?? out.accountId;
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
   }
   return out;
+}
+
+const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in this project', task: 'in this task' };
+
+// Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
+export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
+  if (rules.providers && !rules.providers.ids.includes(account.provider)) {
+    const name = account.provider === 'gemini' ? 'Gemini' : 'Claude';
+    return `${name} is not allowed ${WHERE[rules.providers.level]}`;
+  }
+  if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
+  return null;
+}
+
+// The task header's button: Stop while a chat in it runs; otherwise what its chats are.
+export function taskRun(chats: Chat[]): 'Stop' | 'Idle' | 'Stopped' {
+  if (chats.some(isRunning)) return 'Stop';
+  return chats.length && chats.every((c) => c.state === 'stopped') ? 'Stopped' : 'Idle';
+}
+
+// The chats the user is looking at that should not count as unread: the one open in the panel or the
+// full view, while the window shows. A chat that finishes there is read.
+export function readNow(chats: Chat[], openChatId: Id | null, visible: boolean): Id[] {
+  if (!visible || !openChatId) return [];
+  return chats.filter((c) => c.id === openChatId && (c.unread || c.state === 'finished_unread')).map((c) => c.id);
+}
+
+// What a Write or Edit would put in a file, for the ask-first card: the first lines, and how many there are.
+export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; head: string; rest: string; lines: number } | null {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const text = [i.content, i.new_string, i.newText, i.text].find((x): x is string => typeof x === 'string');
+  if (text === undefined || !/write|edit|create|replace/i.test(tool)) return null;
+  const path = [i.file_path, i.filePath, i.path, i.notebook_path].find((x): x is string => typeof x === 'string') ?? null;
+  const lines = text.split('\n');
+  return { path, head: lines.slice(0, first).join('\n'), rest: lines.slice(first).join('\n'), lines: lines.length };
+}
+
+// An account's limits for the status bar: the windows it reports, and when it last did.
+export function limitsText(account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
+  const parts = [
+    { label: '5h', w: l?.fiveHour },
+    { label: 'week', w: l?.weekly },
+  ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
+  if (!parts.length) return { parts, asOf: null, none: account.provider === 'gemini' ? 'limit not reported' : 'limit unknown' };
+  // A reading no chat has refreshed for a while (one kept from an earlier run) says when it is from.
+  const old = !!l && now - Date.parse(l.updatedAt) > 15 * MIN;
+  return { parts, asOf: old ? l!.updatedAt : null, none: null };
 }
 
 export class Model {
@@ -330,7 +408,7 @@ export class Model {
       case 'asked_you': {
         const text = lastSaid?.type === 'assistant_text' ? lastSaid.text : '';
         const q = text.split(/(?<=[.?!])\s+/).reverse().find((s) => s.endsWith('?'));
-        return 'Asked you: ' + (q ?? (text ? firstSentence(text) : 'open the chat to answer'));
+        return 'Asked you: ' + (q ?? (text ? preview(text) : 'open the chat to answer'));
       }
       case 'waiting_for_chat': {
         const w = this.chat(c.waitingFor);
@@ -349,15 +427,30 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread':
-        return lastSaid?.type === 'assistant_text' ? 'Finished: ' + firstSentence(lastSaid.text) : 'Finished';
+        return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
     }
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
-      if (it.type === 'assistant_text') return firstSentence(it.text);
+      if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';
     }
     return c.state === 'working' ? 'Working' : 'Ready';
+  }
+
+  // Jobs a master gave its chats: to a chat it had already (an ask or tell) or to a new one (open_chat).
+  // Only chat-to-chat jobs from a chat that opened chats count; with the message's reason when it has one.
+  handedOut(): { same: number; fresh: number } {
+    const masters = new Set(this.app.chats.flatMap((c) => (c.parentId ? [c.parentId] : [])));
+    for (const m of this.app.messages) if (m.kind === 'open_chat' && m.from !== 'user') masters.add(m.from);
+    let same = 0;
+    let fresh = 0;
+    for (const m of this.app.messages) {
+      if (m.from === 'user' || m.to === 'user' || !masters.has(m.from)) continue;
+      if (m.kind === 'open_chat') fresh++;
+      else if ((m.kind === 'ask' || m.kind === 'tell') && this.app.chats.find((c) => c.id === m.from)?.parentId !== m.to) same++;
+    }
+    return { same, fresh };
   }
 
   // How a job reached a chat, from its message: the reuse judgement the log explains.
