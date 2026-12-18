@@ -1,6 +1,7 @@
 // Parts of a chat that the side panel and the full-size view share: its settings, the composer (with the "/" menu
 // and images), permission and question cards, who sent a message, images and diffs.
 import { useEffect, useRef, useState } from 'react';
+import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { Model, inputText, shortPath } from '../model';
 import { diffStats, fold } from '../rows';
@@ -389,30 +390,25 @@ export function Sender({ model, c, from, onOpen }: { model: Model; c: Chat; from
 
 /* ---------- images and diffs ---------- */
 
-const images = new Map<string, Promise<string>>();
+// Shown images as Blob URLs; ones no row shows are freed past 100 MB.
+const images = new ImageCache(100 * 1024 * 1024);
 
-// An image kept by the engine, loaded once per window.
+// An image kept by the engine, loaded once per window while some row shows it.
 export function Img({ image, run }: { image: ImageRef; run: Run }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [big, setBig] = useState(false);
   useEffect(() => {
     let live = true;
-    let p = images.get(image.id);
-    if (!p) {
-      p = run({ type: 'get_image', imageId: image.id }).then((d) => {
-        const { mimeType, data } = d as { mimeType: string; data: string };
-        return `data:${mimeType};base64,${data}`;
-      });
-      p.catch(() => images.delete(image.id));
-      images.set(image.id, p);
-    }
-    p.then(
-      (u) => live && setUrl(u),
-      () => live && setFailed(true),
-    );
+    images
+      .acquire(image.id, () => run({ type: 'get_image', imageId: image.id }) as Promise<{ mimeType: string; data: string }>)
+      .then(
+        (u) => live && setUrl(u),
+        () => live && setFailed(true),
+      );
     return () => {
       live = false;
+      images.release(image.id);
     };
   }, [image.id, run]);
   if (failed) return <span className="img gone">Image not available</span>;
