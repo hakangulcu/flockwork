@@ -299,6 +299,7 @@ describe('removing chats', () => {
     for (const name of ['Gone', 'Stopped', 'With its project']) {
       h.scripts.set(name, async (_p, ctx) => {
         const answer = ctx.call('ask', { chat: 'Busy', message: `question from ${name}` });
+        answer.catch(() => {}); // the removal can end it before the tell below returns
         await h.waitFor(() => sent(`question from ${name}`)?.status === 'queued', `${name} asked`);
         await ctx.call('tell', { chat: 'Busy', message: `news from ${name}` }); // behind the question in Busy's queue
         return (await answer).text;
