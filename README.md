@@ -100,8 +100,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
   strictest mode asks before file edits only: shell commands your agy settings allow run without asking.
 - **Ask first and other chats.** When an Ask first chat wants to ask or tell a chat in Auto, you are asked once for that
-  pair; your yes is kept. A chat it opens starts in Ask first too. Not covered: what the Auto chat then does, its answers
-  to questions, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
+  pair; your yes is kept. A chat it opens starts in Ask first too. Not covered: what the Auto chat then does, an answer to
+  a question the Auto chat asked, what your own CLI settings allow without asking, and a chat you set to Auto yourself.
 - **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
   CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
   CLI gave up on also comes as a message: none is lost. A chat that ends its turn on a ticket has not finished: who
