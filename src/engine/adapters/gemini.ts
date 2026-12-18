@@ -7,6 +7,10 @@
 //   finds the app's tools.
 // - Model, thinking level and mode are session config options (model=gemini-4-neon, thought_level=high,
 //   mode=default|accept-edits|auto|plan). `agy models` lists the models with no session and no tokens.
+// - The modes, as session/new describes them: default "Ask before edits and commands, per your permission settings",
+//   accept-edits, auto "Approve edits and safe commands; ask before irreversible actions", plan "Plan carefully before
+//   executing a task". "default" is the strictest: Ask first maps to it, and shell commands the user's agy settings
+//   allow still run unasked (git add and commit did). The window says so next to Ask first.
 // - Each turn reports usage_update (context used/size) and the prompt response carries the turn's tokens.
 // - session/load replays the old conversation as session/update notifications before it answers;
 //   those are dropped, the core keeps its own transcript.
@@ -27,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
-import type { Account, Effort, ExistingChat, FileDiff, ImageRef, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, runCommand, stopProcessGroup, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
@@ -190,6 +194,27 @@ export function parseModels(text: string): ModelInfo[] {
   }
   for (const model of byId.values()) model.efforts.sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
   return [...byId.values()];
+}
+
+// agy's /usage answer (1.6.0) is markdown; its Gemini quotas read
+//   - **Gemini Models**
+//     - Weekly Limit Remaining: 89% (resets 2026-12-21 17:06 CET)
+//     - Five Hour Limit Remaining: 90% (resets 2026-12-18 03:41 CET)
+// The reset times are in the Mac's own time zone (agy runs here too), so the zone name is not needed. Null when the
+// Gemini section or both lines are missing: nothing is guessed.
+export function parseAgyUsage(text: string): { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | null {
+  const section = /\*\*Gemini Models\*\*([\s\S]*?)(?=\n\s*-\s*\*\*|\n#|$)/i.exec(text)?.[1];
+  if (!section) return null;
+  const window = (label: string): LimitWindow | null => {
+    const m = new RegExp(`${label} Limit Remaining:\\s*(\\d{1,3})%(?:\\s*\\(resets (\\d{4})-(\\d\\d)-(\\d\\d) (\\d\\d):(\\d\\d))?`, 'i').exec(section);
+    if (!m) return null;
+    const left = Math.min(100, Number(m[1]));
+    const resetsAt = m[2] ? new Date(Number(m[2]), Number(m[3]) - 1, Number(m[4]), Number(m[5]), Number(m[6])).toISOString() : null;
+    return { usedPct: 100 - left, resetsAt };
+  };
+  const weekly = window('Weekly');
+  const fiveHour = window('Five Hour');
+  return weekly || fiveHour ? { fiveHour, weekly } : null;
 }
 
 function contentText(blocks: unknown): string {
@@ -408,6 +433,10 @@ class GeminiChat implements ChatProcess {
         })) as acp.PromptResponse & { usage?: Json };
         if (withInstructions) this.instructionsPending = false; // only once agy has taken them
         this.flushText();
+        if (slashName(next.text) === 'usage') {
+          const limits = parseAgyUsage(this.turnLastText);
+          if (limits) this.hub.emit({ type: 'limits', ...limits });
+        }
         sum.input = add(sum.input, response.usage?.inputTokens);
         sum.output = add(sum.output, response.usage?.outputTokens);
         sum.cacheRead = add(sum.cacheRead, response.usage?.cachedReadTokens);

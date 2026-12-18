@@ -61,10 +61,16 @@ const TOOLS = {
     }),
   },
   new_task: {
-    description: 'Suggest a new task (another coding job with its own worktree) for the user to start from the map.',
+    description:
+      'Suggest a new task (another coding job with its own worktree) for the user to start from the map. ' +
+      'Set startNow only when the user asked you, in the message that started this turn, for several tasks at once: then it starts now and you can staff it.',
     schema: z.object({
       name: z.string().min(1).describe('Short task name'),
       reason: z.string().min(1).describe('Why it is a task of its own'),
+      startNow: z
+        .boolean()
+        .optional()
+        .describe("Start it at once instead of suggesting it; honoured only in a turn the user's own message started"),
     }),
   },
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
@@ -91,7 +97,7 @@ async function runTool(engine: Engine, chatId: string, name: string, rawArgs: un
       case 'open_chat':
         return engine.toolOpenChat(chatId, args);
       case 'new_task':
-        return engine.toolNewTask(chatId, args);
+        return await engine.toolNewTask(chatId, args);
     }
   } catch (err) {
     if (err instanceof ToolError) return { text: err.message, isError: true };
@@ -111,12 +117,46 @@ function buildServer(engine: Engine, chatId: string, signal: AbortSignal): Serve
       _meta: { 'anthropic/alwaysLoad': true },
     })),
   }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const result = await runTool(engine, chatId, request.params.name, request.params.arguments, signal);
-    return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false };
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    // A waiting call reports progress, so a CLI that ends silent calls keeps waiting (only on an SSE answer: see
+    // handleMcpRequest).
+    const progressToken = request.params._meta?.progressToken;
+    let ticks = 0;
+    const progress =
+      progressToken !== undefined && streamsProgress(engine, chatId, request)
+        ? setInterval(() => {
+            ticks++;
+            void extra
+              .sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken, progress: ticks, message: 'Waiting for the other chat to answer.' },
+              })
+              .catch(() => {});
+          }, engine.askProgressMs)
+        : null;
+    try {
+      const result = await runTool(engine, chatId, request.params.name, request.params.arguments, signal);
+      return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false };
+    } finally {
+      if (progress) clearInterval(progress);
+    }
   });
   return server;
 }
+
+// Only an ask can wait long. Claude's CLI takes progress notifications on an SSE answer; agy is not known to, and its
+// asks return a ticket before its own limit anyway.
+function streamsProgress(engine: Engine, chatId: string, message: unknown): boolean {
+  const m = message as { method?: unknown; params?: { name?: unknown; _meta?: { progressToken?: unknown } } };
+  return (
+    m.method === 'tools/call' && m.params?.name === 'ask' && m.params._meta?.progressToken !== undefined && engine.providerOf(chatId) === 'claude'
+  );
+}
+
+// Tool calls still running, by chat and JSON-RPC id. The server is stateless, so a client's cancel arrives as its own
+// request: it ends the call here. Claude's CLI sends one when it gives up on a call, and keeps the connection open.
+const running = new Map<string, AbortController>();
+const callKey = (chatId: string, id: unknown): string => `${chatId}\n${JSON.stringify(id)}`;
 
 const jsonRpcError = (res: ServerResponse, status: number, id: unknown, code: number, message: string): void => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -174,11 +214,22 @@ export async function handleMcpRequest(engine: Engine, chatId: string, req: Inco
     return;
   }
 
+  const messages = (Array.isArray(body) ? body : [body]) as { method?: unknown; id?: unknown; params?: { requestId?: unknown } }[];
+  for (const m of messages) {
+    if (m?.method === 'notifications/cancelled') running.get(callKey(chatId, m.params?.requestId))?.abort();
+  }
+
   const aborted = new AbortController();
+  const calls = messages.filter((m) => m?.method === 'tools/call' && m.id !== undefined).map((m) => callKey(chatId, m.id));
+  for (const key of calls) running.set(key, aborted);
   const server = buildServer(engine, chatId, aborted.signal);
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  // An ask from Claude gets an SSE answer: its headers go out at once and progress can follow. Everything else is JSON.
+  const stream = messages.length === 1 && streamsProgress(engine, chatId, messages[0]);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !stream });
   res.on('close', () => {
+    // A connection closed before the answer: the call is gone, and its ask becomes a ticket.
     if (!res.writableFinished) aborted.abort();
+    for (const key of calls) if (running.get(key) === aborted) running.delete(key);
     void transport.close();
     void server.close();
   });

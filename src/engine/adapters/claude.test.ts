@@ -156,12 +156,12 @@ describe('claude adapter', () => {
       expect(second.args).not.toContain('--session-id');
       expect(flag(first.args, '--permission-mode')).toBe('manual');
       expect(flag(second.args, '--permission-mode')).toBe('auto');
-      // A reading chat runs without the edit tools; a coder has them.
+      // A reading chat runs without the edit tools and without subagents (which could edit for it); a coder has them.
       expect(first.args).not.toContain('--disallowedTools');
-      expect(flag(second.args, '--disallowedTools')).toBe('Edit,Write,MultiEdit,NotebookEdit');
+      expect(flag(second.args, '--disallowedTools')!.split(',')).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task']));
       for (const { args } of [first, second]) {
         expect(args).not.toContain('--strict-mcp-config');
-        expect(JSON.parse(flag(args, '--mcp-config')!)).toEqual({ mcpServers: { orch: { type: 'http', url: MCP.url, headers: MCP.headers } } });
+        expect(JSON.parse(flag(args, '--mcp-config')!)).toEqual({ mcpServers: { orch: { type: 'http', url: MCP.url, headers: MCP.headers, timeout: TOOL_TIMEOUT_MS } } });
         expect(flag(args, '--allowedTools')).toBe('mcp__orch__*');
         expect(flag(args, '--permission-prompt-tool')).toBe('stdio');
         expect(flag(args, '--append-system-prompt')).toBe('You are a chat in Orchestrator.');

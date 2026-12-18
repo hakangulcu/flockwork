@@ -86,11 +86,15 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 ## Behaviour to know
 
 - **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
-  edit tools turned off: it reads, researches and reports. Code is written only in a task, by the one chat that
-  answers for its code, in the task's worktree. A reading chat can still run shell commands, so this is not a
-  sandbox.
+  edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
+  only in a task, by the one chat that answers for its code, in the task's worktree. A reading chat can still run
+  shell commands, so this is not a sandbox.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
-  questions between your message and the result. Ask first shows each request in the app.
+  questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
+  strictest mode asks before file edits only: shell commands your agy settings allow run without asking.
+- **Long asks.** A chat's ask waits for the answer inside the tool call (8 minutes for Claude, 2.5 for Gemini, whose
+  CLI ends tool calls after 3), then returns a ticket, and the answer wakes the asker later. An answer to a call the
+  CLI gave up on also comes as a message: none is lost.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
   Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be

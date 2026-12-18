@@ -1392,8 +1392,11 @@ export function round(input: Pt[], r = 8): string {
 }
 
 // Scale and offset that fit the map in the area; a selected box stays in view when it does not fit.
-export function fitTransform(L: Layout, box: Area, sel?: Box): { scale: number; tx: number; ty: number } {
-  const scale = Math.max(0.74, Math.min(1, (box.width - 48) / L.w, (box.height - 76) / L.h));
+// `whole` (the Fit button): everything in the visible area, however small; otherwise cards stay readable (74 % at least)
+// and a selected card is kept in view.
+export function fitTransform(L: Layout, box: Area, sel?: Box, whole = false): { scale: number; tx: number; ty: number } {
+  if (whole) sel = undefined;
+  const scale = Math.max(whole ? 0.2 : 0.74, Math.min(1, (box.width - 48) / L.w, (box.height - 76) / L.h));
   const w = L.w * scale;
   const h = L.h * scale;
   const hold = (v: number, size: number, room: number) => Math.max(room - size - 16, Math.min(16, v));

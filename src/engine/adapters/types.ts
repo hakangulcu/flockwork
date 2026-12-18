@@ -20,6 +20,9 @@ export const ASK_WAIT_MS = 8 * 60_000;
 // agy ends any MCP tool call after 3 minutes and ACP gives no way to raise that: a Gemini chat's ask returns its
 // ticket before then.
 export const GEMINI_ASK_WAIT_MS = 150_000;
+// Claude's CLI ends an MCP call that sends no response or progress for 5 minutes, whatever MCP_TOOL_TIMEOUT says: a
+// Claude chat's waiting ask reports progress this often.
+export const ASK_PROGRESS_MS = 60_000;
 // Adapters must let a tool call of the app's MCP server run at least this long.
 export const TOOL_TIMEOUT_MS = 15 * 60_000;
 

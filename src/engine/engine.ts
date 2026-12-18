@@ -17,6 +17,7 @@ import {
   type ImageRef,
   type Message,
   type Project,
+  type Provider,
   type RuleSet,
   type Task,
   type TaskLogEntry,
@@ -25,7 +26,7 @@ import {
   type WindowCommand,
   type Effort,
 } from '../shared/protocol.js';
-import { ASK_WAIT_MS, GEMINI_ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
+import { ASK_PROGRESS_MS, ASK_WAIT_MS, GEMINI_ASK_WAIT_MS, type Adapters, type ChatProcess, type ChatProcessEvent, type PromptImage } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { slashName } from './adapters/common.js';
 import { ImageStore, inspectImage } from './images.js';
@@ -71,6 +72,7 @@ interface AskRec {
   call: { resolve: (r: ToolResult) => void } | null; // the asker's live tool call; null = a ticket
   timer: NodeJS.Timeout | null;
   done: boolean;
+  held?: { text: string; messageId: Id }[]; // tells to the asker held back because this ask's answer would carry them
 }
 
 interface Delivery {
@@ -79,6 +81,7 @@ interface Delivery {
   waiter: AskRec | null; // answered by the turn this delivery starts
   messageId: Id | null;
   images?: { refs: ImageRef[]; data: PromptImage[] }; // pasted by the user: kept in the data folder, sent with the text
+  byApp?: boolean; // from 'user' but written by the app on the user's behalf (a Start click): not the user's own words
 }
 
 // Whom a turn works for. 'user': the user started it or wrote during it. 'own': it goes on with its own job, woken by
@@ -101,6 +104,8 @@ interface Runtime {
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
+  userStarted: boolean; // the user's own message started this turn: new_task may start tasks at once
+  commandTurn: boolean; // the turn runs a slash command: its output is no news for a Mac notification
   lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
   toolNames: Map<string, string>; // callId -> tool name, this turn
   turnWaiters: AskRec[];
@@ -116,6 +121,8 @@ export interface EngineOptions {
   accounts: AccountEntry[];
   askWaitMs?: number;
   geminiAskWaitMs?: number; // a Gemini chat's ask gets its ticket after the shorter of the two (agy's 3-minute tool limit)
+  // How often a Claude chat's waiting ask reports progress to its CLI, which ends a call silent for 5 minutes.
+  askProgressMs?: number;
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
@@ -141,6 +148,7 @@ export class Engine {
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
+  readonly askProgressMs: number;
   private readonly stopTimeoutMs: number;
   private closing = false;
   private readonly now: () => number;
@@ -175,6 +183,7 @@ export class Engine {
     this.adapters = options.adapters;
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
+    this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
@@ -274,6 +283,12 @@ export class Engine {
         this.log(`event listener failed: ${String(err)}`);
       }
     }
+  }
+
+  // The provider of a chat's account, for the MCP server: only Claude's CLI is known to take progress on an SSE answer.
+  providerOf(chatId: string): Provider | null {
+    const chat = this.chats.get(chatId);
+    return chat ? (this.accounts.get(chat.accountId)?.provider ?? null) : null;
   }
 
   checkChatToken(chatId: string, token: string): boolean {
@@ -531,6 +546,8 @@ export class Engine {
         unsubscribe: null,
         inTurn: false,
         turnFor: 'chat',
+        userStarted: false,
+        commandTurn: false,
         lastStep: null,
         toolNames: new Map(),
         turnWaiters: [],
@@ -721,7 +738,7 @@ export class Engine {
           this.notify(chat, `${chat.name} asked you`, first);
         } else if (event.item.type === 'tool_call' && chat.taskId && EDIT_TOOL.test(event.item.name)) {
           const input = (event.item.input ?? {}) as Record<string, unknown>;
-          const file = [input.file_path, input.notebook_path, input.filePath, input.path, input.TargetFile, input.AbsolutePath].find(
+          const file = [input.file_path, input.notebook_path, input.filePath, input.path, input.Path, input.TargetFile, input.AbsolutePath].find(
             (x): x is string => typeof x === 'string' && x.length > 0,
           );
           if (file) r.edited.push(file);
@@ -842,7 +859,7 @@ export class Engine {
     for (const rec of answered) this.answerAsk(rec, chat, answer, !(rec.call === null && live.has(rec.from)));
 
     if (limited) return; // nothing new starts on it until the limit clears
-    if (forUser) this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
+    if (forUser && !r.commandTurn) this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
     this.drain(chat.id);
   }
 
@@ -968,6 +985,8 @@ export class Engine {
   private startTurn(chat: Chat, r: Runtime, d: Delivery): void {
     r.inTurn = true;
     r.turnFor = turnFor(d);
+    r.userStarted = d.from === 'user' && !d.byApp;
+    r.commandTurn = !!slashName(d.text);
     r.lastStep = null;
     r.toolNames.clear();
     r.turnWaiters = d.waiter ? [d.waiter] : [];
@@ -1135,14 +1154,16 @@ export class Engine {
     if (rec.done) return;
     this.finishAsk(rec);
     if (!rec.silent) this.setMessageStatus(rec.messageId, 'failed', reason);
-    if (rec.call) {
-      this.resolveCall(rec, { text: reason, isError: true });
-      return;
-    }
-    this.updateWaiting(rec.from);
+    const live = !!rec.call;
+    if (live) this.resolveCall(rec, { text: reason, isError: true });
+    else this.updateWaiting(rec.from);
     const asker = this.chats.get(rec.from);
-    if (asker && asker.state !== 'stopped') {
-      this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${reason}`, from: rec.to, waiter: null, messageId: null });
+    if (!asker || asker.state === 'stopped') return;
+    if (!live) this.deliver(asker, { text: `[Your ask, ticket ${short(rec.id)}, failed] ${reason}`, from: rec.to, waiter: null, messageId: null });
+    // The tells held back for the answer that never came.
+    for (const t of rec.held ?? []) {
+      this.setMessageStatus(t.messageId, 'queued', 'Held back while its sender answered an ask, then sent: no answer came.');
+      this.deliver(asker, { text: t.text, from: rec.to, waiter: null, messageId: t.messageId });
     }
   }
 
@@ -1371,11 +1392,16 @@ export class Engine {
         tr.questions.push(rec);
         this.setMessageStatus(message.id, 'delivered');
         const waitedOn = this.chats.get(waiting.to)?.name ?? waiting.to;
+        // The chat named is the one that asks (in a chain, not the one this chat asked); the answering ask waits on
+        // this chat's own ask again and returns its answer.
+        const need =
+          waiting.to === caller.id
+            ? `"${caller.name}" needs this from you before it can answer your ask`
+            : `"${caller.name}" needs this from you before your ask to "${waitedOn}" can be answered`;
         this.resolveCall(waiting, {
           text:
-            `"${caller.name}" has not finished. It needs this from you first:\n${args.message}\n\n` +
-            `Answer with ask(chat: "${caller.name}", message: ...); that call returns its result.\n` +
-            `(Your ask to "${waitedOn}" became ticket ${short(waiting.id)}: its answer comes to you later as a new message.)`,
+            `${need}:\n${args.message}\n\n` +
+            `Answer with ask(chat: "${caller.name}", message: ...): that call then returns the answer to your ask to "${waitedOn}".`,
         });
         return result;
       }
@@ -1391,6 +1417,25 @@ export class Engine {
     const target = await this.reachable(caller, args.chat);
     const refused = this.refuseIfLimited(caller, target, 'tell', args.message);
     if (refused) return refused;
+    // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
+    // another paid turn with the same news. Kept in the log, delivered to no one.
+    const cr = this.runtime(caller.id);
+    const answering = cr.inTurn ? [...cr.turnWaiters, ...cr.questions].find((a) => a.from === target.id && !a.done) : undefined;
+    if (answering) {
+      const held = this.newMessage({
+        from: caller.id,
+        to: target.id,
+        kind: 'tell',
+        text: args.message,
+        status: 'failed',
+        reason: `Not delivered: this turn of "${caller.name}" answers the ask of "${target.name}", and its reply goes back as the answer.`,
+      });
+      // If the turn ends without answering (a crash, a limit, a stop), the tell goes after all.
+      (answering.held ??= []).push({ text: `${this.header(caller)}\n${args.message}`, messageId: held.id });
+      return {
+        text: `Not sent: "${target.name}" asked you, and the reply you end this turn with goes back to it as the answer. Put everything in that reply.`,
+      };
+    }
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason });
     const how = this.deliver(target, { text: `${this.header(caller)}\n${args.message}`, from: caller.id, waiter: null, messageId: message.id });
     return {
@@ -1496,16 +1541,42 @@ export class Engine {
     return task;
   }
 
-  toolNewTask(chatId: Id, args: { name: string; reason: string }): ToolResult {
+  // A suggestion the user starts from the map; with startNow, started at once when the user asked for it in this turn.
+  async toolNewTask(chatId: Id, args: { name: string; reason: string; startNow?: boolean }): Promise<ToolResult> {
     const caller = this.caller(chatId);
     const project = this.projects.get(caller.projectId);
     if (!project) throw new ToolError('Your project is gone.');
+    if (!args.name.trim()) throw new ToolError('A task needs a name.');
+    const r = this.runtime(caller.id);
+    let why = '';
+    if (args.startNow) {
+      if (!(r.inTurn && r.userStarted)) {
+        why = ' It is not started: startNow counts only in a turn started by the user, not one another chat or the app started.';
+      } else {
+        this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: args.name.trim(), reason: args.reason, status: 'delivered' });
+        try {
+          const task = await this.startTask(this.taskRecord(project, args.name, project.baseBranch, 'open', caller.id, args.reason));
+          return {
+            text:
+              `Started the task "${task.name}" (id ${task.id}, branch ${task.branch}). ` +
+              'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
+          };
+        } catch (err) {
+          why = ` It could not start (${err instanceof Error ? err.message : String(err)}), so it waits for the user's Start on the map.`;
+          const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
+          this.tasks.set(task.id, task);
+          this.saveTask(task);
+          this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
+          return { text: `Suggested the task "${task.name}" (id ${task.id}).${why}` };
+        }
+      }
+    }
     const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
     this.tasks.set(task.id, task);
     this.saveTask(task);
     this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: args.reason, status: 'delivered' });
     this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
-    return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.` };
+    return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
   }
 
   /* ---------- tasks and their worktrees ---------- */
@@ -1784,7 +1855,9 @@ export class Engine {
     if (!r.proc) this.assertRunnable(this.accountOf(chat));
     // The user writing to a chat at its limit means: try again.
     this.clearLimit(chat, r);
-    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'delivered' });
+    // A command sent during a turn waits for its end (below): it is queued from the start.
+    const waits = !!r.proc && r.inTurn && !!command;
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: waits ? 'queued' : 'delivered' });
     if (chat.parentId && this.chats.has(chat.parentId)) {
       // Its master reads this on its next turn, without being woken.
       this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
@@ -1793,10 +1866,9 @@ export class Engine {
     if (!r.proc) {
       r.queue.unshift(d); // the user's message goes first, once the process runs
       this.ensureProcess(chat);
-    } else if (r.inTurn && command) {
+    } else if (waits) {
       // A command waits for the turn to end and runs as its own turn: sent now, the CLI would take it as text.
       r.queue.unshift(d);
-      this.setMessageStatus(d.messageId, 'queued');
     } else if (r.inTurn) {
       this.transcript(chat.id, { type: 'user_text', text, from: 'user', ...(images ? { images: images.refs } : {}) });
       r.turnFor = 'user';
@@ -1856,14 +1928,21 @@ export class Engine {
 
   private handOverMaster(from: Chat, to: Chat): void {
     if (from.id === to.id) throw new Error('A chat cannot hand over to itself.');
+    // The heir works where the master works: in the same task, or shared for a shared master.
+    if (to.projectId !== from.projectId || to.taskId !== from.taskId) {
+      throw new Error(`"${to.name}" is not in the same place as "${from.name}": hand over to a chat ${from.taskId ? 'in the same task' : 'that is shared too'}.`);
+    }
+    if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
     if (to.parentId === from.id) {
       to.parentId = from.parentId;
       this.saveChat(to);
     }
+    const team: Chat[] = [];
     for (const child of this.chats.values()) {
       if (child.parentId === from.id && child.id !== to.id) {
         child.parentId = to.id;
         this.saveChat(child);
+        team.push(child);
       }
     }
     // Open questions move too: messages from other chats still waiting in the old master's queue,
@@ -1895,6 +1974,73 @@ export class Engine {
       this.deliver(to, { text: `${this.header(asker)}\n${m.text}`, from: asker.id, waiter: q, messageId: m.id });
     }
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) this.saveMessage({ ...n, to: to.id });
+
+    // The old master's open asks to its chats: the answers go to the new master, and a call still waiting ends now.
+    const tr = this.runtime(to.id);
+    const openAsks = new Map<Id, AskRec[]>();
+    for (const rec of [...fr.outgoing]) {
+      if (rec.question || !team.some((c) => c.id === rec.to)) continue;
+      const child = this.chats.get(rec.to)!;
+      if (rec.timer) clearTimeout(rec.timer);
+      rec.timer = null;
+      const call = rec.call;
+      rec.call = null;
+      call?.resolve({ text: `The user handed your master role to "${to.name}": the answer of "${child.name}" goes to "${to.name}".` });
+      fr.outgoing = fr.outgoing.filter((a) => a !== rec);
+      rec.from = to.id;
+      tr.outgoing.push(rec);
+      openAsks.set(child.id, [...(openAsks.get(child.id) ?? []), rec]);
+    }
+    this.updateWaiting(from.id);
+
+    const names = team.map((c) => `"${c.name}"`).join(', ');
+    const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
+    const quote = (t: string) => JSON.stringify(t.length > 200 ? `${t.slice(0, 200)}…` : t);
+    const lines = team.map((c) => {
+      const last = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
+      const open = (openAsks.get(c.id) ?? []).map((rec) => {
+        const m = this.store.getMessage(rec.messageId);
+        return `open ask ${quote(m?.text ?? '')} (ticket ${short(rec.id)}: its answer comes to you)`;
+      });
+      return [
+        `- "${c.name}" (${this.accountOf(c).name}, ${where(c)}${c.isCoder ? ', writes the code' : ''}, ${c.state})`,
+        last ? `last asked: ${quote(last.text)}` : 'not asked anything yet',
+        ...open,
+      ].join('; ');
+    });
+    if (team.length) {
+      this.newMessage({
+        from: 'app',
+        to: to.id,
+        kind: 'note',
+        status: 'queued',
+        text:
+          `The user handed you the master role of "${from.name}". You now manage these chats; they report to you, and "${from.name}" no longer directs them:\n` +
+          `${lines.join('\n')}\nGive them work with ask; questions other chats had for "${from.name}" come to you.`,
+      });
+      for (const c of team) {
+        this.newMessage({
+          from: 'app',
+          to: c.id,
+          kind: 'note',
+          status: 'queued',
+          text: `The user handed the master role of "${from.name}" to "${to.name}". "${to.name}" manages you now: send your reports and answers to it, not to "${from.name}".`,
+        });
+      }
+    }
+    const old =
+      `The user handed your master role to "${to.name}". ` +
+      (team.length ? `You no longer manage ${names}: do not ask or tell them anything about their work; "${to.name}" directs them now.` : `"${to.name}" takes your open questions.`);
+    if (fr.proc && fr.inTurn) {
+      // In a turn it reads this at once, like a message from the user: the asks it waits on become tickets.
+      const text = `[Note from the app] ${old}`;
+      this.newMessage({ from: 'app', to: from.id, kind: 'note', status: 'delivered', text: old });
+      this.transcript(from.id, { type: 'user_text', text, from: 'user' });
+      fr.proc.sendNow(text);
+      for (const rec of [...fr.outgoing]) this.ticket(rec);
+    } else {
+      this.newMessage({ from: 'app', to: from.id, kind: 'note', status: 'queued', text: old });
+    }
   }
 
   /* ---------- window commands ---------- */
@@ -1978,7 +2124,7 @@ export class Engine {
               this.newMessage({ from: 'app', to: by.id, kind: 'note', text, status: 'queued' });
             } else {
               const message = this.newMessage({ from: 'user', to: by.id, kind: 'user', text, status: 'queued' });
-              this.deliver(by, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id });
+              this.deliver(by, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id, byApp: true });
             }
           }
           return { ...started };

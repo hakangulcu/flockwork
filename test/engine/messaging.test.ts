@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import http from 'node:http';
 import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -16,7 +17,7 @@ describe('asks between chats', () => {
     await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });
     h.scripts.set('Lead', async (_p, ctx) => {
       const first = await ctx.call('ask', { chat: 'Worker', message: 'How many rows were lost?' });
-      expect(first.text).toContain('It needs this from you first');
+      expect(first.text).toContain('needs this from you before it can answer your ask');
       const final = await ctx.call('ask', { chat: 'Worker', message: 'channel became optional on 3 March' });
       return `Lead: ${final.text}`;
     });
@@ -49,7 +50,7 @@ describe('asks between chats', () => {
       const p1 = ctx.call('ask', { chat: 'W1', message: 'part one' });
       const p2 = ctx.call('ask', { chat: 'W2', message: 'part two' });
       const first = await p1;
-      expect(first.text).toContain('It needs this from you first');
+      expect(first.text).toContain('needs this from you before it can answer your ask');
       const one = await ctx.call('ask', { chat: 'W1', message: 'use 3 March' });
       return `${one.text} + ${(await p2).text}`;
     });
@@ -102,7 +103,9 @@ describe('asks between chats', () => {
     h.scripts.set('A', async (p, ctx) => {
       if (p.startsWith('[Answer to your ask')) return 'A read the late answer';
       const first = await ctx.call('ask', { chat: 'B', message: 'q1' });
-      expect(first.text).toContain('"C" has not finished');
+      // C (not B, whom A asked) needs it; A's answering ask brings back the answer to A's own ask.
+      expect(first.text).toMatch(/^"C" needs this from you before your ask to "B" can be answered:\nwhich number\?\n/);
+      expect(first.text).toContain('Answer with ask(chat: "C", message: ...): that call then returns the answer to your ask to "B".');
       const final = await ctx.call('ask', { chat: 'C', message: 'the number is 42' });
       return `A: ${final.text}`;
     });
@@ -162,10 +165,17 @@ describe('asks between chats', () => {
     await h.waitFor(() => h.turns.length === 1, 'turn started');
     await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: 'also check the logs' });
     expect(h.proc('Busy').sentNow).toEqual(['also check the logs']);
+    // A command waits for the turn's end and runs as its own turn: it shows queued, never delivered first. Its output
+    // is no news worth a Mac notification.
+    await h.cmd({ type: 'send', chatId: h.chat('Busy').id, text: '/context' });
     hold.open();
     await h.waitFor(resultOf('Busy'), 'Busy result');
+    await h.waitFor(resultOf('Busy', 1), 'command turn');
     await new Promise((r) => setTimeout(r, 20));
-    expect(h.turns).toHaveLength(1);
+    expect(h.turns.map((t) => t.prompt)).toEqual(['long job', '/context']);
+    const statuses = h.events.flatMap((e) => (e.type === 'message' && e.message.text === '/context' ? [e.message.status] : []));
+    expect(statuses).toEqual(['queued', 'delivered']);
+    expect(h.events.filter((e) => e.type === 'notify').map((e) => e.type === 'notify' && e.body)).toEqual(['done']);
   });
 
   it('after the wait an ask returns a ticket and the answer wakes the asker once', async () => {
@@ -207,6 +217,131 @@ describe('asks between chats', () => {
     expect(h.chat('Work').waitingFor).toBe(h.chat('Slow').id);
     hold.open();
     expect(await h.waitFor(resultOf('Work'), 'Work answered')).toBe('answer to Work');
+  });
+
+  it('a tell to the asker from the turn that answers its ask is dropped: no extra turn for the asker', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Helper: 'Claude Personal' });
+    let told = '';
+    h.scripts.set('Helper', async (_p, ctx) => {
+      told = (await ctx.call('tell', { chat: 'Asker', message: 'the answer is 42' })).text;
+      return 'the answer is 42';
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Helper', message: 'what is it?' })).text : 'read it'));
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker answered')).toBe('the answer is 42');
+    expect(told).toMatch(/^Not sent: "Asker" asked you/);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(1);
+    expect(h.engine.snapshot().messages.find((m) => m.kind === 'tell')).toMatchObject({ status: 'failed', reason: expect.stringMatching(/^Not delivered/) });
+  });
+
+  it('a dropped tell is delivered after all when the turn that should answer the ask crashes', async () => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Helper: 'Claude Personal' });
+    h.scripts.set('Helper', async (_p, ctx) => {
+      await ctx.call('tell', { chat: 'Asker', message: 'the answer is 42' });
+      ctx.emit({ type: 'exit', code: 1, error: 'boom' });
+      return new Promise<string>(() => {});
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Helper', message: 'what is it?' })).text : p));
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    const told = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('the answer is 42')), 'the tell reached Asker');
+    expect(told.prompt).toContain('the answer is 42');
+    expect(h.engine.snapshot().messages.find((m) => m.kind === 'tell')).toMatchObject({ status: 'delivered' });
+  });
+
+  it("a Claude chat's waiting ask reports progress, so a CLI that ends silent calls gets the answer in the call", async () => {
+    h = await startHarness({ askProgressMs: 30 });
+    await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
+    h.scripts.set('Slow', async () => {
+      await new Promise((r) => setTimeout(r, 700));
+      return 'the slow answer';
+    });
+    h.scripts.set('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Slow', message: 'take your time' }, { idleMs: 250 })).text);
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && (t.result !== null || t.error)), "the asker's turn");
+    expect(turn.result).toBe('the slow answer');
+  });
+
+  // The CLI gives up on a call (it sends a cancel and keeps the connection), or the connection closes: either way the
+  // engine marks the call gone while the asker's turn goes on, and the answer wakes the asker as a message, once.
+  it.each(['cancel', 'closed connection'])('an ask whose call is gone (%s) answers the asker as a message, once', async (how) => {
+    h = await startHarness();
+    await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
+    const hold = gate();
+    h.scripts.set('Slow', async () => {
+      await hold.promise;
+      return 'the slow answer';
+    });
+    h.scripts.set('Asker', async (p, ctx) => {
+      if (p !== 'go') return 'read it';
+      if (how === 'cancel') {
+        const gone = await ctx.call('ask', { chat: 'Slow', message: 'take your time' }, { idleMs: 100 }).catch((e: unknown) => String(e));
+        expect(gone).toMatch(/timed out/);
+      } else {
+        // A raw tools/call whose socket closes before the answer.
+        const { url, headers } = h.proc('Asker').options.mcp;
+        const req = http.request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' } });
+        req.on('error', () => {});
+        req.end(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ask', arguments: { chat: 'Slow', message: 'take your time', reason: 'test' } } }));
+        await h.waitFor(() => h.chat('Asker').waitingFor, 'Asker waiting');
+        req.destroy();
+      }
+      await h.waitFor(() => h.chat('Asker').waitingFor === null, 'the call is gone, in the turn');
+      return 'went on without it';
+    });
+
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    expect(await h.waitFor(resultOf('Asker'), 'Asker went on')).toBe('went on without it');
+    hold.open();
+    const wake = await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker')[1], 'wake');
+    expect(wake.prompt).toContain('the slow answer');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
+  });
+});
+
+describe('hand over master', () => {
+  it('tells the new master its team, the old master to stop directing it, and the child its new master; answers follow', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Old').id, name: 'Kid', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    const hold = gate();
+    h.scripts.set('Kid', async () => {
+      await hold.promise;
+      return 'kid result';
+    });
+    h.scripts.set('Old', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Kid', message: 'do the job' })).text : 'read it'));
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: 'go' });
+    await h.waitFor(() => h.chat('Old').waitingFor === h.chat('Kid').id, 'Old waits on Kid');
+
+    // Only chats in the same place can take over: here, shared chats.
+    const { id: taskId } = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'elsewhere' });
+    await h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name: 'InTask', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await expect(h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('InTask').id })).rejects.toThrow(/same place/);
+    // Nor a chat that does not run: a stopped heir would read nothing.
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Gone', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Gone').id });
+    await expect(h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Gone').id })).rejects.toThrow(/is stopped/);
+
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    expect(h.chat('Kid').parentId).toBe(h.chat('Heir').id);
+    // The old master, mid-turn, reads it at once; its waiting ask ends and its answer goes to the new master.
+    expect(h.proc('Old').sentNow.join()).toContain('You no longer manage "Kid"');
+    expect(await h.waitFor(resultOf('Old'), 'Old call ended')).toContain('the answer of "Kid" goes to "Heir"');
+    const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
+    expect(notes.find((m) => m.to === h.chat('Kid').id)?.text).toContain('"Heir" manages you now');
+
+    hold.open();
+    const wake = await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir'), 'Heir woken by the answer');
+    expect(wake.prompt).toMatch(/You now manage these chats.*\n- "Kid" \(Claude Work, shared, .*last asked: "do the job"; open ask "do the job"/);
+    expect(wake.prompt).toContain('kid result');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(1);
   });
 });
 

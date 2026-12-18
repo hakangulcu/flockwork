@@ -5,6 +5,7 @@ import type { Effort, ExistingChat, Id, PermissionMode, WindowCommandBody } from
 import { accountProblem } from '../../shared/protocol';
 import { Model, accountBlocked, ago, effectiveRules, modelLabelOf, shortPath } from '../model';
 import { Own } from './icons';
+import { GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
 import { idOf, openNewChat, taskOfPlace } from './newChat';
 
@@ -244,6 +245,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onUse, onOpened,
             <option value="manual">Ask first</option>
           </select>
         </label>
+        {acc?.provider === 'gemini' && mode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
         {canCode && (
           <label className="check w">
             <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />

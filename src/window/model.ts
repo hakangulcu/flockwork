@@ -272,16 +272,17 @@ export function writePreview(tool: string, input: unknown, first = 8): { path: s
   if (!/write|edit|create|replace/i.test(tool)) return null;
   const i = (input ?? {}) as Record<string, unknown>;
   const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
-  const path = str(i.file_path, i.filePath, i.path, i.notebook_path) ?? null;
+  // Claude: file_path, old_string, new_string, content. agy 1.6.0: Path (or TargetFile), Target, Replacement, CodeContent.
+  const path = str(i.file_path, i.filePath, i.path, i.notebook_path, i.Path, i.TargetFile, i.AbsolutePath) ?? null;
   const pairs = (Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]).flatMap((e) => {
-    const was = str(e?.old_string, e?.oldString, e?.old_text);
-    const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText);
+    const was = str(e?.old_string, e?.oldString, e?.old_text, e?.Target, e?.TargetContent);
+    const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText, e?.Replacement, e?.ReplacementContent);
     return was !== undefined && now !== undefined ? [[was, now] as const] : [];
   });
   let rows: DiffRow[];
   if (pairs.length) rows = pairs.flatMap(([a, b]) => lineDiff(a, b));
   else {
-    const text = str(i.content, i.new_string, i.newText, i.text);
+    const text = str(i.content, i.new_string, i.newText, i.text, i.CodeContent);
     if (text === undefined) return null;
     rows = text.split('\n').map((t) => ({ k: ' ', t }));
   }
@@ -554,4 +555,18 @@ export class Model {
     if ((m.kind === 'ask' || m.kind === 'tell') && m.reason) return { k: 'same', why: m.reason };
     return null;
   }
+}
+
+// A card's "what it knows" as chips: a short list ("the parser, its tests") splits at its commas; anything else splits
+// only between sentences, so no chip ends mid-sentence or inside brackets or quotes.
+export function knowsParts(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(`])/) // "e.g. not" is no sentence end
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .flatMap((sentence) => {
+      const parts = sentence.split(/,\s+/);
+      const list = parts.length > 1 && !/[()[\]{}"'`:;]/.test(sentence) && parts.every((p) => p.length <= 40 && p.split(/\s+/).length <= 6);
+      return list ? parts.map((p) => p.replace(/[.!?]$/, '')) : [sentence];
+    });
 }

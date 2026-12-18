@@ -269,6 +269,10 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
   const [view, setView] = useState({ top: 0, height: 800 });
   const [, measured] = useReducer((n: number) => n + 1, 0);
   const stick = useRef(true); // at the bottom: new rows keep it there
+  // Only the user's own scrolling leaves the bottom: a row that grows later (an image that loads) or the browser's
+  // scroll anchoring also scroll the box, and must not unstick it.
+  const user = useRef({ at: 0, dragging: false });
+  const touched = () => (user.current.at = performance.now());
   const frame = useRef(0);
   const anchor = useRef<{ el: Element; top: number; until: number } | null>(null);
   // Puts the line the user clicked back where it was, for a moment after the click (heights settle late).
@@ -331,11 +335,28 @@ function Transcript({ rows, draw, empty }: { rows: Row[]; draw(row: Row): React.
         stick.current = false;
         anchor.current = { el, top: el.getBoundingClientRect().top, until: performance.now() + 1000 };
       }}
-      onWheel={() => (anchor.current = null)}
-      onKeyDown={() => (anchor.current = null)}
+      onWheel={() => {
+        anchor.current = null;
+        touched();
+      }}
+      onKeyDown={() => {
+        anchor.current = null;
+        touched();
+      }}
+      onTouchMove={touched}
+      onPointerDown={() => (user.current.dragging = true)}
+      onPointerUp={() => (user.current.dragging = false)}
+      onPointerCancel={() => (user.current.dragging = false)}
+      onLoadCapture={(e) => {
+        // An image that loads after the bottom was reached keeps the view at the bottom.
+        const b = box.current;
+        if (b && stick.current && !anchor.current && (e.target as Element).tagName === 'IMG') b.scrollTop = b.scrollHeight;
+      }}
       onScroll={(e) => {
         const b = e.currentTarget;
-        stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+        const atBottom = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+        if (atBottom) stick.current = true;
+        else if (user.current.dragging || performance.now() - user.current.at < 600) stick.current = false;
         cancelAnimationFrame(frame.current);
         frame.current = requestAnimationFrame(() => setView({ top: b.scrollTop, height: b.clientHeight }));
       }}
