@@ -303,6 +303,24 @@ it('a turn waits for a subagent whose command runs in the background, and not fo
   }
 });
 
+it('while a subagent works, a message is answered and the turn goes on; with /clear the turn is over', async () => {
+  await begin(['Boss', 'A', 'B'], { sayLag: 700 });
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const counts = async (chat: string) => until(`the end of ${chat}'s turn`, async () => (await said(chat)).includes('my subagent counts'));
+  const cleared = ask('B', 'AGENT');
+  const counted = ask('A', 'AGENT 6000');
+  await Promise.all([counts('A'), counts('B')]);
+  const longAfter = new Promise((r) => setTimeout(r, 3_200));
+  await keys('/clear\r', 'B');
+  expect(await cleared).toBe('my subagent counts');
+  await longAfter; // its last word
+  await send('hello there');
+  expect(await counted).toMatch(/my subagent counts[^]*done: hello there[^]*it counted 42/);
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+  await send('new work', 'B');
+  await answered('done: new work', 'B');
+});
+
 it('shows a subagent and the one it started, with what they do and answer', async () => {
   await begin();
   await send('AGENTS now');

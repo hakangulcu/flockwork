@@ -97,6 +97,7 @@ async function run(text) {
   let next;
   const more = new Promise((resolve) => (next = resolve));
   turn = { stop: () => ended(null), next };
+  if (scenario.sayLag) await sleep(scenario.sayLag); // its log is ahead of its state
   say('working');
   const answer = await Promise.race([stopped, work(text.trim().split(/\s/)[0], text, more)]);
   turn = dialog = null;

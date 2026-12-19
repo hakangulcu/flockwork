@@ -323,8 +323,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       if (!byUser && this.tookLate(prompt, true)) return;
       this.began(byUser ? prompt.trim() : null);
     }
-    if (this.busy) this.sentDuring = true;
-    else this.begins();
+    if (!this.busy) this.begins();
+    else {
+      this.sentDuring = true;
+      this.workAt = Date.now(); // its state says so a moment later, also when it was idle while agents of its own work
+    }
     this.final = false;
     this.releaseKeys();
     this.setState('working');
