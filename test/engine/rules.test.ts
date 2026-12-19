@@ -129,7 +129,7 @@ describe('rules for the app chats', () => {
 });
 
 describe('the chat that already knows', () => {
-  const nudge = (chat: string, job = 'Find the port') => h.claude.started.find((s) => s.name === chat)!.options.nudge!(job);
+  const nudge = (chat: string, title = 'Find the port', prompt = '') => h.claude.started.find((s) => s.name === chat)!.options.nudge!(title, prompt);
   const told = async (chat: string, text: string) => {
     const before = h.turns.length;
     await h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
@@ -162,7 +162,7 @@ describe('the chat that already knows', () => {
     h.chat('Waiter').openElsewhere = true;
     await told('Notes', 'The relay listens on port 7.');
     await told('Lead', 'go on');
-    expect(nudges.splice(0)).toEqual([expect.stringMatching(/^\[From the app\] Not started yet\..*\n- "Notes": lately asked: "The relay listens on port 7\."\nIf one does, use ask/), null]);
+    expect(nudges.splice(0)).toEqual([expect.stringMatching(/^\[From the app\] Not started yet\. "Notes" seems to know this already, ask it first:\n- "Notes": lately asked: "The relay listens on port 7\."\nIt has the context/), null]);
     await told('Lead', 'go on');
     expect(nudges.splice(0)).toEqual([null, null]); // nothing new
 
@@ -179,23 +179,43 @@ describe('the chat that already knows', () => {
     expect(nudges.splice(0)).toEqual([null, null]); // it waits for the user
   });
 
-  it('the chats that a subagent\'s job is about come first, with that job first, and the others stay', async () => {
-    h = await startHarness();
-    await h.setup({ Lead: 'Claude Work', Faturalar: 'Claude Work', Relay: 'Claude Work', Docs: 'Claude Work', Busy: 'Claude Work', Cook: 'Claude Work', Poet: 'Claude Work', Vet: 'Claude Work' });
-    for (const name of ['Cook', 'Poet', 'Vet']) h.chat(name).card.knows = 'Something else';
-    h.chat('Docs').card.knows = 'How the relay talks to the gateway';
-    await told('Faturalar', 'Müşteri faturalarını İndir ve oku');
-    await told('Relay', 'The gateway listens on port 7.');
-    await told('Relay', 'Write a short poem about spring');
-    await told('Busy', 'Tell me about this and that');
-    const names = (text: string | null) => [...text!.matchAll(/^- "([^"]+)"/gm)].map((m) => m[1]);
+  // As a chat writes one: long, and most of its words stand in the jobs of other chats too.
+  const LONG = `You are running in a shared project folder. Run each command that you need, read the files that it names and report the output of every command,
+    with the exact text of the output. The user wants a short report: which command you were running, what the output was and where you found it. Do not change
+    files. Search the project for notes, messages and logs about the heron lamp. If a command fails, report the error and the output, and go on with the next
+    command. When you are done, write the report in plain sentences, with the answer in the first line, and list every file that you read for it.`;
+  const names = (text: string | null) => [...text!.matchAll(/^- "([^"]+)"/gm)].map((m) => m[1]);
 
-    const text = nudge('Lead', 'Relay port. Find which port the GATEWAY of the relay uses, and tell me about this');
-    expect(names(text).slice(0, 2)).toEqual(['Relay', 'Docs']);
-    expect(names(text)).toHaveLength(6); // those without a match are named too
-    expect(text).toContain('- "Relay": lately asked: "The gateway listens on port 7."; "Write a short poem about spring"');
+  it('a subagent is refused with the chats that its job is about, by its rare words and its title first', async () => {
+    h = await startHarness();
+    const noise = ['Run the command and report the output', 'Report which command was running', 'Read the output of every command', 'Write the report about the project files', 'List the error messages in the output'];
+    await h.setup({ Lead: 'Claude Work', Desk: 'Claude Work', Press: 'Claude Work', ...Object.fromEntries(noise.map((_, n) => [`Noise ${n}`, 'Claude Work'])) });
+    await told('Desk', 'The heron lamp blinks 41 times');
+    await told('Desk', 'Write a short poem about spring');
+    await told('Press', 'Report on the weather of the week');
+    for (const [n, text] of noise.entries()) await told(`Noise ${n}`, text);
+
+    expect(nudge('Lead', 'Count the heron blinks', LONG)).toBe(
+      '[From the app] Not started yet. "Desk" seems to know this already, ask it first:\n- "Desk": lately asked: "The heron lamp blinks 41 times"\n' +
+        'It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes, make the same call again: it goes through now.',
+    );
     await told('Lead', 'go on');
-    expect(names(nudge('Lead', 'müşteri faturaları'))[0]).toBe('Faturalar');
+    for (const [n, name] of ['Desk', 'Press', ...noise.map((_, i) => `Noise ${i}`)].entries()) h.chat(name).lastTurnAt = new Date(n * 1000).toISOString();
+    // Nobody knows it, also not "Press": a port is no report. The latest ones are named.
+    const text = nudge('Lead', 'Bir port');
+    expect(text).toContain('Not started yet. These open chats may know the subject already:');
+    expect(names(text)).toEqual(['Noise 4', 'Noise 3', 'Noise 2', 'Noise 1']);
+    await told('Press', 'Müşteri faturalarını İndir');
+    await told('Lead', 'go on');
+    expect(names(nudge('Lead', 'müşteri listesi'))).toEqual(['Press']);
+  });
+
+  it('among few chats, words that every job has do not make one fit', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Cook: 'Claude Work', Poet: 'Claude Work' });
+    await told('Cook', 'Read the files about soup and report the output of the command');
+    await told('Poet', 'Write a short poem about spring');
+    expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toContain('These open chats may know');
   });
 
   it('list_chats says what a chat with an empty card was lately asked to do', async () => {

@@ -107,9 +107,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **The chat that already knows.** Chats are told to ask a chat that knows a subject before they start a subagent that
   reads everything again. `list_chats` shows them each chat's card and the last three things it was asked to do, one
   short line each, across projects as your rules allow. When a Claude chat on a screen starts a subagent all the same, the
-  app refuses it once and names the chats it may ask, those that the job is about first; the same call then goes through. At most once in a turn, only when
-  there is something new to name, and never for a chat that you stopped, that is at its limit or open elsewhere. A chat
-  that is asked may spread the work over its own subagents: its turn, and so its answer, waits for them. On a Claude screen
+  app refuses it once and names at most four chats it may ask: those that its job is about, or else the latest ones. The
+  same call then goes through. At most once in a turn, only when there is something new to name, and never for a chat that
+  you stopped, that is at its limit, open elsewhere or waiting for you. A chat that is asked may spread the work over its own subagents: its turn, and so its answer, waits for them. On a Claude screen
   the app starts them in the foreground for that; a Claude chat without a screen is only told to wait for them.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's

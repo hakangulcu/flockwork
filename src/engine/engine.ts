@@ -84,9 +84,13 @@ const SNAPSHOT_MESSAGES = 500;
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${line.slice(0, JOB_CHARS - 1).trimEnd()}…` : line);
-const NUDGE_CHATS = 6; // how many chats a nudge names at most
-// Words that nearly every job has: they say nothing about its subject.
-const COMMON = new Set('about after also answer before chat does each every file files find from have into just look make more only project read report tell than that them then there these they this what when where which will with work your'.split(' '));
+const NUDGE_CHATS = 4; // how many chats a nudge names at most
+// Words that nearly every job has. Among few chats one of them would be as rare as the subject itself.
+const COMMON = new Set(
+  ('about after also answer before chat command commands does each error errors every file files find folder found from have into just line list look make message messages more ' +
+    'need only output project read report result results return running search short should task tell text than that them then there these they this user using what when where which will with work write your').split(' '),
+);
+const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu)?.filter((w) => !COMMON.has(w)));
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
@@ -934,9 +938,9 @@ export class Engine {
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
         },
-        nudge: (job) => {
+        nudge: (title, prompt) => {
           try {
-            return this.nudge(chat.id, job);
+            return this.nudge(chat.id, title, prompt);
           } catch (err) {
             this.log(`naming other chats to "${chat.name}" failed: ${String(err)}`);
             return null; // its work goes on
@@ -2489,21 +2493,27 @@ export class Engine {
 
   // The chat itself is about to start a subagent: names the chats it may ask instead, which know something already. Null
   // lets the call go: at most one nudge in a turn, and none when there is nobody to name or nothing new about them.
-  private nudge(chatId: Id, job: string): string | null {
+  private nudge(chatId: Id, title: string, prompt: string): string | null {
     const caller = this.chats.get(chatId);
     const { nudged, inTurn, turn: last } = this.runtime(chatId);
     const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
     if (!caller || nudged.turn === turn) return null;
     const rules = this.rulesFor(caller.projectId, caller.taskId);
-    const words = [...new Set(job.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu))].filter((w) => !COMMON.has(w));
-    const about = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
-    const others = [...this.chats.values()]
+    const all = [...this.chats.values()]
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat) }))
       .filter((o) => o.knows || o.jobs.length)
-      .map((o) => ({ ...o, fits: about([o.chat.name, o.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }))
-      // Those that this job is about first. Only the order: the user may write in another language than the chat does.
-      .sort((a, b) => b.fits - a.fits || Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''))
+      .map((o) => ({ ...o, has: words([o.chat.name, o.chat.card.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }));
+    // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt.
+    const [inTitle, inPrompt] = [words(title), words(prompt)];
+    const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 1 : 0)) / all.filter((o) => o.has.has(w)).length]));
+    const score = (has: Set<string>) => [...has].reduce((sum, w) => sum + (weight.get(w) ?? 0), 0);
+    const latest = all
+      .map((o) => ({ ...o, fits: score(o.has) }))
+      .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''));
+    const best = Math.max(0, ...latest.map((o) => o.fits));
+    const fit = best >= 1; // else nobody: the user may also write in another language than the chat does
+    const others = (fit ? latest.filter((o) => o.fits >= best / 3).sort((a, b) => b.fits - a.fits) : latest)
       .slice(0, NUDGE_CHATS)
       // What the caller asked of it itself is no news to the caller.
       .map((o) => ({ ...o, news: `${o.knows}\n${o.jobs.find((j) => j.from !== caller.id)?.id ?? ''}` }));
@@ -2511,14 +2521,15 @@ export class Engine {
     nudged.turn = turn;
     for (const o of others) nudged.knew.set(o.chat.id, o.news);
     const lines = others.map(({ chat, knows, jobs }) => {
-      const asked = jobs.length ? `lately asked: ${[...jobs].sort((a, b) => about(b.line) - about(a.line)).map((j) => `"${j.line}"`).join('; ')}` : '';
-      return `- "${this.refFor(caller, chat)}": ${[knows, asked].filter(Boolean).join('. ')}`;
+      const says = (j: (typeof jobs)[number]) => score(words(j.line));
+      const hits = fit ? jobs.filter(says).sort((a, b) => says(b) - says(a)) : [];
+      const asked = (hits.length ? hits : jobs).map((j) => `"${j.line}"`).join('; ');
+      return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`].filter(Boolean).join('. ')}`;
     });
-    return (
-      `[From the app] Not started yet. These open chats may know the subject already:\n${lines.join('\n')}\n` +
-      'If one does, use ask: it has the context, and can use subagents of its own. ' +
-      'If none does, or you want fresh eyes, make the same call again: it goes through now.'
-    );
+    const [first, how] = fit
+      ? [`"${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:`, 'It has the context, and can use subagents of its own. If it does not know']
+      : ['These open chats may know the subject already:', 'If one does, use ask: it has the context, and can use subagents of its own. If none does'];
+    return `[From the app] Not started yet. ${first}\n${lines.join('\n')}\n${how}, or you want fresh eyes, make the same call again: it goes through now.`;
   }
 
   // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.

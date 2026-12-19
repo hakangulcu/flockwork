@@ -70,7 +70,7 @@ export interface ScreenChatOptions {
   costSoFar: number; // the last total the CLI reported for this session
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
-  nudge?: (job: string) => string | null; // see StartOptions
+  nudge?: (title: string, prompt: string) => string | null; // see StartOptions
   answersChat?: () => boolean; // the same
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
@@ -373,7 +373,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const { event, body } = call;
     const main = !body.agent_id;
     const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
-    const nudge = event === 'PreToolUse' && startsAgent && main && !this.exited ? (this.options.nudge?.(`${body.tool_input?.description ?? ''} ${body.tool_input?.prompt ?? ''}`) ?? null) : null;
+    const nudge = event === 'PreToolUse' && startsAgent && main && !this.exited ? (this.options.nudge?.(String(body.tool_input?.description ?? ''), String(body.tool_input?.prompt ?? '')) ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
       // Without a decision the call goes on as it would, also to a question. The CLI starts agents in the background otherwise.
       const answer = nudge !== null ? { permissionDecision: 'deny', permissionDecisionReason: nudge } : startsAgent && this.options.answersChat?.() ? { updatedInput: { ...body.tool_input, run_in_background: false } } : null;

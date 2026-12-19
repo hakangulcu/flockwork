@@ -63,7 +63,7 @@ export interface StartOptions {
   mcp: { name: string; url: string; headers: Record<string, string> };
   // The chat itself is about to start a subagent for this job: what to refuse that with, once, or null to let it go. Only a Claude chat
   // on a screen asks; the others have the instructions.
-  nudge?(job: string): string | null;
+  nudge?(title: string, prompt: string): string | null;
   // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
   // on a screen starts them all in the foreground.
   answersChat?(): boolean;
