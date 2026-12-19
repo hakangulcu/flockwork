@@ -575,11 +575,13 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
             and start it without the key.
           </p>
         )}
-        <p className="note" style={{ margin: '10px 0' }}>
+        <p className="note" style={{ margin: '10px 0', overflowWrap: 'anywhere' }}>
           The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
           Antigravity CLI (<code>agy</code>) on your PATH or in <code>~/.local/bin</code>. Accounts are listed in{' '}
           <code>{file ? shortPath(file) : 'accounts.json in the data folder'}</code>: add one there with a name, <code>"provider": "claude"</code> and its{' '}
-          <code>"configDir"</code>. Installed or signed in since? Rescan; your projects, chats and messages stay.
+          <code>"configDir"</code>. The log, for finding a fault, is{' '}
+          <code>{file ? shortPath(file).replace(/accounts\.json$/, 'logs/orchestrator.log') : 'logs/orchestrator.log in the data folder'}</code>. Installed or signed in
+          since? Rescan; your projects, chats and messages stay.
         </p>
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}

@@ -4,8 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
 import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { acquireLock, cleanEnv } from '../../src/engine/lifecycle.js';
+import { launchEngine } from '../../src/main/engine.js';
+import { openLog } from '../../src/main/log.js';
+import type { AppState, WindowCommandBody } from '../../src/shared/protocol.js';
+import { makeRepo } from './harness.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'orchestrator-life-'));
 
@@ -143,4 +148,95 @@ describe('the engine process', () => {
     expect(await within(engine.exited, 5_000)).toBe(0);
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 20_000);
+
+  it('leaves a log that names the kind of fault of a CLI, and none of its words: not the message, the command, a token or the environment', async () => {
+    const root = tmp();
+    const bin = path.join(root, 'bin');
+    mkdirSync(bin);
+    // A `claude` that works on its first message and asks for a permission, then quotes all it knows to stderr and fails.
+    writeFileSync(
+      path.join(bin, 'claude'),
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('--version')) return console.log('9.9.9 (Claude Code)');
+const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+let message;
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
+  if (m.type === 'user') {
+    message = JSON.stringify(m.message);
+    for (let i = 0; i < 26; i++) {
+      out({ type: 'assistant', message: { id: 'a' + i, model: 'claude-x', content: [{ type: 'tool_use', id: 't' + i, name: 'Read', input: { file_path: '/x/' + i } }] } });
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + i, content: 'line ' + i }] } });
+    }
+    out({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'cat the-wage-list.csv' } } });
+  }
+  if (m.type !== 'control_response') return;
+  const config = args.find((a) => a.endsWith('.json'));
+  console.error('cannot go on after', message, message.replace(/[^ -~]/g, (c) => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')), 'and cat the-wage-list.csv');
+  console.error(require('fs').readFileSync(config, 'utf8'), JSON.stringify({ env: { MY_SETTING: process.env.MY_SETTING } }));
+  console.error("error: unknown option '--settings'");
+  process.exitCode = 7;
+  process.stdin.destroy();
+}).on('close', () => process.exit());
+`,
+      { mode: 0o755 },
+    );
+    const dataDir = path.join(root, 'data');
+    const write = openLog(path.join(dataDir, 'logs'), { print: () => {} });
+    const engine = launchEngine({
+      enginePath: main,
+      allowedOrigins: [],
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ORCHESTRATOR_DATA_DIR: dataDir, MY_SETTING: 'violet' },
+      log: write,
+    });
+    const log = () => readFileSync(path.join(dataDir, 'logs', 'orchestrator.log'), 'utf8');
+    const until = async <T>(what: string, get: () => T | null | undefined | false): Promise<T> => {
+      for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+        const value = get();
+        if (value) return value;
+      }
+      throw new Error(`Timed out waiting for ${what}:\n${log()}`);
+    };
+    try {
+      const { port, token } = await engine.ready;
+      write(`what the window said: ws://127.0.0.1:${port}/?token=${token}`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`);
+      const events: any[] = [];
+      ws.on('message', (data) => events.push(JSON.parse(String(data))));
+      let n = 0;
+      const cmd = async (body: WindowCommandBody): Promise<any> => {
+        const id = String(++n);
+        ws.send(JSON.stringify({ id, ...body }));
+        const reply = await until(body.type, () => events.find((e) => e.type === 'reply' && e.id === id));
+        expect(reply).toMatchObject({ ok: true });
+        return reply.data;
+      };
+      const { accounts } = (await until('the snapshot', () => events.find((e) => e.type === 'snapshot'))).state as AppState;
+      await cmd({ type: 'set_own_screen', provider: 'claude', on: false });
+      await until('the account', () => log().includes('CLI version'));
+      const project = await cmd({ type: 'create_project', name: 'Demo', repoPath: makeRepo(root).repo, baseBranch: 'main' });
+      const said = 'Our plan for spring:\nsell the "Zebra" unit to Alba, ve maaşını düşür';
+      const chat = await cmd({
+        type: 'open_chat', projectId: project.id, taskId: null, parentId: null, name: 'Helper', accountId: accounts[0]!.id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage: said,
+      });
+      const asked = await until('the request', () => events.find((e) => e.type === 'transcript' && e.event.item.type === 'permission_request'));
+      const key = /Bearer (\w+)/.exec(execFileSync('grep', ['-rhoE', 'Bearer [0-9a-f]+', path.join(dataDir, 'chat-configs')], { encoding: 'utf8' }))![1]!;
+      await cmd({ type: 'answer_permission', chatId: chat.id, requestId: asked.event.item.requestId, allow: true });
+      await until('the crash', () => log().includes('its CLI ended'));
+      ws.close();
+
+      const text = log();
+      expect(text).toMatch(/\[engine\] Claude: CLI version 9\.9\.9 \(untested\)/);
+      expect(text).toMatch(/chat \w{8} \(claude, Claude\) started: CLI 9\.9\.9, project \w{8}, without a screen, new/);
+      expect(text).toMatch(/asks for permission: Bash \(request r1\)/);
+      expect(text).toMatch(/request r1 was allowed/);
+      expect(text).toMatch(/its CLI ended \(code 7\), not asked for: it does not know the option --settings \(the text is in the chat\)/);
+      for (const secret of ['Helper', 'Demo', 'spring', 'Zebra', 'Alba', 'maa', 'wage', token, key, 'violet']) expect(text).not.toContain(secret);
+    } finally {
+      await engine.stop();
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }, 30_000);
 });

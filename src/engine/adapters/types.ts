@@ -107,7 +107,8 @@ export type ChatProcessEvent =
   | { type: 'commands'; commands: SlashCommand[] } // the chat's slash commands, whenever the CLI reports them
   | { type: 'image_input'; supported: boolean } // whether prompts may carry images (Gemini: as agy advertises)
   // byUser: the user ended it on its screen (/exit); else, without a stop() call, this means crashed
-  | { type: 'exit'; code: number | null; error: string | null; byUser?: boolean }
+  // signal: what ended it, when one did; a screen gives its number
+  | { type: 'exit'; code: number | null; signal?: string | number; error: string | null; byUser?: boolean }
   // Only a CLI with a screen of its own sends these, as the user can use it there without the app:
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.

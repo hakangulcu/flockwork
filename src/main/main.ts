@@ -1,12 +1,15 @@
 // The Electron main process: starts the engine, opens the window, restarts the engine if it dies,
 // keeps both alive while the window is closed, and stops the engine (and waits for it) on quit.
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
+import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
+import { openLog } from './log.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -22,7 +25,6 @@ const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
 // Orchestrator.app (scripts/mac-app.mjs), or the stock Electron, whose notifications macOS refuses.
 const ownApp = path.basename(path.resolve(process.execPath, '../../..')) === 'Orchestrator.app';
-const log = (line: string) => console.log(`[app] ${line}`);
 const STARTING_PAGE =
   'data:text/html;charset=utf-8,' +
   encodeURIComponent(
@@ -55,6 +57,8 @@ app.setName('Orchestrator');
 // One app per data folder: Electron keeps its own files next to the engine's data (the default folder
 // is the same for both), so an app on another ORCHESTRATOR_DATA_DIR runs beside this one.
 if (process.env.ORCHESTRATOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.ORCHESTRATOR_DATA_DIR));
+const write = openLog(path.join(app.getPath('userData'), 'logs')); // only the one app of a data folder writes
+const log = (line: string) => write(`[app] ${line}`);
 // Where the open app runs from, for a second start to read. Not there: an app that has no Restart button.
 const folderFile = path.join(app.getPath('userData'), 'app-folder');
 if (!app.requestSingleInstanceLock({ folder })) {
@@ -66,7 +70,7 @@ if (!app.requestSingleInstanceLock({ folder })) {
     if (devUrl) rmSync(folderFile, { force: true });
     else writeFileSync(folderFile, folder);
   } catch (e) {
-    log(`could not write ${folderFile}: ${e instanceof Error ? e.message : String(e)}`);
+    log(`could not write ${folderFile}: ${appError(e)}`);
   }
   main();
 }
@@ -87,7 +91,18 @@ function alreadyOpen(): string {
   return `Orchestrator is already open${from}. Its window is in front now. ${next}\nTo run another beside it, give it its own ORCHESTRATOR_DATA_DIR.`;
 }
 
+// The commit of the checkout; the build in it can be older.
+function commit(): string {
+  try {
+    return execFileSync('git', ['-C', folder, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 1_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 function main() {
+  log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
+  process.on('uncaughtExceptionMonitor', (e) => log(`uncaught: ${appError(e)}`)); // what happens then stays as it is
   let win: BrowserWindow | null = null;
   let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
   let connection: ConnectionInfo | null = null;
@@ -125,13 +140,15 @@ function main() {
     if (quitting) return;
     if (forceDemo) return setConnection({ mode: 'demo', reason: 'Started with --demo.' });
     if (!existsSync(enginePath)) return setConnection({ mode: 'demo', reason: 'The engine is not built yet.' });
-    let lastLine = '';
+    let lastLine = ''; // why it ended, for the window: what it says before it is ready, or Node's own words when it dies later
+    let isReady = false;
     const proc = launchEngine({
       enginePath,
       allowedOrigins: [pageOrigin],
       log: (line) => {
-        lastLine = line.replace(/^\[engine\] /, '');
-        console.log(`[engine] ${lastLine}`);
+        const text = line.replace(/^\[engine\] /, '');
+        if (!isReady || (text === line && !/warning/i.test(line))) lastLine = text;
+        write(`[engine] ${text}`);
       },
     });
     engine = proc;
@@ -145,12 +162,14 @@ function main() {
     });
     try {
       const ready = await proc.ready;
+      isReady = true;
+      lastLine = '';
       if (quitting) return;
       log(`engine ready on port ${ready.port}`);
       setConnection({ mode: 'engine', port: ready.port, token: ready.token });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      log(`engine did not start: ${why}`);
+      log(`engine did not start: ${why.split(': ')[0]}`); // what follows is a line that it did not expect;
       // The window opens now and says so; the exit handler above schedules the next attempt.
       if (connection === null) {
         connection = { mode: 'failed', reason: why, retrying: true };
@@ -298,6 +317,14 @@ function main() {
       },
     });
     win.once('ready-to-show', () => win?.show());
+    let lastError = ''; // one that comes again and again is written once
+    win.webContents.on('console-message', (e) => {
+      const error = e.level === 'error' && windowError(e.message);
+      if (!error || error === lastError) return;
+      lastError = error;
+      log(`uncaught in the window: ${error} (${path.basename(e.sourceId)}:${e.lineNumber})`);
+    });
+    win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => log(`the window's process ended: ${reason} (code ${exitCode})`));
     // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
     win.once('show', () => Notification.isSupported());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { appError } from '../shared/clean.js';
 import type { EngineEvent, WindowCommand } from '../shared/protocol.js';
 import type { Engine } from './engine.js';
 import type { Viewer } from './screens.js';
@@ -82,12 +83,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return;
       }
       handleMcpRequest(engine, chatId, req, res).catch((err: unknown) => {
-        log(`MCP request failed: ${String(err)}`);
+        log(`MCP request failed: ${appError(err)}`);
         if (!res.headersSent) res.writeHead(500).end();
         else res.destroy();
       });
     } catch (err) {
-      log(`request failed: ${String(err)}`);
+      log(`request failed: ${appError(err)}`);
       if (!res.headersSent) res.writeHead(500).end();
     }
   });
@@ -105,7 +106,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   httpServer.on('upgrade', (req, socket, head) => {
-    socket.on('error', (err) => log(`window socket error: ${String(err)}`));
+    socket.on('error', (err) => log(`window socket error: ${appError(err)}`));
     try {
       let url: URL;
       try {
@@ -124,22 +125,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           windows.delete(ws);
           engine.screens.left(viewer);
         });
-        ws.on('error', (err) => log(`window connection error: ${String(err)}`));
+        ws.on('error', (err) => log(`window connection error: ${appError(err)}`));
         ws.on('message', (data) => void onCommand(ws, viewer, String(data)));
         send(ws, { type: 'snapshot', state: engine.snapshot() });
       });
     } catch (err) {
-      log(`upgrade failed: ${String(err)}`);
+      log(`upgrade failed: ${appError(err)}`);
       if (!socket.destroyed) refuse(socket, 500, 'Internal Server Error');
     }
   });
-  wss.on('error', (err) => log(`WebSocket server error: ${String(err)}`));
+  wss.on('error', (err) => log(`WebSocket server error: ${appError(err)}`));
 
   const onCommand = async (ws: WebSocket, viewer: Viewer, raw: string): Promise<void> => {
     try {
       await runCommand(ws, viewer, raw);
     } catch (err) {
-      log(`command failed: ${String(err)}`);
+      log(`command failed: ${appError(err)}`);
     }
   };
 

@@ -54,7 +54,7 @@ async function run(seed: number): Promise<string[]> {
         const from = proc.sentNow.length;
         const interrupts = proc.interruptCalls;
         // A cut turn's script runs on here, unlike a real CLI: what it reads then does not count.
-        const live = () => !broken.has(turn) && !killed.has(h) && engines.at(-1) === h && proc.listeners.size > 0 && proc.interruptCalls === interrupts && h.turns.filter((t) => t.chat === n).at(-1) === turn;
+        const live = () => !broken.has(turn) && !killed.has(h) && engines.at(-1) === h && proc.used && proc.interruptCalls === interrupts && h.turns.filter((t) => t.chat === n).at(-1) === turn;
         const call = async (tool: string, args: Record<string, unknown>) => {
           if (!live()) return new Promise<never>(() => {});
           if (!open.get(turn)) for (const got of mine) got.read = true; // the model went on

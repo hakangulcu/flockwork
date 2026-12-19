@@ -719,6 +719,6 @@ class ClaudeChat implements ChatProcess {
     const error = this.stopping
       ? null
       : this.stderr.value || `claude exited unexpectedly (${signal ?? `code ${code}`})`;
-    this.emit({ type: 'exit', code, error });
+    this.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error });
   }
 }
