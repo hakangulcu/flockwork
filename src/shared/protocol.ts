@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 
 /* ---------- basics ---------- */
 
@@ -233,6 +233,9 @@ export interface Chat {
   // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn,
   // or waits for a chat, the user or its account.
   quietSince: IsoTime | null;
+  // The agents its CLI runs, and the ones they started, in the order they started. Missing: none. Those that ended stay
+  // until the chat gets its next message. Not kept on disk: they end with their CLI.
+  agents?: ChatAgent[];
   // The command the user runs in its folder now (run_shell); null or missing = none. It ends with the app.
   shell?: { id: Id; command: string; since: IsoTime } | null;
   // How its CLI runs: 'screen': on a screen of its own, as in a terminal (open_screen); 'plain': without one. Null or
@@ -264,6 +267,19 @@ export interface Chat {
   // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
+}
+
+// A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
+export interface ChatAgent {
+  id: Id; // the CLI's own id
+  parentId: Id | null; // the agent that started it; null = the chat itself
+  callId: string; // the tool call that started it; its own calls name this one in `subagentOf`
+  name: string; // its job in a few words
+  kind: string; // its type, e.g. "Explore"; '' when the CLI does not say
+  state: 'working' | 'done' | 'failed'; // failed: also when something ended it before it was done
+  step: string | null; // what it does now ("Reading auth.ts"); null once it ended
+  startedAt: IsoTime;
+  endedAt: IsoTime | null;
 }
 
 export interface SlashCommand {
@@ -318,7 +334,8 @@ export type TranscriptItem =
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[] }
-  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done'; description: string }
+  // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
+  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
   | { type: 'permission_closed'; requestId: string } // answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions

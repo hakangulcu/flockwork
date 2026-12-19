@@ -14,13 +14,14 @@ const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixture
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 let h: Harness;
 let records: () => any[];
+let letAgentsEnd: () => void;
 afterEach(() => h.close());
 
 async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
   h = await startHarness({ quietCheckMs: 200 });
   const home = tempDir();
   const s = scenario(home, { turns: [], ...cli });
-  records = s.records;
+  ({ records, letAgentsEnd } = s);
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
   h.claude.start = (o) => {
     const configDir = path.join(home, 'account');
@@ -493,6 +494,10 @@ it('a reading chat starts subagents that only read, after one refusal that names
   const started = (await items()).flatMap(({ item }) => (item.type === 'subagent' && item.status === 'started' ? [item.callId] : []));
   expect(started).toContain(through.id);
   expect(started).not.toContain(refused.id);
+  expect(h.chat('A').agents).toMatchObject([
+    { callId: through.id, parentId: null, name: 'look', state: 'done' },
+    { callId: nested.id, parentId: `outer-${through.id}`, state: 'done' },
+  ]); // the refused start is none
   // Both levels are told that they only read.
   const told = records().filter((r) => r.kind === 'context' && r.agent.endsWith(through.id));
   expect(told.map((r) => r.agent.split('-')[0])).toEqual(['outer', 'inner']);
@@ -513,4 +518,58 @@ it('an ask whose job a subagent still works on is answered when the chat goes on
   const answer = await h.engine.toolAsk(h.chat('Boss').id, { chat: 'A', message: 'BACK count', reason: 'it knows' });
   expect(answer.text).toMatch(/my subagent counts[\s\S]*final reply\]\ndone: <task-notification>42/);
   expect((await items()).filter(({ item }) => item.type === 'turn_end')).toHaveLength(2);
+});
+
+const agents = () => Object.fromEntries((h.chat('A').agents ?? []).map((a) => [a.id, a]));
+const inTree = () => h.waitFor(() => agents().deep?.step === 'Running npm test' && agents().left?.step === 'Reading auth.ts', 'the agents');
+
+it('shows the agents under a chat, also two of one type that start at once, until its next message', async () => {
+  await begin();
+  await send('AGENTS now');
+  await inTree();
+  expect(agents()).toMatchObject({
+    lead: { parentId: null, callId: 'call-lead', name: 'the lead job', kind: 'general-purpose', state: 'working', step: 'Running a subagent' },
+    left: { parentId: 'lead', callId: 'call-left', name: 'the left job', state: 'working' },
+    right: { parentId: 'lead', callId: 'call-right', name: 'the right job', state: 'working', step: 'Running a subagent' },
+    deep: { parentId: 'right', callId: 'call-deep', name: 'the deep job', state: 'working', endedAt: null },
+  });
+  letAgentsEnd();
+  await answered('done: AGENTS now');
+  expect(Object.values(agents()).map((a) => [a.id, a.state, a.step])).toEqual(['lead', 'right', 'left', 'deep'].map((id) => [id, 'done', null]));
+  expect((await items()).map((e) => e.item).filter((i) => i.type === 'subagent' && i.status === 'done')).toContainEqual({ type: 'subagent', callId: 'call-deep', status: 'done', description: '', text: 'deep is done' });
+  await send('next');
+  await answered('done: next');
+  expect(h.chat('A').agents).toBeUndefined();
+});
+
+it('an agent in the background outlives the turn, ends on its own, and stays while the CLI goes on with its answer', async () => {
+  await begin();
+  await send('AGENTS behind');
+  await answered('done: AGENTS behind');
+  await inTree();
+  expect(Object.values(agents()).every((a) => a.state === 'working')).toBe(true);
+  letAgentsEnd();
+  await until('its own turn', async () => (await said()).some((t) => t.startsWith('done: <agent-message')));
+  expect(Object.values(agents()).map((a) => a.state)).toEqual(['done', 'done', 'done', 'done']);
+});
+
+it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
+  await begin();
+  const over = () => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === 'failed' && a.endedAt && !a.step);
+  await send('AGENTS now');
+  await inTree();
+  await keys('\x1b');
+  await h.waitFor(over, 'ended by Esc');
+  await send('AGENTS behind');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread' && agents().deep?.step === 'Running npm test', 'the agents');
+  process.kill(starts().at(-1)!.pid, 'SIGKILL');
+  await h.waitFor(() => h.chat('A').state === 'crashed' && over(), 'the crash');
+  await send('AGENTS behind');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread' && agents().deep?.step === 'Running npm test', 'the agents');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  expect(over()).toBe(true);
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ dataDir });
+  expect(h.chat('A').agents).toBeUndefined();
 });

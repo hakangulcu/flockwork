@@ -25,10 +25,10 @@ import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
-import { lineDiff } from './diff.js';
+import { GeminiAgents } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
-import { serverIn } from './gemini-config.js';
 import { AgyLine } from './gemini-line.js';
+import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
 import type { ChatProcess, PromptImage } from './types.js';
 
 type Json = Record<string, any>;
@@ -71,12 +71,6 @@ export interface GeminiScreenOptions {
   onExit: () => void;
 }
 
-interface Call {
-  callId: string;
-  name: string;
-  args: Json;
-}
-
 export class GeminiScreen extends CliScreen implements ChatProcess {
   readonly provider = 'gemini' as const;
   protected readonly cli = 'agy';
@@ -103,9 +97,9 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private final = false; // the model's last word called no tool
   private failed: string | null = null; // the model's last step ended with this
   private calls: Call[] = []; // without a result yet
-  // Subagents that have not reported yet. agy is idle meanwhile, and goes on by itself with each report: the turn is not over
-  // before the last, as without a screen.
-  private readonly agents = new Set<string>();
+  // While agents of its own work, agy is idle, and goes on by itself with what each reports: the turn is not over before the
+  // last, as without a screen.
+  private readonly agents: GeminiAgents;
   // As in gemini.ts: the last texts with no tool call between them, and those from before a message that came during the turn.
   private lastTexts: string[] = [];
   private textOpen = false;
@@ -122,6 +116,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs);
+    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item));
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
       if (!this.ready && this.asking) return this.asking === TRUST ? 'menu' : 'question'; // a sign-in takes a text
@@ -131,7 +126,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.held = ''; // a key before it has started would answer what it asks first, unseen
     this.screen.onData((data) => this.readSignals(data));
     this.emit({ type: 'image_input', supported: true });
-    if (options.sessionId) this.follow(options.sessionId, sizeOf(this.logOf(options.sessionId)));
+    if (options.sessionId) this.follow(options.sessionId, sizeOf(logOf(options.brain, options.sessionId)));
     this.after(START_MS, () => this.notStarted());
     this.lookTimer = setInterval(() => this.look(), 250);
     this.lookTimer.unref();
@@ -182,10 +177,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const waits = () => !!typed && this.outbox.includes(typed);
     if (!this.busy) await until(1_000, () => !waits());
     const { free } = this.line;
-    if (this.agentsWork()) {
-      this.pty.write('\x1b');
-      this.busy = false;
-    }
+    if (this.agentsWork()) this.busy = false; // Esc reaches none of them, and a second one would open a menu (1.6.1)
     // Esc may close a menu first. Twice at once it would open one.
     for (let i = 0; i < 3 && this.busy && !this.exited; i++) {
       const pressed = Date.now();
@@ -221,7 +213,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   protected onKeys(keys: string): void {
     this.menuIsOurs = false; // the user is in it
-    if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
+    if (this.busy && !this.agentsWork() && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     // It answered what agy asks first, perhaps: what follows is for the line.
     if (!this.ready && this.asking && keys.endsWith('\r')) {
       this.held = '';
@@ -356,7 +348,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   private agentsWork(): boolean {
-    return this.final && this.agents.size > 0 && this.signal.state !== 'working';
+    return this.final && this.signal.state !== 'working' && this.agents.hold(this.sessionId);
   }
 
   private works(): boolean {
@@ -500,15 +492,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.onQuota((now.quota ?? {}) as Json);
   }
 
-  private logOf(id: string): string {
-    return path.join(this.options.brain, id, '.system_generated/logs/transcript_full.jsonl');
-  }
-
   // A new chat has no session before its first prompt. /clear starts another one, and /resume goes to one that was there.
   private follow(id: string, from: number): void {
     const first = !this.sessionId;
     this.tail?.close();
-    this.tail = new Tail(this.logOf(id), from, () => this.readLog());
+    this.tail = new Tail(logOf(this.options.brain, id), from, () => this.readLog());
     this.since = first ? 0 : Date.now() - 5_000;
     this.sessionId = id;
     if (!first) this.line.ran();
@@ -578,7 +566,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       case 'GENERIC':
         return this.onResult(l);
       case 'SYSTEM_MESSAGE':
-        if (!this.agents.delete(/ sender=([\w-]+)/.exec(String(l.content ?? ''))?.[1] ?? '')) return;
+        if (!this.agents.told(this.sessionId, String(l.content ?? ''))) return;
+        if (!this.busy) {
+          this.began(null);
+          this.begins();
+        }
         this.final = false; // the model reads the report now
         this.workAt = Date.now();
     }
@@ -602,40 +594,26 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       this.lastTexts = this.textOpen ? [...this.lastTexts, String(l.content)] : [String(l.content)];
       this.textOpen = true;
     }
-    const calls = (Array.isArray(l.tool_calls) ? l.tool_calls : []) as Json[];
-    calls.forEach((c, i) => {
-      const call = { callId: `${this.sessionId}-${l.step_index}-${i}`, name: this.toolName(c), args: (c.args ?? {}) as Json };
+    const calls = callsIn(l, this.sessionId, this.options.server);
+    for (const call of calls) {
       this.calls.push(call);
       if (call.name !== `mcp__${this.options.server}__tell`) {
         if (this.sentDuring && this.textOpen) this.kept.push(...this.lastTexts.splice(0));
         this.textOpen = false;
       }
       this.item({ type: 'tool_call', callId: call.callId, name: call.name, input: call.args, subagentOf: null });
-    });
+    }
     this.final = !calls.length;
     this.settle();
-  }
-
-  // The app's own tools read alike in every chat: mcp__<server>__<tool>.
-  private toolName(call: Json): string {
-    const own = serverIn(this.options.server);
-    const server = (name: unknown) => (name === own ? this.options.server : name);
-    if (call.name === 'call_mcp_tool') return `mcp__${server(call.args?.ServerName)}__${call.args?.ToolName}`;
-    return String(call.name).startsWith(`mcp_${own}_`) ? `mcp__${this.options.server}__${String(call.name).slice(own.length + 5)}` : String(call.name);
   }
 
   // The log does not say which call a result is of: they come in the order of the calls.
   private onResult(l: Json): void {
     const call = this.calls.shift();
     if (!call) return;
-    const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
-    const ok = l.status !== 'ERROR' && l.status !== 'CANCELED' && !l.exit_code;
-    const said = l.status === 'ERROR' ? String(l.error ?? text) : text;
-    if (call.name === 'invoke_subagent' && ok) for (const m of text.matchAll(/"conversationId":\s*"([\w-]+)"/g)) this.agents.add(m[1]!);
-    const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
-    const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
-    const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));
-    this.item({ type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}) });
+    const result = resultOf(call, l);
+    this.item(result);
+    this.agents.started(this.sessionId, call, result.text);
   }
 
   /* ---------- the turn ---------- */
@@ -653,7 +631,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.busy || this.interrupting || ['working', 'blocked'].includes(this.signal.state)) return;
     const now = Date.now();
     if (this.signal.at < this.workAt && now - this.workAt < LAG_MS) return; // it said this before the prompt
-    if (this.final && !this.agents.size) return this.cliDone();
+    if (this.final && !this.agents.hold(this.sessionId)) return this.cliDone();
     if (this.escaped && this.signal.state === 'idle') return this.cliDone(INTERRUPTED);
     if (this.final) return;
     if (this.known.agent_state !== 'idle' || now - Math.max(this.signal.at, this.workAt) < (this.failed ? LAG_MS : LOST_MS)) return;
@@ -683,7 +661,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private endTurn(error?: string): void {
     this.outbox.length = 0;
-    this.agents.clear();
+    this.agents.release();
     this.command = null;
     this.confirmed();
     this.setWaits(null);
@@ -733,6 +711,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private look(): void {
     this.readState();
     this.readLog();
+    this.agents.look();
     this.settings();
     // Work or a question that only a command printed: agy itself is idle.
     if (this.ready && ['blocked', 'working'].includes(this.signal.state) && !this.calls.length && this.known.agent_state === 'idle' && Date.now() - this.signal.at > FALSE_MS) this.corrected('idle');
@@ -753,6 +732,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.readState();
     this.readLog();
     clearInterval(this.lookTimer);
+    this.agents.close();
     this.tail?.close();
     this.options.onExit();
   }

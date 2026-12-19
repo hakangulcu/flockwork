@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { chooseLayout, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { AGENTS_FOOT, CHIP_FOOT, chooseLayout, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
 const AREA = { width: 1194, height: 676 };
 
-const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, subs: 0 });
+const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, foot: 0 });
 const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
   view: 'p',
   projects: [{ id: 'p' }],
@@ -116,7 +116,7 @@ function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] }
       project: 'p',
       task,
       parent,
-      subs: r() < 0.2 ? 2 : 0,
+      foot: r() < 0.35 ? (r() < 0.5 ? AGENTS_FOOT : CHIP_FOOT) : 0,
     });
   }
   if (n > 2 && r() < 0.2) {
@@ -131,7 +131,7 @@ function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] }
       project: 'q',
       task: null,
       parent: null,
-      subs: 0,
+      foot: 0,
     });
   const msgs: MapMsg[] = [];
   for (let k = Math.floor(r() * 14); k > 0; k--) {
@@ -291,9 +291,10 @@ describe('a map laid out before', () => {
   const before = input([chat('lead'), ...helpers(4), chat('boss'), chat('b1', 'boss'), ...lone(5)]);
   const board = placeMap(before, AREA);
 
-  it('moves no card when a chat gets or loses chips, and none when a new chat stands on its own', () => {
-    const chips = { ...before, chats: before.chats.map((c, n) => ({ ...c, subs: n % 2 })) };
-    expect(moved(board, placeMap(chips, AREA))).toEqual([]);
+  it('moves no card when agents come and go under a chat, and none when a new chat stands on its own', () => {
+    const agents = { ...before, chats: before.chats.map((c, n) => ({ ...c, foot: n % 2 ? AGENTS_FOOT : 0 })) };
+    expect(moved(board, placeMap(agents, AREA))).toEqual([]);
+    expect(moved(board, placeMap(agents, AREA, board.kept))).toEqual([]);
     const more = { ...before, chats: [...before.chats, chat('new')] };
     const next = placeMap(more, AREA, board.kept);
     expect(next.pos.new).toBeDefined();

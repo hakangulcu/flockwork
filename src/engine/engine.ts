@@ -33,6 +33,7 @@ import {
   type WindowCommand,
   type Effort,
 } from '../shared/protocol.js';
+import { AgentTree } from './agents.js';
 import { describeTool, span } from '../shared/describe.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
@@ -207,6 +208,7 @@ interface Runtime {
   turnEnded: (() => void) | null; // what an interrupt waits for
   killed: Promise<unknown>; // the end of its last process: the next one starts after that
   calls: Map<string, NonNullable<Chat['step']>>; // the turn's own tool calls still running (not its subagents')
+  agents: AgentTree; // the agents its CLI runs, as `chat.agents` shows them
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
   quietTold: Set<Id>; // who knows of this quiet period: chats that wait on it, or 'user'
   nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
@@ -387,6 +389,7 @@ export class Engine {
       chat.waitingFor = null;
       if (chat.state !== 'account_limit') chat.limitResetsAt = null;
       chat.step = null;
+      delete chat.agents;
       chat.quietSince = null;
       chat.stopping = false;
       chat.runs = chat.screenWaits = null;
@@ -792,6 +795,7 @@ export class Engine {
         turnEnded: null,
         killed: Promise.resolve(),
         calls: new Map(),
+        agents: new AgentTree(() => this.iso()),
         lastSign: this.now(),
         quietTold: new Set(),
         nudged: { turn: 0, knew: new Map() },
@@ -1029,6 +1033,7 @@ export class Engine {
         else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
         this.transcript(chatId, event.item);
         this.followStep(chat, r, event.item);
+        if (r.agents.follow(event.item)) this.showAgents(chat, r);
         if (event.item.type === 'tool_call') {
           r.toolNames.set(event.item.callId, event.item.name);
           r.lastStep = { name: event.item.name, ok: null, refused: false };
@@ -1159,6 +1164,7 @@ export class Engine {
     r.restart = false;
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    if (r.agents.stop()) this.showAgents(chat, r);
   }
 
   // Ends the chat's CLI and continues its session in a new one, with what the chat's settings say now.
@@ -1491,6 +1497,11 @@ export class Engine {
   // Shown only: the chat's other fields did not change, so nothing is written.
   private showStep(chat: Chat, step: Chat['step']): void {
     chat.step = step;
+    this.emit({ type: 'chat', chat: { ...chat } });
+  }
+
+  private showAgents(chat: Chat, r: Runtime): void {
+    chat.agents = r.agents.shown;
     this.emit({ type: 'chat', chat: { ...chat } });
   }
 
@@ -1883,6 +1894,9 @@ export class Engine {
     r.opened = [];
     r.lastSign = this.now();
     r.calls.clear();
+    // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
+    if (!typed || d.text) r.agents.nextMessage();
+    chat.agents = r.agents.shown;
     chat.step = { text: 'Thinking', since: this.iso() };
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');

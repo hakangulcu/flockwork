@@ -3,19 +3,22 @@
 // chat's slash commands. The transcript is windowed: only the rows in view are drawn.
 import { useCallback, useMemo, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { workingAgents } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
 import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
+import { Agents } from './Agents';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Screen, hasScreen } from './Screen';
-import { Terminal, ViewSwitch } from './Terminal';
+import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 import { Transcript } from './Transcript';
 
 export function ChatView(props: {
   model: Model;
   c: Chat;
+  agents: AgentsView;
   run: Run;
   onBack(): void;
   onOpenChat(id: Id): void;
@@ -35,7 +38,8 @@ export function ChatView(props: {
   const events = model.transcripts[c.id];
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c);
-  const rows = useMemo(() => buildRows(events ?? [], live), [events, live]);
+  const agents = workingAgents(c).map((x) => x.callId).join('\n');
+  const rows = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n'))), [events, live, agents]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(
     (key: string) =>
@@ -143,7 +147,7 @@ export function ChatView(props: {
           <h2>{c.name}</h2>
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
-        <ViewSwitch term={props.term} onTerm={props.onTerm} />
+        <ViewSwitch c={c} term={props.term} onTerm={props.onTerm} {...props.agents} />
         {stoppable && (
           <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop
@@ -152,7 +156,9 @@ export function ChatView(props: {
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      {props.term && hasScreen(model, c) ? (
+      {props.agents.agentId !== undefined ? (
+        <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />
+      ) : props.term && hasScreen(model, c) ? (
         <Screen model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>

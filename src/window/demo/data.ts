@@ -7,6 +7,7 @@ import {
   type AccountLimits,
   type AppState,
   type Chat,
+  type ChatAgent,
   type ChatState,
   type Effort,
   type EngineEvent,
@@ -204,14 +205,33 @@ export function makeDemo(now = Date.now()): DemoData {
     };
   };
 
+  const helper = (id: string, parentId: string | null, name: string, kind: string, startedAgo: number, step: string | null): ChatAgent => ({
+    id,
+    parentId,
+    callId: id,
+    name,
+    kind,
+    state: step ? 'working' : 'done',
+    step,
+    startedAt: ago(startedAgo),
+    endedAt: step ? null : ago(startedAgo - 1),
+  });
   const chats: Chat[] = [
     // Docs site
     chat('c-lead', 'Docs lead', 'acc-personal', 'p-docs', 't-search', null, 'opus-5.5', 'high', 'working', 48, 'the whole search plan, the docs layout'),
     chat('c-ui', 'Search UI', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'sonnet-5.5', 'high', 'working', 57, 'search components, keyboard shortcuts', {
       isCoder: true,
+      agents: [
+        helper('s1', null, 'Keyboard shortcuts', 'implementer', 9, 'Running a subagent'),
+        helper('s4', 's1', 'Colour contrast', 'Explore', 6, null),
+        helper('s5', 's1', 'Test the shortcuts', 'general-purpose', 5, 'Running a subagent'),
+        helper('s6', 's5', 'Why Esc times out', 'Explore', 3, 'Searching the code'),
+        helper('s7', null, 'Clear button', 'implementer', 2, 'Editing ClearButton.tsx'),
+      ],
     }),
     chat('c-index', 'Index research', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'opus-5.5', 'high', 'working', 46, 'how the index is built, deploy scripts', {
       step: { text: 'Running node --test test/index', since: ago(8) },
+      agents: [helper('s2', null, 'Page renames', 'Explore', 12, null)],
       quietSince: ago(6),
     }),
     chat('c-skep', 'Skeptic', 'acc-gemini', 'p-docs', 't-search', 'c-lead', 'gemini-4-neon', 'xhigh', 'idle', 22, 'the first search plan'),
@@ -229,7 +249,13 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-review', 'Reviewer', 'acc-gemini', 'p-shop', 't-totals', 'c-fix', 'gemini-4-neon', 'high', 'account_limit', 12, 'this diff only', {
       openReason: 'Fresh eyes. The chat that wrote the fix should not review it.',
     }),
-    chat('c-schema', 'Schema lead', 'acc-personal', 'p-shop', 't-schema', null, 'opus-5.5', 'high', 'working', 52, 'old schema, field plan'),
+    chat('c-schema', 'Schema lead', 'acc-personal', 'p-shop', 't-schema', null, 'opus-5.5', 'high', 'working', 52, 'old schema, field plan', {
+      agents: [
+        helper('g1', null, 'Compare the layouts', 'general-purpose', 5, 'Running a subagent'),
+        helper('g2', 'g1', 'Who reads the fields', 'Explore', 4, 'Running a subagent'),
+        helper('g3', 'g2', 'Read the old reports', 'Explore', 2, 'Reading weekly.sql'),
+      ],
+    }),
     chat('c-research', 'Research', 'acc-gemini', 'p-shop', 't-schema', 'c-schema', 'gemini-4-neon', 'high', 'idle', 38, 'old schema'),
     chat('c-scode', 'Coder', 'acc-personal', 'p-shop', 't-schema', 'c-schema', 'sonnet-5.5', 'high', 'idle', 9, 'schema files', { isCoder: true }),
     chat('c-data', 'Payments data', 'acc-work', 'p-shop', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'payments tools, order fields'),
@@ -240,6 +266,7 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-bcode', 'Coder', 'acc-personal', 'p-billing', 't-retry', 'c-blead', 'sonnet-5.5', 'high', 'working', 49, 'invoice reader', {
       isCoder: true,
       step: { text: 'Running pytest billing/tests', since: ago(3) },
+      agents: [helper('s3', null, 'Guard empty fields', 'implementer', 19, 'Editing invoice_reader.py')],
     }),
     chat('c-brev', 'Reviewer', 'acc-gemini', 'p-billing', 't-retry', 'c-blead', 'gemini-4-neon', 'high', 'idle', 16, 'last diff'),
     // CLI tools
@@ -391,22 +418,31 @@ export function makeDemo(now = Date.now()): DemoData {
     subagentOf,
   });
   const done = (callId: string, text = 'ok', diffs?: FileDiff[]): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text, ...(diffs && { diffs }) });
-  const sub = (callId: string, status: 'started' | 'progress' | 'done', description: string): TranscriptItem => ({
-    type: 'subagent',
-    callId,
-    status,
-    description,
-  });
+  // An agent: the call that starts it (named as the agent), its start, and for one that is done its answer.
+  const agent = (id: string, name: string, kind: string, prompt: string, by: string | null = null): TranscriptItem[] => [
+    tool(id, 'Agent', { description: name, subagent_type: kind, prompt }, by),
+    { type: 'subagent', callId: id, status: 'started', description: name, agentId: id, kind },
+  ];
+  const answered = (id: string, text: string): TranscriptItem[] => [{ type: 'subagent', callId: id, status: 'done', description: '', text }, done(id, text)];
   const end = (): TranscriptItem => ({ type: 'turn_end', costUsd: null, inputTokens: 12_400, outputTokens: 900 });
 
   say('c-lead', 50, you('Build the search page: the index, the UI and the deploy notes.'));
   say('c-lead', 10, me('Search UI and Index research are working. I keep giving each one the work it already knows.'), end());
   say('c-lead', 1, me('Planning the next step.'));
   say('c-ui', 47, from('c-lead', 'Build the search page. A reader should find any page in two keystrokes.'));
-  say('c-ui', 20, me('The page works. I am adding keyboard shortcuts now.'), sub('s1', 'started', 'implementer'));
-  say('c-ui', 1, tool('e1', 'Edit', { file_path: 'src/search/SearchBox.tsx' }, 's1'));
+  say('c-ui', 20, me('The page works. I am adding keyboard shortcuts now.'));
+  say('c-ui', 9, ...agent('s1', 'Keyboard shortcuts', 'implementer', 'Add two shortcuts to the search page: `/` puts the cursor into the box, `Esc` empties it. Keep the ones of the browser. Write tests.'));
+  say('c-ui', 8, tool('s1-r', 'Read', { file_path: 'src/search/SearchBox.tsx' }, 's1'), done('s1-r', 'export function SearchBox() {'));
+  say('c-ui', 7, tool('e1', 'Edit', { file_path: 'src/search/SearchBox.tsx' }, 's1'), done('e1', 'updated', [
+    { path: 'src/search/SearchBox.tsx', created: false, truncated: false, hunks: [{ oldStart: 12, newStart: 12, lines: [' useEffect(() => {', "-  box.current?.focus();", "+  const keys = (e: KeyboardEvent) => e.key === '/' && box.current?.focus();", "+  addEventListener('keydown', keys);"] }] },
+  ]));
+  say('c-ui', 6, ...agent('s4', 'Colour contrast', 'Explore', 'Is the marked result readable in the dark theme? Give the ratio.', 's1'));
+  say('c-ui', 5, ...agent('s5', 'Test the shortcuts', 'general-purpose', 'Write tests for both shortcuts and run them until they pass.', 's1'), ...answered('s4', 'Yes: 7.2 to 1.'));
+  say('c-ui', 4, tool('s5-t', 'Bash', { command: 'npm test -- shortcuts' }, 's5'), { type: 'tool_result', callId: 's5-t', ok: false, text: 'FAIL  test/shortcuts.test.ts\n  Esc empties the box: timed out' });
+  say('c-ui', 3, ...agent('s6', 'Why Esc times out', 'Explore', 'The test "Esc empties the box" times out. Find out who else listens to Esc.', 's5'), tool('s6-g', 'Grep', { pattern: "key === 'Escape'" }, 's6'));
+  say('c-ui', 2, ...agent('s7', 'Clear button', 'implementer', 'Put a small button into the box that empties it.'), tool('s7-e', 'Edit', { file_path: 'src/search/ClearButton.tsx' }, 's7'));
   say('c-index', 46, from('c-lead', 'Find out how the index is built today.'), me('It is rebuilt in full on every deploy.'), end());
-  say('c-index', 12, from('c-lead', 'Check the page-by-page update. Use the same shape as the full build.'), sub('s2', 'done', 'Explore'));
+  say('c-index', 12, from('c-lead', 'Check the page-by-page update. Use the same shape as the full build.'), ...agent('s2', 'Page renames', 'Explore', 'What happens to the index when a page is renamed?'), ...answered('s2', 'Nothing: the old entry stays until the next full build.'));
   say('c-index', 1, tool('g1', 'Grep', { pattern: 'buildIndex' }));
   say('c-skep', 30, from('c-lead', `[From chat "Docs lead", project Docs site, account Claude Personal]\n${USER_LINE}${SKEPTIC_SUMMARY}\n${SKEPTIC_ASK}`));
   say('c-skep', 26, me(SKEPTIC_ANSWER), end());
@@ -449,7 +485,9 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-review', 9, from('c-fix', 'Review the fix. Look for totals we still get wrong.'), tool('r1', 'Read', { file_path: 'src/checkout/totals.ts' }), done('r1'));
   say('c-review', 8, { type: 'error', text: 'The Gemini account reached its five-hour limit.' });
   say('c-schema', 35, you('Plan the new order schema. Ask Payments data for anything that needs the payments tools.'));
-  say('c-schema', 1, me('Comparing two field layouts.'));
+  say('c-schema', 5, me('Comparing two field layouts.'), ...agent('g1', 'Compare the layouts', 'general-purpose', 'Compare the flat and the nested field layout. Which one breaks fewer readers?'));
+  say('c-schema', 4, ...agent('g2', 'Who reads the fields', 'Explore', 'List every service that reads an order field.', 'g1'));
+  say('c-schema', 2, ...agent('g3', 'Read the old reports', 'Explore', 'Do the old reports read order fields?', 'g2'), tool('g3-r', 'Read', { file_path: 'reports/weekly.sql' }, 'g3'));
   say('c-research', 33, from('c-schema', 'Read the old schema. List every field that other services read.'));
   say('c-research', 21, me('12 fields are read. Three of them only by the billing worker.'), end());
   say('c-scode', 30, me('Waiting for the plan.'), end());
@@ -457,7 +495,7 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-data', 8, me('Four fields, always set: total, currency, customer and created time.'), end());
   say('c-blead', 25, you('Invoices fail when a field is missing. Ask Shop API which fields are always set.'));
   say('c-blead', 4, me('Asked Schema lead in Shop API which fields are safe.'), tool('a1', 'mcp__orchestrator__ask', { to: 'Schema lead' }));
-  say('c-bcode', 19, from('c-blead', 'Guard missing fields. Do not fail when a field is empty.'), sub('s3', 'started', 'implementer'));
+  say('c-bcode', 19, from('c-blead', 'Guard missing fields. Do not fail when a field is empty.'), ...agent('s3', 'Guard empty fields', 'implementer', 'Make the invoice reader skip empty fields. One test for each field.'));
   say('c-bcode', 1, tool('e2', 'Edit', { file_path: 'billing/invoice_reader.py' }, 's3'));
   say('c-brev', 7, from('c-bcode', 'Check my change. Only the invoice reader changed.'), me('No open notes.'), end());
   say('c-cli', 15, you('Why does the CLI skip empty config files?'));

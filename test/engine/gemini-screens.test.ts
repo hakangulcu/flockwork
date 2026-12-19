@@ -1,7 +1,7 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
 import { expect, it } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, waitsFor, status, tell, beMaster } from './agy-screen.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster } from './agy-screen.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -283,4 +283,19 @@ it('a turn goes on while a subagent works, so an ask gets what it found; a stop 
   await send('next');
   await answered('done: next');
   expect(starts()).toHaveLength(2); // the same CLIs
+});
+
+it('shows a subagent and the one it started, with what they do and answer', async () => {
+  await begin();
+  await send('AGENTS now');
+  const agents = () => h.chat('A').agents ?? [];
+  await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').state === 'working', 'the agents');
+  expect(agents()).toMatchObject([
+    { parentId: null, name: 'Lead job', kind: 'research', state: 'working' },
+    { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },
+  ]);
+  letAgentsEnd();
+  await answered('all done');
+  await h.waitFor(() => agents().every((a) => a.state === 'done'), 'their end');
+  expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
 });

@@ -186,7 +186,8 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(chat));
+    const { agents: _, ...kept } = chat; // they end with the engine
+    this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
   }
 
   /* messages */

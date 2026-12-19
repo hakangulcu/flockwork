@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeTool } from '../shared/describe';
-import type { TranscriptEvent, TranscriptItem } from '../shared/protocol';
-import { buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
+import type { ChatAgent, TranscriptEvent, TranscriptItem } from '../shared/protocol';
+import { agentRows, buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
 
 const t0 = Date.parse('2026-12-18T10:00:00Z');
 const events = (items: TranscriptItem[]): TranscriptEvent[] =>
@@ -61,6 +61,30 @@ describe('chat view rows', () => {
     expect(describeTool('mcp__orchestrator__ask_many', { ServerName: 'orchestrator', ToolName: 'ask_many', Arguments: { asks: [{ chat: 'Red' }, { chat: 'Blue' }] } })).toBe('Asking Red, Blue');
     expect(describeTool('mcp__orchestrator__list_chats', {})).toBe('Looking up the other chats');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
+  });
+
+  it('shows one agent by itself: its job, its calls with those of the agents under it, and its answer', () => {
+    const agent = (state: ChatAgent['state']): ChatAgent => ({ id: 'x1', parentId: null, callId: 'a1', name: 'Lead', kind: 'Explore', state, step: null, startedAt: '', endedAt: null });
+    const said = events([
+      call('a1', 'Agent', { description: 'Lead', prompt: 'Look around' }),
+      done('a1', 'Async agent launched successfully.'),
+      call('other', 'Read', {}),
+      call('s1', 'Bash', { command: 'ls' }, 'a1'),
+      { type: 'turn_end', usage: null }, // the chat's turn: a background agent works on
+      call('a2', 'Agent', { description: 'Deep' }, 'a1'),
+      call('s2', 'Grep', { pattern: 'x' }, 'a2'),
+    ] as TranscriptItem[]);
+    const shape = (rows: Row[]): unknown => rows.map((r) => r.kind === 'tool' && [r.tool.callId, r.tool.status, shape(r.tool.children)]);
+    const live = agentRows(said, agent('working'), new Set(['a1', 'a2']));
+    expect([live.job, live.answer]).toEqual(['Look around', '']);
+    expect(shape(live.rows)).toEqual([['s1', 'running', []], ['a2', 'running', [['s2', 'running', []]]]]);
+    // The chat's own view: what its agents do is not stopped by the end of its turn.
+    expect(shape(buildRows(said, false, [], new Set(['a1', 'a2'])).filter((r) => r.kind === 'tool' && r.tool.callId === 'a1'))).toEqual([['a1', 'ok', shape(live.rows)]]);
+
+    const end = events([...said.map((e) => e.item), call('h', 'SubagentHandback', { message: 'All fine' }, 'a1'), { type: 'subagent', callId: 'a1', status: 'done', description: 'Lead', text: 'All fine' }]);
+    const ended = agentRows(end, agent('done'), new Set());
+    expect(ended.answer).toBe('All fine');
+    expect(shape(ended.rows)).toEqual([['s1', 'stopped', []], ['a2', 'stopped', [['s2', 'stopped', []]]]]);
   });
 
   it('keys rows per chat, and keeps a tool call id that a new agy process uses again apart from the old call', () => {

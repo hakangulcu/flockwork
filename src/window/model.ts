@@ -127,12 +127,6 @@ export function inputText(input: unknown): string {
   }
 }
 
-export interface Sub {
-  callId: string;
-  name: string;
-  on: boolean;
-}
-
 export interface Pending {
   requestId: string;
   tool: string;
@@ -147,7 +141,6 @@ export interface OpenQuestion {
 
 export interface ChatInfo {
   doing: string; // the card's activity line
-  subs: Sub[];
   open: Pending[]; // permission requests waiting for an answer, oldest first
   asks: OpenQuestion[]; // questions to the user waiting for an answer, oldest first
   jobs: number;
@@ -483,7 +476,6 @@ export class Model {
     if (hit) return hit;
     const events = this.transcripts[c.id] ?? [];
     const items = events.map((e) => e.item);
-    const subsMap = new Map<string, Sub>();
     // Permission requests of the current turn minus the ones answered in it. Only a chat in
     // needs_permission has any: the engine keeps that state until the last one is answered,
     // and a chat that went idle without a turn_end (an engine restart) has none left.
@@ -492,8 +484,7 @@ export class Model {
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
-      if (it.type === 'subagent') subsMap.set(it.callId, { callId: it.callId, name: it.description, on: it.status !== 'done' });
-      else if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
       else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
@@ -513,7 +504,7 @@ export class Model {
     // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
     const waits = this.offline || isRunning(c) ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
     const doing = this.doing(c, items, open[0] ?? null, asks[0] ?? null);
-    const info: ChatInfo = { doing: waits ? `${waits} message${waits > 1 ? 's wait' : ' waits'} · ${doing}` : doing, subs: [...subsMap.values()], open, asks, jobs };
+    const info: ChatInfo = { doing: waits ? `${waits} message${waits > 1 ? 's wait' : ' waits'} · ${doing}` : doing, open, asks, jobs };
     this.info.set(c.id, info);
     return info;
   }
@@ -573,6 +564,7 @@ export class Model {
         if (it.text.startsWith('Stopped when the app quit')) quit = true;
       }
       if (it.type === 'tool_result') results.add(it.callId);
+      if (it.type === 'tool_call' && it.subagentOf) continue; // its agent's line says it
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
       // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
       if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (c.step?.text ?? 'Thinking') : 'Finished';

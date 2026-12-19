@@ -277,7 +277,7 @@ class ClaudeChat implements ChatProcess {
   private readonly stderr = new StderrTail();
   private readonly controls = new Map<string, PendingControl>();
   private readonly permissions = new Map<string, unknown>(); // request id -> tool input
-  private readonly subagentTasks = new Set<string>();
+  private readonly subagentTasks = new Map<string, { callId: string; waitedFor: boolean }>(); // by task id
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private commands: SlashCommand[] = [];
   private reportedSessionId: string | null = null;
@@ -606,13 +606,16 @@ class ClaudeChat implements ChatProcess {
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);
     if (m.subtype === 'task_started' && isSubagent) {
-      this.subagentTasks.add(m.task_id);
-      this.item({ type: 'subagent', callId, status: 'started', description: String(m.description ?? '') });
+      const waitedFor = m.is_backgrounded === false && (m.parent_task_id == null || !!this.subagentTasks.get(m.parent_task_id)?.waitedFor);
+      this.subagentTasks.set(m.task_id, { callId, waitedFor });
+      this.item({ type: 'subagent', callId, status: 'started', description: String(m.description ?? ''), agentId: String(m.task_id), kind: String(m.subagent_type ?? '') });
     } else if (m.subtype === 'task_progress' && this.subagentTasks.has(m.task_id)) {
       this.item({ type: 'subagent', callId, status: 'progress', description: String(m.description ?? '') });
     } else if (m.subtype === 'task_notification' && this.subagentTasks.has(m.task_id)) {
       this.subagentTasks.delete(m.task_id);
-      this.item({ type: 'subagent', callId, status: 'done', description: String(m.description ?? m.summary ?? '') });
+      const done = m.status === undefined || m.status === 'completed';
+      const text = typeof m.handback_report?.text === 'string' ? m.handback_report.text : '';
+      this.item({ type: 'subagent', callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}) });
     }
   }
 
@@ -630,6 +633,12 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onResult(m: Json): void {
+    // What the turn waited for is over with it, e.g. when the user stopped it.
+    for (const [id, { callId, waitedFor }] of this.subagentTasks) {
+      if (!waitedFor) continue;
+      this.subagentTasks.delete(id);
+      this.item({ type: 'subagent', callId, status: 'failed', description: '' });
+    }
     const u = m.usage ?? {};
     const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
     this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));

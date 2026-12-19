@@ -7,7 +7,9 @@
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
-// starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is refused, BACK starts one that reports after the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
+// starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
+// refused, BACK starts one that reports after the turn, AGENTS runs a tree of agents until the file <record>.end is there (with
+// the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -37,7 +39,7 @@ async function screen() {
   let pending = '';
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
-  let background = []; // subagents that work on after the turn
+  let running = []; // agents that outlive the turn
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   const transcript = () => path.join(root, 'projects', 'p', `${session}.jsonl`);
@@ -95,7 +97,7 @@ async function screen() {
       else line = prompt;
     } else {
       says({ type: 'text', text: how });
-      await hook('Stop', { last_assistant_message: how, background_tasks: background });
+      await hook('Stop', { last_assistant_message: how, background_tasks: running });
       write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
@@ -125,9 +127,16 @@ async function screen() {
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
     if (word === 'AGENT') return agent(prompt);
     if (prompt.includes('BACK')) {
-      background = [{ id: 'a1', type: 'subagent', status: 'running' }];
-      setTimeout(() => ((background = []), take('<task-notification>42</task-notification>')), 1_500);
+      running = [{ id: 'a1', type: 'subagent', status: 'running' }];
+      setTimeout(() => ((running = []), take('<task-notification>42</task-notification>')), 1_500);
       return 'my subagent counts';
+    }
+    if (word === 'AGENTS') {
+      const behind = prompt.includes('behind');
+      const tree = agents(behind);
+      if (!behind) await tree;
+      else void tree.then(() => take('<agent-message from="lead">\nL\n</agent-message>'));
+      await (behind ? until('started') : null);
     }
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
@@ -155,6 +164,54 @@ async function screen() {
     for (const a of [inner, outer]) await hook('SubagentStop', a);
     user([{ type: 'tool_result', tool_use_id: id, content: 'found', is_error: false }]);
     return `done: ${prompt}`;
+  }
+
+  // "lead", which starts "left" and "right" at the same moment, of which "right" starts "deep". As the real one does: a
+  // start names no call, and the file that does comes a moment later; an agent's stop comes before its call's result.
+  const there = new Set();
+  const until = async (what) => {
+    while (!(what === 'end' ? fs.existsSync(`${scenario.record}.end`) : there.has(what))) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  async function agents(behind) {
+    const tool = (by, name, input, id) => hook('PreToolUse', { ...(by && { agent_id: by, agent_type: 'general-purpose' }), tool_name: name, tool_input: input, tool_use_id: id });
+    const result = (by, name, id, response) => hook('PostToolUse', { ...(by && { agent_id: by, agent_type: 'general-purpose' }), tool_name: name, tool_use_id: id, tool_response: response });
+    const call = async (by, id) => {
+      const input = { description: `the ${id} job`, prompt: `do ${id}`, subagent_type: 'general-purpose' };
+      if (!by) says({ type: 'tool_use', id: `call-${id}`, name: 'Agent', input });
+      await tool(by, 'Agent', input, `call-${id}`);
+    };
+    const start = async (id) => {
+      await hook('SubagentStart', { agent_id: id, agent_type: 'general-purpose' });
+      setTimeout(() => {
+        const dir = path.join(transcript().replace('.jsonl', ''), 'subagents');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'general-purpose', toolUseId: `call-${id}` }));
+      }, 30);
+    };
+    const stop = async (by, id) => {
+      await tool(id, 'SubagentHandback', { message: `${id} is done` }, `back-${id}`);
+      await hook('SubagentStop', { agent_id: id, agent_type: 'general-purpose', last_assistant_message: `${id} is done` });
+      if (by) await result(by, 'Agent', `call-${id}`, { status: 'completed', agentId: id });
+    };
+    await call(null, 'lead');
+    await start('lead');
+    if (behind) await result(null, 'Agent', 'call-lead', { isAsync: true, status: 'async_launched', agentId: 'lead' });
+    running = [{ id: 'lead', type: 'subagent', status: 'running' }];
+    await Promise.all([call('lead', 'left'), call('lead', 'right')]);
+    await start('right');
+    await start('left');
+    await call('right', 'deep');
+    await start('deep');
+    await tool('deep', 'Bash', { command: 'npm test' }, 'bash-1');
+    await tool('left', 'Read', { file_path: '/x/auth.ts' }, 'read-1');
+    there.add('started');
+    await until('end');
+    await result('deep', 'Bash', 'bash-1', 'ok');
+    await stop('right', 'deep');
+    await Promise.all([stop('lead', 'left'), stop('lead', 'right')]);
+    await stop(null, 'lead');
+    running = [];
+    if (!behind) user([{ type: 'tool_result', tool_use_id: 'call-lead', content: 'lead is done' }]);
   }
 
   async function ask(word, prompt) {

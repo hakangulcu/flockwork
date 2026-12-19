@@ -1,7 +1,7 @@
 // The full-size chat view's rows, built from a chat's transcript. Pure: no React, no I/O.
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
-import type { FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
+import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { toolArgs } from '../shared/describe';
 import { preview } from './markdown';
 import type { Said } from './state/live';
@@ -17,6 +17,7 @@ export interface ToolCall {
   result: string | null;
   images: ImageRef[];
   diffs: FileDiff[];
+  by: string | null; // the call of the subagent that made it
   subagent: { description: string; done: boolean } | null;
   children: ToolItem[]; // a subagent's own tool calls
 }
@@ -46,13 +47,14 @@ const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.leng
 
 // live: the chat runs now (in a turn or waiting for one); in a chat that does not run, no call is running.
 // said: lines of the window itself, each behind the item it names.
-export function buildRows(events: TranscriptEvent[], live = true, said: readonly Said[] = []): Row[] {
+// working: the calls that started the agents still at work, which a turn's end does not stop.
+export function buildRows(events: TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set()): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
   // A turn end, or the app's note that a turn was cut, ends every call still without a result.
   const stopAll = () => {
-    for (const t of calls.values()) if (t.status === 'running') t.status = 'stopped';
+    for (const t of calls.values()) if (t.status === 'running' && !(t.by && working.has(t.by))) t.status = 'stopped';
   };
   const shells = new Map<string, Extract<Row, { kind: 'shell' }>>();
   let saidSo = 0;
@@ -90,6 +92,7 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
           result: null,
           images: [],
           diffs: [],
+          by: item.subagentOf,
           subagent: null,
           children: [],
         };
@@ -111,7 +114,7 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
       }
       case 'subagent': {
         const tool = calls.get(item.callId);
-        if (tool) tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' };
+        if (tool) tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' || item.status === 'failed' };
         break;
       }
       case 'permission_request':
@@ -156,6 +159,33 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
   if (!live) stopAll();
   for (const tool of calls.values()) tool.children = group(tool.children);
   return group(rows as Row[]);
+}
+
+// One agent's own rows: the job it was given, its calls as they come (with those of the agents it started under theirs),
+// and its answer.
+export function agentRows(events: TranscriptEvent[], agent: ChatAgent, working: ReadonlySet<string>): { job: string; rows: Row[]; answer: string } {
+  const mine = new Set([agent.callId]); // the calls of it and of the agents under it
+  const own: TranscriptEvent[] = [];
+  let job = '';
+  let answer = '';
+  for (const e of events) {
+    const { item } = e;
+    if (item.type === 'tool_call' && item.callId === agent.callId) {
+      const input = (item.input ?? {}) as Record<string, unknown>;
+      job = String(input.prompt ?? input.Prompt ?? '');
+    } else if (item.type === 'tool_call' && item.subagentOf && mine.has(item.subagentOf)) {
+      mine.add(item.callId);
+      own.push(item.subagentOf === agent.callId ? { ...e, item: { ...item, subagentOf: null } } : e);
+    } else if (item.type === 'subagent' && item.callId === agent.callId) answer = item.status === 'done' ? (item.text ?? '') : '';
+    else if ((item.type === 'subagent' || item.type === 'tool_result') && mine.has(item.callId)) {
+      if (item.callId !== agent.callId) own.push(e);
+      else if (item.type === 'tool_result' && !answer && !/^Async agent launched/.test(item.text)) answer = item.text;
+    }
+  }
+  // The call that hands over the answer says it once more.
+  const handsOver = ({ tool }: { tool: ToolCall }) => ['message', 'Message'].some((k) => answer && (tool.input as Record<string, unknown> | null)?.[k] === answer);
+  const rows = buildRows(own, agent.state === 'working', [], working).filter((r) => r.kind !== 'tool' || !handsOver(r));
+  return { job, rows, answer: agent.state === 'working' ? '' : answer };
 }
 
 // Collapses runs of two or more looking tool calls into one group row.
