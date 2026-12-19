@@ -88,9 +88,13 @@ const NUDGE_CHATS = 4; // how many chats a nudge names at most
 // Words that nearly every job has. Among few chats one of them would be as rare as the subject itself.
 const COMMON = new Set(
   ('about after also answer before chat command commands does each error errors every file files find folder found from have into just line list look make message messages more ' +
-    'need only output project read report result results return running search short should task tell text than that them then there these they this user using what when where which will with work write your').split(' '),
+    'need only output project read report result results return running search short should task tell text than that them then there these they this user using what when where which will with work write your ' +
+    // Short ones, which a job may write in capitals to stress them.
+    'all and any are but can do for has how if in is it its may no not now of off on one or our out run so the to use was who why yes you').split(' '),
 );
-const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu)?.filter((w) => !COMMON.has(w)));
+const words = (text: string) => new Set((text.match(/[\p{L}\p{N}]{2,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !COMMON.has(w)));
+// Of a job, a word of two or three letters counts only in capitals: it is a name then, like MCP or S3.
+const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,3}(?![\p{L}\p{N}])/gu, (w) => (/\p{Lu}/u.test(w) && w === w.toUpperCase() ? w : ' ')));
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
@@ -2585,7 +2589,7 @@ export class Engine {
       .filter((o) => o.knows || o.jobs.length)
       .map((o) => ({ ...o, has: words([o.chat.name, o.chat.card.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }));
     // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt.
-    const [inTitle, inPrompt] = [words(title), words(prompt)];
+    const [inTitle, inPrompt] = [jobWords(title), jobWords(prompt)];
     const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 1 : 0)) / all.filter((o) => o.has.has(w)).length]));
     const score = (has: Set<string>) => [...has].reduce((sum, w) => sum + (weight.get(w) ?? 0), 0);
     const latest = all

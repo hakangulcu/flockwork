@@ -221,6 +221,17 @@ describe('the chat that already knows', () => {
     expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toContain('These open chats may know');
   });
 
+  it('a short name in capitals counts in a job, other short words do not', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Card: 'Claude Work', Job: 'Claude Work', Other: 'Claude Work' });
+    h.chat('Card').card.knows = 'our mcp and its tools';
+    await told('Job', 'Look at the mcp logs');
+    await told('Other', 'Do not run the tests for now');
+    expect(names(nudge('Lead', 'Find which MCP server has the programme data')).sort()).toEqual(['Card', 'Job']);
+    await told('Lead', 'go on');
+    expect(nudge('Lead', 'See the map for a run', 'Do NOT stop, and wait FOR THE end of the RUN.')).toContain('These open chats may know');
+  });
+
   it('list_chats says what a chat with an empty card was lately asked to do', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work', Mcp: 'Claude Personal' });
