@@ -30,7 +30,7 @@ npm run app        # builds, then opens the app
 
 To update: `git pull && npm install && npm run app`. If the app was open, press **Restart** in its window: it starts
 again on the new version, with the same data. From then on it no longer belongs to a terminal: closing the one it was
-started from does not quit it, and its log lines are not shown.
+started from does not quit it, and its log lines go to the log file only (see "Where your data lives").
 
 On a Mac the app runs as `out/Orchestrator.app`: Electron under the app's own name, made on the first start and after an
 Electron update. macOS asks once whether it may show notifications: press **Allow**. If they are off, the window says so;
@@ -78,6 +78,14 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   `accounts.json`, images pasted into chats, each running Claude chat's key to the app's own tools (a file only you can
   read, removed when the chat's CLI ends), and Electron's own files. Set `ORCHESTRATOR_DATA_DIR` to use another
   folder; two apps with different data folders run side by side.
+- `logs/orchestrator.log` in that folder: what happened and when, for finding a fault. At 5 MB it becomes
+  `orchestrator.1.log`, and the one before it goes. Only you can read it, and the app sends it nowhere.
+  In it: starts and ends of the app, its engine and each chat's CLI, with versions, folders, exit codes and the last words of
+  a CLI that failed; chats that crashed, were cut off, hit a limit or gave no sign; messages that failed, and why; permission
+  requests by the tool's name, and your answers; the app's own errors.
+  Not in it: messages, prompts, answers, commands, file contents, tokens, keys and environment values. When a CLI's last
+  words quote one, the app cuts out what it recognises. Chats are named: one from **Existing chats** that never had a
+  title is named by the start of its first message, and that name is in the log too.
 - `~/.orchestrator/worktrees/<project>/<task>`: the tasks' worktrees. Set `ORCHESTRATOR_WORKTREES_DIR` to use
   another folder.
 
