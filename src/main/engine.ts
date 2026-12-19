@@ -64,7 +64,7 @@ export function launchEngine(options: LaunchOptions): EngineProcess {
       running = false;
       const done = () => resolve({ code, signal });
       child.once('close', done); // once its last lines are read; not for ever, as something it started may hold the pipe
-      setTimeout(done, 500).unref();
+      setTimeout(done, 500);
     });
     child.once('error', () => {
       running = false;
