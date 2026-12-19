@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
@@ -106,7 +106,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       rmSync(dir, { recursive: true, force: true });
     };
     try {
-      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot));
+      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly);
       const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
       const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
       const key = `${configRoot}\n${o.cwd}`;
@@ -171,6 +171,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
       const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
       const child = spawn(command, args, {
+      if (startOptions.readOnly) args.push('--settings', JSON.stringify({ hooks: { SubagentStart: [{ hooks: [READER_SUBAGENT_HOOK] }] } }));
         cwd: startOptions.cwd,
         env: claudeEnv(startOptions.account, home),
         stdio: ['pipe', 'pipe', 'pipe'],

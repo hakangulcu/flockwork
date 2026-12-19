@@ -175,9 +175,12 @@ describe('claude adapter', () => {
       expect(second.args).not.toContain('--session-id');
       expect(flag(first.args, '--permission-mode')).toBe('manual');
       expect(flag(second.args, '--permission-mode')).toBe('auto');
-      // A reading chat runs without the edit tools and without subagents (which could edit for it); a coder has them.
+      // A reading chat runs without the edit tools, and each of its subagents is told that it only reads; not a coder's.
       expect(first.args).not.toContain('--disallowedTools');
-      expect(flag(second.args, '--disallowedTools')!.split(',')).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task']));
+      expect(flag(second.args, '--disallowedTools')!.split(',').sort()).toEqual(['Edit', 'MultiEdit', 'NotebookEdit', 'Workflow', 'Write']);
+      expect(first.args).not.toContain('--settings');
+      const told = JSON.parse(flag(second.args, '--settings')!).hooks.SubagentStart[0].hooks[0].command;
+      expect(JSON.parse(execFileSync('/bin/sh', ['-c', told], { encoding: 'utf8' })).hookSpecificOutput).toEqual({ hookEventName: 'SubagentStart', additionalContext: expect.stringContaining('Never write, change or delete files') });
       for (const { args } of [first, second]) {
         expect(args).not.toContain('--strict-mcp-config');
         // The chat's token is in a file only the user can read: any program can list a command line.

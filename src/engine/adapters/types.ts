@@ -48,7 +48,8 @@ export interface StartOptions {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
-  // Every chat but a task's coder reads only: its edit tools are off (plan rule 1). Shell commands stay allowed.
+  // Every chat but a task's coder reads only: its edit tools are off (plan rule 1), in its subagents too. Shell commands
+  // stay allowed.
   readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the

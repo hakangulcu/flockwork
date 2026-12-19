@@ -97,7 +97,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 ## Behaviour to know
 
 - **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
-  edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
+  edit tools turned off, also in the subagents it starts: it reads, researches and reports. Each of these subagents is
+  told that it changes no file, also not through the shell, whatever your CLAUDE.md says. Code is written
   only in a task, by the one chat that answers for its code, in the task's worktree. For Gemini the app refuses every
   tool that agy does not report as one that reads, searches, fetches, thinks or runs a command, as far as agy asks
   before it uses the tool; a harmless tool of an unknown kind is refused too. On a screen, agy itself refuses its edit tools
