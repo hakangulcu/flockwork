@@ -47,3 +47,6 @@ export const span = (ms: number): string => {
   const s = Math.max(1, Math.round(ms / 1000));
   return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
 };
+
+// What a chat does whose own turn is over while its agents go on.
+export const agentsAtWork = (n: number): string => `${n} agent${n === 1 ? '' : 's'} at work`;

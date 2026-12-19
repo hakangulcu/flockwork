@@ -273,13 +273,15 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   await begin();
   await send('AGENTS now');
   const agents = () => h.chat('A').agents ?? [];
-  await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').state === 'finished_unread', 'the agents');
+  await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').step?.text === '2 agents at work', 'the agents');
+  expect(h.chat('A').state).toBe('working');
   expect(agents()).toMatchObject([
     { parentId: null, name: 'Lead job', kind: 'research', state: 'working' },
     { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },
   ]);
   letAgentsEnd();
   await answered('all done');
-  await h.waitFor(() => agents().every((a) => a.state === 'done'), 'their end');
+  expect(agents().every((a) => a.state === 'done')).toBe(true);
+  expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: 'all done' }]);
   expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
 });

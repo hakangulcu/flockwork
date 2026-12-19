@@ -17,7 +17,8 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
-import { describeTool as describe, span } from '../shared/describe';
+import { agentsAtWork, describeTool as describe, span } from '../shared/describe';
+import { workingAgents } from './agents';
 import { GIVE_WORK, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
@@ -430,7 +431,8 @@ export class Model {
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
     if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
-    return isWorking(c) && text && ms >= MIN ? `${text} · ${span(ms)}` : null;
+    if (!isWorking(c) || !text) return null;
+    return ms >= MIN ? `${text} · ${span(ms)}` : text === agentsAtWork(workingAgents(c).length) ? text : null;
   }
   kids(id: Id): Chat[] {
     return this.kidsOf.get(id) ?? [];

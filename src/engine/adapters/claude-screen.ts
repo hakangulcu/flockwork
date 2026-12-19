@@ -407,9 +407,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
         this.agents.promptEnded(Array.isArray(body.background_tasks) ? body.background_tasks.map((t: Json) => String(t?.id)) : null);
+        if (Array.isArray(body.background_tasks) && !this.background) this.emit({ type: 'agents_rest' });
         this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
         return this.ends(String(body.last_assistant_message ?? ''));
       case 'StopFailure':
+        this.agents.promptEnded(null);
         return this.ends('', String(body.last_assistant_message || body.error || 'The turn ended with an error.'), body.error === 'rate_limit');
     }
   }
@@ -702,12 +704,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private stopped(): void {
     if (!this.busy) return;
     if (this.ending) return this.ending.now();
+    this.agents.promptEnded(null);
     this.cliDone('', this.interrupting ? undefined : INTERRUPTED);
   }
 
   private cliDone(text: string, error?: string, limit = false): void {
     this.busy = false;
-    this.agents.promptEnded(null);
     this.closeRequests();
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;

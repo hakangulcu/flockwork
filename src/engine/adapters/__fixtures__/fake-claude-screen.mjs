@@ -130,6 +130,7 @@ async function screen() {
       else void tree.then(() => take('<agent-message from="lead">\nL\n</agent-message>'));
       await (behind ? until('started') : null);
     }
+    if (word === 'WAKE') await wake();
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
@@ -182,6 +183,26 @@ async function screen() {
     await stop(null, 'lead');
     running = [];
     if (!behind) user([{ type: 'tool_result', tool_use_id: 'call-lead', content: 'lead is done' }]);
+  }
+
+  // An agent that the turn waited for ends, and a message wakes it: it works past the turn until <record>.end is there.
+  async function wake() {
+    const by = { agent_id: 'woken', agent_type: 'general-purpose' };
+    const input = { description: 'the woken job', prompt: 'x', subagent_type: 'general-purpose' };
+    says({ type: 'tool_use', id: 'call-woken', name: 'Agent', input });
+    await hook('PreToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: 'call-woken' });
+    await hook('SubagentStart', by);
+    await hook('SubagentStop', { ...by, last_assistant_message: 'first answer' });
+    await hook('PostToolUse', { tool_name: 'Agent', tool_use_id: 'call-woken', tool_response: { status: 'completed', agentId: 'woken' } });
+    user([{ type: 'tool_result', tool_use_id: 'call-woken', content: 'first answer' }]);
+    await hook('SubagentStart', by);
+    running = [{ id: 'woken', type: 'subagent', status: 'running' }];
+    void until('end').then(async () => {
+      await hook('PreToolUse', { ...by, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'bash-2' });
+      await hook('SubagentStop', { ...by, last_assistant_message: 'second answer' });
+      running = [];
+      await take('<agent-message from="woken">\nW\n</agent-message>');
+    });
   }
 
   async function ask(word, prompt) {

@@ -139,6 +139,7 @@ async function agents(lead, deep) {
   lead.says('told it');
   say('working');
   log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'lead is done' });
+  await sleep(6000); // it thinks: its log says nothing until it has
   model({ content: 'all done' });
   say('done', null, 'all done');
 }

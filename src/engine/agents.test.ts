@@ -1,5 +1,11 @@
-import { expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptItem } from '../shared/protocol.js';
+import { tempDir } from './adapters/__fixtures__/harness.js';
+import { ClaudeAgents } from './adapters/claude-agents.js';
+import { GeminiAgents } from './adapters/gemini-agents.js';
+import { logOf } from './adapters/gemini-log.js';
 import { AgentTree } from './agents.js';
 
 const call = (callId: string, name: string, input: object, subagentOf: string | null = null): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf });
@@ -38,4 +44,106 @@ it('an agent whose call failed has failed, and one that is written to again work
   expect(t.shown).toMatchObject([{ state: 'working', step: 'Running ls', endedAt: null }]);
   t.follow({ type: 'tool_result', callId: 'x', ok: true, text: '' });
   expect(t.shown).toMatchObject([{ step: 'Thinking' }]);
+});
+
+it('one agent is one entry, also when the CLI wakes it under another call', () => {
+  const t = tree(call('c1', 'Agent', { description: 'top' }), started('c1', 'a'), { type: 'subagent', callId: 'c1', status: 'done', description: '' }, started('c2', 'a'), call('x', 'Bash', { command: 'ls' }, 'c2'));
+  expect(t.shown).toMatchObject([{ id: 'a', callId: 'c1', name: 'top', state: 'working', step: 'Running ls' }]);
+  t.follow({ type: 'subagent', callId: 'c2', status: 'done', description: '' });
+  expect(states(t)).toEqual(['- > a (top): done']);
+});
+
+// An end that came too early, then more work, then the real end: the tree hears of all three.
+describe('an agent is at work only while its CLI says so', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const claude = () => {
+    const t = new AgentTree(() => new Date().toISOString());
+    const a = new ClaudeAgents((item) => void t.follow(item));
+    const session = path.join(tempDir(), 's.jsonl');
+    const hook = (id: string) => ({ agent_id: id, agent_type: 'Plan', transcript_path: session, last_assistant_message: `${id} said` });
+    return {
+      t,
+      a,
+      hook,
+      calls: (callId: string) => {
+        a.called(callId, { subagent_type: 'Plan', description: callId }, null);
+        t.follow(call(callId, 'Agent', { subagent_type: 'Plan', description: callId }));
+      },
+      file: (id: string, toolUseId: string) => {
+        fs.mkdirSync(path.join(session.replace('.jsonl', ''), 'subagents'), { recursive: true });
+        fs.writeFileSync(path.join(session.replace('.jsonl', ''), 'subagents', `agent-${id}.meta.json`), JSON.stringify({ toolUseId }));
+      },
+    };
+  };
+
+  it('Claude: a hook of the user sends it back to work', () => {
+    const { t, a, hook, calls } = claude();
+    calls('c1');
+    a.started(hook('x'));
+    a.returned('c1', { isAsync: true, agentId: 'x' });
+    a.stopped(hook('x'));
+    a.report('x', (by) => call('b1', 'Bash', { command: 'npm test' }, by));
+    expect(states(t)).toEqual(['- > x (c1): working']);
+    a.stopped(hook('x'));
+    expect(states(t)).toEqual(['- > x (c1): done']);
+  });
+
+  it('Claude: Esc, or the word that nothing runs, comes before the files that name their calls', async () => {
+    for (const end of [null, []]) {
+      const { t, a, hook, calls, file } = claude();
+      for (const id of ['x', 'y']) calls(`call-${id}`);
+      for (const id of ['x', 'y']) a.started(hook(id));
+      a.promptEnded(end);
+      for (const id of ['x', 'y']) file(id, `call-${id}`);
+      await vi.waitFor(() => expect(states(t)).toEqual(['- > x (call-x): failed', '- > y (call-y): failed']));
+      a.close();
+    }
+  });
+
+  const agy = () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const dir = tempDir();
+    const t = new AgentTree(() => new Date().toISOString());
+    const g = new GeminiAgents(dir, 'orchestrator', (item) => void t.follow(item));
+    g.started('me', { callId: 'c1', name: 'invoke_subagent', args: { Role: 'Kid' } }, '{"conversationId": "kid"}');
+    const after = (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      g.look();
+    };
+    let n = 0;
+    const log = (line: object) => {
+      fs.mkdirSync(path.dirname(logOf(dir, 'kid')), { recursive: true });
+      fs.appendFileSync(logOf(dir, 'kid'), JSON.stringify({ step_index: n++, status: 'DONE', ...line }) + '\n');
+    };
+    return { t, g, after, log };
+  };
+
+  it('agy: its own retry goes through after an error that seemed to be the end', () => {
+    const { t, g, after, log } = agy();
+    log({ type: 'USER_INPUT', content: 'do it' });
+    log({ type: 'PLANNER_RESPONSE', status: 'ERROR', error: '429' });
+    after(0);
+    after(11_000);
+    expect(states(t)).toEqual(['- > kid (Kid): failed']);
+    log({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }] });
+    after(0);
+    expect(states(t)).toEqual(['- > kid (Kid): working']);
+    log({ type: 'GENERIC', content: 'ok' });
+    log({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: 'me', Message: 'all good' } }] });
+    log({ type: 'GENERIC', content: 'sent' });
+    log({ type: 'PLANNER_RESPONSE', content: 'told' });
+    after(0);
+    expect(states(t)).toEqual(['- > kid (Kid): done']);
+    g.close();
+  });
+
+  it('agy: one whose log never comes ends', () => {
+    const { t, g, after } = agy();
+    after(50_000);
+    expect(states(t)).toEqual(['- > kid (Kid): working']);
+    after(20_000);
+    expect(states(t)).toEqual(['- > kid (Kid): failed']);
+    g.close();
+  });
 });

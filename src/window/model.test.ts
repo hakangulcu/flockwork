@@ -94,6 +94,11 @@ describe('what a working chat does', () => {
   it('thinks after a tool result, and no longer uses that tool', () => {
     const done: TranscriptItem = { type: 'tool_result', callId: 'n1', ok: true, text: '' };
     expect(working({ step: { text: 'Thinking', since: at } }, call, done)).toBe('Thinking');
+    // After its turn: its agents work on.
+    const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
+    const after = [call, done, { type: 'assistant_text', text: 'All three run.' } as TranscriptItem, end, { ...call, callId: 'n2', subagentOf: 'a1' } as TranscriptItem];
+    const agents = ['a1', 'a2', 'a3'].map((id): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step: null, startedAt: at, endedAt: null }));
+    expect(working({ agents, step: { text: '3 agents at work', since: at } }, ...after)).toBe('3 agents at work');
   });
 });
 

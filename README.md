@@ -150,6 +150,7 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **A chat's agents.** The subagents a chat starts, and those they start, show under its card while they work: three lines at
   most, each under the one that started it. A click on a line opens that agent: its job, what it runs, its answer, live and
   to read only. **Agents** in the chat's header lists them all; those that ended stay there until the chat's next message.
+  A chat whose agents go on after its turn still counts as working, and says it has finished once, when none works any more.
   Gemini chats without a screen do not report theirs.
 - **`!command`** runs a command in the chat's folder with your login shell, as you, also while the chat works. Only you can
   start one, in the app's window. It starts no turn: the chat reads the command and its output in front of its next turn, long

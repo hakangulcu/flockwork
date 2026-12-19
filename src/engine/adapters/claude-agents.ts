@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import type { Json } from './claude-common.js';
 
+const LATE_MS = 1_000; // a call that was on its way when Esc ended its agent
 const META_MS = 2_000; // the CLI writes an agent's file about 30 ms after it says that it started
 
 interface Agent {
@@ -11,8 +12,9 @@ interface Agent {
   by: string | null; // the agent that started it
   kind: string;
   description: string;
-  background: boolean; // its call returned at once, so it outlives the turn
+  returned: boolean; // its call has its result, so no turn waits for it: it started in the background, or was woken later
   working: boolean;
+  cut: number; // when the turn that waited for it ended without it; 0: it did not
   held: ((callId: string) => TranscriptItem)[] | null; // what it did while its call is not known yet
 }
 
@@ -33,7 +35,7 @@ export class ClaudeAgents {
     const id = typeof response?.agentId === 'string' ? response.agentId : null;
     const a = id ? this.agents.get(id) : undefined;
     if (a) {
-      if (response!.isAsync) a.background = true;
+      a.returned = true;
       if (a.held) this.known(id!, a, callId);
     }
     this.calls.delete(callId);
@@ -46,9 +48,10 @@ export class ClaudeAgents {
     const again = this.agents.get(id);
     if (again) {
       again.working = true;
+      again.cut = 0;
       return this.report(id, (callId) => startedItem(id, again, callId));
     }
-    const a: Agent = { callId: id, by: null, kind, description: kind, background: false, working: true, held: [] };
+    const a: Agent = { callId: id, by: null, kind, description: kind, returned: false, working: true, cut: 0, held: [] };
     this.agents.set(id, a);
     const file = path.join(String(body.transcript_path ?? '').replace(/\.jsonl$/, ''), 'subagents', `agent-${id}.meta.json`);
     const until = Date.now() + META_MS;
@@ -70,7 +73,7 @@ export class ClaudeAgents {
   stopped(body: Json): void {
     const id = String(body.agent_id);
     const a = this.agents.get(id);
-    if (!a?.working) return; // the CLI also runs some of its own, e.g. to suggest what to write next
+    if (!a) return; // the CLI also runs some of its own, e.g. to suggest what to write next
     a.working = false;
     const text = String(body.last_assistant_message ?? '');
     this.report(id, (callId) => ({ type: 'subagent', callId, status: 'done', description: '', ...(text ? { text } : {}) }));
@@ -79,24 +82,34 @@ export class ClaudeAgents {
   // An item of an agent, under the call that started it.
   report(id: string, item: (callId: string) => TranscriptItem): void {
     const a = this.agents.get(id);
-    if (a?.held) a.held.push(item);
-    else this.item(item(a?.callId ?? id));
+    if (a?.held) return void a.held.push(item);
+    const it = item(a?.callId ?? id);
+    this.item(it);
+    if (!a || it.type !== 'tool_call') return;
+    // It works, whatever was said of it before: a hook of the user's can send back one that has stopped.
+    if (Date.now() - a.cut > LATE_MS) a.working = true;
+    else this.item(failed(a.callId));
   }
 
-  // The chat's prompt is over: what it waited for is too. `running`: the background agents that go on, when the CLI tells.
+  // The chat's prompt is over: what it waited for is too. `running`: the agents that go on, when the CLI tells.
   promptEnded(running: string[] | null): void {
-    const goesOn = (id: string): boolean => {
-      const a = this.agents.get(id);
-      if (!a?.working) return false;
-      if (running?.includes(id) || a.held) return true; // not known yet who waits for it
-      return a.background ? !running : a.by !== null && goesOn(a.by);
-    };
-    const over = [...this.agents].filter(([id, a]) => a.working && !goesOn(id));
-    for (const [id, a] of over) {
+    const over = [...this.agents].filter(([id, a]) => a.working && !this.goesOn(id, running));
+    for (const [, a] of over) {
+      a.cut = Date.now();
+      if (a.held) continue; // not known yet who waits for it: see known()
       a.working = false;
-      this.report(id, (callId) => ({ type: 'subagent', callId, status: 'failed', description: '' }));
+      this.item(failed(a.callId));
     }
+    if ([...this.agents.values()].some((a) => a.held)) return; // one of these calls is its
     for (const [callId, c] of this.calls) if (c.by === null) this.calls.delete(callId);
+  }
+
+  private goesOn(id: string, running: string[] | null): boolean {
+    const a = this.agents.get(id);
+    if (!a?.working) return false;
+    if (running?.includes(id)) return true;
+    if (a.held) return !!running?.length;
+    return a.returned ? !running : a.by !== null && this.goesOn(a.by, running);
   }
 
   close(): void {
@@ -114,9 +127,13 @@ export class ClaudeAgents {
     a.description = call?.description || a.kind;
     this.item(startedItem(id, a, callId));
     for (const item of held) this.item(item(callId));
+    if (!a.cut || this.goesOn(id, null)) return;
+    a.working = false;
+    this.item(failed(callId));
   }
 }
 
+const failed = (callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'failed', description: '' });
 const startedItem = (agentId: string, { kind, description }: Agent, callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description, agentId, kind });
 
 // The call that started an agent, from the file the CLI keeps about it.
