@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, effectiveRules, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
@@ -42,12 +42,15 @@ describe('open permission requests', () => {
     expect(open(s)).toEqual(['perm-1']);
   });
 
-  it("keeps the app's own request, to give another chat work, over the turns until the engine says it is closed", () => {
-    const pair: TranscriptItem = { type: 'permission_request', requestId: 'pair-1', tool: GIVE_WORK, input: { question: 'Let X give Y work?' } };
+  it.each([
+    [GIVE_WORK, 'give another chat work'],
+    [GO_ON, 'go on writing to another chat'],
+  ])("keeps the app's own request %s over the turns until the engine says it is closed", (tool, wants) => {
+    const pair: TranscriptItem = { type: 'permission_request', requestId: 'pair-1', tool, input: { question: 'Let X give Y work?' } };
     const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, openRequests: ids.map((requestId) => ({ requestId, question: 'Let X give Y work?' })) } });
     const s = add(openRequests(start(), ['pair-1']), pair, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, { type: 'user_text', text: 'go on', from: 'user' });
     expect(open(s)).toEqual(['pair-1']);
-    expect(info(s).doing).toBe('Needs you: wants to give another chat work');
+    expect(info(s).doing).toBe(`Needs you: wants to ${wants}`);
     expect(open(openRequests(s, []))).toEqual([]);
   });
 });

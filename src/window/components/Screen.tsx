@@ -3,7 +3,7 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
-import { GIVE_WORK, type Chat, type Id } from '../../shared/protocol';
+import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import { Model } from '../model';
 import { onScreen } from '../state/screens';
@@ -43,7 +43,7 @@ export function Screen(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [starts, c.id]);
   // The app's own requests: the CLI's are on its screen.
-  const asks = model.infoOf(c).open.filter((o) => o.tool === GIVE_WORK);
+  const asks = model.infoOf(c).open.filter((o) => OWN_REQUESTS.includes(o.tool));
   const cli = model.account(c.accountId).provider === 'claude' ? 'Claude' : 'Antigravity';
   return (
     <>
