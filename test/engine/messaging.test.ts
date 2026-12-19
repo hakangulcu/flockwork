@@ -1275,6 +1275,32 @@ describe('a chat that gives no sign', () => {
     expect(notified()).toHaveLength(1);
   });
 
+  it('an ask held for subagents of its own: the asker hears when they give no sign, and gets what there is when they never end', async () => {
+    h = await startHarness({ askWaitMs: 20, quietMs: 100, quietCheckMs: 10 });
+    await h.setup({ Asker: 'Claude Work', Spread: 'Claude Work' });
+    h.scripts.set('Spread', (_p, ctx) => {
+      ctx.emit({ type: 'turn_end', resultText: 'my subagent counts', agentsRun: true, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: null, contextTokens: null, contextWindow: null } });
+      return new Promise<string>(() => {});
+    });
+    h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Spread', message: 'count them' })).text : 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    const woken = () => h.turns.filter((t) => t.chat === 'Asker' && t.prompt !== 'go').map((t) => t.prompt);
+    await h.waitFor(() => woken().length === 1, 'the notice');
+    expect(woken()[0]).toMatch(/^\[From the app\] "Spread" has given no sign for .*subagents of its own.*its answer still comes to you/);
+    expect(woken()[0]).not.toContain('interrupt(');
+
+    // A watcher gives signs for ever.
+    const signs = setInterval(() => h.proc('Spread').emit({ type: 'alive' }), 20);
+    try {
+      await h.waitFor(() => woken().length === 2, 'the answer');
+    } finally {
+      clearInterval(signs);
+    }
+    expect(woken()[1]).toMatch(/my subagent counts[^]*subagents of "Spread" [^]*ask it again/);
+    expect(h.engine.snapshot().messages.find((m) => m.text === 'count them')!.status).toBe('answered');
+    expect(h.chat('Spread').quietSince).toBeNull();
+  });
+
   it('a chat that waits for another chat or for the user is not quiet', async () => {
     h = await startHarness({ quietMs: 60, quietCheckMs: 10 });
     await h.setup({ Waits: 'Claude Work', Asks: 'Claude Personal' });

@@ -151,7 +151,7 @@ interface Job {
   askers: AskRec[];
   needs: AskRec[]; // the chat's own asks whose answers it still has to read
   active: boolean; // the current turn goes on with it
-  agents: boolean; // subagents of the chat still worked on it: its next turn goes on with it
+  agents: number | null; // since when it waits, between turns, for subagents of the chat: its next turn goes on with it
   turnFor: TurnFor; // of the turn that left it
 }
 
@@ -1307,7 +1307,7 @@ export class Engine {
     const awaited = (a: AskRec) => unread.has(a) || (!a.done && !a.call && a.from === chat.id);
     const quiet = (a: AskRec) => !a.done && !!this.chats.get(a.to)?.quietSince;
     const jobs = r.jobs.filter((j) => j.active);
-    jobs.push({ askers: [...r.turnWaiters, ...r.questions], needs: [], active: true, agents: false, turnFor: r.turnFor });
+    jobs.push({ askers: [...r.turnWaiters, ...r.questions], needs: [], active: true, agents: null, turnFor: r.turnFor });
     r.jobs = r.jobs.filter((j) => !j.active);
     r.turnWaiters = [];
     r.questions = [];
@@ -1321,7 +1321,7 @@ export class Engine {
       if (missing.length) for (const a of open.filter((x) => !held.includes(x))) a.missing = missing;
       if (!held.length) continue;
       if (hasReply) for (const a of held) (a.said ??= []).push(reply);
-      r.jobs.push({ askers: held, needs, active: false, agents, turnFor: job.turnFor });
+      r.jobs.push({ askers: held, needs, active: false, agents: agents ? (job.agents ?? this.now()) : null, turnFor: job.turnFor });
     }
     r.opened = [];
     return answered;
@@ -1363,10 +1363,26 @@ export class Engine {
         continue;
       }
       j.needs = j.needs.filter((a) => a !== ask);
-      if (j.needs.length || j.agents || !chat) continue;
+      if (j.needs.length || j.agents !== null || !chat) continue;
       r!.jobs = r!.jobs.filter((x) => x !== j);
       for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`);
     }
+  }
+
+  // Asks that wait between turns for subagents of this chat: one that was stopped on the screen, or never ends, starts no
+  // turn. After a while they get what the chat has said, and stop waiting. True while there are any.
+  private agentsHold(chat: Chat, r: Runtime): boolean {
+    if (r.inTurn) return false;
+    const open = (j: Job) => j.agents !== null && j.askers.some((a) => !a.done);
+    for (const j of r.jobs.filter((x) => open(x) && this.now() - x.agents! >= AGENTS_WAIT * this.quietMs)) {
+      j.agents = null;
+      const note = `[From the app] The subagents of "${chat.name}" that worked on this have not reported. What they still find does not come to you by itself: ask it again if you need it.`;
+      for (const a of j.askers) (a.missing ??= []).push(note);
+      if (j.needs.length) continue; // it goes on with what it asked others
+      r.jobs = r.jobs.filter((x) => x !== j);
+      for (const a of j.askers) this.answerAsk(a, chat, [...(a.said ?? [`${chat.name} ended its turn without a reply.`]), ...a.missing!].join('\n\n'));
+    }
+    return r.jobs.some(open);
   }
 
   // The chat's model went on after what it was given: all of it counts as delivered.
@@ -1515,7 +1531,7 @@ export class Engine {
     return `No sign from it for ${span(this.now() - Date.parse(chat.quietSince))} (since ${this.clock(chat.quietSince)}).${last}`;
   }
 
-  // Marks the chats in a turn whose CLI sent nothing for quietMs, and tells whoever waits on them, once each per quiet
+  // Marks the chats in a turn, or whose subagents hold an ask, whose CLI sent nothing for quietMs, and tells whoever waits on them, once each per quiet
   // period; the user when no chat does. A chat that waits for a chat, the user or its account is not quiet.
   private checkQuiet(): void {
     const now = this.now();
@@ -1529,7 +1545,8 @@ export class Engine {
       const asksUser = r.needsPermission && (!r.pairs.size || [...r.permissionRequests].some((p) => r.pairs.get(p)?.waiting.size !== 0));
       this.restartIfFree(chat, r);
       const waits = asksUser || !!chat.screenWaits || r.userQuestions.size > 0 || !!r.limit || r.interrupting || r.outgoing.some((a) => a.call);
-      if (!r.proc || !r.inTurn || waits) {
+      const held = this.agentsHold(chat, r);
+      if (!r.proc || (!r.inTurn && !held) || waits) {
         this.sign(chat, r);
         continue;
       }
@@ -1556,7 +1573,9 @@ export class Engine {
       const mine = asks.filter((a) => a.from === asker);
       const ref = this.refFor(who, chat);
       const master = chat.parentId ? this.chats.get(chat.parentId) : undefined;
-      const can = this.manages(who, chat)
+      const can = !r.inTurn
+        ? 'Its turn is over, and it waits for subagents of its own. You can wait, or ask another chat.'
+        : this.manages(who, chat)
         ? `You can wait, if this may take that long, or end its turn and that command with interrupt(chat: "${ref}", reason: ...): it keeps what it knows, and you can ask it again.`
         : `You can wait, if this may take that long, or ask another chat${master ? `; "${master.name}" manages it and can interrupt it` : ''}.`;
       const text =
@@ -1877,7 +1896,7 @@ export class Engine {
       this.updateWaiting(rec.from);
     }
     for (const q of [d, ...restored]) for (const a of [...(q.answerTo ? [q.answerTo] : []), ...(q.about ?? [])]) this.goesOn(chat.id, a);
-    for (const j of r.jobs) j.active ||= j.agents;
+    for (const j of r.jobs) j.active ||= j.agents !== null;
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
@@ -2482,6 +2501,8 @@ export class Engine {
     const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
     if (!caller || nudged.turn === turn) return null;
     const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const words = [...new Set(job.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu))].filter((w) => !COMMON.has(w));
+    const about = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
     const others = [...this.chats.values()]
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: plainName(chat.card.knows), jobs: this.lastJobs(chat) }))
@@ -2503,8 +2524,6 @@ export class Engine {
       `[From the app] Not started yet. These open chats may know the subject already:\n${lines.join('\n')}\n` +
       'If one does, use ask: it has the context, and can use subagents of its own. ' +
       'If none does, or you want fresh eyes, make the same call again: it goes through now.'
-    const words = [...new Set(job.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu))].filter((w) => !COMMON.has(w));
-    const about = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
     );
   }
 
