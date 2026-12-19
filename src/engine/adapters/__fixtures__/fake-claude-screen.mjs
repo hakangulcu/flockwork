@@ -7,8 +7,9 @@
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
-// starts a command that outlives the turn, AGENTS runs a tree of agents until the file <record>.end is there (with the word
-// "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
+// starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
+// refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long, AGENTS runs a tree of agents until the file <record>.end is there (with
+// the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +40,7 @@ async function screen() {
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
   let running = []; // agents that outlive the turn
+  let afterStop = null;
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   const transcript = () => path.join(root, 'projects', 'p', `${session}.jsonl`);
@@ -56,7 +58,8 @@ async function screen() {
   const hook = async (event, body = {}) => {
     if (scenario.noHooks) return '';
     const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
-    const h = settings.hooks[event]?.[0].hooks[0];
+    const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
+    if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(execFileSync('/bin/sh', ['-c', also.command], { input: payload, encoding: 'utf8' })).hookSpecificOutput });
     if (h?.type === 'command') execFileSync('/bin/sh', ['-c', h.command], { input: payload });
     if (h?.type !== 'http') return '';
     const answer = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json', ...h.headers }, body: payload, signal: body.signal });
@@ -96,6 +99,8 @@ async function screen() {
     } else {
       says({ type: 'text', text: how });
       await hook('Stop', { last_assistant_message: how, background_tasks: running });
+      await afterStop?.();
+      afterStop = null;
       write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
@@ -123,6 +128,43 @@ async function screen() {
       return new Promise(() => {});
     }
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
+    if (word === 'AGENT') return agent(prompt);
+    if (prompt.includes('BACK')) {
+      const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: true };
+      const start = async (by) => {
+        const id = `toolu_${randomUUID()}`;
+        if (!by.agent_id) says({ type: 'tool_use', id, name: 'Agent', input });
+        const answer = await hook('PreToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, ...by });
+        const { updatedInput, permissionDecision } = (answer && JSON.parse(answer).hookSpecificOutput) || {};
+        record({ kind: 'background', by: by.agent_id ?? null, updatedInput, permissionDecision });
+        // With its agents' type "fork" the tool has no such argument.
+        return { id, goesOn: process.env.CLAUDE_CODE_FORK_SUBAGENT !== '0' || (updatedInput ?? input).run_in_background };
+      };
+      const calls = [await start({}), await start({})];
+      await start({ agent_id: 'a1', agent_type: 'Explore' });
+      const work = new Promise((resolve) => setTimeout(resolve, Number(/BACK (\d+)/.exec(prompt)[1])));
+      if (!calls[0].goesOn) {
+        // In the foreground, as 2.1.353 does it on a screen: the agents end, their calls have results, and then each report
+        // comes as a prompt of the same turn. An agent of the CLI's own stops after the turn.
+        for (const [n, { id }] of calls.entries()) await begins(`a${n + 1}`, id, 'Explore');
+        await work;
+        for (const [n, { id }] of calls.entries()) {
+          const agent = `a${n + 1}`;
+          await hook('SubagentStop', { agent_id: agent, agent_type: 'Explore', last_assistant_message: '42' });
+          await hook('PostToolUse', { tool_name: 'Agent', tool_use_id: id, tool_response: { status: 'completed', agentId: agent } });
+          user([{ type: 'tool_result', tool_use_id: id, content: "This agent's report was delivered to you as a message" }]);
+        }
+        const reports = calls.map((_, n) => `<agent-message from="a${n + 1}">\n[Subagent hand-back] The report follows:\n  it is 42\n</agent-message>`);
+        for (const prompt of reports) await hook('UserPromptSubmit', { prompt });
+        for (const prompt of reports) write({ type: 'attachment', attachment: { type: 'queued_command', prompt } });
+        await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'it counted', final: false });
+        afterStop = () => hook('SubagentStop', { agent_id: 'own', agent_type: '', last_assistant_message: '' });
+        return 'it counted 42';
+      }
+      running = [{ id: 'a1', type: 'subagent', status: 'running' }];
+      void work.then(() => ((running = []), take('<task-notification>42</task-notification>')));
+      return 'my subagent counts';
+    }
     if (word === 'AGENTS') {
       const behind = prompt.includes('behind');
       const tree = agents(behind);
@@ -137,11 +179,41 @@ async function screen() {
     return `done: ${prompt}`;
   }
 
+  async function agent(prompt) {
+    const input = { subagent_type: 'Explore', description: 'look', prompt };
+    const start = async (by) => {
+      const id = `toolu_${randomUUID()}`;
+      if (!by.agent_id) says({ type: 'tool_use', id, name: 'Agent', input });
+      const answer = await hook('PreToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, ...by });
+      const refused = answer && JSON.parse(answer).hookSpecificOutput;
+      record({ kind: 'agent', id, by: by.agent_id ?? null, refused: refused?.permissionDecision === 'deny' ? refused.permissionDecisionReason : null });
+      if (!refused) return id;
+      user([{ type: 'tool_result', tool_use_id: id, content: refused.permissionDecisionReason, is_error: true }]);
+      return start(by);
+    };
+    const id = await start({});
+    const [outer, inner] = ['outer', 'inner'].map((n) => ({ agent_id: `${n}-${id}`, agent_type: 'Explore' }));
+    await hook('SubagentStart', outer);
+    await start(outer);
+    await hook('SubagentStart', inner);
+    for (const a of [inner, outer]) await hook('SubagentStop', a);
+    user([{ type: 'tool_result', tool_use_id: id, content: 'found', is_error: false }]);
+    return `done: ${prompt}`;
+  }
+
   // "lead", which starts "left" and "right" at the same moment, of which "right" starts "deep". As the real one does: a
   // start names no call, and the file that does comes a moment later; an agent's stop comes before its call's result.
   const there = new Set();
   const until = async (what) => {
     while (!(what === 'end' ? fs.existsSync(`${scenario.record}.end`) : there.has(what))) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  const begins = async (id, callId, type) => {
+    await hook('SubagentStart', { agent_id: id, agent_type: type });
+    setTimeout(() => {
+      const dir = path.join(transcript().replace('.jsonl', ''), 'subagents');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: type, toolUseId: callId }));
+    }, 30);
   };
   async function agents(behind) {
     const tool = (by, name, input, id) => hook('PreToolUse', { ...(by && { agent_id: by, agent_type: 'general-purpose' }), tool_name: name, tool_input: input, tool_use_id: id });
@@ -151,14 +223,7 @@ async function screen() {
       if (!by) says({ type: 'tool_use', id: `call-${id}`, name: 'Agent', input });
       await tool(by, 'Agent', input, `call-${id}`);
     };
-    const start = async (id) => {
-      await hook('SubagentStart', { agent_id: id, agent_type: 'general-purpose' });
-      setTimeout(() => {
-        const dir = path.join(transcript().replace('.jsonl', ''), 'subagents');
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'general-purpose', toolUseId: `call-${id}` }));
-      }, 30);
-    };
+    const start = (id) => begins(id, `call-${id}`, 'general-purpose');
     const stop = async (by, id) => {
       await tool(id, 'SubagentHandback', { message: `${id} is done` }, `back-${id}`);
       await hook('SubagentStop', { agent_id: id, agent_type: 'general-purpose', last_assistant_message: `${id} is done` });
@@ -167,7 +232,7 @@ async function screen() {
     await call(null, 'lead');
     await start('lead');
     if (behind) await result(null, 'Agent', 'call-lead', { isAsync: true, status: 'async_launched', agentId: 'lead' });
-    running = [{ id: 'lead', type: 'subagent' }];
+    running = [{ id: 'lead', type: 'subagent', status: 'running' }];
     await Promise.all([call('lead', 'left'), call('lead', 'right')]);
     await start('right');
     await start('left');

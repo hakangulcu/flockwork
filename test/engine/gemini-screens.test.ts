@@ -1,5 +1,5 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster } from './agy-screen.js';
 
@@ -267,6 +267,58 @@ it('in a task\'s worktree a Gemini chat starts without a screen: agy would ask t
   await h.waitFor(() => h.chat('Shared').state === 'idle', 'its start');
   const screens = [...h.gemini.started, ...h.claude.started].map((s) => [s.name, !!s.options.screen]);
   expect(Object.fromEntries(screens)).toEqual({ Worker: false, Shared: true, Claude: true });
+});
+
+it('a turn goes on while a subagent works, so an ask gets what it found; a stop does not wait for it', async () => {
+  await begin(['Boss', 'A']);
+  await send('AGENT 1200');
+  await until('the report', async () => (await said()).includes('it counted 42'));
+  await answered('it counted 42');
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+
+  beMaster();
+  await send('AGENT');
+  await until('its last word', async () => (await said()).filter((t) => t === 'my subagent counts').length === 2);
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await send('next');
+  await until('its answer', async () => (await said()).includes('done: next')); // it counts as working: its subagent does
+  expect(starts()).toHaveLength(2); // the same CLIs
+});
+
+it('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
+  await begin(['Boss', 'Behind', 'Mute', 'Canceled', 'Silent']);
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const silent = ask('Silent', 'AGENT');
+  const [behind, mute, canceled] = await Promise.all([ask('Behind', 'AGENT 5500 behind'), ask('Mute', 'AGENT 100 mute'), ask('Canceled', 'AGENT 100 canceled')]);
+  expect(behind).toContain('it counted 42');
+  for (const text of [mute, canceled]) expect(text).toMatch(/my subagent counts\n\n.*ended without a report/);
+
+  expect(h.chat('Silent')).toMatchObject({ state: 'working', agents: [{ state: 'working' }] });
+  const now = Date.now;
+  const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
+  try {
+    expect(await silent).toMatch(/ended without a report/);
+  } finally {
+    later.mockRestore();
+  }
+});
+
+it('while a subagent works, a message is answered and the turn goes on; with /clear the turn is over', async () => {
+  await begin(['Boss', 'A', 'B'], { sayLag: 700 });
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const counts = async (chat: string) => until(`the end of ${chat}'s turn`, async () => (await said(chat)).includes('my subagent counts'));
+  const cleared = ask('B', 'AGENT');
+  const counted = ask('A', 'AGENT 6000');
+  await Promise.all([counts('A'), counts('B')]);
+  const longAfter = new Promise((r) => setTimeout(r, 3_200));
+  await keys('/clear\r', 'B');
+  expect(await cleared).toBe('my subagent counts');
+  await longAfter; // its last word
+  await send('hello there');
+  expect(await counted).toMatch(/my subagent counts[^]*done: hello there[^]*it counted 42/);
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+  await send('new work', 'B');
+  await until('its answer', async () => (await said('B')).includes('done: new work'));
 });
 
 it('shows a subagent and the one it started, with what they do and answer', async () => {

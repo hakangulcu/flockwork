@@ -19,6 +19,8 @@
 //   takes a message, within some 15 ms.
 // - An MCP call that takes over two minutes goes to the background unless CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS says later.
 // - Its list of background agents moves the session into a process that outlives it: CLAUDE_CODE_DISABLE_AGENT_VIEW.
+// - With the agent type "fork" every agent goes to the background: CLAUDE_CODE_FORK_SUBAGENT=0 takes that type away, and
+//   run_in_background: false holds again (2.1.353). Each agent's report is a UserPromptSubmit too, in the same turn.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -34,7 +36,7 @@ import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash,
 import { slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 
-export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', COLORTERM: 'truecolor' };
+export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
 
 const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
@@ -70,6 +72,8 @@ export interface ScreenChatOptions {
   costSoFar: number; // the last total the CLI reported for this session
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
+  nudge?: (title: string, prompt: string) => string | null; // see StartOptions
+  answersChat?: () => boolean; // the same
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
 }
@@ -101,7 +105,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
   private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
-  private readonly tools = new Set<HookCall>(); // PreToolUse calls held while the app types, so that no permission can open
+  // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
+  private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly agents = new ClaudeAgents((item) => this.item(item));
@@ -247,13 +252,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // With the user's keys: the next tool, which could ask for a permission.
   protected override releaseKeys(): void {
     super.releaseKeys();
-    for (const call of this.tools) this.letGo(call);
+    for (const call of [...this.tools.keys()]) this.letGo(call);
   }
 
   private letGo(call: HookCall): void {
+    const answer = this.tools.get(call);
     if (!this.tools.delete(call)) return;
     this.toolAt = Date.now();
-    call.reply();
+    call.reply(answer);
   }
 
   private mayAsk(): boolean {
@@ -313,9 +319,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // The CLI took a message: one the app typed, the user's, or one of its own.
   private took(prompt: string): void {
     const text = squash(prompt);
-    const own = /^\s*<[a-z-]+>/.test(prompt); // the CLI's own news, such as a background task that ended
+    const report = /^\s*<(?:agent-message|task-notification)\b/.test(prompt); // of a subagent or a background task
+    const own = report || /^\s*<[a-z-]+>/.test(prompt); // the CLI's own news
     const out = this.outbox[0];
-    const isOut = !!out?.typed && (!!this.command || text.includes(squash(out.text)));
+    // A report can have the words that the app is typing: only the same text as a whole is the app's then.
+    const isOut = !!out?.typed && (report ? text === squash(out.text) : !!this.command || text.includes(squash(out.text)));
     // Only an Enter in the window makes it the user's word: a command that runs in the chat could call the hook too.
     if (!own && !isOut && this.tookLate(prompt)) return; // the CLI was told to stop it
     const byUser = !own && (!isOut || out.stuck) && this.line.entered(prompt) && !isOut;
@@ -367,8 +375,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   onHook(call: HookCall): void {
     const { event, body } = call;
+    const main = !body.agent_id;
+    const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
+    const nudge = event === 'PreToolUse' && startsAgent && main && !this.exited ? (this.options.nudge?.(String(body.tool_input?.description ?? ''), String(body.tool_input?.prompt ?? '')) ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
-      this.tools.add(call);
+      // Without a decision the call goes on as it would, also to a question. The CLI starts agents in the background otherwise.
+      const answer = nudge !== null ? { permissionDecision: 'deny', permissionDecisionReason: nudge } : startsAgent && this.options.answersChat?.() ? { updatedInput: { ...body.tool_input, run_in_background: false } } : null;
+      this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: event, ...answer } } : undefined);
       if (this.held === null) this.letGo(call);
       else this.after(HOLD_MS, () => this.letGo(call));
     } else if (event !== 'PermissionRequest') call.reply();
@@ -378,17 +391,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.follow(event, body);
     this.readTranscript();
     if (!this.ready) this.started();
-    const main = !body.agent_id;
     if (main) this.settings({ mode: body.permission_mode });
     const callId = String(body.tool_use_id);
-    const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
     switch (event) {
       case 'UserPromptSubmit':
         return this.took(String(body.prompt ?? ''));
       case 'MessageDisplay':
         return main ? this.onWords(body) : undefined;
       case 'PreToolUse':
-        if (startsAgent) this.agents.called(callId, body.tool_input, main ? null : String(body.agent_id));
+        if (startsAgent && nudge === null) this.agents.called(callId, body.tool_input, main ? null : String(body.agent_id));
         if (main) this.modelWorks();
         else this.agents.report(String(body.agent_id), (subagentOf) => ({ type: 'tool_call', callId, name: String(body.tool_name), input: body.tool_input, subagentOf }));
         return;
@@ -809,7 +820,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.agents.close();
     this.tail?.close();
     ownPids.delete(this.pty.pid);
-    for (const call of [...this.tools, ...[...this.requests.values()].map((r) => r.call)]) call.reply();
+    for (const call of [...this.tools.keys(), ...[...this.requests.values()].map((r) => r.call)]) call.reply();
     this.requests.clear();
     this.options.onExit();
   }

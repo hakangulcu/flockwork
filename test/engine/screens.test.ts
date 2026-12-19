@@ -473,6 +473,105 @@ it('a late message of a chat is never the user\'s word, also after an Enter of t
   expect(h.chat('A').userSpokeAt ?? null).toBeNull();
 });
 
+it('a reading chat starts subagents that only read, after one refusal that names the chats that know something', async () => {
+  await begin(['A', 'B']);
+  expect(starts().map((r) => r.args[r.args.indexOf('--disallowedTools') + 1])).toEqual(Array(2).fill('Edit,Write,NotebookEdit,Workflow'));
+  const calls = () => records().filter((r) => r.kind === 'agent');
+  const refusals = () => calls().flatMap((r) => r.refused ?? []);
+  await send('AGENT one');
+  await answered('done: AGENT one');
+  expect(refusals()).toEqual([]); // B knows nothing yet
+
+  await send('The staging relay listens on port 7', 'B');
+  await answered('done: The staging relay listens on port 7', 'B');
+  await send('AGENT two');
+  await answered('done: AGENT two');
+  expect(refusals()).toEqual([expect.stringContaining('- "B": lately asked: "The staging relay listens on port 7"')]);
+  // The same call went through, and the subagent belongs to it; the start of a subagent's own was never refused.
+  const [refused, through, nested] = calls().slice(2);
+  expect([refused.refused, through.refused, nested.refused]).toEqual([expect.any(String), null, null]);
+  expect([refused.by, through.by, nested.by]).toEqual([null, null, `outer-${through.id}`]);
+  const started = (await items()).flatMap(({ item }) => (item.type === 'subagent' && item.status === 'started' ? [item.callId] : []));
+  expect(started).toContain(through.id);
+  expect(started).not.toContain(refused.id);
+  expect(h.chat('A').agents).toMatchObject([
+    { callId: through.id, parentId: null, name: 'look', state: 'done' },
+    { callId: nested.id, parentId: `outer-${through.id}`, state: 'done' },
+  ]); // the refused start is none
+  // Both levels are told that they only read.
+  const told = records().filter((r) => r.kind === 'context' && r.agent.endsWith(through.id));
+  expect(told.map((r) => r.agent.split('-')[0])).toEqual(['outer', 'inner']);
+  for (const t of told) expect(t.additionalContext).toContain('Never write, change or delete files');
+
+  await send('AGENT three');
+  await answered('done: AGENT three');
+  expect(refusals()).toHaveLength(1); // nothing new
+  await send('The relay moved to port 8 today', 'B');
+  await answered('done: The relay moved to port 8 today', 'B');
+  await send('AGENT four');
+  await answered('done: AGENT four');
+  expect(refusals()).toHaveLength(2);
+});
+
+const ask = async (message: string, chat = 'A', from = 'Boss') => (await h.engine.toolAsk(h.chat(from).id, { chat, message, reason: 'it knows' })).text;
+const turnEnds = async () => (await items()).filter(({ item }) => item.type === 'turn_end').length;
+
+it('subagents of a turn that another chat waits for do not go to the background, so its answer has what they found', async () => {
+  await begin(['Boss', 'A']);
+  expect(await ask('BACK 300 please')).toBe('it counted 42');
+  expect(await turnEnds()).toBe(1);
+  const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: false };
+  const calls = () => records().filter((r) => r.kind === 'background').map(({ by, updatedInput, permissionDecision }) => ({ by, updatedInput, permissionDecision }));
+  expect(calls()).toEqual([null, null, 'a1'].map((by) => ({ by, updatedInput: input }))); // and nothing is allowed by it
+  // What the CLI says of them in that turn is no word of the user, and the agents on the map are the two.
+  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.from] : []))).toEqual([h.chat('Boss').id]);
+  expect(h.chat('A').userSpokeAt ?? null).toBeNull();
+  expect(h.chat('A')).toMatchObject({ state: 'idle', unread: false, agents: [{ id: 'a1', state: 'done' }, { id: 'a2', state: 'done' }] });
+  expect(h.chat('A').agents).toHaveLength(2);
+
+  // In the user's own turn Claude decides. An ask that comes then has nothing to do with that subagent.
+  await send('BACK 3000 for me');
+  await until('its end', async () => (await turnEnds()) === 2);
+  expect(calls().slice(3)).toEqual([{ by: null }, { by: null }, { by: 'a1' }]);
+  expect(await ask('Which port?')).toMatch(/^done: [^]*Which port\?$/);
+  await until('the report', async () => (await said()).includes('done: <task-notification>42</task-notification>'));
+});
+
+it('a report that comes in after the user\'s Enter is not the user\'s word', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_500 });
+  const answer = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
+  await new Promise((r) => setTimeout(r, 600));
+  await keys('mine\r');
+  await until('its answer', async () => (await said()).includes('done: mine'));
+  const words = (await items()).flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' ? [item.text] : []));
+  expect(words).toEqual(['mine']);
+  expect(await answer).toContain('it counted 42');
+});
+
+it('a message that the app types while a report with the same words comes in is still the chat\'s to read', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_500 });
+  const answer = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
+  await new Promise((r) => setTimeout(r, 600));
+  await send('it is 42');
+  await answered('done: it is 42');
+  expect(await answer).toContain('it counted 42');
+  expect(await turnEnds()).toBe(1);
+});
+
+it('a subagent of an asked chat can ask back, and the answer to the ask still has what it found', async () => {
+  await begin(['Boss', 'A']);
+  const first = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
+  const back = ask('Which folder do you mean?', 'Boss', 'A');
+  expect(await first).toContain('Which folder do you mean?');
+  const second = ask('The src folder');
+  expect(await back).toContain('The src folder');
+  expect(await second).toContain('it counted 42');
+  expect(await turnEnds()).toBe(1);
+});
+
 const agents = () => Object.fromEntries((h.chat('A').agents ?? []).map((a) => [a.id, a]));
 const inTree = () => h.waitFor(() => agents().deep?.step === 'Running npm test' && agents().left?.step === 'Reading auth.ts', 'the agents');
 

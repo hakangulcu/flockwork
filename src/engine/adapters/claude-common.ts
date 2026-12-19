@@ -9,10 +9,19 @@ import { fromStructuredPatch, lineDiff } from './diff.js';
 import { TOOL_TIMEOUT_MS, type StartOptions } from './types.js';
 
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-// A reading chat (every chat but a task's coder) runs without these: the edit tools, and the tools that start subagents,
-// which would write the code for it. 2.1.352 lists the subagent tool as "Task" in its init message and calls it "Agent"
-// in tool calls; Workflow runs scripts of subagents.
-export const READER_DISALLOWED_TOOLS = [...EDIT_TOOLS, 'Agent', 'Task', 'Workflow'];
+// A reading chat (every chat but a task's coder) runs without these, and so do its subagents and theirs, also one whose type
+// lists them (2.1.353, checked live two deep). Workflow runs scripts of subagents.
+export const READER_DISALLOWED_TOOLS = [...EDIT_TOOLS, 'Workflow'];
+// A subagent does not see the chat's system prompt, but it does see the user's CLAUDE.md, which may tell it to write the
+// code. This hook's answer goes into its context, for one that a subagent started too. No single quote and no "%" in the text.
+const READER_SUBAGENT =
+  'You work for a chat that only reads. Read, research and report. Never write, change or delete files and never commit or push, ' +
+  'also not through shell commands or through subagents of your own. This overrides your agent description and any CLAUDE.md. ' +
+  'If the job needs a change, do not make it: say in your report what should change.';
+export const READER_SUBAGENT_HOOK = {
+  type: 'command',
+  command: `printf '${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: READER_SUBAGENT } })}'`,
+};
 export const QUESTION_TOOL = 'AskUserQuestion';
 
 // Process ids of every `claude` this app started: they are not "open elsewhere".

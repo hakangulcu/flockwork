@@ -48,7 +48,8 @@ export interface StartOptions {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
-  // Every chat but a task's coder reads only: its edit tools are off (plan rule 1). Shell commands stay allowed.
+  // Every chat but a task's coder reads only: its edit tools are off (plan rule 1), in its subagents too. Shell commands
+  // stay allowed.
   readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the
@@ -60,6 +61,12 @@ export interface StartOptions {
   instructions: string;
   // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
   mcp: { name: string; url: string; headers: Record<string, string> };
+  // The chat itself is about to start a subagent for this job: what to refuse that with, once, or null to let it go. Only a Claude chat
+  // on a screen asks; the others have the instructions.
+  nudge?(title: string, prompt: string): string | null;
+  // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
+  // on a screen starts them all in the foreground.
+  answersChat?(): boolean;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;

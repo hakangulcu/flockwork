@@ -97,12 +97,21 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 ## Behaviour to know
 
 - **Shared chats read; tasks write.** A chat outside a task, and every chat in a task but its one coder, has its
-  edit tools and its subagents (Claude's Agent tool) turned off: it reads, researches and reports. Code is written
+  edit tools turned off, also in the subagents it starts: it reads, researches and reports. Each of these subagents is
+  told that it changes no file, also not through the shell, whatever your CLAUDE.md says. Code is written
   only in a task, by the one chat that answers for its code, in the task's worktree. For Gemini the app refuses every
   tool that agy does not report as one that reads, searches, fetches, thinks or runs a command, as far as agy asks
   before it uses the tool; a harmless tool of an unknown kind is refused too. On a screen, agy itself refuses its edit tools
   and the tools of your MCP servers; those of another plugin ask on the screen. Not covered: shell commands, which can
   change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
+- **The chat that already knows.** Chats are told to ask a chat that knows a subject before they start a subagent that
+  reads everything again. `list_chats` shows them each chat's card and the last three things it was asked to do, one
+  short line each, across projects as your rules allow. When a Claude chat on a screen starts a subagent all the same, the
+  app refuses it once and names at most four chats it may ask: those that its job is about, or else the latest ones. The
+  same call then goes through. At most once in a turn, only when there is something new to name, and never for a chat that
+  you stopped, that is at its limit, open elsewhere or waiting for you. A chat that is asked may spread the work over its own subagents: its turn, and so its answer, waits for them. On a Claude screen
+  the app starts them in the foreground for that, and so Claude's agent type "fork" is not there in these chats; a Claude
+  chat without a screen is only told to wait for them.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
   strictest mode asks before file edits only: shell commands your agy settings allow run without asking. A Gemini chat on a

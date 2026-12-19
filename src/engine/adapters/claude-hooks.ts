@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import type { Json } from './claude-common.js';
+import { READER_SUBAGENT_HOOK, type Json } from './claude-common.js';
 
 export interface HookCall {
   event: string; // the hook's name; 'StatusLine' for the status line's data
@@ -73,7 +73,7 @@ export class HookServer {
 }
 
 // Writes the chat's settings file into its folder and returns its path.
-export function writeSettings(dir: string, url: string, secret: string, ownStatusLine: Json | null): string {
+export function writeSettings(dir: string, url: string, secret: string, ownStatusLine: Json | null, readOnly: boolean): string {
   const file = (name: string, text: string) => {
     const at = path.join(dir, name);
     writeFileSync(at, text, { mode: 0o600, flag: 'wx' });
@@ -95,6 +95,7 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
     hooks: {
       SessionStart: [{ hooks: [{ type: 'command', command: post('hook') }] }], // the CLI runs no http hook this early
       ...Object.fromEntries(EVENTS.map((e) => [e, [{ hooks: [hook] }]])),
+      ...(readOnly ? { SubagentStart: [{ hooks: [hook, READER_SUBAGENT_HOOK] }] } : {}),
       PermissionRequest: [{ hooks: [{ ...hook, timeout: HELD_S }] }],
     },
   };

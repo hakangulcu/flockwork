@@ -128,6 +128,122 @@ describe('rules for the app chats', () => {
   });
 });
 
+describe('the chat that already knows', () => {
+  const nudge = (chat: string, title = 'Find the port', prompt = '') => h.claude.started.find((s) => s.name === chat)!.options.nudge!(title, prompt);
+  const told = async (chat: string, text: string) => {
+    const before = h.turns.length;
+    await h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
+    await h.waitFor(() => h.turns.slice(before).find((t) => t.chat === chat && t.result) && h.chat(chat).state === 'finished_unread', `${chat} turn`);
+  };
+
+  it('a subagent is refused only for chats that can be asked now, once in a turn, and again when one knows more', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' });
+    expect(nudge('Lead')).toBeNull(); // alone
+    await h.close();
+
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Opener: 'Claude Work', Waiter: 'Claude Work', Stopped: 'Claude Work', Full: 'Claude Personal', Elsewhere: 'Claude Work', Notes: 'Claude Work' });
+    for (const name of ['Opener', 'Waiter', 'Stopped', 'Full', 'Elsewhere']) h.chat(name).card.knows = 'the relay';
+    h.chat('Lead').parentId = h.chat('Opener').id;
+    h.chat('Elsewhere').openElsewhere = true;
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Stopped').id });
+    h.proc('Full').emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
+    const nudges: (string | null)[] = [];
+    h.scripts.set('Waiter', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'Which port does the relay use?' })).text);
+    h.scripts.set('Lead', () => {
+      nudges.push(nudge('Lead'), nudge('Lead'));
+      return 'ok';
+    });
+    await told('Waiter', 'Find out the port');
+    expect(nudges.splice(0)).toEqual([null, null]); // nobody it may ask: Notes knows nothing
+
+    h.chat('Waiter').card.knows = '';
+    h.chat('Waiter').openElsewhere = true;
+    await told('Notes', 'The relay listens on port 7.');
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([expect.stringMatching(/^\[From the app\] Not started yet\. "Notes" seems to know this already, ask it first:\n- "Notes": lately asked: "The relay listens on port 7\."\nIt has the context/), null]);
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([null, null]); // nothing new
+
+    await h.engine.toolAsk(h.chat('Lead').id, { chat: 'Notes', message: 'Is the port still the same one?', reason: 'it knows' });
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([null, null]); // its own ask is no news
+    await told('Notes', 'It moved to port 8 today.');
+    h.chat('Notes').card.knows = `The relay ${'x'.repeat(30_000)}`;
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([expect.stringMatching(/^- "Notes": The relay x{89}…\. lately asked: "It moved to port 8 today\."/m), null]);
+    h.chat('Notes').card.knows = 'The relay and more';
+    h.proc('Notes').emit({ type: 'item', item: { type: 'permission_request', requestId: 'p1', tool: 'Bash', input: {} } });
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([null, null]); // it waits for the user
+  });
+
+  // As a chat writes one: long, and most of its words stand in the jobs of other chats too.
+  const LONG = `You are running in a shared project folder. Run each command that you need, read the files that it names and report the output of every command,
+    with the exact text of the output. The user wants a short report: which command you were running, what the output was and where you found it. Do not change
+    files. Search the project for notes, messages and logs about the heron lamp. If a command fails, report the error and the output, and go on with the next
+    command. When you are done, write the report in plain sentences, with the answer in the first line, and list every file that you read for it.`;
+  const names = (text: string | null) => [...text!.matchAll(/^- "([^"]+)"/gm)].map((m) => m[1]);
+
+  it('a subagent is refused with the chats that its job is about, by its rare words and its title first', async () => {
+    h = await startHarness();
+    const noise = ['Run the command and report the output', 'Report which command was running', 'Read the output of every command', 'Write the report about the project files', 'List the error messages in the output'];
+    await h.setup({ Lead: 'Claude Work', Desk: 'Claude Work', Press: 'Claude Work', ...Object.fromEntries(noise.map((_, n) => [`Noise ${n}`, 'Claude Work'])) });
+    await told('Desk', 'The heron lamp blinks 41 times');
+    await told('Desk', 'Write a short poem about spring');
+    await told('Press', 'Report on the weather of the week');
+    for (const [n, text] of noise.entries()) await told(`Noise ${n}`, text);
+
+    // Its turn is over, but an agent of its works on: it can take an ask.
+    h.proc('Desk').emit({ type: 'item', item: { type: 'subagent', callId: 'c1', status: 'started', description: 'look', agentId: 'a1', kind: 'Explore' } });
+    expect(h.chat('Desk')).toMatchObject({ state: 'working', quietSince: null });
+    expect(nudge('Lead', 'Count the heron blinks', LONG)).toBe(
+      '[From the app] Not started yet. "Desk" seems to know this already, ask it first:\n- "Desk": lately asked: "The heron lamp blinks 41 times"\n' +
+        'It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes, make the same call again: it goes through now.',
+    );
+    await told('Lead', 'go on');
+    for (const [n, name] of ['Desk', 'Press', ...noise.map((_, i) => `Noise ${i}`)].entries()) h.chat(name).lastTurnAt = new Date(n * 1000).toISOString();
+    // Nobody knows it, also not "Press": a port is no report. The latest ones are named.
+    const text = nudge('Lead', 'Bir port');
+    expect(text).toContain('Not started yet. These open chats may know the subject already:');
+    expect(names(text)).toEqual(['Noise 4', 'Noise 3', 'Noise 2', 'Noise 1']);
+    await told('Press', 'Müşteri faturalarını İndir');
+    await told('Lead', 'go on');
+    expect(names(nudge('Lead', 'müşteri listesi'))).toEqual(['Press']);
+  });
+
+  it('among few chats, words that every job has do not make one fit', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Cook: 'Claude Work', Poet: 'Claude Work' });
+    await told('Cook', 'Read the files about soup and report the output of the command');
+    await told('Poet', 'Write a short poem about spring');
+    expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toContain('These open chats may know');
+  });
+
+  it('a short name in capitals counts in a job, other short words do not', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Card: 'Claude Work', Job: 'Claude Work', Other: 'Claude Work' });
+    h.chat('Card').card.knows = 'our mcp and its tools';
+    await told('Job', 'Look at the mcp logs');
+    await told('Other', 'Do not run the tests for now');
+    expect(names(nudge('Lead', 'Find which MCP server has the programme data')).sort()).toEqual(['Card', 'Job']);
+    await told('Lead', 'go on');
+    expect(nudge('Lead', 'See the map for a run', 'Do NOT stop, and wait FOR THE end of the RUN.')).toContain('These open chats may know');
+  });
+
+  it('list_chats says what a chat with an empty card was lately asked to do', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Mcp: 'Claude Personal' });
+    for (const text of ['The oldest job of them all', 'Read the MCP docs\nand more', 'ok', '/compact', `Long ${'x'.repeat(200)}`]) await told('Mcp', text);
+    await calls('Lead', [['ask', { chat: 'Mcp', message: 'Which tools does it have? Say all.', summary: 'The tools of the MCP' }]]);
+    const [list] = await calls('Lead', [['list_chats']]);
+    const { chats } = JSON.parse(list!.text) as { chats: { name: string; card: { knows: string }; lastAsked?: string[] }[] };
+    expect(chats.find((c) => c.name === 'Lead')!.lastAsked).toBeUndefined();
+    expect(chats.find((c) => c.name === 'Mcp')).toMatchObject({ card: { knows: '' }, lastAsked: ['The tools of the MCP', expect.stringMatching(/^Long x{94}…$/), 'Read the MCP docs'] });
+  });
+});
+
 describe('rules for what the user opens', () => {
   it('open_chat, send and continue_chat from the window keep the rules too', async () => {
     h = await startHarness();
@@ -261,6 +377,7 @@ describe('existing chats', () => {
     const { projectId } = await h.setup({});
     h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: 'outside-4', cwd: h.repo, title: 'No model', model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
     const chat = await h.cmd<{ id: string; model: string }>({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: 'outside-4' });
+    expect(h.engine.snapshot().chats.find((c) => c.id === chat.id)!.card.knows).toMatch(/^An earlier chat: \S/); // all that other chats can know of it
     expect(chat.model).toBe('gemini-neon');
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 })).map((e) => e.item);
     expect(items).toEqual([{ type: 'note', text: 'The CLI does not say which model this chat used, so it continues on gemini-neon.' }]);
