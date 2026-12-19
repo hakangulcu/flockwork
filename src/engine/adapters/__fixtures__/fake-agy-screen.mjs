@@ -12,7 +12,8 @@
 // over, QUESTION asks the user ("1"), TOOL calls the app's
 // list_chats, EDIT changes a file, FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
-// a command that outlives the turn, anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
+// a command that outlives the turn, AGENTS starts a subagent that starts another (they work until the file <record>.end is
+// there, and agy then goes on by itself), anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
 // /model <level> sets that, and /clear and /exit do what they do. Two Esc open the rewind menu: Enter in it is recorded.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -72,8 +73,8 @@ const say = (state, kind, msg) => {
   process.stdout.write(signal(state, kind, msg));
   title();
 };
-const log = (entry) => {
-  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', session, '.system_generated/logs');
+const log = (entry, of = session) => {
+  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', of, '.system_generated/logs');
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString().replace(/\.\d+/, ''), ...entry }) + '\n');
 };
@@ -112,7 +113,43 @@ async function run(text) {
   if (waiting.length) await run(waiting.join('\n'));
 }
 
+// One subagent in the log of its own session, as agy 1.6.1 writes it.
+const child = (id) => ({
+  told: (text) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: text }, id),
+  calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name, args }] }, id),
+  gets: (content) => log({ source: 'MODEL', type: 'GENERIC', content }, id),
+  says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', content }, id),
+});
+const created = (id) => `Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}`;
+async function agents(lead, deep) {
+  lead.told('do lead');
+  lead.calls('invoke_subagent', { Prompt: 'do deep', Role: 'Deep job', TypeName: 'self' });
+  lead.gets(created(deep.id));
+  lead.says('waiting');
+  deep.told('do deep');
+  deep.calls('run_command', { CommandLine: 'npm test' });
+  while (!fs.existsSync(`${scenario.record}.end`)) await sleep(10);
+  deep.gets('ok');
+  deep.calls('send_message', { Message: 'deep is done', Recipient: lead.id });
+  deep.gets('Message sent');
+  deep.says('told it');
+  lead.told('deep is done');
+  lead.calls('send_message', { Message: 'lead is done', Recipient: session });
+  lead.gets('Message sent');
+  lead.says('told it');
+  say('working');
+  log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'lead is done' });
+  model({ content: 'all done' });
+  say('done', null, 'all done');
+}
+
 async function work(word, text, more) {
+  if (word === 'AGENTS') {
+    const [lead, deep] = [randomUUID(), randomUUID()].map((id) => ({ id, ...child(id) }));
+    call('invoke_subagent', { Prompt: 'do lead', Role: 'Lead job', TypeName: 'research' });
+    result({ content: created(lead.id) });
+    void agents(lead, deep);
+  }
   if (word === 'HOLD') {
     call('run_command', { CommandLine: 'sleep 99' });
     const late = await more;
