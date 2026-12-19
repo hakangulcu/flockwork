@@ -101,6 +101,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   // While agents of its own work, agy is idle, and goes on by itself with what each reports: the turn is not over before the
   // last, as without a screen.
   private readonly agents: GeminiAgents;
+  private ran = false; // agy or one of its subagents was at work at the last look
   // As in gemini.ts: the last texts with no tool call between them, and those from before a message that came during the turn.
   private lastTexts: string[] = [];
   private textOpen = false;
@@ -716,6 +717,9 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.readState();
     this.readLog();
     this.agents.look();
+    const runs = this.busy || this.agents.running;
+    if (this.ran && !runs) this.emit({ type: 'agents_rest' });
+    this.ran = runs;
     this.settings();
     // Work or a question that only a command printed: agy itself is idle.
     if (this.ready && ['blocked', 'working'].includes(this.signal.state) && !this.calls.length && this.known.agent_state === 'idle' && Date.now() - this.signal.at > FALSE_MS) this.corrected('idle');

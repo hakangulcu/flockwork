@@ -14,6 +14,7 @@ type Json = Record<string, any>;
 const QUIET_MS = 3_000; // after a last word without a message to its parent, it is done
 const REPORT_MS = 1_500; // the log of the session it told shows that within this
 const SILENT_MS = 30 * 60_000; // no turn waits longer for an agent whose log, and those of its own, do not grow
+const NO_LOG_MS = 60_000; // its log comes within seconds
 const FAILED_MS = 10_000; // agy tries again by itself after an error
 
 interface Child {
@@ -29,6 +30,7 @@ interface Child {
   final: boolean; // its last word called no tool
   failed: boolean; // its last step is an error
   at: number; // when its log last grew
+  seen: boolean; // it has a log
   endedAt: number;
   held: boolean; // the turn that it was started in waits for it
   read: boolean; // its parent has read what it told
@@ -47,7 +49,7 @@ export class GeminiAgents {
   started(parent: string, call: Call, result: string): void {
     const id = /"conversationId"\s*:\s*"([\w-]+)"/.exec(result)?.[1];
     if (call.name !== 'invoke_subagent' || !id || this.children.has(id)) return;
-    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child)), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), endedAt: 0, held: true, read: false };
+    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child)), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
     this.read(child);
@@ -92,6 +94,7 @@ export class GeminiAgents {
   private read(child: Child): void {
     for (const line of child.tail.read()) {
       child.at = Date.now();
+      child.seen = true;
       try {
         this.onLine(child, line);
       } catch {
@@ -106,12 +109,11 @@ export class GeminiAgents {
       child.answer = null;
       child.read = false;
       child.tasks.delete(/ sender=([\w/-]+) /.exec(String(l.content ?? ''))?.[1] ?? '');
-      if (child.working) return;
-      child.working = true;
-      this.works(child);
+      this.wakes(child);
     } else if (l.type === 'PLANNER_RESPONSE') {
       child.failed = l.status === 'ERROR';
       if (child.failed) return;
+      this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
       const calls = callsIn(l, child.id, this.server);
       for (const call of calls) {
@@ -136,6 +138,16 @@ export class GeminiAgents {
     return Date.now() - child.at > SILENT_MS && [...this.children.values()].every((c) => c.parent !== child.id || !c.working || this.silent(c));
   }
 
+  get running(): boolean {
+    return [...this.children.values()].some((c) => c.working);
+  }
+
+  private wakes(child: Child): void {
+    if (child.working) return;
+    child.working = true;
+    this.works(child);
+  }
+
   private works({ id, call }: Child): void {
     this.item({ type: 'subagent', callId: call.callId, status: 'started', description: String(call.args.Role ?? ''), agentId: id, kind: String(call.args.TypeName ?? '') });
   }
@@ -145,7 +157,7 @@ export class GeminiAgents {
     const quiet = Date.now() - child.at;
     const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
     if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
-    if ((child.failed && quiet > FAILED_MS) || this.killed(child)) this.ended(child, 'failed');
+    if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS) || this.killed(child)) this.ended(child, 'failed');
   }
 
   private ended(child: Child, status: 'done' | 'failed'): void {

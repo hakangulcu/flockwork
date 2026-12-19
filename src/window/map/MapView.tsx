@@ -197,7 +197,8 @@ export function MapView(props: MapProps) {
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
   };
-  const cards = useMemo(() => JSON.stringify(Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y])), [board]); // where they stand: agents under a card change none of it
+  // Where the cards and the tasks' frames stand: agents under a card change none of it.
+  const cards = useMemo(() => JSON.stringify([Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y]), board.regs.map((r) => [r.t, r.x, r.y, r.w, r.h])]), [board]);
   const last = useRef<{ cards: string; room: Area; view: string; fitKey: number; sel: string | null; showKey: number }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;

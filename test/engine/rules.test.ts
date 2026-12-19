@@ -195,6 +195,9 @@ describe('the chat that already knows', () => {
     await told('Press', 'Report on the weather of the week');
     for (const [n, text] of noise.entries()) await told(`Noise ${n}`, text);
 
+    // Its turn is over, but an agent of its works on: it can take an ask.
+    h.proc('Desk').emit({ type: 'item', item: { type: 'subagent', callId: 'c1', status: 'started', description: 'look', agentId: 'a1', kind: 'Explore' } });
+    expect(h.chat('Desk')).toMatchObject({ state: 'working', quietSince: null });
     expect(nudge('Lead', 'Count the heron blinks', LONG)).toBe(
       '[From the app] Not started yet. "Desk" seems to know this already, ask it first:\n- "Desk": lately asked: "The heron lamp blinks 41 times"\n' +
         'It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes, make the same call again: it goes through now.',

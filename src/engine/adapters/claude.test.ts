@@ -66,6 +66,28 @@ const result = (extra: object = {}) => ({
 });
 
 describe('claude adapter', () => {
+  it('an agent that went to the background while its call ran outlives the turn, and its end is told', async () => {
+    const task = (subtype: string, extra: object) => ({ out: { type: 'system', subtype, task_id: 't1', tool_use_id: 'toolu_A', ...extra } });
+    const { start } = setup({
+      turns: [
+        [
+          assistant([{ type: 'tool_use', id: 'toolu_A', name: 'Agent', input: { description: 'Look around' } }]),
+          task('task_started', { description: 'Look around', subagent_type: 'Explore', is_backgrounded: false }),
+          task('task_updated', { patch: { is_backgrounded: true } }),
+          toolResult('toolu_A', 'Async agent launched successfully.'),
+          result(),
+          assistant([{ type: 'tool_use', id: 'toolu_B', name: 'Read', input: { file_path: 'a' } }], 'toolu_A'),
+          task('task_notification', { status: 'completed', handback_report: { text: 'found it' } }),
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'done');
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
+  });
+
   it('maps a turn of stream-json to transcript items and events', async () => {
     const { start } = setup({
       turns: [

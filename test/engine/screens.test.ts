@@ -597,12 +597,26 @@ it('shows the agents under a chat, also two of one type that start at once, unti
 it('an agent in the background outlives the turn, ends on its own, and stays while the CLI goes on with its answer', async () => {
   await begin();
   await send('AGENTS behind');
-  await answered('done: AGENTS behind');
+  await until('the end of its turn', async () => (await said()).includes('done: AGENTS behind') && h.chat('A').step?.text === '4 agents at work');
   await inTree();
+  expect(h.chat('A').state).toBe('working');
   expect(Object.values(agents()).every((a) => a.state === 'working')).toBe(true);
   letAgentsEnd();
   await until('its own turn', async () => (await said()).some((t) => t.startsWith('done: <agent-message')));
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its end');
+  expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: expect.stringContaining('done: <agent-message') }]);
   expect(Object.values(agents()).map((a) => a.state)).toEqual(['done', 'done', 'done', 'done']);
+});
+
+it('an agent that ended and is woken in the same turn goes on after it, and its end is seen', async () => {
+  await begin();
+  await send('WAKE now');
+  await until('the end of its turn', async () => (await said()).includes('done: WAKE now') && h.chat('A').step?.text === '1 agent at work');
+  expect(agents().woken).toMatchObject({ name: 'the woken job', state: 'working' });
+  letAgentsEnd();
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its end');
+  expect(agents().woken).toMatchObject({ state: 'done' });
+  expect((await items()).findLast(({ item }) => item.type === 'subagent')?.item).toMatchObject({ status: 'done', text: 'second answer' });
 });
 
 it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
@@ -613,11 +627,11 @@ it('Esc, a crash and a stop leave no agent working, and a restart of the engine 
   await keys('\x1b');
   await h.waitFor(over, 'ended by Esc');
   await send('AGENTS behind');
-  await h.waitFor(() => h.chat('A').state === 'finished_unread' && agents().deep?.step === 'Running npm test', 'the agents');
+  await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   process.kill(starts().at(-1)!.pid, 'SIGKILL');
   await h.waitFor(() => h.chat('A').state === 'crashed' && over(), 'the crash');
   await send('AGENTS behind');
-  await h.waitFor(() => h.chat('A').state === 'finished_unread' && agents().deep?.step === 'Running npm test', 'the agents');
+  await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   expect(over()).toBe(true);
   const { dataDir } = h;

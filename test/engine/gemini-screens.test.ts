@@ -281,7 +281,7 @@ it('a turn goes on while a subagent works, so an ask gets what it found; a stop 
   await until('its last word', async () => (await said()).filter((t) => t === 'my subagent counts').length === 2);
   await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
   await send('next');
-  await answered('done: next');
+  await until('its answer', async () => (await said()).includes('done: next')); // it counts as working: its subagent does
   expect(starts()).toHaveLength(2); // the same CLIs
 });
 
@@ -318,7 +318,7 @@ it('while a subagent works, a message is answered and the turn goes on; with /cl
   expect(await counted).toMatch(/my subagent counts[^]*done: hello there[^]*it counted 42/);
   expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
   await send('new work', 'B');
-  await answered('done: new work', 'B');
+  await until('its answer', async () => (await said('B')).includes('done: new work'));
 });
 
 it('shows a subagent and the one it started, with what they do and answer', async () => {
@@ -332,6 +332,7 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   ]);
   letAgentsEnd();
   await answered('all done');
-  await h.waitFor(() => agents().every((a) => a.state === 'done'), 'their end');
+  expect(agents().every((a) => a.state === 'done')).toBe(true);
+  expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: 'all done' }]);
   expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
 });
