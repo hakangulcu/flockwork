@@ -817,7 +817,7 @@ class GeminiChat implements ChatProcess {
     this.permissions.clear();
     this.connection.close();
     const error = this.stopping ? null : this.stderr.value || `agy exited unexpectedly (${signal ?? `code ${code}`})`;
-    this.hub.emit({ type: 'exit', code, error });
+    this.hub.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error });
   }
 }
 

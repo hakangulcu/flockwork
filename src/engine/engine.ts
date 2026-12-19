@@ -50,6 +50,7 @@ import {
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
+import { withoutSecrets, withoutTexts } from '../shared/clean.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, type AccountEntry } from './accounts.js';
@@ -281,6 +282,8 @@ const closedText = (why: string, question: string): string =>
   `${why} before the user answered: "${question}" Nothing was sent, and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.`;
 
 const short = (id: string): string => id.slice(0, 8);
+// Every text in a transcript item, also in a tool's input.
+const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : []);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
 const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
 
@@ -401,6 +404,7 @@ export class Engine {
         });
         chat.state = 'finished_unread';
         chat.unread = true;
+        this.log(`${this.who(chat.id, chat)} was cut off in its turn when the app or its engine ended`);
       } else if ((chat.state === 'account_limit' && !chat.limitResetsAt) || chat.state === 'starting') {
         // Without a reset time the next turn finds out again. A start had no turn yet.
         chat.state = 'idle';
@@ -456,7 +460,9 @@ export class Engine {
       if (m.status === 'queued' && this.chats.has(m.to)) continue;
       const to = this.chats.get(m.to) ?? this.removed.get(m.to);
       this.store.atomic(() => {
-        this.store.putMessage({ ...m, status: 'failed', statusReason: 'It was lost when the app closed.' });
+        const lost: Message = { ...m, status: 'failed', statusReason: 'It was lost when the app closed.' };
+        this.store.putMessage(lost);
+        this.logFailed(lost);
         if (!this.chats.has(m.from)) return;
         this.dropNotes(m); // one from a stop says that its answer comes
         note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`);
@@ -576,9 +582,9 @@ export class Engine {
             testedVersion: probe.installed ? probe.testedVersion : null,
           });
           const problem = accountProblem(account);
-          if (problem) this.log(`${account.name}: ${problem.what}`);
-          else if (!probe.cliVersion) this.log(`${account.name}: could not read the CLI version`);
-          else if (!probe.testedVersion) this.log(`${account.name}: CLI version ${probe.cliVersion} is untested`);
+          const version = probe.cliVersion ? `CLI version ${probe.cliVersion} (${probe.testedVersion ? 'tested' : 'untested'})` : 'could not read the CLI version';
+          const cli = [version, ...(probe.models.length ? [] : ['it listed no models'])];
+          this.log(`${account.name}: ${[...(problem ? [problem.what] : []), ...(probe.installed ? cli : [])].join('; ')}`);
         } catch (err) {
           // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
           // "not installed" without throwing, so a probe that throws found its CLI.
@@ -729,6 +735,39 @@ export class Engine {
     this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
   }
 
+  /* ---------- the log ---------- */
+
+  // The app keeps these lines in a file. Never in them: what a chat was told, wrote, ran or read, and no key.
+
+  private who(id: Id, chat = this.chats.get(id) ?? this.removed.get(id)): string {
+    return chat ? `"${plainName(chat.name)}" (${short(chat.id)})` : id === 'user' || id === 'app' ? `the ${id}` : short(id);
+  }
+
+  // What a chat's CLI said, for the log: the end of it, as that says why it failed. A CLI may quote what it was given.
+  private said(chat: Chat, text: string): string {
+    try {
+      // Not the error itself, which the transcript can have already.
+      const items = this.store.lastTranscript(chat.id, 50).filter((i) => i.type !== 'error' && !(i.type === 'note' && i.text === text));
+      const known = [this.instructionsFor(chat), ...items.flatMap(textsIn)];
+      const said = withoutTexts(withoutSecrets(text.trim()).slice(-700), known);
+      return said.length > 500 ? `…${said.slice(-500)}` : said;
+    } catch {
+      return '(left out: it could not be checked for message texts)';
+    }
+  }
+
+  private logEnd(chat: Chat, { code, signal, error, byUser }: Extract<ChatProcessEvent, { type: 'exit' }>): void {
+    const how = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
+    const why = byUser ? ', by the user on its screen' : error === null ? ', as the app asked' : `, not asked for: ${this.said(chat, error)}`;
+    this.log(`${this.who(chat.id, chat)}: its CLI ended (${how})${why}`);
+  }
+
+  // The reason the user sees, without what a CLI or another chat wrote into it.
+  private logFailed(m: Message): void {
+    const why = m.statusReason?.replace(/( with an error| before it answered| take the message): .*/s, '$1.') ?? 'the cause is not known';
+    this.log(`${m.kind} ${short(m.id)} from ${this.who(m.from)} to ${this.who(m.to)} failed: ${why}`);
+  }
+
   /* ---------- records ---------- */
 
   private iso(): string {
@@ -748,6 +787,7 @@ export class Engine {
   private saveMessage(message: Message): Message {
     this.store.putMessage(message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
+    if (message.status === 'failed') this.logFailed(message);
     return message;
   }
 
@@ -765,6 +805,10 @@ export class Engine {
   }
 
   private transcript(chatId: Id, item: TranscriptItem): void {
+    if (item.type === 'permission_request') {
+      // agy may give a title where the name is missing, and that can hold the command.
+      this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
+    } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
     this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, this.iso(), item) });
   }
 
@@ -979,8 +1023,19 @@ export class Engine {
         r.proc = proc;
         chat.runs = proc.screen ? 'screen' : 'plain';
         if (proc.screen) this.screens.started(chat.id, proc.screen);
+        this.log(
+          `${this.who(chat.id)} started: ${account.provider} ${account.cliVersion ?? 'of unknown version'} of ${account.name}, ` +
+            `${proc.screen ? 'on a screen' : 'without a screen'}, ${chat.sessionId ? 'resumed' : 'new'} (pid ${proc.pid ?? 'unknown'})`,
+        );
+        let ended = false;
+        const onEnd = (event: ChatProcessEvent) => {
+          if (event.type !== 'exit' || ended) return;
+          ended = true;
+          this.logEnd(chat, event);
+        };
         void this.rememberPid(chat.id, proc.pid, () => r.proc === proc);
         r.unsubscribe = proc.on((event) => {
+          onEnd(event);
           if (event.type === 'partial') {
             if (r.proc === proc) this.showLive(chat.id, event.kind, event.text); // nothing else: it is no sign of work done, and not stored
             return;
@@ -991,6 +1046,7 @@ export class Engine {
             this.log(`handling a ${event.type} event of "${chat.name}" failed: ${String(err)}`);
           }
         });
+        proc.on(onEnd); // also when the engine has let go of it
         // One that was started again goes back to what it was.
         if (chat.state === 'starting') chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
         this.saveChat(chat);
@@ -1001,6 +1057,7 @@ export class Engine {
         r.starting = false;
         r.startPromise = null;
         const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
+        this.log(`${this.who(chat.id, chat)} could not start: ${this.said(chat, text.slice('Could not start: '.length))}`);
         this.transcript(chat.id, { type: 'error', text });
         chat.state = 'crashed';
         this.saveChat(chat);
@@ -1048,6 +1105,9 @@ export class Engine {
         return;
       }
       case 'waits':
+        // agy's own questions come with what it wants to do.
+        if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
+        else if (chat.screenWaits) this.log(`${this.who(chatId)} waits for the user no more`);
         chat.screenWaits = event.why;
         this.saveChat(chat);
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
@@ -1268,6 +1328,7 @@ export class Engine {
     const { contextTokens, contextWindow } = usage;
     r.inTurn = false;
     if (error) {
+      this.log(`${this.who(chat.id)}: its turn broke off: ${this.said(chat, error)}`);
       r.cut = r.turn;
       r.failed = new Set([...(r.given ?? []), ...r.sentNow.map((d) => d.messageId)]);
     }
@@ -1631,6 +1692,7 @@ export class Engine {
       if (now - r.lastSign < this.quietMs) continue;
       if (!chat.quietSince) {
         chat.quietSince = new Date(r.lastSign).toISOString();
+        this.log(`${this.who(id)} has given no sign in its turn for ${span(now - r.lastSign)}`);
         this.showStep(chat, chat.step);
       }
       this.tellQuiet(chat, r);
@@ -1818,6 +1880,7 @@ export class Engine {
     r.limitTold = !resetsAt;
     const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
     const when = resetsAt ? new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+    this.log(`${this.who(chat.id)} is at the limit of ${account}, ${when ? `until ${when}` : 'it does not say until when'}`);
     this.notify(chat, `${chat.name} hit the account limit`, `${account} is at its limit${when ? ` until ${when}` : ''}.`);
   }
 
@@ -2002,6 +2065,7 @@ export class Engine {
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
       r.inTurn = false;
       chat.step = null;
+      this.log(`${this.who(chat.id)} could not take a message: ${this.said(chat, String(err))}`);
       this.transcript(chat.id, { type: 'error', text: reason });
       for (const rec of this.takeWaiting(r, false)) this.failAsk(rec, reason);
       r.given = null;
@@ -4346,13 +4410,16 @@ export class Engine {
       }
       case 'answer_permission': {
         const r = this.runtime(cmd.chatId);
+        const answered = () => this.log(`${this.who(cmd.chatId)}: request ${cmd.requestId.slice(-8)} was ${cmd.allow ? 'allowed' : 'denied'}`);
         if (r.pairs.has(cmd.requestId)) {
+          answered();
           this.answerPair(r, cmd.requestId, cmd.allow);
           return null;
         }
         if (cmd.requestId.startsWith(PAIR)) throw new Error('That request is not open any more: nothing was sent.');
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
+        answered();
         r.permissionRequests.delete(cmd.requestId);
         this.afterAnswer(this.chat(cmd.chatId), r); // another request may still wait for the user
         return null;

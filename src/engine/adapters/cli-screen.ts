@@ -234,7 +234,7 @@ export abstract class CliScreen {
     clearTimeout(this.confirmTimer);
     const byUser = !this.stopping && this.ready && code === 0 && !signal;
     const said = this.ready ? '' : stripVTControlCharacters(this.firstOutput).split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).slice(-5).join('\n');
-    this.emit({ type: 'exit', code, error: this.stopping || byUser ? null : said || `${this.cli} exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})`, ...(byUser ? { byUser } : {}) });
+    this.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error: this.stopping || byUser ? null : said || `${this.cli} exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})`, ...(byUser ? { byUser } : {}) });
     this.child.emit('exit');
   }
 

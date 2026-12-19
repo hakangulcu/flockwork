@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { oneLine } from '../shared/clean.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
@@ -15,7 +16,7 @@ import { parseOrigins, startServer } from './server.js';
 import { Store } from './store.js';
 
 const log = (line: string): void => {
-  process.stderr.write(`[engine] ${line}\n`);
+  process.stderr.write(`[engine] ${oneLine(line)}\n`);
 };
 
 async function main(): Promise<void> {
