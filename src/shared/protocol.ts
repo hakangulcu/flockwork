@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 /* ---------- basics ---------- */
 
@@ -221,9 +221,9 @@ export interface Chat {
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
-  // Ask first: the Auto chats the user let it give work to, and its GIVE_WORK requests still open (also between turns).
-  givesWorkTo?: Id[];
-  openRequests?: { requestId: string; question: string }[];
+  givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
+  // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
+  openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
@@ -315,6 +315,10 @@ export interface Message {
 // The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
 // { question }.
 export const GIVE_WORK = 'give_work';
+// Another one: may two chats go on that wrote to each other LOOP_MESSAGES times without a word from the user?
+export const GO_ON = 'go_on';
+export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON];
+export const LOOP_MESSAGES = 20;
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -447,6 +451,7 @@ export interface AppState {
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
+  loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
 }
 
@@ -463,6 +468,7 @@ export type EngineEvent =
   | { type: 'transcript'; event: TranscriptEvent }
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'own_screen'; provider: Provider; on: boolean }
+  | { type: 'loop_brake'; on: boolean }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number } }
@@ -530,6 +536,7 @@ export type WindowCommandBody =
   | { type: 'type_screen'; chatId: Id; data: string }
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
+  | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
   | { type: 'run_shell'; chatId: Id; command: string }

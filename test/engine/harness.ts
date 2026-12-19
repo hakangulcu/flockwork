@@ -330,6 +330,7 @@ export async function startHarness(
     quietCheckMs?: number;
     interruptMs?: number;
     limitRetryMs?: number;
+    loopMessages?: number;
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
@@ -365,6 +366,7 @@ export async function startHarness(
     quietCheckMs: opts.quietCheckMs,
     interruptMs: opts.interruptMs,
     limitRetryMs: opts.limitRetryMs,
+    loopMessages: opts.loopMessages,
     now: opts.now,
     worktreesDir: worktrees,
     home: dataDir,

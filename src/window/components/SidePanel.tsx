@@ -1,6 +1,7 @@
 // The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import { LOOP_MESSAGES } from '../../shared/protocol';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
@@ -607,6 +608,20 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
             </div>
           );
         })}
+        <h3 style={{ marginTop: 18 }}>Chats that write to each other</h3>
+        <div className="seg" role="group" aria-label="Chats that write to each other">
+          <button aria-pressed={model.app.loopBrake} onClick={() => void run({ type: 'set_loop_brake', on: true })}>
+            Ask me after {LOOP_MESSAGES} messages
+          </button>
+          <button aria-pressed={!model.app.loopBrake} onClick={() => void run({ type: 'set_loop_brake', on: false })}>
+            Never ask
+          </button>
+        </div>
+        <p className="note" style={{ margin: '6px 0' }}>
+          {model.app.loopBrake
+            ? `When two chats have written to each other ${LOOP_MESSAGES} times without a word from you, they wait and you are asked whether they go on.`
+            : 'Two chats that go in circles do so until you stop them or the account hits its limit.'}
+        </p>
       </div>
     </>
   );

@@ -7,7 +7,7 @@ import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fix
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { Store } from '../../src/engine/store.js';
-import { GIVE_WORK, type TranscriptItem } from '../../src/shared/protocol.js';
+import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -1653,16 +1653,16 @@ describe('account limits', () => {
   });
 });
 
-describe('an Ask first chat that gives an Auto chat work', () => {
-  const card = (name: string) =>
-    h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === h.chat(name).id && e.event.item.type === 'permission_request' ? [e.event.item] : []));
-  const answer = (name: string, allow: boolean) => h.cmd({ type: 'answer_permission', chatId: h.chat(name).id, requestId: card(name).at(-1)!.requestId, allow });
-  const askFirst = (name: string) => h.cmd({ type: 'set_permission_mode', chatId: h.chat(name).id, mode: 'manual' });
-  // Each turn makes the calls its message lists, at the same time, and returns their results.
-  const caller = async (_p: string, ctx: TurnContext) => JSON.stringify(await Promise.all((JSON.parse(_p) as [string, object][]).map(([tool, args]) => ctx.call(tool, args as Record<string, unknown>))));
-  const call = (name: string, ...calls: [string, object][]) => say(name, JSON.stringify(calls));
-  const results = async (name: string, n = 0) => JSON.parse(await h.waitFor(resultOf(name, n), `${name} turn ${n}`)) as ToolReply[];
+const card = (name: string) =>
+  h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === h.chat(name).id && e.event.item.type === 'permission_request' ? [e.event.item] : []));
+const answer = (name: string, allow: boolean) => h.cmd({ type: 'answer_permission', chatId: h.chat(name).id, requestId: card(name).at(-1)!.requestId, allow });
+const askFirst = (name: string) => h.cmd({ type: 'set_permission_mode', chatId: h.chat(name).id, mode: 'manual' });
+// Each turn makes the calls its message lists, at the same time, and returns their results.
+const caller = async (_p: string, ctx: TurnContext) => JSON.stringify(await Promise.all((JSON.parse(_p) as [string, object][]).map(([tool, args]) => ctx.call(tool, args as Record<string, unknown>))));
+const call = (name: string, ...calls: [string, object][]) => say(name, JSON.stringify(calls));
+const results = async (name: string, n = 0) => JSON.parse(await h.waitFor(resultOf(name, n), `${name} turn ${n}`)) as ToolReply[];
 
+describe('an Ask first chat that gives an Auto chat work', () => {
   it('asks the user once for the pair, as a permission request that names both, and keeps the yes; a chat it opens asks first too', async () => {
     h = await startHarness({ quietMs: 40, quietCheckMs: 5 });
     await h.setup({ X: 'Claude Work', Y: 'Claude Personal', Z: 'Claude Personal' });
@@ -1806,6 +1806,267 @@ describe('an Ask first chat that gives an Auto chat work', () => {
     expect(h.turns.filter((t) => t.chat === 'Kid')).toHaveLength(1);
     await say('Kid', 'hi');
     expect((await h.waitFor(() => h.turns.filter((t) => t.chat === 'Kid')[1], 'Kid goes on')).prompt).toBe(gone('"Boss" interrupted you', 'Kid'));
+  });
+});
+
+// The tests let two chats write to each other twice; the app's own number is 20.
+describe('two chats that write to each other without a word from the user', () => {
+  const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+  // Outside a turn: a turn from the user would be their word.
+  const tellAs = (from: string, chat: string, message: string) => h.engine.toolTell(h.chat(from).id, { chat, message, reason: 'r' });
+  const pause = () => new Promise((r) => setTimeout(r, 50));
+  const start = async (opts: Parameters<typeof startHarness>[0] = {}) => {
+    h = await startHarness({ loopMessages: 2, ...opts });
+    await h.setup({ X: 'Claude Work', Y: 'Claude Personal', Z: 'Claude Personal' });
+    for (const n of ['X', 'Y']) h.scripts.set(n, (p, ctx) => (p.includes('\n[[') ? caller(p.split('\n').at(-1)!, ctx) : `heard: ${p}`));
+  };
+  // All that the two may send, each in a turn that has ended.
+  const twice = async (from: string, to: string) => {
+    for (const n of [1, 2]) {
+      await tellAs(from, to, `no. ${n}`);
+      await h.waitFor(() => turnsOf(to)[n - 1]?.result, `${to} read it`);
+    }
+  };
+  // Then X asks Y once more in a turn that Z started, and waits for the user.
+  const third = async () => {
+    await twice('X', 'Y');
+    await tellAs('Z', 'X', JSON.stringify([['ask', { chat: 'Y', message: 'three' }]]));
+    await h.waitFor(() => card('X').length, 'the card');
+  };
+
+  it('wait for the user after so many messages, also in Auto, and nothing else does; a yes sends the message and counts from zero', async () => {
+    await start();
+    h.scripts.set('Y', (p) => p.split('\n').at(-1)!);
+    await twice('X', 'Y');
+    await tellAs('Z', 'X', JSON.stringify([['ask_many', { asks: ['Y', 'Z'].map((chat) => ({ chat, message: 'job', reason: 'r' })) }]]));
+    await h.waitFor(() => card('X').length && turnsOf('Z')[0]?.result, 'the card, and the other ask');
+    const question = 'X and Y have written to each other 2 times without a word from you. Let them go on?';
+    expect(card('X')).toEqual([{ type: 'permission_request', requestId: expect.any(String), tool: GO_ON, input: { question } }]);
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission', openRequests: [{ question }] });
+    expect(h.events.filter((e) => e.type === 'notify' && e.chatId === h.chat('X').id)).toEqual([expect.objectContaining({ body: question })]);
+    // A change of mode is no answer.
+    await askFirst('Y');
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat('Y').id, mode: 'auto' });
+    await pause();
+    expect(turnsOf('Y')).toHaveLength(2);
+
+    await answer('X', true);
+    expect((await results('X'))[0]!.text).toContain('Your ask to "Y" returned:\njob');
+    expect(turnsOf('Y')).toHaveLength(3);
+    // That one was the first of the next two, and both directions count.
+    await tellAs('Y', 'X', 'four');
+    void tellAs('Y', 'X', 'five').catch(() => {});
+    await h.waitFor(() => card('Y').length, 'the card of Y');
+    expect(card('X')).toHaveLength(1);
+  });
+
+  it('a no ends it: the call says so, and nobody is asked again until the user writes to one of the two', async () => {
+    await start();
+    await third();
+    await answer('X', false);
+    const no = 'Refused: the user said no, you and "Y" may not write to each other any more until the user writes to one of you. Do not try again: finish with what you have and say where things stand.';
+    expect(await results('X')).toEqual([{ isError: true, text: no }]);
+
+    await expect(tellAs('X', 'Y', 'again')).rejects.toThrow(no);
+    await expect(tellAs('Y', 'X', 'again')).rejects.toThrow('Refused: the user said no, you and "X"');
+    expect([...card('X'), ...card('Y')]).toHaveLength(1);
+
+    await say('Y', 'hi');
+    expect((await tellAs('X', 'Y', 'again')).text).not.toContain('Refused');
+  });
+
+  it('answers do not count and are never held: to an ask, to a question back, with a ticket, or a tell the app holds back', async () => {
+    await start({ loopMessages: 3 });
+    const replies: ToolReply[] = [];
+    h.scripts.set('Y', async (p, ctx) => {
+      if (!p.includes('circle')) return 'ok';
+      replies.push(await ctx.call('tell', { chat: 'X', message: 'progress' }));
+      return (await ctx.call('ask', { chat: 'X', message: 'which one?' })).text; // the second
+    });
+    h.scripts.set('X', async (p, ctx) => {
+      if (p !== 'go') return caller(p, ctx);
+      await ctx.call('ask', { chat: 'Y', message: 'circle' }); // the first
+      return (await ctx.call('ask', { chat: 'Y', message: 'the red one' })).text; // an answer
+    });
+    await say('X', 'go');
+    expect(await h.waitFor(resultOf('X'), 'the circle ends')).toContain('the red one');
+    expect(replies[0]!.text).toContain('Not sent: "X" asked you');
+    // The third comes in the middle of a turn of X, which answers it with tell.
+    const work = gate();
+    h.scripts.set('X', async (p, ctx) => (p.includes('work') ? (await work.promise, (await ctx.call('tell', { chat: 'Y', message: 'the answer' })).text) : 'ok'));
+    await tellAs('Z', 'X', 'work');
+    await h.waitFor(() => turnsOf('X').length === 2, 'X works');
+    const got = h.engine.toolAsk(h.chat('Y').id, { chat: 'X', message: 'quick one', reason: 'r' });
+    await h.waitFor(() => h.proc('X').sentNow.length, 'the question in its turn');
+    work.open();
+    expect(await got).toMatchObject({ text: 'the answer' });
+    expect([...card('X'), ...card('Y')]).toEqual([]);
+    void tellAs('X', 'Y', 'the fourth').catch(() => {});
+    await h.waitFor(() => card('X').length, 'the card');
+  });
+
+  it('that both send at the same moment ask the user once, and the yes sends both', async () => {
+    await start({ quietMs: 40, quietCheckMs: 5 });
+    const both = gate();
+    const replies: Record<string, ToolReply> = {};
+    for (const [me, other] of [['X', 'Y'], ['Y', 'X']] as const) {
+      h.scripts.set(me, async (p, ctx) => {
+        if (p !== 'go') return 'ok';
+        await ctx.call('tell', { chat: other, message: 'first' });
+        await both.promise;
+        replies[me] = await ctx.call('tell', { chat: other, message: `last of ${me}` });
+        return 'done';
+      });
+    }
+    await Promise.all([say('X', 'go'), say('Y', 'go')]);
+    await h.waitFor(() => h.proc('X').sentNow.length && h.proc('Y').sentNow.length, 'both wrote');
+    both.open();
+    const asker = await h.waitFor(() => ['X', 'Y'].find((n) => card(n).length), 'the card');
+    await pause();
+    expect([...card('X'), ...card('Y')]).toHaveLength(1);
+    expect(replies).toEqual({});
+    expect([h.chat('X').quietSince, h.chat('Y').quietSince]).toEqual([null, null]); // both wait for the user
+    await answer(asker, true);
+    await h.waitFor(() => replies.X && replies.Y, 'both calls return');
+    expect([replies.X!.isError, replies.Y!.isError]).toEqual([false, false]);
+    expect([...card('X'), ...card('Y')]).toHaveLength(1);
+  });
+
+  it.each([
+    ['X', 'the request is closed', 'the request is closed'],
+    ['Y', 'Refused: the user stopped "Y"', 'the request is closed'],
+  ])('a stop of %s ends its own calls; the request goes only with the chat that shows it, and a yes starts no stopped chat', async (stopped, x, y) => {
+    await start();
+    await twice('X', 'Y');
+    const calls = Promise.allSettled([tellAs('X', 'Y', 'three'), tellAs('Y', 'X', 'three')]);
+    await h.waitFor(() => card('X').length, 'the card');
+    await pause();
+    await h.cmd({ type: 'stop_chat', chatId: h.chat(stopped).id });
+    expect(h.chat('X').openRequests).toHaveLength(stopped === 'X' ? 0 : 1);
+    if (stopped === 'Y') await answer('X', true);
+    expect(await calls).toEqual([x, y].map((text) => ({ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining(text) }) })));
+    expect(h.chat(stopped).state).toBe('stopped');
+  });
+
+  it('what the user writes to one of them is their word: the message goes out, and the chat reads the user at once', async () => {
+    await start();
+    const work = gate();
+    h.scripts.set('Y', async (p) => (p.includes('three') ? (await work.promise, 'late') : 'ok'));
+    await third();
+    await say('X', 'also this');
+    expect((await results('X'))[0]!.text).toContain('"Y" has not answered yet.'); // a ticket, not another wait
+    expect(h.proc('X').sentNow).toEqual(['also this']);
+    expect(h.chat('X').openRequests).toEqual([]);
+    work.open();
+    await h.waitFor(() => turnsOf('X').some((t) => t.prompt.includes('late')), 'the answer');
+  });
+
+  it.each(['X', 'Y'])('the request closes also when its call has returned and the user writes to %s; the chat hears that it may go on', async (to) => {
+    await start({ askWaitMs: 60 });
+    await third();
+    expect((await results('X'))[0]!.text).toContain('The user has not said yet whether you and "Y" may go on: you wrote to each other 2 times without a word from them. Nothing was sent.');
+    expect(h.chat('X')).toMatchObject({ state: 'needs_permission' });
+    await say(to, 'hi');
+    expect(h.chat('X').openRequests).toEqual([]);
+    const next = await h.waitFor(() => turnsOf('X')[1], 'X goes on');
+    expect(next.prompt).toContain(`The user wrote to ${to === 'X' ? 'you' : '"Y"'}: you and "Y" may write to each other again. Nothing was sent before: send it now if it is still needed.`);
+    await h.waitFor(() => next.result, 'it ends');
+    await pause();
+    expect(turnsOf('X')).toHaveLength(2);
+  });
+
+  it.each([
+    ['a message in the middle of its turn', true, () => say('X', 'how is it going?')],
+    ['an answer to its question', true, () => h.cmd({ type: 'answer_question', chatId: h.chat('X').id, requestId: 'q', answers: { 'Which?': 'red' } })],
+    ['words on its own screen in its turn', true, async () => h.proc('X').emit({ type: 'typed', text: 'how is it going?' })],
+    ['a slash command', false, () => say('X', '/compact')],
+  ])("a chat whose call has returned hears that it may go on also when the user's word starts no plain turn: %s", async (_what, inTurn, word) => {
+    await start({ askWaitMs: 60 });
+    const work = gate();
+    let reply = '';
+    h.scripts.set('X', async (p, ctx) => {
+      if (!p.includes('work')) return 'ok';
+      reply = (await ctx.call('ask', { chat: 'Y', message: 'three' })).text;
+      if (inTurn) await work.promise;
+      return 'waits';
+    });
+    await twice('X', 'Y');
+    await tellAs('Z', 'X', 'work');
+    await h.waitFor(() => reply && (inTurn || resultOf('X')()), 'the call returned');
+    h.proc('X').emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Which?', header: 'h', options: [], multiSelect: false }] } });
+    if (!inTurn) h.proc('X').emit({ type: 'request_closed', requestId: 'q' });
+    await word();
+    work.open();
+    await h.waitFor(() => turnsOf('X').some((t) => t.prompt.startsWith('[From the app] The user wrote to you: you and "Y" may write to each other again.')), 'X hears it');
+  });
+
+  it.each(['is stopped', 'crashes', 'hits its limit', 'is interrupted', 'is closed with the app'])('when the chat with the card %s, the other one, whose call has returned, hears that the request is gone', async (how) => {
+    await start({ askWaitMs: 100 });
+    await twice('X', 'Y');
+    const late = [tellAs('X', 'Y', 'three'), tellAs('Y', 'X', 'three')].map((p) => p.catch((e: Error) => e.message));
+    expect(await late[1]).toContain('Their answer comes to you as a new message');
+    await late[0];
+    const before = turnsOf('Y').length;
+    if (how === 'is stopped') await h.cmd({ type: 'stop_chat', chatId: h.chat('X').id });
+    else if (how === 'crashes') h.proc('X').emit({ type: 'exit', code: 1, error: null });
+    else if (how === 'hits its limit') h.proc('X').emit({ type: 'account_limit', resetsAt: null });
+    else if (how === 'is interrupted') {
+      (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('X').id)!.parentId = h.chat('Z').id; // as if Z had opened it
+      h.scripts.set('X', async (_p, ctx) => (await ctx.call('tell', { chat: 'Y', message: 'again' })).text);
+      await tellAs('Z', 'X', 'go');
+      await h.waitFor(() => turnsOf('X').length, 'X tries again');
+      await h.engine.toolInterrupt(h.chat('Z').id, { chat: 'X', reason: 'r' });
+    } else {
+      const { dataDir } = h;
+      await h.close(true);
+      h = await startHarness({ dataDir });
+      await say('Y', 'hi');
+    }
+    const next = await h.waitFor(() => turnsOf('Y')[how === 'is closed with the app' ? 0 : before], 'Y hears it');
+    const why = how === 'is closed with the app' ? '[Note from the app] The app closed' : '[From the app] "X" was stopped or cut off';
+    expect(next.prompt).toContain(`${why} before the user answered: "X and Y have written to each other 2 times without a word from you. Let them go on?" Nothing was sent. If you still need it, send it again.`);
+  });
+
+  it('a request outlives the hand-over of a role, and a yes still sends the message', async () => {
+    await start();
+    await third();
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('X').id, toChatId: h.chat('Z').id });
+    expect(h.chat('X').openRequests).toHaveLength(1);
+    await answer('X', true);
+    expect((await results('X'))[0]).toMatchObject({ isError: false, text: expect.stringContaining('three') });
+  });
+
+  it('an Ask first chat gets one question at a time: whether they go on, then whether it may give work', async () => {
+    await start();
+    await twice('Y', 'X');
+    await askFirst('X');
+    const sent = tellAs('X', 'Y', 'three');
+    await h.waitFor(() => card('X').length, 'the first');
+    await pause();
+    expect(card('X').map((c) => c.tool)).toEqual([GO_ON]);
+    await answer('X', true);
+    await h.waitFor(() => card('X').length === 2, 'the second');
+    expect(card('X')[1]!.tool).toBe(GIVE_WORK);
+    await answer('X', true);
+    expect((await sent).text).toContain('Delivered to "Y"');
+  });
+
+  it('go on without a question when the user wants none: what waits goes out, and the choice is kept', async () => {
+    await start();
+    await third();
+    // It asks already: that changes nothing, and the pair stays held.
+    await h.cmd({ type: 'set_loop_brake', on: true });
+    const other = tellAs('Y', 'X', 'three');
+    expect(await Promise.race([other, pause()])).toBeUndefined();
+    await h.cmd({ type: 'set_loop_brake', on: false });
+    await other;
+    expect((await results('X'))[0]!.isError).toBe(false);
+    for (const n of ['4', '5', '6']) expect((await tellAs('X', 'Y', n)).isError).toBeFalsy();
+    expect(card('X')).toHaveLength(1);
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(h.engine.snapshot().loopBrake).toBe(false);
   });
 });
 
