@@ -1975,6 +1975,58 @@ describe('two chats that write to each other without a word from the user', () =
     expect(turnsOf('X')).toHaveLength(2);
   });
 
+  it.each([
+    ['a message in the middle of its turn', true, () => say('X', 'how is it going?')],
+    ['an answer to its question', true, () => h.cmd({ type: 'answer_question', chatId: h.chat('X').id, requestId: 'q', answers: { 'Which?': 'red' } })],
+    ['words on its own screen in its turn', true, async () => h.proc('X').emit({ type: 'typed', text: 'how is it going?' })],
+    ['a slash command', false, () => say('X', '/compact')],
+  ])("a chat whose call has returned hears that it may go on also when the user's word starts no plain turn: %s", async (_what, inTurn, word) => {
+    await start({ askWaitMs: 60 });
+    const work = gate();
+    let reply = '';
+    h.scripts.set('X', async (p, ctx) => {
+      if (!p.includes('work')) return 'ok';
+      reply = (await ctx.call('ask', { chat: 'Y', message: 'three' })).text;
+      if (inTurn) await work.promise;
+      return 'waits';
+    });
+    await twice('X', 'Y');
+    await tellAs('Z', 'X', 'work');
+    await h.waitFor(() => reply && (inTurn || resultOf('X')()), 'the call returned');
+    h.proc('X').emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Which?', header: 'h', options: [], multiSelect: false }] } });
+    if (!inTurn) h.proc('X').emit({ type: 'request_closed', requestId: 'q' });
+    await word();
+    work.open();
+    await h.waitFor(() => turnsOf('X').some((t) => t.prompt.startsWith('[From the app] The user wrote to you: you and "Y" may write to each other again.')), 'X hears it');
+  });
+
+  it.each(['is stopped', 'crashes', 'hits its limit', 'is interrupted', 'is closed with the app'])('when the chat with the card %s, the other one, whose call has returned, hears that the request is gone', async (how) => {
+    await start({ askWaitMs: 100 });
+    await twice('X', 'Y');
+    const late = [tellAs('X', 'Y', 'three'), tellAs('Y', 'X', 'three')].map((p) => p.catch((e: Error) => e.message));
+    expect(await late[1]).toContain('Their answer comes to you as a new message');
+    await late[0];
+    const before = turnsOf('Y').length;
+    if (how === 'is stopped') await h.cmd({ type: 'stop_chat', chatId: h.chat('X').id });
+    else if (how === 'crashes') h.proc('X').emit({ type: 'exit', code: 1, error: null });
+    else if (how === 'hits its limit') h.proc('X').emit({ type: 'account_limit', resetsAt: null });
+    else if (how === 'is interrupted') {
+      (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('X').id)!.parentId = h.chat('Z').id; // as if Z had opened it
+      h.scripts.set('X', async (_p, ctx) => (await ctx.call('tell', { chat: 'Y', message: 'again' })).text);
+      await tellAs('Z', 'X', 'go');
+      await h.waitFor(() => turnsOf('X').length, 'X tries again');
+      await h.engine.toolInterrupt(h.chat('Z').id, { chat: 'X', reason: 'r' });
+    } else {
+      const { dataDir } = h;
+      await h.close(true);
+      h = await startHarness({ dataDir });
+      await say('Y', 'hi');
+    }
+    const next = await h.waitFor(() => turnsOf('Y')[how === 'is closed with the app' ? 0 : before], 'Y hears it');
+    const why = how === 'is closed with the app' ? '[Note from the app] The app closed' : '[From the app] "X" was stopped or cut off';
+    expect(next.prompt).toContain(`${why} before the user answered: "X and Y have written to each other 2 times without a word from you. Let them go on?" Nothing was sent. If you still need it, send it again.`);
+  });
+
   it('a request outlives the hand-over of a role, and a yes still sends the message', async () => {
     await start();
     await third();
@@ -2002,7 +2054,12 @@ describe('two chats that write to each other without a word from the user', () =
   it('go on without a question when the user wants none: what waits goes out, and the choice is kept', async () => {
     await start();
     await third();
+    // It asks already: that changes nothing, and the pair stays held.
+    await h.cmd({ type: 'set_loop_brake', on: true });
+    const other = tellAs('Y', 'X', 'three');
+    expect(await Promise.race([other, pause()])).toBeUndefined();
     await h.cmd({ type: 'set_loop_brake', on: false });
+    await other;
     expect((await results('X'))[0]!.isError).toBe(false);
     for (const n of ['4', '5', '6']) expect((await tellAs('X', 'Y', n)).isError).toBeFalsy();
     expect(card('X')).toHaveLength(1);

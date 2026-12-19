@@ -222,8 +222,8 @@ export interface Chat {
   effort: Effort | null;
   permissionMode: PermissionMode;
   givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
-  // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns.
-  openRequests?: { requestId: string; question: string }[];
+  // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
+  openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
   sessionId: string | null; // the CLI's own id, used to continue the chat
   state: ChatState;
