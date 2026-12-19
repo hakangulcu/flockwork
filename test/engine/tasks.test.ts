@@ -585,6 +585,11 @@ describe("a task's branch on its way into the base", () => {
     await expect(h.cmd({ type: 'ask_coder', taskId: t.id, job: 'commit' })).rejects.toThrow('"Coder" is still at work');
     work.open();
     await writing;
+    const agent = (status: 'started' | 'done') => h.proc('Coder').emit({ type: 'item', item: { type: 'subagent', callId: 'a1', status, description: 'writes on' } });
+    agent('started'); // in the background, after the turn
+    expect(await look()).toMatchObject({ step: 'blocked', blocker: { text: '"Coder" is still at work', ask: null } });
+    agent('done');
+    await h.waitFor(() => h.chat('Coder').state !== 'working', 'its agent ended');
     expect(await look()).toMatchObject({ step: 'blocked', blocker: { items: ['README.md'], ask: 'commit' } });
 
     await h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id });

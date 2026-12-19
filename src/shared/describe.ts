@@ -23,7 +23,9 @@ function describe(name: string, input: unknown, line: (text: string) => string):
   if (name === 'Read' || name === 'view_file') return `Reading ${basename(i.file_path ?? i.AbsolutePath)}`;
   if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(i.file_path ?? i.TargetFile)}`;
   if (['Grep', 'Glob', 'grep_search', 'find_by_name', 'codebase_search'].includes(name)) return 'Searching the code';
-  if (name === 'Task' || name === 'Agent') return 'Running a subagent';
+  if (name === 'Task' || name === 'Agent' || name === 'invoke_subagent') return 'Running a subagent';
+  if (name === 'SubagentHandback') return 'Giving its answer';
+  if (name === 'send_message') return 'Writing to another agent'; // agy's
   const wants = typeof i.summary === 'string' ? line(i.summary) : '';
   const about = wants && `: ${wants}`;
   const who = (known: unknown, other: string) => (typeof known === 'string' && known.length <= 60 && !/\b[0-9a-f-]{36}\b/.test(known) ? known : other) + about;
@@ -45,3 +47,6 @@ export const span = (ms: number): string => {
   const s = Math.max(1, Math.round(ms / 1000));
   return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
 };
+
+// What a chat does whose own turn is over while its agents go on.
+export const agentsAtWork = (n: number): string => `${n} agent${n === 1 ? '' : 's'} at work`;

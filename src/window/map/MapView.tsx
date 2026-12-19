@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
 import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
 import { mapRoom } from '../state/sizes';
-import { LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
+import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
 type MM = MapMsg & { msg: Message };
 
@@ -19,6 +20,7 @@ export interface MapProps {
   liveMessageId: Id | null;
   toast: React.ReactNode;
   onOpenChat(id: Id): void;
+  onOpenAgent(chatId: Id, agentId: Id | null): void; // one of its agents, or all of them
   onFullChat(id: Id): void; // double-click: the chat full size
   onPickMsg(id: Id): void;
   onPickTask(id: Id): void;
@@ -65,16 +67,13 @@ export function mapInput(model: Model, view: string): MapInput {
     view,
     projects: model.projects.map((p) => ({ id: p.id })),
     tasks: model.tasks.filter((t) => t.status === 'open').map((t) => ({ id: t.id, project: t.projectId })),
-    chats: live.map((c) => {
-      const info = model.infoOf(c);
-      return {
-        id: c.id,
-        project: c.projectId,
-        task: c.taskId && open.has(c.taskId) ? c.taskId : null,
-        parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
-        subs: info.subs.length + (c.isCoder ? 1 : 0),
-      };
-    }),
+    chats: live.map((c) => ({
+      id: c.id,
+      project: c.projectId,
+      task: c.taskId && open.has(c.taskId) ? c.taskId : null,
+      parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
+      foot: workingAgents(c).length ? AGENTS_FOOT : c.isCoder ? CHIP_FOOT : 0,
+    })),
     suggested: model.tasks.filter((t) => t.status === 'suggested').map((t) => ({ id: t.id, project: t.projectId })),
   };
 }
@@ -198,24 +197,26 @@ export function MapView(props: MapProps) {
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
   };
-  const last = useRef<{ board: object; room: Area; view: string; fitKey: number; sel: string | null; showKey: number }>(undefined);
+  // Where the cards and the tasks' frames stand: agents under a card change none of it.
+  const cards = useMemo(() => JSON.stringify([Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y]), board.regs.map((r) => [r.t, r.x, r.y, r.w, r.h])]), [board]);
+  const last = useRef<{ cards: string; room: Area; view: string; fitKey: number; sel: string | null; showKey: number }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;
     const was = last.current;
     const v = t.current;
-    last.current = { board, room, view, fitKey: props.fitKey, sel, showKey: props.showKey };
+    last.current = { cards, room, view, fitKey: props.fitKey, sel, showKey: props.showKey };
     const anew = !was || was.view !== view || was.fitKey !== props.fitKey;
     if (anew) v.manual = v.whole = false;
     if (anew || was.sel !== sel || was.showKey !== props.showKey) v.hold = true;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
     // Opening or closing something beside the map is no reason to move it; only a resized window or other cards are.
-    if (anew || (!v.manual && (was.room !== room || (was.board !== board && !stillGood(L, area, to, v.whole))))) to = fitTransform(L, area, v.whole);
+    if (anew || (!v.manual && (was.room !== room || (was.cards !== cards && !stillGood(L, area, to, v.whole))))) to = fitTransform(L, area, v.whole);
     const card = sel ? (L.pos[sel] ?? L.regs.find((r) => 't:' + r.t === sel)) : undefined;
     if (card && v.hold) to = reveal(to, card, area);
     if (was && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
     Object.assign(v, to);
     move(!!was);
-  }, [board, room, area, view, sel, props.fitKey, props.showKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cards, room, area, view, sel, props.fitKey, props.showKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const zoom = (f: number, x?: number, y?: number) => {
     const b = mapRef.current!.getBoundingClientRect();
@@ -429,6 +430,7 @@ export function MapView(props: MapProps) {
           fade={!!only && c.accountId !== only}
           onOpen={guard(() => props.onOpenChat(k))}
           onFull={guard(() => props.onFullChat(k))}
+          onAgent={(id) => !skip.current && props.onOpenAgent(k, id)}
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
           onRestart={() => !skip.current && props.onRestart(c.id)}
           onRemove={(id) => !skip.current && props.onRemove(id)}
@@ -536,6 +538,7 @@ function ChatNode(props: {
   fade: boolean;
   onOpen: (e: React.MouseEvent) => void;
   onFull: (e: React.MouseEvent) => void;
+  onAgent: (id: Id | null) => void;
   onAnswer: (allow: boolean) => void;
   onRestart: () => void;
   onRemove: (id: Id) => void;
@@ -603,17 +606,37 @@ function ChatNode(props: {
           </div>
         )
       )}
-      {(info.subs.length > 0 || c.isCoder) && (
-        <div className="subs">
-          {c.isCoder && <span className="sub" title="The one chat that answers for the code in this task">writes the code</span>}
-          {info.subs.map((s) => (
-            <span key={s.callId} className="sub">
-              <i className={'st ' + (s.on && c.state === 'working' ? 'working' : '')} />
-              {s.name}
-            </span>
-          ))}
+      <Under c={c} onAgent={props.onAgent} />
+    </div>
+  );
+}
+
+// What hangs under a card, in three lines at most: that it writes the code, and the agents at work for it, each under the
+// one that started it.
+function Under({ c, onAgent }: { c: Chat; onAgent(id: Id | null): void }) {
+  const { lines, more } = mapLines(c, c.isCoder ? 2 : 3);
+  if (!lines.length && !c.isCoder) return null;
+  const open = (id: Id | null) => (e: React.MouseEvent) => {
+    e.stopPropagation(); // the card's own click opens the chat
+    onAgent(id);
+  };
+  return (
+    <div className={lines.length ? 'subs full' : 'subs'}>
+      {c.isCoder && <span className="sub" title="The one chat that answers for the code in this task">writes the code</span>}
+      {lines.map(({ agent: a, depth }, i) => (
+        <div key={a.id} className="al" style={{ '--d': Math.min(depth, 4) } as React.CSSProperties} onDoubleClick={(e) => e.stopPropagation()}>
+          <button title={`${a.name}: ${a.step ?? ''}\nClick to see what it does`} onClick={open(a.id)}>
+            <i className="st working" />
+            <b>{a.name}</b>
+            <span>{a.step}</span>
+          </button>
+          {more > 0 && i === lines.length - 1 && (
+            <button className="more" title="Every agent of this chat" onClick={open(null)}>
+              +{more} more
+            </button>
+          )}
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -636,6 +659,7 @@ function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
   const p = model.project(projectId)!;
   const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
   const q = cs.filter((c) => model.needsYou(c)).length;
+  const agents = cs.reduce((n, c) => n + workingAgents(c).length, 0);
   const row = (key: string, n: string, l: Chat[]) => {
     const w = l.filter(isWorking).length;
     return (
@@ -657,6 +681,7 @@ function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
         {q > 0 && <span className="badge">{q} needs you</span>}
       </h3>
       <code>{shortPath(p.repoPath)}</code>
+      {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
       <ul>
         {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id)))}
         {lone.length > 0 && row('lone', 'Shared chats', lone)}

@@ -19,6 +19,7 @@ export function scenario(dir: string, body: Record<string, unknown>) {
   fs.writeFileSync(file, JSON.stringify({ ...body, record }));
   return {
     file,
+    letAgentsEnd: () => fs.writeFileSync(`${record}.end`, ''),
     records: (): any[] =>
       fs.existsSync(record) ? fs.readFileSync(record, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [], // whole lines only: the fake may be writing one
   };

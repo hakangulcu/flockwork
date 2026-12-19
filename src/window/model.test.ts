@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, type Chat, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, effectiveRules, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -93,6 +94,22 @@ describe('what a working chat does', () => {
   it('thinks after a tool result, and no longer uses that tool', () => {
     const done: TranscriptItem = { type: 'tool_result', callId: 'n1', ok: true, text: '' };
     expect(working({ step: { text: 'Thinking', since: at } }, call, done)).toBe('Thinking');
+    // After its turn: its agents work on.
+    const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
+    const after = [call, done, { type: 'assistant_text', text: 'All three run.' } as TranscriptItem, end, { ...call, callId: 'n2', subagentOf: 'a1' } as TranscriptItem];
+    const agents = ['a1', 'a2', 'a3'].map((id): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step: null, startedAt: at, endedAt: null }));
+    expect(working({ agents, step: { text: '3 agents at work', since: at } }, ...after)).toBe('3 agents at work');
+  });
+});
+
+describe('the agents under a chat', () => {
+  it('are its working ones on the map, each under the nearest one that still works, three at most', () => {
+    const agent = (id: string, parentId: string | null, state: ChatAgent['state'] = 'working'): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state, step: null, startedAt: at, endedAt: null });
+    const chat = { ...start().app!.chats[0]!, agents: [agent('a', null), agent('b', null), agent('a1', 'a', 'done'), agent('a2', 'a1'), agent('a3', 'a2')] };
+    const { lines, more } = mapLines(chat, 3);
+    expect(lines.map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a2', 1], ['a3', 2]]);
+    expect(more).toBe(1);
+    expect(agentTree(chat.agents).map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a1', 1], ['a2', 2], ['a3', 3], ['b', 0]]);
   });
 });
 

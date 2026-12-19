@@ -11,6 +11,7 @@ const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixture
 export const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 export let h: Harness;
 export let records: () => any[];
+export let letAgentsEnd: () => void;
 afterEach(() => h.close());
 
 // The engine alone, with the fake adapters.
@@ -24,7 +25,7 @@ export async function begin(chats: string[] = ['A'], cli: Record<string, unknown
   writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), typeof settings === 'string' ? settings : JSON.stringify(settings));
   writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { theirs: {} } }));
   const s = scenario(home, { home, ...cli });
-  records = s.records;
+  ({ records, letAgentsEnd } = s);
   const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'chats') });
   h.gemini.start = (o) => real.start({ ...o, model: 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Gemini'])));

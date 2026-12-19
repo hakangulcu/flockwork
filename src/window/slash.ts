@@ -1,6 +1,7 @@
 // The "/" commands the app answers itself, in every chat whatever its CLI: the chat's settings, new and earlier chats, and
 // its subagents. Pure: what to do is for the prompt (components/chat.tsx).
 import type { Chat, SlashCommand, WindowCommandBody } from '../shared/protocol';
+import { agentState, agentTree } from './agents';
 import type { ChatInfo, Model } from './model';
 
 export const APP_COMMANDS: SlashCommand[] = [
@@ -43,8 +44,8 @@ export function appCommand(line: string, c: Chat, model: Model, info: ChatInfo):
     case 'resume':
       return { do: 'resume' };
     case 'agents': {
-      const subs = [...info.subs].sort((a, b) => Number(b.on) - Number(a.on));
-      return { do: 'say', text: subs.map((s) => `${s.on ? '●' : '○'} ${s.name}, ${s.on ? 'working' : 'finished'}`).join('\n') || 'It has started no subagents.' };
+      const lines = agentTree(c.agents ?? []).map(({ agent: a, depth }) => `${'  '.repeat(depth)}${a.state === 'working' ? '●' : '○'} ${a.name}, ${agentState(a)}`);
+      return { do: 'say', text: lines.join('\n') || 'It has started no agents.' };
     }
     case 'model':
       return pick(name, 'Which model? A new one re-reads the whole chat.', rest!, modelChoices(c, model));

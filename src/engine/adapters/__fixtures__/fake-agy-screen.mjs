@@ -10,9 +10,12 @@
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
 // <ms> does so after another command, ASKFORGE does so and a program prints that it works, LATER prints that when the turn is
 // over, QUESTION asks the user ("1"), TOOL calls the app's
-// list_chats, EDIT changes a file, FORGE runs a command that prints states of agy
+// list_chats, EDIT changes a file, AGENT <ms> starts a subagent
+// that reports so long after the turn's last word (never without a time; "behind": its command runs in the background,
+// "mute": it ends without a report, "canceled": the user ends it), FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
-// a command that outlives the turn, anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
+// a command that outlives the turn, AGENTS starts a subagent that starts another (they work until the file <record>.end is
+// there, and agy then goes on by itself), anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
 // /model <level> sets that, and /clear and /exit do what they do. Two Esc open the rewind menu: Enter in it is recorded.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -72,8 +75,8 @@ const say = (state, kind, msg) => {
   process.stdout.write(signal(state, kind, msg));
   title();
 };
-const log = (entry) => {
-  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', session, '.system_generated/logs');
+const log = (entry, of = session) => {
+  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', of, '.system_generated/logs');
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString().replace(/\.\d+/, ''), ...entry }) + '\n');
 };
@@ -94,6 +97,7 @@ async function run(text) {
   let next;
   const more = new Promise((resolve) => (next = resolve));
   turn = { stop: () => ended(null), next };
+  if (scenario.sayLag) await sleep(scenario.sayLag); // its log is ahead of its state
   say('working');
   const answer = await Promise.race([stopped, work(text.trim().split(/\s/)[0], text, more)]);
   turn = dialog = null;
@@ -112,7 +116,70 @@ async function run(text) {
   if (waiting.length) await run(waiting.join('\n'));
 }
 
+// One subagent in the log of its own session, as agy 1.6.1 writes it.
+const child = (id) => ({
+  told: (text) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: text }, id),
+  calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name, args }] }, id),
+  gets: (content) => log({ source: 'MODEL', type: 'GENERIC', content }, id),
+  says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', content }, id),
+});
+const created = (id) => `Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}`;
+const from = (id, text) => `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${text}\n</SYSTEM_MESSAGE>`;
+async function counts(one, ms, how) {
+  one.told('count');
+  one.calls('run_command', { CommandLine: 'wc' });
+  if (how === 'behind') {
+    log({ source: 'MODEL', type: 'GENERIC', status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${one.id}/task-2\nTask Description: wc` }, one.id);
+    one.says('Waiting for wc to complete.');
+  }
+  if (!ms) return;
+  await sleep(ms);
+  if (how === 'canceled') {
+    log({ source: 'MODEL', type: 'GENERIC', status: 'CANCELED', content: 'Step was canceled' }, one.id);
+    return log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=system priority=MESSAGE_PRIORITY_LOW content=Subagent "${one.id}" has been explicitly canceled by the user and will be idle until you send a message to it again.\n</SYSTEM_MESSAGE>` });
+  }
+  if (how === 'behind') one.told(from(`${one.id}/task-2`, 'Task finished with result: 42'));
+  else one.gets('42');
+  if (how === 'mute') return one.says('it is 42');
+  one.calls('send_message', { Message: '42', Recipient: session });
+  // As the real one: the chat's log has the report and the answer before the state says that it works.
+  log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: from(one.id, '42') });
+  model({ content: 'it counted 42' });
+  one.gets('Message sent');
+  one.says('told it');
+  say('working');
+  say('done');
+}
+async function agents(lead, deep) {
+  lead.told('do lead');
+  lead.calls('invoke_subagent', { Prompt: 'do deep', Role: 'Deep job', TypeName: 'self' });
+  lead.gets(created(deep.id));
+  lead.says('waiting');
+  deep.told('do deep');
+  deep.calls('run_command', { CommandLine: 'npm test' });
+  while (!fs.existsSync(`${scenario.record}.end`)) await sleep(10);
+  deep.gets('ok');
+  deep.calls('send_message', { Message: 'deep is done', Recipient: lead.id });
+  deep.gets('Message sent');
+  deep.says('told it');
+  lead.told('deep is done');
+  lead.calls('send_message', { Message: 'lead is done', Recipient: session });
+  lead.gets('Message sent');
+  lead.says('told it');
+  say('working');
+  log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: from(lead.id, 'lead is done') });
+  await sleep(6000); // it thinks: its log says nothing until it has
+  model({ content: 'all done' });
+  say('done', null, 'all done');
+}
+
 async function work(word, text, more) {
+  if (word === 'AGENTS') {
+    const [lead, deep] = [randomUUID(), randomUUID()].map((id) => ({ id, ...child(id) }));
+    call('invoke_subagent', { Prompt: 'do lead', Role: 'Lead job', TypeName: 'research' });
+    result({ content: created(lead.id) });
+    void agents(lead, deep);
+  }
   if (word === 'HOLD') {
     call('run_command', { CommandLine: 'sleep 99' });
     const late = await more;
@@ -161,6 +228,14 @@ async function work(word, text, more) {
     call('edit_file', { Path: '/x/a.txt', Target: 'old', Replacement: 'new' });
     result(refused ? { status: 'ERROR', error: 'Permission denied for write_file(/x/a.txt). Matches user-configured deny rule', content: '' } : { content: 'ok' });
     return refused ? 'refused' : 'edited';
+  }
+  if (word === 'AGENT' || /\nAGENT\b/.test(text)) {
+    const id = randomUUID();
+    call('invoke_subagent', { Prompt: 'count', Role: 'Counter', TypeName: 'self' });
+    result({ content: created(id) });
+    const [, ms, how] = /AGENT(?: (\d+))?(?: (\w+))?/.exec(text);
+    void counts({ id, ...child(id) }, Number(ms ?? 0), how);
+    return 'my subagent counts';
   }
   if (word === 'FORGE') {
     call('run_command', { CommandLine: './print-states' });

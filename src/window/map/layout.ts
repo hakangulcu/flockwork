@@ -17,7 +17,7 @@ export interface MapChat {
   project: string;
   task: string | null; // an open task, or null for a shared chat
   parent: string | null;
-  subs: number; // chips under the card: they hang into the gap below it and move nothing
+  foot: number; // the room its chip and its agents take under the card: they hang into the gap below it and move nothing
 }
 
 export interface MapMsg {
@@ -46,7 +46,7 @@ export interface Box {
   port?: boolean;
   suggest?: boolean;
   reg?: Box;
-  foot?: number; // room the chips under a card take
+  foot?: number; // room that what hangs under a card takes
 }
 
 export interface Region extends Box {
@@ -110,12 +110,13 @@ const GY = 88; // from a chat down to its chats
 const LGX = 40; // between columns of a grid
 const LGY = 60; // between rows of a grid of helpers
 const SGX = 96; // between lone chats: room for a label on a line between two of them
-const SGY = 48; // between rows of lone chats
+const SGY = 56; // between rows of lone chats
 const PAD = 20;
-const LOW = 32; // under a task's cards: room for the chips of the lowest
+const LOW = 48; // under a task's cards: room for what hangs under the lowest
 const HEAD = 52; // a task region's header and the room under it
 const RHEAD = 34; // the drawn header: task name and branch
-const FOOT = 26; // chips under a card
+export const CHIP_FOOT = 26; // a chip under a card
+export const AGENTS_FOOT = 44; // three lines under a card, whatever it has of them: lines move only with the first and the last agent
 const NODE_H = 106;
 const M = 6; // lines keep this far from cards they do not connect
 
@@ -174,7 +175,6 @@ const chunk = <T>(l: T[], n: number): T[][] => {
   return out;
 };
 
-const footOf = (c: MapChat) => (c.subs ? FOOT : 0);
 
 interface Forest {
   roots: MapChat[];
@@ -322,7 +322,7 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
   const out: Placed = { pos: {}, regs: [], n: 0 };
   const pos = out.pos;
   const list: Item[] = [];
-  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: NODE_H, root, reg, foot: footOf(c) });
+  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: NODE_H, root, reg, foot: c.foot });
 
   if (input.view === 'all') {
     for (const p of input.projects) {
@@ -436,7 +436,7 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
   return { items: list, out };
 }
 
-const gaps = (input: MapInput) => (input.view === 'all' ? { gx: 250, gy: 70 } : { gx: 72, gy: 40 });
+const gaps = (input: MapInput) => (input.view === 'all' ? { gx: 250, gy: 70 } : { gx: 72, gy: 56 });
 
 // Rows of boxes, each row as wide as `wrap` at most.
 function wrapped(input: MapInput, list: Item[], wrap: number): Item[][] {
@@ -545,7 +545,7 @@ const grow = (r: Rect, m: number): Rect => ({
   w: r.w + 2 * m,
   h: r.h + 2 * m,
 });
-// A card and the chips under it.
+// A card and what hangs under it.
 const solid = (b: Box): Rect => ({
   x: b.x,
   y: b.y,

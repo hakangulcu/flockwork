@@ -26,6 +26,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
+import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
@@ -103,8 +104,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly tools = new Set<HookCall>(); // PreToolUse calls held while the app types, so that no permission can open
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
-  private readonly subagents = new Map<string, string>(); // agent id -> the call that started it
-  private agentCalls: { callId: string; type: string; description: string }[] = []; // whose subagent has not started yet
+  private readonly agents = new ClaudeAgents((item) => this.item(item));
   private background = 0; // tasks that run on after the turn
 
   private cost: number | null = null;
@@ -381,45 +381,39 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const main = !body.agent_id;
     if (main) this.settings({ mode: body.permission_mode });
     const callId = String(body.tool_use_id);
+    const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
     switch (event) {
       case 'UserPromptSubmit':
         return this.took(String(body.prompt ?? ''));
       case 'MessageDisplay':
         return main ? this.onWords(body) : undefined;
       case 'PreToolUse':
-        if (main) {
-          this.modelWorks();
-          if (body.tool_name === 'Agent' || body.tool_name === 'Task') this.agentCalls.push({ callId, type: String(body.tool_input?.subagent_type ?? ''), description: String(body.tool_input?.description ?? '') });
-        } else this.item({ type: 'tool_call', callId, name: String(body.tool_name), input: body.tool_input, subagentOf: this.callOf(body) });
+        if (startsAgent) this.agents.called(callId, body.tool_input, main ? null : String(body.agent_id));
+        if (main) this.modelWorks();
+        else this.agents.report(String(body.agent_id), (subagentOf) => ({ type: 'tool_call', callId, name: String(body.tool_name), input: body.tool_input, subagentOf }));
         return;
       case 'PostToolUse':
       case 'PostToolUseFailure':
         this.answeredThere(body);
-        if (!main) this.item({ type: 'tool_result', callId, ok: event === 'PostToolUse', text: responseText(body.error ?? body.tool_response) });
+        if (startsAgent) this.agents.returned(callId, body.tool_response);
+        if (!main) this.agents.report(String(body.agent_id), () => ({ type: 'tool_result', callId, ok: event === 'PostToolUse', text: responseText(body.error ?? body.tool_response) }));
         return;
       case 'PermissionRequest':
         return this.onRequest(call);
-      case 'SubagentStart': {
-        const i = Math.max(0, this.agentCalls.findIndex((c) => c.type === body.agent_type));
-        const [from] = this.agentCalls.splice(i, 1);
-        this.subagents.set(String(body.agent_id), from?.callId ?? String(body.agent_id));
-        this.item({ type: 'subagent', callId: this.callOf(body), status: 'started', description: from?.description ?? String(body.agent_type ?? '') });
-        return;
-      }
+      case 'SubagentStart':
+        return this.agents.started(body);
       case 'SubagentStop':
-        if (this.subagents.has(String(body.agent_id))) this.item({ type: 'subagent', callId: this.callOf(body), status: 'done', description: '' });
-        return;
+        return this.agents.stopped(body);
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
+        this.agents.promptEnded(Array.isArray(body.background_tasks) ? body.background_tasks.map((t: Json) => String(t?.id)) : null);
+        if (Array.isArray(body.background_tasks) && !this.background) this.emit({ type: 'agents_rest' });
         this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
         return this.ends(String(body.last_assistant_message ?? ''));
       case 'StopFailure':
+        this.agents.promptEnded(null);
         return this.ends('', String(body.last_assistant_message || body.error || 'The turn ended with an error.'), body.error === 'rate_limit');
     }
-  }
-
-  private callOf(body: Json): string {
-    return this.subagents.get(String(body.agent_id)) ?? String(body.agent_id);
   }
 
   // The session can change on the screen: /clear starts a new one, /resume goes to another.
@@ -710,6 +704,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private stopped(): void {
     if (!this.busy) return;
     if (this.ending) return this.ending.now();
+    this.agents.promptEnded(null);
     this.cliDone('', this.interrupting ? undefined : INTERRUPTED);
   }
 
@@ -811,6 +806,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected onEnd(): void {
     this.readTranscript();
     clearInterval(this.lookTimer);
+    this.agents.close();
     this.tail?.close();
     ownPids.delete(this.pty.pid);
     for (const call of [...this.tools, ...[...this.requests.values()].map((r) => r.call)]) call.reply();

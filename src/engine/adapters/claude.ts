@@ -275,7 +275,9 @@ class ClaudeChat implements ChatProcess {
   private readonly stderr = new StderrTail();
   private readonly controls = new Map<string, PendingControl>();
   private readonly permissions = new Map<string, unknown>(); // request id -> tool input
-  private readonly subagentTasks = new Set<string>();
+  // By task id. foreground: the call that started it has no result until it ends. An end is told whatever was told before.
+  private readonly subagentTasks = new Map<string, { callId: string; foreground: boolean; parent: string | null; working: boolean }>();
+  private readonly wokenBy = new Map<string, string>(); // a later call that woke an agent -> the call that started it
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private commands: SlashCommand[] = [];
   private reportedSessionId: string | null = null;
@@ -284,6 +286,7 @@ class ClaudeChat implements ChatProcess {
   private lastContextTokens: number | null = null;
   private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
   private turnOpen = false; // between prompt() and its one turn_end
+  private ownTurn = false; // the CLI went on by itself, with what an agent brought back for example
   private interrupted = false;
   private readonly untaken = new Map<string, string>(); // user messages the CLI has not echoed yet: uuid -> text
   private unseen: string[] = []; // those it took since the model's last word
@@ -367,7 +370,7 @@ class ClaudeChat implements ChatProcess {
       ? { behavior: 'allow', updatedInput: input ?? {} }
       : { behavior: 'deny', message: 'The user refused this in Orchestrator.' };
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-    if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
+    if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState(this.turnOpen || this.ownTurn ? 'working' : 'idle'); // of an agent that works on after the turn
   }
 
   async setModel(model: string): Promise<void> {
@@ -525,9 +528,11 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onAssistant(m: Json): void {
-    if (this.state === 'idle') this.setState('working'); // a queued message started a new turn
     const message = m.message ?? {};
-    const parent: string | null = m.parent_tool_use_id ?? null;
+    const by: string | null = m.parent_tool_use_id ?? null;
+    const parent = by && (this.wokenBy.get(by) ?? by);
+    if (!parent && !this.turnOpen) this.ownTurn = true;
+    if (this.state === 'idle' && !parent) this.setState('working'); // a queued message, or what an agent brought back, started a new turn
     // '<synthetic>' is the CLI's own text: an error, a limit. A later block of the same reply was written before what came
     // since its first one, such as the result of a call beside it.
     if (!parent && message.model !== '<synthetic>' && (!message.id || message.id !== this.lastReply)) {
@@ -603,14 +608,21 @@ class ClaudeChat implements ChatProcess {
     }
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);
+    const task = this.subagentTasks.get(m.task_id);
     if (m.subtype === 'task_started' && isSubagent) {
-      this.subagentTasks.add(m.task_id);
-      this.item({ type: 'subagent', callId, status: 'started', description: String(m.description ?? '') });
-    } else if (m.subtype === 'task_progress' && this.subagentTasks.has(m.task_id)) {
-      this.item({ type: 'subagent', callId, status: 'progress', description: String(m.description ?? '') });
-    } else if (m.subtype === 'task_notification' && this.subagentTasks.has(m.task_id)) {
-      this.subagentTasks.delete(m.task_id);
-      this.item({ type: 'subagent', callId, status: 'done', description: String(m.description ?? m.summary ?? '') });
+      if (task && task.callId !== callId) this.wokenBy.set(callId, task.callId);
+      const now = { callId: task?.callId ?? callId, foreground: m.is_backgrounded === false, parent: m.parent_task_id == null ? null : String(m.parent_task_id), working: true };
+      this.subagentTasks.set(m.task_id, now);
+      this.item({ type: 'subagent', callId: now.callId, status: 'started', description: String(m.description ?? ''), agentId: String(m.task_id), kind: String(m.subagent_type ?? '') });
+    } else if (m.subtype === 'task_updated' && m.patch?.is_backgrounded === true && task) {
+      task.foreground = false;
+    } else if (m.subtype === 'task_progress' && task) {
+      this.item({ type: 'subagent', callId: task.callId, status: 'progress', description: String(m.description ?? '') });
+    } else if (m.subtype === 'task_notification' && task) {
+      task.working = false;
+      const done = m.status === undefined || m.status === 'completed';
+      const text = typeof m.handback_report?.text === 'string' ? m.handback_report.text : '';
+      this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}) });
     }
   }
 
@@ -628,6 +640,15 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onResult(m: Json): void {
+    // What the turn waited for is over with it, e.g. when the user stopped it.
+    const waitedFor = (id: string | null): boolean => {
+      const t = id === null ? undefined : this.subagentTasks.get(id);
+      return id === null || (!!t?.foreground && waitedFor(t.parent));
+    };
+    for (const task of [...this.subagentTasks].flatMap(([id, t]) => (t.working && waitedFor(id) ? [t] : []))) {
+      task.working = false;
+      this.item({ type: 'subagent', callId: task.callId, status: 'failed', description: '' });
+    }
     const u = m.usage ?? {};
     const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
     this.turn.input = add(this.turn.input, num(u.input_tokens) === null ? null : (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
@@ -657,6 +678,7 @@ class ClaudeChat implements ChatProcess {
       return;
     }
     this.untaken.clear();
+    this.ownTurn = false;
     if (!this.turnOpen) {
       this.setState('idle'); // work nobody prompted for (a message the CLI ran after an interrupt)
       return;

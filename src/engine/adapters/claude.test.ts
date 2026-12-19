@@ -66,6 +66,28 @@ const result = (extra: object = {}) => ({
 });
 
 describe('claude adapter', () => {
+  it('an agent that went to the background while its call ran outlives the turn, and its end is told', async () => {
+    const task = (subtype: string, extra: object) => ({ out: { type: 'system', subtype, task_id: 't1', tool_use_id: 'toolu_A', ...extra } });
+    const { start } = setup({
+      turns: [
+        [
+          assistant([{ type: 'tool_use', id: 'toolu_A', name: 'Agent', input: { description: 'Look around' } }]),
+          task('task_started', { description: 'Look around', subagent_type: 'Explore', is_backgrounded: false }),
+          task('task_updated', { patch: { is_backgrounded: true } }),
+          toolResult('toolu_A', 'Async agent launched successfully.'),
+          result(),
+          assistant([{ type: 'tool_use', id: 'toolu_B', name: 'Read', input: { file_path: 'a' } }], 'toolu_A'),
+          task('task_notification', { status: 'completed', handback_report: { text: 'found it' } }),
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'done');
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
+  });
+
   it('maps a turn of stream-json to transcript items and events', async () => {
     const { start } = setup({
       turns: [
@@ -83,11 +105,11 @@ describe('claude adapter', () => {
             output_tokens: 5,
           }),
           assistant([{ type: 'tool_use', id: 'toolu_A', name: 'Agent', input: { description: 'Look around' } }]),
-          { out: { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', task_type: 'local_agent' } },
+          { out: { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', subagent_type: 'Explore', task_type: 'local_agent' } },
           assistant([{ type: 'text', text: 'subagent words' }, { type: 'tool_use', id: 'toolu_B', name: 'Read', input: { file_path: 'a' } }], 'toolu_A'),
           toolResult('toolu_B', 'file text', 'toolu_A'),
           { out: { type: 'system', subtype: 'task_progress', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around' } },
-          { out: { type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', status: 'completed' } },
+          { out: { type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', status: 'completed', handback_report: { text: 'found it' } } },
           toolResult('toolu_A', 'found it'),
           { out: { type: 'system', subtype: 'task_started', task_id: 'b1', tool_use_id: 'toolu_C', description: 'sleep', task_type: 'local_bash' } },
           {
@@ -121,11 +143,11 @@ describe('claude adapter', () => {
       { type: 'partial', kind: 'assistant_text', text: 'Hello' },
       { type: 'item', item: { type: 'assistant_text', text: 'Hello' } },
       { type: 'item', item: { type: 'tool_call', callId: 'toolu_A', name: 'Agent', input: { description: 'Look around' }, subagentOf: null } },
-      { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'started', description: 'Look around' } },
+      { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'started', description: 'Look around', agentId: 't1', kind: 'Explore' } },
       { type: 'item', item: { type: 'tool_call', callId: 'toolu_B', name: 'Read', input: { file_path: 'a' }, subagentOf: 'toolu_A' } },
       { type: 'item', item: { type: 'tool_result', callId: 'toolu_B', ok: true, text: 'file text' } },
       { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'progress', description: 'Look around' } },
-      { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'done', description: 'Look around' } },
+      { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'done', description: 'Look around', text: 'found it' } },
       { type: 'item', item: { type: 'tool_result', callId: 'toolu_A', ok: true, text: 'found it' } },
       {
         type: 'limits',

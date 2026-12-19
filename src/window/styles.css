@@ -60,11 +60,16 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .ask .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
 .first{display:flex;align-items:center;gap:12px;height:106px;margin:17px 19px 0;padding:0 16px;width:252px;border:1px dashed var(--line2);border-radius:6px;color:var(--soft)}.first p{flex:1}
 .subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
-.sub .st{width:6px;height:6px}
+.sub .st,.al .st{width:6px;height:6px}
+/* the agents at work under a card: three lines in the room the layout keeps there (AGENTS_FOOT) */
+.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:13px;padding:0 6px;border:0;background:none}
+.al{display:flex;gap:6px;height:13px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:13px;color:var(--soft);white-space:nowrap}
+.al button{flex:none}.al button:first-child{flex:0 1 auto;display:flex;align-items:center;gap:5px}.al b{flex:0 0 auto;max-width:60%;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}.al span{overflow:hidden;text-overflow:ellipsis}.al .more{margin-left:auto;color:var(--accent)}.al button:hover :is(b,span),.al .more:hover{text-decoration:underline}
 .port{position:absolute;width:252px;height:44px;border:1px dashed var(--line2);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;transition:transform .3s ease-out}.port:hover{border-color:var(--accent)}.port span{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.port small{color:var(--accent);font-size:12px}
 .pill{position:absolute;max-width:224px;height:21px;display:flex;align-items:center;gap:6px;padding:0 7px;border-radius:4px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;color:var(--soft);white-space:nowrap;translate:-50% -50%}
 .pill span{overflow:hidden;text-overflow:ellipsis}.pill:hover,.pill.hot{color:var(--ink);border-color:var(--accent)}.pill b{font-weight:600;display:inline-flex;gap:3px;align-items:center}
 .proj{position:absolute;width:330px;background:var(--card);border:1px solid var(--line2);border-radius:8px;padding:14px 16px}.proj:hover{border-color:var(--accent)}.proj h3{font-size:15px;font-weight:600;display:flex;justify-content:space-between;align-items:center}.proj .f>span{display:flex;gap:5px;align-items:center}.proj code{font:11.5px var(--mono);color:var(--soft)}
+.proj .ags{position:absolute;right:16px;top:38px;padding-left:8px;background:var(--card);color:var(--ok);font-size:12px}
 .proj ul{list-style:none;margin:10px 0;padding:0}.proj li{display:flex;align-items:center;gap:8px;height:22px}.proj li span{flex:1}.proj li small{color:var(--soft);font-size:12px}.proj .f{display:flex;gap:14px;white-space:nowrap;padding-top:9px;border-top:1px solid var(--line)}
 
 .tools{position:absolute;left:12px;bottom:12px;display:flex;gap:6px}.seg{display:flex;border:1px solid var(--line2);border-radius:4px;overflow:hidden;background:var(--card)}
@@ -133,7 +138,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .tools .note .lnk{margin-left:6px;border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer}.tools .note .lnk:hover{text-decoration:underline}
 .side header{gap:7px}.side header .mini{flex:none;padding:0 8px}
 /* a chat's head: its name and buttons, then what it does on a line of its own */
-.side header.ch{flex-wrap:wrap;gap:4px 10px}.side .ch h2{flex:1 1 90px;overflow-wrap:anywhere}.side .ch>div{flex:none;margin-left:auto;display:flex;gap:7px;align-items:center}.side .ch p{flex:1 0 100%}
+.side header.ch{flex-wrap:wrap;gap:4px 10px}.side .ch h2{flex:1 1 90px;overflow-wrap:anywhere}.side .ch>div{flex:0 1 auto;margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;align-items:center}.side .ch p{flex:1 0 100%}
 .fixed{display:flex;align-items:center;height:27px;margin-top:3px}.fixed .own{font-size:13px}
 .set .hintw{grid-column:1/-1;font-size:12px;color:var(--soft);margin-top:-4px}
 .set .row2{display:flex;gap:6px;align-items:flex-end}.set .row2 label{flex:1}
@@ -263,6 +268,11 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 
 /* a chat as its terminal */
 .screen{flex:1;min-height:0;overflow:hidden;background:#121212;padding:6px 4px 6px 12px}.screen p{color:#9d9d9d}
+.agents{display:flex;flex-direction:column;padding:6px 0}
+.ag{display:grid;grid-template-columns:auto minmax(0,auto) fit-content(40%) minmax(max-content,1fr);gap:1px 8px;align-items:center;flex:none;width:100%;padding:7px 14px 7px calc(14px + var(--d)*18px)}.ag:hover{background:var(--hover)}
+.ag b,.ag small,.ag .tag{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ag b,.agh b{font-weight:600}.ag time{grid-column:4;text-align:right;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}.ag small{grid-column:2/-1;font-size:12px;color:var(--soft)}
+.agh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 14px;border-bottom:1px solid var(--line)}.agh b{flex:0 1 auto;overflow-wrap:anywhere}.agh p{flex:1 0 100%;font-size:12px;color:var(--soft)}.agh .lnk{color:var(--accent)}.agh .lnk:hover{text-decoration:underline}
+.ln1.job{padding:6px 10px;border-radius:6px;background:var(--pick)}
 .term{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--term);font:12.5px/1.6 var(--mono)}
 .term .cvw{max-width:none;padding:12px 14px 4px}.term .cvw>div[data-key]{padding-bottom:9px}
 .term :is(.md,.txt,.sum,.permit,.permit p,.more,.note,.say,.say p,pre){font-size:12.5px;line-height:1.6}.term .md>*{margin-bottom:9px}.term .md>:last-child{margin-bottom:0}.term .md .h{font-size:12.5px;margin:12px 0 4px}

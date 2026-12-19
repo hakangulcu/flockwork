@@ -1812,6 +1812,76 @@ describe('an Ask first chat that gives an Auto chat work', () => {
 describe('what the user hears', () => {
   const notifies = (title: string) => h.events.filter((e) => e.type === 'notify' && e.title === title);
 
+  describe('of a chat whose agents go on after its turn', () => {
+    const agent = (callId: string, status: 'started' | 'done' | 'failed') => h.proc('Chat').emit({ type: 'item', item: { type: 'subagent', callId, status, description: callId } });
+    const own = (on: boolean) => h.proc('Chat').emit({ type: 'state', state: on ? 'working' : 'idle' });
+    const says = (text: string) => h.proc('Chat').emit({ type: 'item', item: { type: 'assistant_text', text } });
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const start = async (...ids: string[]) => {
+      h = await startHarness();
+      await h.setup({ Chat: 'Claude Work' });
+      h.scripts.set('Chat', (p) => {
+        if (p === 'go') for (const id of ids) agent(id, 'started');
+        return `said: ${p}`;
+      });
+      await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
+      await h.waitFor(() => h.chat('Chat').lastTurnAt, 'the end of its turn');
+    };
+
+    it('it works until the last of them has ended and the CLI has gone on with that: one notice, with its last words', async () => {
+      await start('one', 'two', 'three');
+      expect(h.chat('Chat')).toMatchObject({ state: 'working', unread: false, step: { text: '3 agents at work' } });
+      agent('one', 'done');
+      own(true); // the CLI's own turn on it
+      says('one is back');
+      own(false);
+      agent('two', 'done');
+      expect(h.chat('Chat')).toMatchObject({ state: 'working', step: { text: '1 agent at work' } });
+      // A message goes in at once, and its turn's end is not the end either.
+      await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'how far?' });
+      await h.waitFor(() => h.turns.find((t) => t.prompt === 'how far?')?.result, 'its answer');
+      expect(h.chat('Chat')).toMatchObject({ state: 'working', step: { text: '1 agent at work' } });
+      agent('three', 'done');
+      own(true);
+      await pause(2_500); // longer than it waits for the CLI to go on
+      expect(h.chat('Chat')).toMatchObject({ state: 'working', unread: false });
+      expect(notifies('Chat finished')).toEqual([]);
+      says('all three are back');
+      own(false);
+      await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'its end');
+      expect(h.chat('Chat')).toMatchObject({ unread: true, step: null });
+      expect(notifies('Chat finished')).toMatchObject([{ body: 'all three are back' }]);
+    });
+
+    it('it finishes when the CLI says that nothing runs, whatever was told of its agents', async () => {
+      await start('one', 'two');
+      agent('one', 'done');
+      h.proc('Chat').emit({ type: 'item', item: { type: 'tool_call', callId: 'late', name: 'Bash', input: {}, subagentOf: 'one' } });
+      expect(h.chat('Chat').step?.text).toBe('2 agents at work');
+      h.proc('Chat').emit({ type: 'agents_rest' });
+      expect(h.chat('Chat').agents?.map((a) => a.state)).toEqual(['failed', 'failed']);
+      await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'its end');
+    });
+
+    it('it finishes also when the last one failed and the CLI does nothing with it; what needs the user is told at once', async () => {
+      await start('one');
+      h.proc('Chat').emit({ type: 'item', item: { type: 'permission_request', requestId: 'p1', tool: 'Bash', input: {} } });
+      expect(h.chat('Chat').state).toBe('needs_permission');
+      expect(notifies('Chat needs permission')).toHaveLength(1);
+      await h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'p1', allow: false });
+      expect(h.chat('Chat')).toMatchObject({ state: 'working', step: { text: '1 agent at work' } });
+      agent('one', 'failed');
+      await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'its end');
+      expect(notifies('Chat finished')).toMatchObject([{ body: 'said: go' }]);
+      // One that is woken later puts it to work again, and is no news a second time.
+      agent('one', 'started');
+      expect(h.chat('Chat').state).toBe('working');
+      agent('one', 'done');
+      await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'its end again');
+      expect(notifies('Chat finished')).toHaveLength(1);
+    });
+  });
+
   it('a permission request notifies once', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });

@@ -61,6 +61,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const openChat = panel === 'chat' ? sel : null;
+  // Whose agents show in place of the chat, and which of them; null: all.
+  const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   openChatRef.current = openChat;
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
@@ -227,6 +229,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         setView(c.projectId);
         setFitKey((k) => k + 1);
       }
+      setAgentOf(null);
       setSel(id);
       setShowKey((k) => k + 1);
       setPanel('chat');
@@ -284,6 +287,20 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (!e || e.id === exchange?.id) return shutAll();
     setSel('m#' + e.id);
     setPanel('message');
+  };
+  const openAgent = (chatId: Id, agentId: Id | null) => {
+    open(chatId);
+    setAgentOf({ chatId, agentId });
+  };
+  // The list goes with the chat's next message: then the chat itself shows again.
+  const hasAgents = agentOf?.chatId === openChat && !!model?.chat(openChat)?.agents?.length;
+  useEffect(() => {
+    if (agentOf && app && !hasAgents) setAgentOf(null);
+  }, [agentOf, app, hasAgents]);
+  const agents = { agentId: hasAgents ? agentOf!.agentId : undefined, onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }) };
+  const showAs = (t: boolean) => {
+    setAgentOf(null);
+    setTerm(t);
   };
   const openFull = (id: Id) => {
     open(id);
@@ -561,7 +578,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onMerge={merge}
             onRemove={remove}
             term={term}
-            onTerm={setTerm}
+            onTerm={showAs}
+            agents={agents}
             onApp={onApp}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
@@ -607,6 +625,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             liveMessageId={client.liveMessageId}
             onOpenChat={open}
             onFullChat={openFull}
+            onOpenAgent={openAgent}
             onPickMsg={pickMessage}
             onPickTask={(id) => {
               setSel('t:' + id);
@@ -678,7 +697,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onRemove={remove}
           onRemoveProject={askRemoveProject}
           term={term}
-          onTerm={setTerm}
+          onTerm={showAs}
+          agents={agents}
           onApp={onApp}
           onFull={openFull}
           onOpenChat={open}

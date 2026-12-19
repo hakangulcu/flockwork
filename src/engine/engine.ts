@@ -33,7 +33,8 @@ import {
   type WindowCommand,
   type Effort,
 } from '../shared/protocol.js';
-import { describeTool, span } from '../shared/describe.js';
+import { AgentTree } from './agents.js';
+import { agentsAtWork, describeTool, span } from '../shared/describe.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
   ASK_PROGRESS_MS,
@@ -80,6 +81,7 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const SNAPSHOT_MESSAGES = 500;
+const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
@@ -153,6 +155,15 @@ interface Job {
 type TurnFor = 'user' | 'own' | 'chat';
 const turnFor = (d: Delivery): TurnFor => (d.from === 'user' ? 'user' : d.waiter ? 'chat' : 'own');
 
+// A chat whose own turn has ended while agents of its went on: it has not finished. Until nothing of it works any more,
+// its end for the user is kept here.
+interface Over {
+  since: string;
+  unread: boolean;
+  news: string | null; // what the notice will say; null: none is due
+  timer: NodeJS.Timeout | null; // nothing works now, but the CLI may go on with what an agent brought back
+}
+
 interface Runtime {
   token: string;
   oldToken: string | null; // of the process before the last stop: it may still call tools while it ends
@@ -200,6 +211,9 @@ interface Runtime {
   turnEnded: (() => void) | null; // what an interrupt waits for
   killed: Promise<unknown>; // the end of its last process: the next one starts after that
   calls: Map<string, NonNullable<Chat['step']>>; // the turn's own tool calls still running (not its subagents')
+  agents: AgentTree; // the agents its CLI runs, as `chat.agents` shows them
+  over: Over | null;
+  aside: boolean; // a CLI without a screen went on by itself: no turn of the engine's
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
   quietTold: Set<Id>; // who knows of this quiet period: chats that wait on it, or 'user'
   live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
@@ -379,6 +393,7 @@ export class Engine {
       chat.waitingFor = null;
       if (chat.state !== 'account_limit') chat.limitResetsAt = null;
       chat.step = null;
+      delete chat.agents;
       chat.quietSince = null;
       chat.stopping = false;
       chat.runs = chat.screenWaits = null;
@@ -646,6 +661,7 @@ export class Engine {
         r.outgoing = [];
         this.dropLive(id);
         clearTimeout(r.limit?.timer); // it would write to a store that is closed by then
+        clearTimeout(r.over?.timer ?? undefined);
         r.stopping = true;
         r.startGen++;
         r.unsubscribe?.();
@@ -784,6 +800,9 @@ export class Engine {
         turnEnded: null,
         killed: Promise.resolve(),
         calls: new Map(),
+        agents: new AgentTree(() => this.iso()),
+        over: null,
+        aside: false,
         lastSign: this.now(),
         quietTold: new Set(),
         live: new Map(),
@@ -978,6 +997,9 @@ export class Engine {
       case 'works':
         this.tookUp(r);
         return;
+      case 'agents_rest':
+        if (r.agents.stop()) this.showAgents(chat, r);
+        return;
       case 'session':
         if (chat.sessionId !== event.sessionId) this.newSession(chat, r, event.sessionId);
         return;
@@ -1012,6 +1034,7 @@ export class Engine {
         else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
         this.transcript(chatId, event.item);
         this.followStep(chat, r, event.item);
+        if (r.agents.follow(event.item)) this.showAgents(chat, r);
         if (event.item.type === 'tool_call') {
           r.toolNames.set(event.item.callId, event.item.name);
           r.lastStep = { name: event.item.name, ok: null, refused: false };
@@ -1049,6 +1072,14 @@ export class Engine {
         if (event.state === 'needs_permission') {
           if (!r.needsPermission) this.showPermission(chat, r);
           return;
+        }
+        if (!r.inTurn) {
+          // On a screen it says so with 'typed', and that is a turn.
+          if (chat.runs !== 'plain') return;
+          const ends = r.aside && event.state === 'idle';
+          if (ends && r.over?.news) r.over.news = this.store.lastTranscriptItem(chatId, 'assistant_text')?.text ?? r.over.news;
+          r.aside = event.state === 'working';
+          return this.betweenTurns(chat, r);
         }
         if (event.state === 'idle' || chat.waitingFor || r.needsPermission || r.userQuestions.size) return;
         chat.state = event.state;
@@ -1142,6 +1173,9 @@ export class Engine {
     r.restart = false;
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    r.aside = false;
+    if (r.agents.stop()) this.showAgents(chat, r);
+    if (r.over) this.settleSoon(chat, r);
   }
 
   // Ends the chat's CLI and continues its session in a new one, with what the chat's settings say now.
@@ -1153,7 +1187,7 @@ export class Engine {
   }
 
   private restartIfFree(chat: Chat, r: Runtime): boolean {
-    if (!r.restart || !r.proc || r.inTurn || r.interrupting || this.closing || !r.proc.canRestart?.()) return false;
+    if (!r.restart || !r.proc || this.atWork(r) || r.interrupting || this.closing || !r.proc.canRestart?.()) return false;
     this.restartProcess(chat, r);
     return true;
   }
@@ -1230,10 +1264,13 @@ export class Engine {
     if (!limited) r.limitTold = false;
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
-    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : forUser || chat.unread ? 'finished_unread' : 'idle';
+    const goesOn = !limited && (!!r.over || r.agents.working > 0); // its agents do, or what they brought back does
+    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
-    if (forUser && !waiting) chat.unread = true;
+    if (forUser && !waiting && !goesOn) chat.unread = true;
     this.saveChat(chat);
+    if (goesOn) this.betweenTurns(chat, r, forUser && !waiting);
+    else if (r.over) this.settleSoon(chat, r);
     // A turn with no text gives the asker a note from the app, not an empty answer.
     const answer = resultText.trim() ? resultText : error ? `${chat.name}'s turn ended with an error: ${error}` : this.noReplyText(chat, r);
     // A message read during the turn can come after the turn's own answer: the askers get both texts.
@@ -1276,7 +1313,10 @@ export class Engine {
 
     this.restartIfFree(chat, r);
     if (limited) return; // nothing new starts on it until the limit clears
-    if (forUser && !r.commandTurn && !waiting && !r.interrupting) this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
+    if (forUser && !r.commandTurn && !waiting && !r.interrupting) {
+      if (goesOn && r.over) r.over.news = answer;
+      else this.notify(chat, `${chat.name} finished`, answer.slice(0, 200));
+    }
     this.drain(chat.id);
   }
 
@@ -1438,6 +1478,7 @@ export class Engine {
       chat.state = chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : 'idle';
       if (chat.step) chat.step.since = this.iso(); // what waited for the user runs only now
       this.saveChat(chat);
+      if (!r.inTurn) this.betweenTurns(chat, r);
     }
   }
 
@@ -1458,6 +1499,52 @@ export class Engine {
   private showStep(chat: Chat, step: Chat['step']): void {
     chat.step = step;
     this.emit({ type: 'chat', chat: { ...chat } });
+  }
+
+  private showAgents(chat: Chat, r: Runtime): void {
+    chat.agents = r.agents.shown;
+    this.emit({ type: 'chat', chat: { ...chat } });
+    if (!r.inTurn) this.betweenTurns(chat, r);
+  }
+
+  private atWork(r: Runtime): boolean {
+    return r.inTurn || r.aside || r.agents.working > 0;
+  }
+
+  // A chat in no turn works on while its agents do, and shows that. What needs the user shows first.
+  private betweenTurns(chat: Chat, r: Runtime, unread = false): void {
+    if (!r.over && !this.atWork(r)) return;
+    r.over ??= { since: this.iso(), unread: false, news: null, timer: null };
+    r.over.unread ||= unread;
+    if (['idle', 'finished_unread'].includes(chat.state)) {
+      chat.state = 'working';
+      this.saveChat(chat);
+    }
+    const n = r.agents.working;
+    const text = n ? agentsAtWork(n) : 'Thinking';
+    if (chat.state === 'working' && chat.step?.text !== text) this.showStep(chat, { text, since: n ? r.over.since : this.iso() });
+    this.settleSoon(chat, r);
+  }
+
+  private settleSoon(chat: Chat, r: Runtime): void {
+    clearTimeout(r.over!.timer ?? undefined);
+    r.over!.timer = setTimeout(() => this.store.atomic(() => this.settle(chat, r)), GOES_ON_MS);
+    r.over!.timer.unref();
+  }
+
+  // Nothing of the chat works any more, and its CLI did not go on: now it has finished.
+  private settle(chat: Chat, r: Runtime): void {
+    const { over } = r;
+    // Whatever keeps it open comes here again when it ends.
+    if (!over || this.closing || this.atWork(r) || ['needs_permission', 'asked_you', 'waiting_for_chat'].includes(chat.state)) return;
+    r.over = null;
+    if (this.chats.get(chat.id) !== chat || ['stopped', 'crashed'].includes(chat.state)) return;
+    chat.unread ||= over.unread;
+    if (chat.state === 'working' || chat.state === 'idle') chat.state = chat.unread ? 'finished_unread' : 'idle';
+    this.clearStep(chat, r);
+    this.saveChat(chat);
+    if (over.news !== null && chat.state !== 'account_limit') this.notify(chat, `${chat.name} finished`, over.news.slice(0, 200));
+    this.restartIfFree(chat, r);
   }
 
   private clearStep(chat: Chat, r: Runtime): void {
@@ -1716,6 +1803,7 @@ export class Engine {
     if (chat.state === 'account_limit') {
       chat.state = r.inTurn ? 'working' : 'idle';
       this.saveChat(chat);
+      if (!r.inTurn) this.betweenTurns(chat, r);
     }
   }
 
@@ -1830,6 +1918,7 @@ export class Engine {
   // Without a text, the CLI went on by itself.
   private startTurn(chat: Chat, r: Runtime, d: Delivery, typed = false): void {
     r.inTurn = true;
+    r.aside = false;
     r.turn++;
     // A slash command is the whole prompt: what waits stays for the turn after it. What came after a command that waits too
     // goes after that one.
@@ -1846,6 +1935,9 @@ export class Engine {
     r.opened = [];
     r.lastSign = this.now();
     r.calls.clear();
+    // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
+    if (!typed || d.text) r.agents.nextMessage();
+    chat.agents = r.agents.shown;
     chat.step = { text: 'Thinking', since: this.iso() };
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
@@ -1959,7 +2051,7 @@ export class Engine {
     if (!chat || !r || chat.state === 'stopped') return;
     // In a turn it waits on its live calls; after a turn that ended on tickets, on the answers they bring later.
     const open = r.outgoing.filter((a) => !a.done && !a.parked);
-    const between = !r.inTurn && ['idle', 'finished_unread', 'waiting_for_chat'].includes(chat.state);
+    const between = !r.inTurn && (['idle', 'finished_unread', 'waiting_for_chat'].includes(chat.state) || (chat.state === 'working' && !!r.over));
     const target = (open.filter((a) => a.call).at(-1) ?? (between ? open.at(-1) : undefined))?.to ?? null;
     if (target === chat.waitingFor) return;
     chat.waitingFor = target;
@@ -1967,6 +2059,7 @@ export class Engine {
     else if (target) chat.state = 'waiting_for_chat';
     else if (chat.state === 'waiting_for_chat') chat.state = r.inTurn ? 'working' : 'idle';
     this.saveChat(chat);
+    if (!r.inTurn) this.betweenTurns(chat, r);
   }
 
   private resolveCall(rec: AskRec, result: ToolResult): void {
@@ -2250,7 +2343,8 @@ export class Engine {
     if (!account) return 'its account is not in accounts.json';
     const refusal = accountRefusal(rules, account);
     if (refusal) return refusal;
-    if (rules.maxChatAgeMinutes && !this.runtimes.get(chat.id)?.inTurn) {
+    const r = this.runtimes.get(chat.id);
+    if (rules.maxChatAgeMinutes && !(r && this.atWork(r))) {
       const since = Date.parse(chat.lastTurnAt ?? chat.createdAt);
       const idleMinutes = (this.now() - since) / 60_000;
       if (idleMinutes > rules.maxChatAgeMinutes.value) {
@@ -3300,7 +3394,8 @@ export class Engine {
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
     if (!coder) return null;
     if (coder.stopping) return `"${coder.name}" is still stopping`;
-    if (['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'].includes(coder.state)) return null;
+    // Its agents write in the same worktree, whatever the chat itself waits for.
+    if (!this.atWork(this.runtime(coder.id)) && ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'].includes(coder.state)) return null;
     return coder.state === 'needs_permission' || coder.state === 'asked_you' ? `"${coder.name}" waits for you` : `"${coder.name}" is still at work`;
   }
 
