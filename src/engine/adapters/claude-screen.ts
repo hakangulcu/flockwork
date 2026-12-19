@@ -69,7 +69,7 @@ export interface ScreenChatOptions {
   costSoFar: number; // the last total the CLI reported for this session
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
-  nudge?: () => string | null; // see StartOptions
+  nudge?: (job: string) => string | null; // see StartOptions
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
 }
@@ -373,7 +373,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const { event, body } = call;
     const main = !body.agent_id;
     const startsAgent = event === 'PreToolUse' && main && (body.tool_name === 'Agent' || body.tool_name === 'Task');
-    const nudge = startsAgent && !this.exited ? (this.options.nudge?.() ?? null) : null;
+    const nudge = startsAgent && !this.exited ? (this.options.nudge?.(`${body.tool_input?.description ?? ''} ${body.tool_input?.prompt ?? ''}`) ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
       this.tools.set(call, nudge === null ? undefined : { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: nudge } });
       if (this.held === null) this.letGo(call);

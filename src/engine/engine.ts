@@ -83,6 +83,9 @@ const SNAPSHOT_MESSAGES = 500;
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const NUDGE_CHATS = 6; // how many chats a nudge names at most
+// Words that nearly every job has: they say nothing about its subject.
+const COMMON = new Set('about after also answer before chat does each every file files find from have into just look make more only project read report tell than that them then there these they this what when where which will with work your'.split(' '));
+const AGENTS_WAIT = 6; // an ask waits for the subagents of the chat it went to no longer than this many times quietMs
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
@@ -928,9 +931,9 @@ export class Engine {
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
         },
-        nudge: () => {
+        nudge: (job) => {
           try {
-            return this.nudge(chat.id);
+            return this.nudge(chat.id, job);
           } catch (err) {
             this.log(`naming other chats to "${chat.name}" failed: ${String(err)}`);
             return null; // its work goes on
@@ -2473,7 +2476,7 @@ export class Engine {
 
   // The chat itself is about to start a subagent: names the chats it may ask instead, which know something already. Null
   // lets the call go: at most one nudge in a turn, and none when there is nobody to name or nothing new about them.
-  private nudge(chatId: Id): string | null {
+  private nudge(chatId: Id, job: string): string | null {
     const caller = this.chats.get(chatId);
     const { nudged, inTurn, turn: last } = this.runtime(chatId);
     const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
@@ -2483,7 +2486,9 @@ export class Engine {
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: plainName(chat.card.knows), jobs: this.lastJobs(chat) }))
       .filter((o) => o.knows || o.jobs.length)
-      .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''))
+      .map((o) => ({ ...o, fits: about([o.chat.name, o.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }))
+      // Those that this job is about first. Only the order: the user may write in another language than the chat does.
+      .sort((a, b) => b.fits - a.fits || Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''))
       .slice(0, NUDGE_CHATS)
       // What the caller asked of it itself is no news to the caller.
       .map((o) => ({ ...o, news: `${o.knows}\n${o.jobs.find((j) => j.from !== caller.id)?.id ?? ''}` }));
@@ -2491,13 +2496,15 @@ export class Engine {
     nudged.turn = turn;
     for (const o of others) nudged.knew.set(o.chat.id, o.news);
     const lines = others.map(({ chat, knows, jobs }) => {
-      const asked = jobs.length ? `lately asked: ${jobs.map((j) => `"${j.line}"`).join('; ')}` : '';
+      const asked = jobs.length ? `lately asked: ${[...jobs].sort((a, b) => about(b.line) - about(a.line)).map((j) => `"${j.line}"`).join('; ')}` : '';
       return `- "${this.refFor(caller, chat)}": ${[knows, asked].filter(Boolean).join('. ')}`;
     });
     return (
       `[From the app] Not started yet. These open chats may know the subject already:\n${lines.join('\n')}\n` +
       'If one does, use ask: it has the context, and can use subagents of its own. ' +
       'If none does, or you want fresh eyes, make the same call again: it goes through now.'
+    const words = [...new Set(job.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu))].filter((w) => !COMMON.has(w));
+    const about = (text: string) => words.filter((w) => text.toLowerCase().includes(w)).length;
     );
   }
 

@@ -129,7 +129,7 @@ describe('rules for the app chats', () => {
 });
 
 describe('the chat that already knows', () => {
-  const nudge = (chat: string) => h.claude.started.find((s) => s.name === chat)!.options.nudge!();
+  const nudge = (chat: string, job = 'Find the port') => h.claude.started.find((s) => s.name === chat)!.options.nudge!(job);
   const told = async (chat: string, text: string) => {
     const before = h.turns.length;
     await h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
@@ -172,6 +172,25 @@ describe('the chat that already knows', () => {
     await told('Notes', 'It moved to port 8 today.');
     await told('Lead', 'go on');
     expect(nudges.splice(0)).toEqual([expect.stringContaining('"It moved to port 8 today."'), null]);
+  });
+
+  it('the chats that a subagent\'s job is about come first, with that job first, and the others stay', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Faturalar: 'Claude Work', Relay: 'Claude Work', Docs: 'Claude Work', Busy: 'Claude Work', Cook: 'Claude Work', Poet: 'Claude Work', Vet: 'Claude Work' });
+    for (const name of ['Cook', 'Poet', 'Vet']) h.chat(name).card.knows = 'Something else';
+    h.chat('Docs').card.knows = 'How the relay talks to the gateway';
+    await told('Faturalar', 'Müşteri faturalarını İndir ve oku');
+    await told('Relay', 'The gateway listens on port 7.');
+    await told('Relay', 'Write a short poem about spring');
+    await told('Busy', 'Tell me about this and that');
+    const names = (text: string | null) => [...text!.matchAll(/^- "([^"]+)"/gm)].map((m) => m[1]);
+
+    const text = nudge('Lead', 'Relay port. Find which port the GATEWAY of the relay uses, and tell me about this');
+    expect(names(text).slice(0, 2)).toEqual(['Relay', 'Docs']);
+    expect(names(text)).toHaveLength(6); // those without a match are named too
+    expect(text).toContain('- "Relay": lately asked: "The gateway listens on port 7."; "Write a short poem about spring"');
+    await told('Lead', 'go on');
+    expect(names(nudge('Lead', 'müşteri faturaları'))[0]).toBe('Faturalar');
   });
 
   it('list_chats says what a chat with an empty card was lately asked to do', async () => {
