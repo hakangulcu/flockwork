@@ -5,10 +5,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
+import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
-import { openLog, windowError } from './log.js';
+import { openLog } from './log.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -69,7 +70,7 @@ if (!app.requestSingleInstanceLock({ folder })) {
     if (devUrl) rmSync(folderFile, { force: true });
     else writeFileSync(folderFile, folder);
   } catch (e) {
-    log(`could not write ${folderFile}: ${e instanceof Error ? e.message : String(e)}`);
+    log(`could not write ${folderFile}: ${appError(e)}`);
   }
   main();
 }
@@ -101,7 +102,7 @@ function commit(): string {
 
 function main() {
   log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
-  process.on('uncaughtExceptionMonitor', (e) => log(`uncaught: ${e.stack ?? e.message}`)); // what happens then stays as it is
+  process.on('uncaughtExceptionMonitor', (e) => log(`uncaught: ${appError(e)}`)); // what happens then stays as it is
   let win: BrowserWindow | null = null;
   let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
   let connection: ConnectionInfo | null = null;
@@ -168,7 +169,7 @@ function main() {
       setConnection({ mode: 'engine', port: ready.port, token: ready.token });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      log(`engine did not start: ${why}`);
+      log(`engine did not start: ${why.split(': ')[0]}`); // what follows is a line that it did not expect;
       // The window opens now and says so; the exit handler above schedules the next attempt.
       if (connection === null) {
         connection = { mode: 'failed', reason: why, retrying: true };

@@ -50,7 +50,7 @@ import {
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
-import { withoutSecrets, withoutTexts } from '../shared/clean.js';
+import { appError, factsIn } from '../shared/clean.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, type AccountEntry } from './accounts.js';
@@ -282,8 +282,6 @@ const closedText = (why: string, question: string): string =>
   `${why} before the user answered: "${question}" Nothing was sent, and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.`;
 
 const short = (id: string): string => id.slice(0, 8);
-// Every text in a transcript item, also in a tool's input.
-const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : []);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
 const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
 
@@ -481,7 +479,7 @@ export class Engine {
     const started = await processStart(pid);
     const sinceBoot = Date.parse(`${engine.startedAt} UTC`) > Date.now() - os.uptime() * 1000;
     if (started ? started === startedAt : !isPidAlive(pid) && isPidAlive(-pid) && sinceBoot) {
-      this.log(`ending the CLI or shell command of ${chatId} (pid ${pid}), left by an engine that died`);
+      this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
     if (!this.closing) this.store.dropProcess(pid);
@@ -501,7 +499,7 @@ export class Engine {
       try {
         l(event);
       } catch (err) {
-        this.log(`event listener failed: ${String(err)}`);
+        this.log(`event listener failed: ${appError(err)}`);
       }
     }
   }
@@ -588,7 +586,7 @@ export class Engine {
         } catch (err) {
           // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
           // "not installed" without throwing, so a probe that throws found its CLI.
-          this.log(`${account.name}: probe failed: ${String(err)}`);
+          this.log(`${account.name}: probe failed: ${factsIn(String(err), 'kept nowhere')}`);
           account.installed = account.installed ?? true;
           account.signedIn = null;
         }
@@ -714,14 +712,14 @@ export class Engine {
       proc.stop().then(
         () => true,
         (err: unknown) => {
-          this.log(`stopping ${chatId} failed: ${String(err)}`);
+          this.log(`stopping ${this.who(chatId)} failed: ${appError(err)}`);
           return false;
         },
       ),
     );
     if (!stopped) {
-      this.log(`${chatId} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
-      await proc.kill().catch((err: unknown) => this.log(`killing ${chatId} failed: ${String(err)}`));
+      this.log(`${this.who(chatId)} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
+      await proc.kill().catch((err: unknown) => this.log(`killing ${this.who(chatId)} failed: ${appError(err)}`));
     }
     if (proc.pid) this.store.dropProcess(proc.pid);
   }
@@ -737,35 +735,26 @@ export class Engine {
 
   /* ---------- the log ---------- */
 
-  // The app keeps these lines in a file. Never in them: what a chat was told, wrote, ran or read, and no key.
+  // The app keeps these lines in a file. Never in them: a name of a chat, task or project, and the words of a CLI, a chat or
+  // an error (shared/clean.ts says what is known of those).
 
   private who(id: Id, chat = this.chats.get(id) ?? this.removed.get(id)): string {
-    return chat ? `"${plainName(chat.name)}" (${short(chat.id)})` : id === 'user' || id === 'app' ? `the ${id}` : short(id);
+    if (!chat) return id === 'user' || id === 'app' ? `the ${id}` : short(id);
+    const account = this.accounts.get(chat.accountId);
+    return `chat ${short(id)} (${account ? `${account.provider}, ${account.name}` : 'its account is gone'})`;
   }
 
-  // What a chat's CLI said, for the log: the end of it, as that says why it failed. A CLI may quote what it was given.
-  private said(chat: Chat, text: string): string {
-    try {
-      // Not the error itself, which the transcript can have already.
-      const items = this.store.lastTranscript(chat.id, 50).filter((i) => i.type !== 'error' && !(i.type === 'note' && i.text === text));
-      const known = [this.instructionsFor(chat), ...items.flatMap(textsIn)];
-      const said = withoutTexts(withoutSecrets(text.trim()).slice(-700), known);
-      return said.length > 500 ? `…${said.slice(-500)}` : said;
-    } catch {
-      return '(left out: it could not be checked for message texts)';
-    }
-  }
-
-  private logEnd(chat: Chat, { code, signal, error, byUser }: Extract<ChatProcessEvent, { type: 'exit' }>): void {
+  // `shown`: the chat says it too.
+  private logEnd(chat: Chat, { code, signal, error, byUser }: Extract<ChatProcessEvent, { type: 'exit' }>, shown: boolean): void {
     const how = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
-    const why = byUser ? ', by the user on its screen' : error === null ? ', as the app asked' : `, not asked for: ${this.said(chat, error)}`;
+    const why = byUser ? ', by the user on its screen' : error === null ? ', as the app asked' : `, not asked for: ${factsIn(error, shown ? 'in the chat' : 'kept nowhere')}`;
     this.log(`${this.who(chat.id, chat)}: its CLI ended (${how})${why}`);
   }
 
-  // The reason the user sees, without what a CLI or another chat wrote into it.
   private logFailed(m: Message): void {
-    const why = m.statusReason?.replace(/( with an error| before it answered| take the message): .*/s, '$1.') ?? 'the cause is not known';
-    this.log(`${m.kind} ${short(m.id)} from ${this.who(m.from)} to ${this.who(m.to)} failed: ${why}`);
+    // Without a reason: an ask that was called off, or a message after the chat's line that it could not take one.
+    const why = m.statusReason ? `failed: ${factsIn(m.statusReason, 'with the message')}` : m.kind === 'ask' ? 'was cancelled' : 'failed';
+    this.log(`${m.kind} ${short(m.id)} from ${this.who(m.from)} to ${this.who(m.to)} ${why}`);
   }
 
   /* ---------- records ---------- */
@@ -1005,7 +994,7 @@ export class Engine {
           try {
             return this.nudge(chat.id, title, prompt);
           } catch (err) {
-            this.log(`naming other chats to "${chat.name}" failed: ${String(err)}`);
+            this.log(`naming other chats to ${this.who(chat.id, chat)} failed: ${appError(err)}`);
             return null; // its work goes on
           }
         },
@@ -1024,14 +1013,14 @@ export class Engine {
         chat.runs = proc.screen ? 'screen' : 'plain';
         if (proc.screen) this.screens.started(chat.id, proc.screen);
         this.log(
-          `${this.who(chat.id)} started: ${account.provider} ${account.cliVersion ?? 'of unknown version'} of ${account.name}, ` +
+          `${this.who(chat.id)} started: CLI ${account.cliVersion ?? 'of unknown version'}, project ${short(chat.projectId)}, ${chat.taskId ? `task ${short(chat.taskId)}, ` : ''}` +
             `${proc.screen ? 'on a screen' : 'without a screen'}, ${chat.sessionId ? 'resumed' : 'new'} (pid ${proc.pid ?? 'unknown'})`,
         );
         let ended = false;
         const onEnd = (event: ChatProcessEvent) => {
           if (event.type !== 'exit' || ended) return;
           ended = true;
-          this.logEnd(chat, event);
+          this.logEnd(chat, event, r.proc === proc && !r.stopping);
         };
         void this.rememberPid(chat.id, proc.pid, () => r.proc === proc);
         r.unsubscribe = proc.on((event) => {
@@ -1043,7 +1032,7 @@ export class Engine {
           try {
             this.store.atomic(() => this.onProcessEvent(chat.id, proc, event));
           } catch (err) {
-            this.log(`handling a ${event.type} event of "${chat.name}" failed: ${String(err)}`);
+            this.log(`handling a ${event.type} event of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
           }
         });
         proc.on(onEnd); // also when the engine has let go of it
@@ -1057,7 +1046,7 @@ export class Engine {
         r.starting = false;
         r.startPromise = null;
         const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
-        this.log(`${this.who(chat.id, chat)} could not start: ${this.said(chat, text.slice('Could not start: '.length))}`);
+        this.log(`${this.who(chat.id, chat)} could not start: ${factsIn(String(err), 'in the chat')}`);
         this.transcript(chat.id, { type: 'error', text });
         chat.state = 'crashed';
         this.saveChat(chat);
@@ -1065,7 +1054,7 @@ export class Engine {
         this.failPending(chat.id, `"${chat.name}" could not start.`);
       },
     )
-      .catch((err: unknown) => this.log(`starting "${chat.name}" failed: ${String(err)}`));
+      .catch((err: unknown) => this.log(`starting ${this.who(chat.id, chat)} failed: ${appError(err)}`));
   }
 
   private onProcessEvent(chatId: Id, proc: ChatProcess, event: ChatProcessEvent): void {
@@ -1173,7 +1162,7 @@ export class Engine {
       case 'turn_end':
         // One turn_end per prompt(): a stray one must never answer a waiting ask.
         if (!r.inTurn) {
-          this.log(`"${chat.name}" sent a turn_end outside a turn; dropped`);
+          this.log(`${this.who(chatId)} sent a turn_end outside a turn; dropped`);
           return;
         }
         if (chat.sessionId && event.usage.sessionCostUsd != null) this.store.putSessionCost(chat.sessionId, event.usage.sessionCostUsd);
@@ -1328,7 +1317,7 @@ export class Engine {
     const { contextTokens, contextWindow } = usage;
     r.inTurn = false;
     if (error) {
-      this.log(`${this.who(chat.id)}: its turn broke off: ${this.said(chat, error)}`);
+      this.log(`${this.who(chat.id)}: its turn broke off: ${factsIn(error, 'in the chat')}`);
       r.cut = r.turn;
       r.failed = new Set([...(r.given ?? []), ...r.sentNow.map((d) => d.messageId)]);
     }
@@ -1803,7 +1792,7 @@ export class Engine {
 
     const ended = new Promise<true>((resolve) => (r.turnEnded = () => resolve(true)));
     const unread = proc.interrupt().catch((err: unknown) => {
-      this.log(`interrupting "${name}" failed: ${String(err)}`);
+      this.log(`interrupting ${this.who(target.id)} failed: ${factsIn(String(err), 'kept nowhere')}`);
       return null;
     });
     let timer: NodeJS.Timeout | undefined;
@@ -1828,7 +1817,7 @@ export class Engine {
       r.interrupting = false;
       this.drain(target.id);
     } else if (r.proc === proc) {
-      this.log(`"${name}" did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
+      this.log(`${this.who(target.id)} did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
       this.letGo(target, r);
       r.inTurn = false;
       r.given = null;
@@ -1843,7 +1832,7 @@ export class Engine {
       again(r.sentNow.splice(0));
       r.killed = proc.kill().then(
         () => void (proc.pid && this.store.dropProcess(proc.pid)),
-        (err: unknown) => this.log(`killing "${name}" failed: ${String(err)}`),
+        (err: unknown) => this.log(`killing ${this.who(target.id)} failed: ${appError(err)}`),
       );
       if (r.queue.some((d) => !d.restored)) this.ensureProcess(target);
     } else {
@@ -1880,7 +1869,7 @@ export class Engine {
     r.limitTold = !resetsAt;
     const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
     const when = resetsAt ? new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null;
-    this.log(`${this.who(chat.id)} is at the limit of ${account}, ${when ? `until ${when}` : 'it does not say until when'}`);
+    this.log(`${this.who(chat.id)} is at its account's limit, ${when ? `until ${when}` : 'it does not say until when'}`);
     this.notify(chat, `${chat.name} hit the account limit`, `${account} is at its limit${when ? ` until ${when}` : ''}.`);
   }
 
@@ -1944,7 +1933,7 @@ export class Engine {
       try {
         this.drainNow(chatId);
       } catch (err) {
-        this.log(`starting the next turn of ${chatId} failed: ${String(err)}`);
+        this.log(`starting the next turn of ${this.who(chatId)} failed: ${appError(err)}`);
       }
     });
   }
@@ -1998,7 +1987,7 @@ export class Engine {
     try {
       return { refs, data: refs.map((i) => this.images!.read(i.id)) };
     } catch (err) {
-      this.log(`reading the images of a message failed: ${String(err)}`); // the text still goes
+      this.log(`reading the images of a message failed: ${appError(err)}`); // the text still goes
       return undefined;
     }
   }
@@ -2065,7 +2054,7 @@ export class Engine {
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
       r.inTurn = false;
       chat.step = null;
-      this.log(`${this.who(chat.id)} could not take a message: ${this.said(chat, String(err))}`);
+      this.log(`${this.who(chat.id)} could not take a message: ${factsIn(String(err), 'in the chat')}`);
       this.transcript(chat.id, { type: 'error', text: reason });
       for (const rec of this.takeWaiting(r, false)) this.failAsk(rec, reason);
       r.given = null;
@@ -3239,7 +3228,7 @@ export class Engine {
         const failed = end.error ? `It could not start: ${end.error}` : '';
         this.shellEnded(chat, { exitCode: end.ended || end.signal ? null : end.code, ended: end.ended ?? (end.signal ? `Ended by ${end.signal}` : null), text: failed || out.text });
       })
-      .catch((err: unknown) => this.log(`a shell command of "${chat.name}" failed: ${String(err)}`));
+      .catch((err: unknown) => this.log(`a shell command of ${this.who(chat.id, chat)} failed: ${appError(err)}`));
     this.shells.set(chat.id, { run, done });
   }
 
@@ -3401,7 +3390,7 @@ export class Engine {
         this.taskLog(task, r.ok ? 'info' : 'warning', r.text);
         this.saveTask(task);
       },
-      (err: unknown) => this.log(`setup of "${task.name}" failed: ${String(err)}`),
+      (err: unknown) => this.log(`setup of task ${short(task.id)} failed: ${appError(err)}`),
     );
     const entry = { done, end: run.end, command };
     this.setups.set(task.id, entry);
@@ -3432,7 +3421,7 @@ export class Engine {
         this.taskLog(task, 'info', `The code is on ${found.branch} (${found.path}).`);
         this.saveTask(task);
       })
-      .catch((err: unknown) => this.log(`checking the code branch of ${taskId} failed: ${String(err)}`));
+      .catch((err: unknown) => this.log(`checking the code branch of task ${short(taskId)} failed: ${appError(err)}`));
     this.codeChecks.set(taskId, next);
     void next.finally(() => {
       if (this.codeChecks.get(taskId) === next) this.codeChecks.delete(taskId);
@@ -3711,7 +3700,7 @@ export class Engine {
     try {
       for (const chat of [...this.chats.values()].filter((c) => c.openElsewhere)) await this.stillOpenElsewhere(chat);
     } catch (err) {
-      this.log(`checking chats open elsewhere failed: ${String(err)}`);
+      this.log(`checking chats open elsewhere failed: ${appError(err)}`);
     } finally {
       this.checkingElsewhere = false;
     }

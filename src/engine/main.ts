@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { oneLine } from '../shared/clean.js';
+import { appError, oneLine } from '../shared/clean.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   try {
     adapters = createAdapters({ claude: { configDir: path.join(dataDir, 'chat-configs') }, gemini: { configDir: path.join(dataDir, 'gemini-chats') } });
   } catch (err) {
-    log(`no providers: ${err instanceof Error ? err.message : String(err)}`);
+    log(`no providers: ${appError(err)}`);
   }
 
   const engine = new Engine({
@@ -82,7 +82,7 @@ async function main(): Promise<void> {
       await server.close();
       store.close();
     } catch (err) {
-      log(`shutdown failed: ${String(err)}`);
+      log(`shutdown failed: ${appError(err)}`);
     }
     process.exit(0);
   };
@@ -96,13 +96,13 @@ async function main(): Promise<void> {
     log('watching the app through stdin');
   }
   // A bug must not take the chats' engine down silently.
-  process.on('uncaughtException', (err) => log(`uncaught: ${err.stack ?? err.message}`));
-  process.on('unhandledRejection', (err) => log(`unhandled rejection: ${String(err)}`));
+  process.on('uncaughtException', (err) => log(`uncaught: ${appError(err)}`));
+  process.on('unhandledRejection', (err) => log(`unhandled rejection: ${appError(err)}`));
 }
 
 main().catch((err: unknown) => {
-  // The window shows the last line.
-  if (err instanceof Error && err.stack) log(`failed to start: ${err.stack}`);
+  log(`failed to start: ${appError(err)}`);
+  // The window shows the last line. No chat runs yet: it is about the app's own files.
   log(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

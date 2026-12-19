@@ -1,11 +1,10 @@
 // The log file: what the app and the engine say, for when something went wrong. It only ever holds what may be read by
-// whoever helps to find the fault: no message texts and no keys (shared/clean.ts; the engine leaves out the texts it knows).
+// whoever helps to find the fault: no message texts, no names of chats and no keys (shared/clean.ts).
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { oneLine, withoutSecrets } from '../shared/clean.js';
 
 const MAX_BYTES = 5 * 1024 * 1024; // then it becomes the old file, and the old one before it goes
-const MAX_LINE = 4_000;
 
 // Local time with its offset: "2026-12-19 14:02:11.123 +01:00".
 function stamp(at: Date): string {
@@ -21,7 +20,7 @@ export function openLog(dir: string, { maxBytes = MAX_BYTES, print = (line: stri
   const file = path.join(dir, 'orchestrator.log');
   let state: 'new' | 'open' | 'off' = 'new';
   return (text) => {
-    const line = withoutSecrets(oneLine(text)).slice(0, MAX_LINE);
+    const line = withoutSecrets(oneLine(text));
     print(line);
     if (state === 'off') return;
     try {
@@ -37,13 +36,4 @@ export function openLog(dir: string, { maxBytes = MAX_BYTES, print = (line: stri
       print(`[app] no log file from here on: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-}
-
-// An uncaught error of the window, as its console says it; null for any other message. Its text stays only where the
-// browser wrote it about the code: the others can quote what the window shows.
-export function windowError(message: string): string | null {
-  const [, name, text = ''] = /^Uncaught (?:\(in promise\) )?(\w+)(?::\s*(.*))?/s.exec(message) ?? [];
-  if (!name) return null;
-  if (/^(Type|Reference|Range)Error$/.test(name)) return `${name}: ${oneLine(text).slice(0, 300)}`;
-  return /^Minified React error #\d+/.exec(text)?.[0] ?? `${name}, its text left out`;
 }

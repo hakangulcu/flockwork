@@ -355,12 +355,6 @@ export class Store {
     return rows.map((r) => parse<Message>(r)!).reverse();
   }
 
-  // The chat's newest `limit` transcript items, newest first.
-  lastTranscript(chatId: Id, limit: number): TranscriptItem[] {
-    const rows = this.db.prepare('SELECT item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT ?').all(chatId, limit) as Row[];
-    return rows.map((r) => JSON.parse(String(r.item)) as TranscriptItem);
-  }
-
   transcriptAfter(chatId: Id, afterSeq: number, limit = 2000): TranscriptEvent[] {
     return (
       this.db

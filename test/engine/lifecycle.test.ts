@@ -149,11 +149,11 @@ describe('the engine process', () => {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 20_000);
 
-  it('leaves a log that says why a CLI failed, without the message, the command, the tokens or the environment', async () => {
+  it('leaves a log that names the kind of fault of a CLI, and none of its words: not the message, the command, a token or the environment', async () => {
     const root = tmp();
     const bin = path.join(root, 'bin');
     mkdirSync(bin);
-    // A `claude` that asks for a permission on its first message, then quotes all it knows to stderr and fails.
+    // A `claude` that works on its first message and asks for a permission, then quotes all it knows to stderr and fails.
     writeFileSync(
       path.join(bin, 'claude'),
       `#!${process.execPath}
@@ -166,13 +166,17 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
   if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
   if (m.type === 'user') {
     message = JSON.stringify(m.message);
+    for (let i = 0; i < 26; i++) {
+      out({ type: 'assistant', message: { id: 'a' + i, model: 'claude-x', content: [{ type: 'tool_use', id: 't' + i, name: 'Read', input: { file_path: '/x/' + i } }] } });
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't' + i, content: 'line ' + i }] } });
+    }
     out({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'cat the-wage-list.csv' } } });
   }
   if (m.type !== 'control_response') return;
   const config = args.find((a) => a.endsWith('.json'));
-  console.error('cannot go on after', message, 'and cat the-wage-list.csv');
-  console.error(require('fs').readFileSync(config, 'utf8'), 'MY_SETTING=' + process.env.MY_SETTING);
-  console.error('the settings schema has no field "foo"');
+  console.error('cannot go on after', message, message.replace(/[^ -~]/g, (c) => '\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')), 'and cat the-wage-list.csv');
+  console.error(require('fs').readFileSync(config, 'utf8'), JSON.stringify({ env: { MY_SETTING: process.env.MY_SETTING } }));
+  console.error("error: unknown option '--settings'");
   process.exitCode = 7;
   process.stdin.destroy();
 }).on('close', () => process.exit());
@@ -213,7 +217,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
       await cmd({ type: 'set_own_screen', provider: 'claude', on: false });
       await until('the account', () => log().includes('CLI version'));
       const project = await cmd({ type: 'create_project', name: 'Demo', repoPath: makeRepo(root).repo, baseBranch: 'main' });
-      const said = 'Our plan for spring:\nsell the "Zebra" unit to Alba';
+      const said = 'Our plan for spring:\nsell the "Zebra" unit to Alba, ve maaşını düşür';
       const chat = await cmd({
         type: 'open_chat', projectId: project.id, taskId: null, parentId: null, name: 'Helper', accountId: accounts[0]!.id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage: said,
       });
@@ -225,11 +229,11 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
 
       const text = log();
       expect(text).toMatch(/\[engine\] Claude: CLI version 9\.9\.9 \(untested\)/);
-      expect(text).toMatch(/"Helper" \(\w{8}\) started: claude 9\.9\.9 of Claude, without a screen, new/);
+      expect(text).toMatch(/chat \w{8} \(claude, Claude\) started: CLI 9\.9\.9, project \w{8}, without a screen, new/);
       expect(text).toMatch(/asks for permission: Bash \(request r1\)/);
       expect(text).toMatch(/request r1 was allowed/);
-      expect(text).toMatch(/its CLI ended \(code 7\), not asked for: .*the settings schema has no field "foo"/);
-      for (const secret of ['spring', 'Zebra', 'Alba', 'wage', token, key, 'violet']) expect(text).not.toContain(secret);
+      expect(text).toMatch(/its CLI ended \(code 7\), not asked for: it does not know the option --settings \(the text is in the chat\)/);
+      for (const secret of ['Helper', 'Demo', 'spring', 'Zebra', 'Alba', 'maa', 'wage', token, key, 'violet']) expect(text).not.toContain(secret);
     } finally {
       await engine.stop();
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
