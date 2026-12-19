@@ -178,8 +178,13 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   reports every 30 seconds while a command runs and ends its commands by itself, so this is mostly about Gemini.
 - **Chats that need you.** The tabs, the **need you** button and the Dock icon count the chats that wait for your answer,
   and those that crashed, were cut off by a quit or give no sign, until you have opened them.
-- **No built-in spend limits.** Chats can ask each other and keep working until you stop them; two chats can loop.
-  Watch the map and use Stop. The status bar shows each Claude account's limits once its CLI reports them.
+- **No built-in spend limits.** Chats can ask each other and keep working until you stop them. Watch the map and use Stop.
+  The status bar shows each Claude account's limits once its CLI reports them.
+- **Two chats that go in circles.** When two chats have written to each other 20 times without a word from you, the next
+  message waits and you are asked whether they go on, in Auto too. Allow sends it and gives them another 20; after Deny they
+  finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write
+  to each other** > **Never ask** turns it off; two chats can then loop. Not covered: one chat's own long turn, its
+  subagents, and three or more chats that take turns so that no two of them reach 20.
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
   its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
