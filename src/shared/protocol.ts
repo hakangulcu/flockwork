@@ -230,7 +230,8 @@ export interface Chat {
   waitingFor: Id | null; // set while state is 'waiting_for_chat'
   // What it does in its turn and since when ("Running npm test", "Thinking"); null between turns. Not kept on disk.
   step: { text: string; since: IsoTime } | null;
-  // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn,
+  // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn
+  // and no subagents that an ask waits for,
   // or waits for a chat, the user or its account.
   quietSince: IsoTime | null;
   // The agents its CLI runs, and the ones they started, in the order they started. Missing: none. Those that ended stay

@@ -1,5 +1,5 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster } from './agy-screen.js';
 
@@ -283,6 +283,24 @@ it('a turn goes on while a subagent works, so an ask gets what it found; a stop 
   await send('next');
   await answered('done: next');
   expect(starts()).toHaveLength(2); // the same CLIs
+});
+
+it('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
+  await begin(['Boss', 'Behind', 'Mute', 'Canceled', 'Silent']);
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const silent = ask('Silent', 'AGENT');
+  const [behind, mute, canceled] = await Promise.all([ask('Behind', 'AGENT 5500 behind'), ask('Mute', 'AGENT 100 mute'), ask('Canceled', 'AGENT 100 canceled')]);
+  expect(behind).toContain('it counted 42');
+  for (const text of [mute, canceled]) expect(text).toMatch(/my subagent counts\n\n.*ended without a report/);
+
+  expect(h.chat('Silent')).toMatchObject({ state: 'working', agents: [{ state: 'working' }] });
+  const now = Date.now;
+  const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
+  try {
+    expect(await silent).toMatch(/ended without a report/);
+  } finally {
+    later.mockRestore();
+  }
 });
 
 it('shows a subagent and the one it started, with what they do and answer', async () => {

@@ -54,6 +54,7 @@ const HALF_TYPED = 'A message waits: something may be half typed on its screen. 
 const MENU_OPEN = 'A message waits: a menu may be open on its screen. Close it there with Esc.';
 const NOT_TAKEN = 'The app typed a message on its screen, and agy did not take it. Look there: press Enter if it still stands in the line, or press End and hold Ctrl+U to delete it, and the app types it again.';
 const LEFT_IN_LINE = 'A message of the app stands in the line on its screen, next to words of yours: the chat has not read it. Send it or delete it there.';
+const NO_REPORT = '(The app: a subagent that this chat waited for ended without a report.)';
 const ACCEPTS_EDITS = 'On its screen it edits files without asking now (accept-edits). The map has no name for that and says "Ask first"; the chat starts with that the next time.';
 
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -661,7 +662,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private endTurn(error?: string): void {
     this.outbox.length = 0;
-    this.agents.release();
+    const gone = this.agents.release(this.sessionId);
     this.command = null;
     this.confirmed();
     this.setWaits(null);
@@ -680,7 +681,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const current = context.current_usage as Json | null;
     this.emit({
       type: 'turn_end',
-      resultText: texts.at(-1) ?? '',
+      resultText: [texts.at(-1), gone && !error ? NO_REPORT : ''].filter(Boolean).join('\n\n'),
       ...(earlier ? { earlierText: earlier } : {}),
       ...(error ? { error } : {}),
       usage: {
