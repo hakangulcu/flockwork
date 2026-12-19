@@ -9,8 +9,8 @@ import { fromStructuredPatch, lineDiff } from './diff.js';
 import { TOOL_TIMEOUT_MS, type StartOptions } from './types.js';
 
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-// A reading chat (every chat but a task's coder) runs without these, and so do its subagents, also one whose type lists them
-// (2.1.353, checked live; not for a subagent's own subagents). Workflow runs scripts of subagents.
+// A reading chat (every chat but a task's coder) runs without these, and so do its subagents and theirs, also one whose type
+// lists them (2.1.353, checked live two deep). Workflow runs scripts of subagents.
 export const READER_DISALLOWED_TOOLS = [...EDIT_TOOLS, 'Workflow'];
 // A subagent does not see the chat's system prompt, but it does see the user's CLAUDE.md, which may tell it to write the
 // code. This hook's answer goes into its context, for one that a subagent started too. No single quote and no "%" in the text.
