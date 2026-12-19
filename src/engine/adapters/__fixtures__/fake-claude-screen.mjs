@@ -8,7 +8,7 @@
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
-// refused, BACK starts one that reports after the turn, AGENTS runs a tree of agents until the file <record>.end is there (with
+// refused, BACK <ms> (anywhere) starts one in the background, which starts one too and reports after so long, AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
@@ -127,8 +127,21 @@ async function screen() {
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
     if (word === 'AGENT') return agent(prompt);
     if (prompt.includes('BACK')) {
+      const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: true };
+      const start = async (by) => {
+        const id = `toolu_${randomUUID()}`;
+        if (!by.agent_id) says({ type: 'tool_use', id, name: 'Agent', input });
+        const answer = await hook('PreToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, ...by });
+        const { updatedInput, permissionDecision } = (answer && JSON.parse(answer).hookSpecificOutput) || {};
+        record({ kind: 'background', by: by.agent_id ?? null, updatedInput, permissionDecision });
+        return (updatedInput ?? input).run_in_background;
+      };
+      const goesOn = await start({});
+      await start({ agent_id: 'a1', agent_type: 'Explore' });
+      const work = new Promise((resolve) => setTimeout(resolve, Number(/BACK (\d+)/.exec(prompt)[1])));
+      if (!goesOn) return work.then(() => 'it counted 42');
       running = [{ id: 'a1', type: 'subagent', status: 'running' }];
-      setTimeout(() => ((running = []), take('<task-notification>42</task-notification>')), 1_500);
+      void work.then(() => ((running = []), take('<task-notification>42</task-notification>')));
       return 'my subagent counts';
     }
     if (word === 'AGENTS') {

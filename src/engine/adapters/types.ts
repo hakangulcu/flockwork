@@ -64,6 +64,9 @@ export interface StartOptions {
   // The chat itself is about to start a subagent for this job: what to refuse that with, once, or null to let it go. Only a Claude chat
   // on a screen asks; the others have the instructions.
   nudge?(job: string): string | null;
+  // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
+  // on a screen starts them all in the foreground.
+  answersChat?(): boolean;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
@@ -95,8 +98,7 @@ export type ChatProcessEvent =
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
-  // error: the turn broke off with it. agentsRun: subagents of its own still work; the CLI starts a turn when one ends.
-  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; agentsRun?: boolean; usage: TurnUsage }
+  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }

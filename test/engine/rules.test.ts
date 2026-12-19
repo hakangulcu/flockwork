@@ -170,8 +170,13 @@ describe('the chat that already knows', () => {
     await told('Lead', 'go on');
     expect(nudges.splice(0)).toEqual([null, null]); // its own ask is no news
     await told('Notes', 'It moved to port 8 today.');
+    h.chat('Notes').card.knows = `The relay ${'x'.repeat(30_000)}`;
     await told('Lead', 'go on');
-    expect(nudges.splice(0)).toEqual([expect.stringContaining('"It moved to port 8 today."'), null]);
+    expect(nudges.splice(0)).toEqual([expect.stringMatching(/^- "Notes": The relay x{89}…\. lately asked: "It moved to port 8 today\."/m), null]);
+    h.chat('Notes').card.knows = 'The relay and more';
+    h.proc('Notes').emit({ type: 'item', item: { type: 'permission_request', requestId: 'p1', tool: 'Bash', input: {} } });
+    await told('Lead', 'go on');
+    expect(nudges.splice(0)).toEqual([null, null]); // it waits for the user
   });
 
   it('the chats that a subagent\'s job is about come first, with that job first, and the others stay', async () => {

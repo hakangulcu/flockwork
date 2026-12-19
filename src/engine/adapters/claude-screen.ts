@@ -71,6 +71,7 @@ export interface ScreenChatOptions {
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
   nudge?: (job: string) => string | null; // see StartOptions
+  answersChat?: () => boolean; // the same
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
 }
@@ -108,7 +109,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly agents = new ClaudeAgents((item) => this.item(item));
   private background = 0; // tasks that run on after the turn
-  private agentsRun = false; // subagents among them
 
   private cost: number | null = null;
   private costSoFar: number | null; // null: what it says next
@@ -375,7 +375,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
     const nudge = event === 'PreToolUse' && startsAgent && main && !this.exited ? (this.options.nudge?.(`${body.tool_input?.description ?? ''} ${body.tool_input?.prompt ?? ''}`) ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
-      this.tools.set(call, nudge === null ? undefined : { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: nudge } });
+      // Without a decision the call goes on as it would, also to a question. The CLI starts agents in the background otherwise.
+      const answer = nudge !== null ? { permissionDecision: 'deny', permissionDecisionReason: nudge } : startsAgent && this.options.answersChat?.() ? { updatedInput: { ...body.tool_input, run_in_background: false } } : null;
+      this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: event, ...answer } } : undefined);
       if (this.held === null) this.letGo(call);
       else this.after(HOLD_MS, () => this.letGo(call));
     } else if (event !== 'PermissionRequest') call.reply();
@@ -411,7 +413,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         return this.agents.stopped(body);
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
-        this.agentsRun = !!this.background && body.background_tasks.some((t: Json) => t?.type === 'subagent' && t.status === 'running');
         this.agents.promptEnded(Array.isArray(body.background_tasks) ? body.background_tasks.map((t: Json) => String(t?.id)) : null);
         this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
         return this.ends(String(body.last_assistant_message ?? ''));
@@ -675,7 +676,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private openTurn(): void {
     this.turnOpen = true;
-    this.agentsRun = false;
     this.earlier = [];
     this.unread = [];
     this.spent.clear();
@@ -749,7 +749,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       type: 'turn_end',
       resultText,
       ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}),
-      ...(error ? { error } : this.agentsRun ? { agentsRun: true } : {}),
+      ...(error ? { error } : {}),
       usage: {
         inputTokens: sum('input'),
         outputTokens: sum('output'),

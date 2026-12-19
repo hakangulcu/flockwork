@@ -121,6 +121,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         stopGraceMs: options.stopGraceMs ?? 1_000,
         saveImage: o.saveImage,
         nudge: o.nudge,
+        answersChat: o.answersChat,
         commands: () => {
           const list = commandLists.get(key) ?? initializeOnly(command, commandArgs, claudeEnv(o.account, home), o.cwd).then((r) => toCommands(r.commands) ?? []);
           commandLists.set(key, list);

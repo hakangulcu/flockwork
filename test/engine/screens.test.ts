@@ -513,11 +513,35 @@ it('a reading chat starts subagents that only read, after one refusal that names
   expect(refusals()).toHaveLength(2);
 });
 
-it('an ask whose job a subagent still works on is answered when the chat goes on with the report', async () => {
+const ask = async (message: string, chat = 'A', from = 'Boss') => (await h.engine.toolAsk(h.chat(from).id, { chat, message, reason: 'it knows' })).text;
+const turnEnds = async () => (await items()).filter(({ item }) => item.type === 'turn_end').length;
+
+it('subagents of a turn that another chat waits for do not go to the background, so its answer has what they found', async () => {
   await begin(['Boss', 'A']);
-  const answer = await h.engine.toolAsk(h.chat('Boss').id, { chat: 'A', message: 'BACK count', reason: 'it knows' });
-  expect(answer.text).toMatch(/my subagent counts[\s\S]*final reply\]\ndone: <task-notification>42/);
-  expect((await items()).filter(({ item }) => item.type === 'turn_end')).toHaveLength(2);
+  expect(await ask('BACK 300 please')).toBe('it counted 42');
+  expect(await turnEnds()).toBe(1);
+  const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: false };
+  const calls = () => records().filter((r) => r.kind === 'background').map(({ by, updatedInput, permissionDecision }) => ({ by, updatedInput, permissionDecision }));
+  expect(calls()).toEqual([{ by: null, updatedInput: input }, { by: 'a1', updatedInput: input }]); // and nothing is allowed by it
+
+  // In the user's own turn Claude decides. An ask that comes then has nothing to do with that subagent.
+  await send('BACK 3000 for me');
+  await until('its end', async () => (await turnEnds()) === 2);
+  expect(calls().slice(2)).toEqual([{ by: null }, { by: 'a1' }]);
+  expect(await ask('Which port?')).toMatch(/^done: [^]*Which port\?$/);
+  await until('the report', async () => (await said()).includes('done: <task-notification>42</task-notification>'));
+});
+
+it('a subagent of an asked chat can ask back, and the answer to the ask still has what it found', async () => {
+  await begin(['Boss', 'A']);
+  const first = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 2, 'the subagents');
+  const back = ask('Which folder do you mean?', 'Boss', 'A');
+  expect(await first).toContain('Which folder do you mean?');
+  const second = ask('The src folder');
+  expect(await back).toContain('The src folder');
+  expect(await second).toContain('it counted 42');
+  expect(await turnEnds()).toBe(1);
 });
 
 const agents = () => Object.fromEntries((h.chat('A').agents ?? []).map((a) => [a.id, a]));
