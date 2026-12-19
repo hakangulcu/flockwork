@@ -126,9 +126,14 @@ export class FakeProcess implements ChatProcess {
       });
   }
 
+  // Does the engine still use it? One listener stays when it has let go, and only logs the end.
+  get used(): boolean {
+    return this.listeners.size > 1;
+  }
+
   // The running turn ends here with a limit or an error, whatever its script still does. False: it is in no turn.
   breakOff(why: ChatProcessEvent): boolean {
-    if (!this.inTurn || !this.listeners.size) return false;
+    if (!this.inTurn || !this.used) return false;
     this.turnNo++;
     this.emit(why);
     this.endTurn('');
