@@ -62,7 +62,9 @@ export function launchEngine(options: LaunchOptions): EngineProcess {
   const exited = new Promise<EngineExit>((resolve) => {
     child.once('exit', (code, signal) => {
       running = false;
-      resolve({ code, signal });
+      const done = () => resolve({ code, signal });
+      child.once('close', done); // once its last lines are read; not for ever, as something it started may hold the pipe
+      setTimeout(done, 500).unref();
     });
     child.once('error', () => {
       running = false;
