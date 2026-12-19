@@ -19,6 +19,8 @@
 //   takes a message, within some 15 ms.
 // - An MCP call that takes over two minutes goes to the background unless CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS says later.
 // - Its list of background agents moves the session into a process that outlives it: CLAUDE_CODE_DISABLE_AGENT_VIEW.
+// - With the agent type "fork" every agent goes to the background: CLAUDE_CODE_FORK_SUBAGENT=0 takes that type away, and
+//   run_in_background: false holds again (2.1.353). Each agent's report is a UserPromptSubmit too, in the same turn.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -34,7 +36,7 @@ import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash,
 import { slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 
-export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', COLORTERM: 'truecolor' };
+export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
 
 const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
@@ -317,9 +319,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // The CLI took a message: one the app typed, the user's, or one of its own.
   private took(prompt: string): void {
     const text = squash(prompt);
-    const own = /^\s*<[a-z-]+>/.test(prompt); // the CLI's own news, such as a background task that ended
+    const report = /^\s*<(?:agent-message|task-notification)\b/.test(prompt); // of a subagent or a background task
+    const own = report || /^\s*<[a-z-]+>/.test(prompt); // the CLI's own news
     const out = this.outbox[0];
-    const isOut = !!out?.typed && (!!this.command || text.includes(squash(out.text)));
+    // A report can have the words that the app is typing: only the same text as a whole is the app's then.
+    const isOut = !!out?.typed && (report ? text === squash(out.text) : !!this.command || text.includes(squash(out.text)));
     // Only an Enter in the window makes it the user's word: a command that runs in the chat could call the hook too.
     if (!own && !isOut && this.tookLate(prompt)) return; // the CLI was told to stop it
     const byUser = !own && (!isOut || out.stuck) && this.line.entered(prompt) && !isOut;

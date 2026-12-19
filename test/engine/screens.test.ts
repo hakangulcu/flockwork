@@ -522,20 +522,48 @@ it('subagents of a turn that another chat waits for do not go to the background,
   expect(await turnEnds()).toBe(1);
   const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: false };
   const calls = () => records().filter((r) => r.kind === 'background').map(({ by, updatedInput, permissionDecision }) => ({ by, updatedInput, permissionDecision }));
-  expect(calls()).toEqual([{ by: null, updatedInput: input }, { by: 'a1', updatedInput: input }]); // and nothing is allowed by it
+  expect(calls()).toEqual([null, null, 'a1'].map((by) => ({ by, updatedInput: input }))); // and nothing is allowed by it
+  // What the CLI says of them in that turn is no word of the user, and the agents on the map are the two.
+  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.from] : []))).toEqual([h.chat('Boss').id]);
+  expect(h.chat('A').userSpokeAt ?? null).toBeNull();
+  expect(h.chat('A')).toMatchObject({ state: 'idle', unread: false, agents: [{ id: 'a1', state: 'done' }, { id: 'a2', state: 'done' }] });
+  expect(h.chat('A').agents).toHaveLength(2);
 
   // In the user's own turn Claude decides. An ask that comes then has nothing to do with that subagent.
   await send('BACK 3000 for me');
   await until('its end', async () => (await turnEnds()) === 2);
-  expect(calls().slice(2)).toEqual([{ by: null }, { by: 'a1' }]);
+  expect(calls().slice(3)).toEqual([{ by: null }, { by: null }, { by: 'a1' }]);
   expect(await ask('Which port?')).toMatch(/^done: [^]*Which port\?$/);
   await until('the report', async () => (await said()).includes('done: <task-notification>42</task-notification>'));
+});
+
+it('a report that comes in after the user\'s Enter is not the user\'s word', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_500 });
+  const answer = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
+  await new Promise((r) => setTimeout(r, 600));
+  await keys('mine\r');
+  await until('its answer', async () => (await said()).includes('done: mine'));
+  const words = (await items()).flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' ? [item.text] : []));
+  expect(words).toEqual(['mine']);
+  expect(await answer).toContain('it counted 42');
+});
+
+it('a message that the app types while a report with the same words comes in is still the chat\'s to read', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_500 });
+  const answer = ask('BACK 1500 please');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
+  await new Promise((r) => setTimeout(r, 600));
+  await send('it is 42');
+  await answered('done: it is 42');
+  expect(await answer).toContain('it counted 42');
+  expect(await turnEnds()).toBe(1);
 });
 
 it('a subagent of an asked chat can ask back, and the answer to the ask still has what it found', async () => {
   await begin(['Boss', 'A']);
   const first = ask('BACK 1500 please');
-  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 2, 'the subagents');
+  await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
   const back = ask('Which folder do you mean?', 'Boss', 'A');
   expect(await first).toContain('Which folder do you mean?');
   const second = ask('The src folder');

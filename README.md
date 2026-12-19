@@ -110,7 +110,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   app refuses it once and names at most four chats it may ask: those that its job is about, or else the latest ones. The
   same call then goes through. At most once in a turn, only when there is something new to name, and never for a chat that
   you stopped, that is at its limit, open elsewhere or waiting for you. A chat that is asked may spread the work over its own subagents: its turn, and so its answer, waits for them. On a Claude screen
-  the app starts them in the foreground for that; a Claude chat without a screen is only told to wait for them.
+  the app starts them in the foreground for that, and so Claude's agent type "fork" is not there in these chats; a Claude
+  chat without a screen is only told to wait for them.
 - **Auto means no prompts.** In Auto, Claude runs in its own auto mode and the app approves agy's requests: no permission
   questions between your message and the result. Ask first shows each request in the app. For Gemini, agy's
   strictest mode asks before file edits only: shell commands your agy settings allow run without asking. A Gemini chat on a
