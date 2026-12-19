@@ -138,6 +138,32 @@ describe('an agent is at work only while its CLI says so', () => {
     g.close();
   });
 
+  it('agy: its long command goes to the background, and it has not ended while it waits for that', () => {
+    const { t, g, after, log } = agy();
+    log({ type: 'USER_INPUT', content: 'do it' });
+    log({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }] });
+    log({ type: 'GENERIC', status: 'RUNNING', content: 'Created At: now\nTool is running as a background task with task id: kid/task-2\nTask Description: npm test' });
+    log({ type: 'PLANNER_RESPONSE', content: 'Waiting for npm test to complete.' });
+    after(0);
+    after(80_000);
+    expect(states(t)).toEqual(['- > kid (Kid): working']);
+    log({ type: 'SYSTEM_MESSAGE', content: '[Message] timestamp=now sender=kid/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task finished' });
+    log({ type: 'PLANNER_RESPONSE', content: 'all green' });
+    after(0);
+    after(4_000);
+    expect(states(t)).toEqual(['- > kid (Kid): done']);
+    g.close();
+  });
+
+  it('agy: one that the user canceled, of which only its parent gets word', () => {
+    const { t, g, after, log } = agy();
+    log({ type: 'USER_INPUT', content: 'do it' });
+    after(0);
+    expect(g.told('me', '[Message] timestamp=now sender=system priority=MESSAGE_PRIORITY_LOW content=Subagent "kid" has been explicitly canceled by the user and will be idle')).toBe(true);
+    expect(states(t)).toEqual(['- > kid (Kid): failed']);
+    g.close();
+  });
+
   it('agy: one whose log never comes ends', () => {
     const { t, g, after } = agy();
     after(50_000);

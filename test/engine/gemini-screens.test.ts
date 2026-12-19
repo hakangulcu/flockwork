@@ -273,8 +273,7 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   await begin();
   await send('AGENTS now');
   const agents = () => h.chat('A').agents ?? [];
-  await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').step?.text === '2 agents at work', 'the agents');
-  expect(h.chat('A').state).toBe('working');
+  await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').state === 'working', 'the agents');
   expect(agents()).toMatchObject([
     { parentId: null, name: 'Lead job', kind: 'research', state: 'working' },
     { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },

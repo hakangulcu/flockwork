@@ -557,14 +557,16 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       }
       case 'PLANNER_RESPONSE':
         return this.onModel(l);
-      case 'SYSTEM_MESSAGE':
-        // What a subagent brought back, for example: agy goes on by itself, and may think for long before its next line.
-        this.final = false;
-        if (this.busy) return;
-        this.began(null);
-        return this.begins();
       case 'GENERIC':
         return this.onResult(l);
+      case 'SYSTEM_MESSAGE':
+        if (!this.agents.told(this.sessionId, String(l.content ?? ''))) return;
+        if (!this.busy) {
+          this.began(null);
+          this.begins();
+        }
+        this.final = false; // the model reads the report now
+        this.workAt = Date.now();
     }
   }
 
