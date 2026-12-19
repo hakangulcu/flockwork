@@ -19,6 +19,7 @@ describe('the log says of a text that is not its own', () => {
     ['node:internal/fs:441\nError: ENOENT: no such file, open \'/x/wages\'\nTypeError: Alba is not a function', 'TypeError, ENOENT'],
     ['"Alba" crashed before it answered.', 'a chat crashed'],
     ["Alba's account (Work) is at its limit until 2026-12-19T14:00:00Z. Ask another chat.", 'a limit is reached'],
+    ['claude exited unexpectedly (SIGKILL)', 'it gave no reason'],
     ['Fire Alba on Monday', '19 characters that the app does not know'],
   ])('%s', (text, facts) => {
     expect(factsIn(text, 'in the chat')).toBe(`${facts} (the text is in the chat)`);

@@ -51,6 +51,7 @@ const FACTS: [RegExp, string][] = [
   [/is not installed/i, 'the CLI is not installed'],
   [/holds your own rules for agy/i, "the user's rules for agy cannot be read"],
   [/not valid JSON|in JSON at position/i, 'it got text that is not JSON'],
+  [/^(?:claude|agy) exited unexpectedly/, 'it gave no reason'],
   // Why a message failed, as the engine says it.
   [/ (?:crashed\.|crashed before it answered)/, 'a chat crashed'],
   [/ could not start\./, 'the chat could not start'],
