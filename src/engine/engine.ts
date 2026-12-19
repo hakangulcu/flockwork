@@ -7,6 +7,8 @@ import os from 'node:os';
 import {
   PROTOCOL_VERSION,
   GIVE_WORK,
+  GO_ON,
+  LOOP_MESSAGES,
   USER_LINE,
   accountProblem,
   type Account,
@@ -178,6 +180,17 @@ interface Over {
   timer: NodeJS.Timeout | null; // nothing works now, but the CLI may go on with what an agent brought back
 }
 
+// A request of the app itself, on the card of `from`. GIVE_WORK: may this Ask first chat give an Auto chat work? GO_ON: may
+// these two go on writing to each other? The other chat's calls then wait on it too: one question for both.
+interface PairRequest {
+  from: Chat;
+  to: Id;
+  tool: typeof GIVE_WORK | typeof GO_ON;
+  question: string;
+  waiting: Set<{ by: Runtime; answer: (said: boolean | 'later' | 'closed') => void }>; // calls that wait for the answer
+  askers: Map<Runtime, Chat>; // who hears the answer: in such a call, else as a message
+}
+
 interface Runtime {
   token: string;
   oldToken: string | null; // of the process before the last stop: it may still call tools while it ends
@@ -188,8 +201,7 @@ interface Runtime {
   startPromise: Promise<ChatProcess | null> | null;
   needsPermission: boolean; // shown until the user answers, whatever the chat waits on
   permissionRequests: Set<string>; // open requests; the chat needs permission until the last is answered
-  // Of those, the app's own: may this Ask first chat give an Auto chat work? waiting: its calls that wait for the answer.
-  pairs: Map<string, { from: Chat; to: Id; question: string; waiting: Set<(said: boolean | 'later' | 'closed') => void> }>;
+  pairs: Map<string, PairRequest>; // of those, the app's own
   userQuestions: Map<string, UserQuestion[]>; // questions to the user (AskUserQuestion) not answered yet, oldest first
   edited: string[]; // files its edit tools touched since its last turn_end: where the task's code is
   // Its account hit its limit. `until`: when it resets, or when the next try may go out if the CLI does not say. `cut`: in the
@@ -246,6 +258,7 @@ export interface EngineOptions {
   quietCheckMs?: number; // how often that is checked
   interruptMs?: number; // how long an interrupted turn may take to end before its CLI is killed
   limitRetryMs?: number; // how often a chat at a limit without a reset time may try again
+  loopMessages?: number; // after how many messages between two chats the user is asked
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
   now?: () => number;
   log?: (line: string) => void;
@@ -275,10 +288,14 @@ const sameToken = (mine: string, given: string): boolean => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
-const PAIR = 'pair-'; // how the ids of GIVE_WORK requests start
-// Of a GIVE_WORK request that went away without an answer, which its chat may have been promised: for its next turn.
-const closedText = (why: string, question: string): string =>
-  `${why} before the user answered: "${question}" Nothing was sent, and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.`;
+const PAIR = 'pair-'; // how the ids of the app's own requests start
+const PAIR_GO_ON = `${PAIR}go-on-`; // of those, the GO_ON ones
+// Of such a request that went away without an answer, which its chat may have been promised: for its next turn.
+const closedText = (why: string, requestId: string, question: string): string =>
+  `${why} before the user answered: "${question}" Nothing was sent${
+    requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
+  }`;
+const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
 
 const short = (id: string): string => id.slice(0, 8);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
@@ -337,6 +354,11 @@ export class Engine {
   private readonly accountsFile: string | null;
   readonly screens = new Screens();
   private ownScreen: Record<Provider, boolean>;
+  private loopBrake: boolean;
+  private readonly loopMessages: number;
+  // What two chats sent each other since the user's last word to either, or their last "go on"; no: the user said no. By
+  // pairKey. Only in memory: a quit stops every chat, and after it none goes on before the user writes.
+  private readonly loops = new Map<string, { sent: number; no: boolean }>();
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -354,6 +376,8 @@ export class Engine {
     this.rescan = options.rescanAccounts ?? null;
     this.accountsFile = options.accountsFile ?? null;
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
+    this.loopBrake = this.store.setting('loopBrake') !== 'off';
+    this.loopMessages = options.loopMessages ?? LOOP_MESSAGES;
     this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
     this.elsewhereTimer.unref();
     this.quietMs = options.quietMs ?? QUIET_MS;
@@ -384,10 +408,10 @@ export class Engine {
         continue;
       }
       // A chat that ended its turn on a ticket waits between turns: nothing of it was cut.
-      // So does one whose GIVE_WORK request was still open: it reads that the request is closed, and asks again if it must.
-      for (const { question } of chat.openRequests ?? []) {
+      // So does one whose own request to the user was still open: it reads that the request is closed, and asks again if it must.
+      for (const { requestId, question } of chat.openRequests ?? []) {
         const at = new Date(this.now()).toISOString();
-        this.store.putMessage({ id: randomUUID(), from: 'app', to: chat.id, kind: 'note', text: closedText('The app closed', question), replyTo: null, status: 'queued', reason: null, at });
+        this.store.putMessage({ id: randomUUID(), from: 'app', to: chat.id, kind: 'note', text: closedText('The app closed', requestId, question), replyTo: null, status: 'queued', reason: null, at });
       }
       chat.openRequests = [];
       const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
@@ -642,6 +666,7 @@ export class Engine {
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
+      loopBrake: this.loopBrake,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
     };
   }
@@ -1259,7 +1284,7 @@ export class Engine {
     chat.permissionMode = mode;
     for (const asker of this.runtimes.values()) {
       for (const [id, p] of [...asker.pairs]) {
-        if (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual') this.answerPair(asker, id, true, false);
+        if (p.tool === GIVE_WORK && (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual')) this.answerPair(asker, id, true, false);
       }
     }
   }
@@ -1455,30 +1480,55 @@ export class Engine {
   /* ---------- permission requests ---------- */
 
   // Shown whatever the chat waits on, until the user answers the last open request.
-  private showPermission(chat: Chat, r: Runtime): void {
+  private showPermission(chat: Chat, r: Runtime, what = 'A tool call waits for your answer.'): void {
     r.needsPermission = true;
     chat.state = 'needs_permission';
     this.saveChat(chat);
-    this.notify(chat, `${chat.name} needs permission`, 'A tool call waits for your answer.');
+    this.notify(chat, `${chat.name} needs permission`, what);
   }
 
-  // A GIVE_WORK request stays open after the turn, as nothing in the CLI waits for it, unless `closes` says why not.
+  // The app's own request stays open after the turn, as nothing in the CLI waits for it, unless `closes` says why not.
   private clearPermissions(r: Runtime, closes?: string): void {
-    for (const [id, p] of [...r.pairs]) {
-      if (closes) this.closePair(r, id, closes);
-      else for (const answer of p.waiting) answer('later');
-    }
+    if (closes) this.leavePairs(r, closes);
+    for (const w of this.heldCalls(r)) w.answer('later');
     r.permissionRequests = new Set(r.pairs.keys());
     r.needsPermission = r.pairs.size > 0;
     r.userQuestions.clear();
   }
 
-  // Takes a GIVE_WORK request back unanswered: its calls end, and the chat reads why in its next turn.
+  // The calls of this chat that wait for the user's answer to the app's own requests, also to one on another chat's card.
+  private heldCalls(r: Runtime): { by: Runtime; answer: (said: 'later' | 'closed') => void }[] {
+    return [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()].flatMap((p) => [...p.waiting].filter((w) => w.by === r)));
+  }
+
+  // Nobody goes on with what this chat wanted to send: its requests close unanswered, and it reads why in its next turn. One
+  // on another chat's card stays, without this chat. onlyHeld: just those a call of its waits on.
+  private leavePairs(r: Runtime, why: string, onlyHeld = false): void {
+    for (const owner of this.runtimes.values()) {
+      for (const [id, p] of [...owner.pairs]) {
+        const held = [...p.waiting].filter((w) => w.by === r);
+        if (!p.askers.has(r) || (onlyHeld && !held.length)) continue;
+        if (owner === r) {
+          this.closePair(r, id, why);
+          continue;
+        }
+        for (const w of held) w.answer('closed');
+        this.newMessage({ from: 'app', to: p.askers.get(r)!.id, kind: 'note', text: closedText(why, id, p.question), status: 'queued' });
+        p.askers.delete(r);
+      }
+    }
+  }
+
+  // Takes a request of the app's own back unanswered: its calls end. The other chat hears it in its call, or as a note.
   private closePair(r: Runtime, requestId: string, why: string): void {
-    const { from, question, waiting } = r.pairs.get(requestId)!;
+    const { from, question, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
-    for (const answer of waiting) answer('closed');
-    this.newMessage({ from: 'app', to: from.id, kind: 'note', text: closedText(why, question), status: 'queued' });
+    for (const [asker, chat] of askers) {
+      if (asker !== r && [...waiting].some((w) => w.by === asker)) continue;
+      const text = closedText(asker === r ? why : `"${from.name}" was stopped or cut off`, requestId, question);
+      this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, status: 'queued' });
+    }
+    for (const w of waiting) w.answer('closed');
   }
 
   private dropPair(r: Runtime, requestId: string): void {
@@ -1620,8 +1670,8 @@ export class Engine {
       const chat = this.chats.get(id);
       if (!chat) continue;
       if (slept > 30_000) r.lastSign += slept; // the Mac slept: no chat could give a sign
-      // A GIVE_WORK request alone holds nothing up once its calls have ended.
-      const asksUser = r.needsPermission && (!r.pairs.size || [...r.permissionRequests].some((p) => r.pairs.get(p)?.waiting.size !== 0));
+      // The app's own request alone holds nothing up once the chat's calls have ended.
+      const asksUser = (r.needsPermission && (!r.pairs.size || [...r.permissionRequests].some((p) => !r.pairs.has(p)))) || this.heldCalls(r).length > 0;
       this.restartIfFree(chat, r);
       const waits = asksUser || !!chat.screenWaits || r.userQuestions.size > 0 || !!r.limit || r.interrupting || r.outgoing.some((a) => a.call);
       if (!r.proc || !r.inTurn || waits) {
@@ -1735,9 +1785,10 @@ export class Engine {
       }
     }
     // So do those that wait for the user's word, with the request: a yes would send them all the same.
-    const asking = [...r.pairs].filter(([, p]) => p.waiting.size);
-    for (const [id] of asking) this.closePair(r, id, `"${caller.name}" interrupted you`);
-    if (asking.length) this.afterAnswer(target, r);
+    if (this.heldCalls(r).length) {
+      this.leavePairs(r, `"${caller.name}" interrupted you`, true);
+      this.afterAnswer(target, r);
+    }
 
     const ended = new Promise<true>((resolve) => (r.turnEnded = () => resolve(true)));
     const unread = proc.interrupt().catch((err: unknown) => {
@@ -2446,65 +2497,117 @@ export class Engine {
   }
 
   // An Ask first chat that gives an Auto chat work would get around the user's word: they are asked, once for the pair.
-  // An answer is no work: the other chat asked for it.
-  private needsWord(caller: Chat, target: Chat, tool: 'ask' | 'tell'): boolean {
-    if (caller.permissionMode !== 'manual' || target.permissionMode !== 'auto' || caller.givesWorkTo?.includes(target.id)) return false;
+  // Two chats that wrote to each other many times without a word from the user may go in circles: the user is asked too. Null:
+  // the message may go out now. An answer is no work: the other chat asked for it.
+  private needsWord(caller: Chat, target: Chat, tool: 'ask' | 'tell'): PairRequest['tool'] | null {
     const r = this.runtime(caller.id);
-    if (tool === 'ask') return !this.runtime(target.id).outgoing.some((a) => a.question && a.to === caller.id && !a.done);
-    return !r.during.some((x) => x.rec.from === target.id && !x.rec.done) && !this.answering(r, target);
+    const answers =
+      tool === 'ask'
+        ? this.runtime(target.id).outgoing.some((a) => a.question && a.to === caller.id && !a.done)
+        : r.during.some((x) => x.rec.from === target.id && !x.rec.done) || !!this.answering(r, target);
+    if (answers) return null;
+    const loop = this.loops.get(pairKey(caller.id, target.id));
+    if (loop?.no) throw this.loopRefused(target);
+    if (this.loopBrake && loop && loop.sent >= this.loopMessages) return GO_ON;
+    return caller.permissionMode === 'manual' && target.permissionMode === 'auto' && !caller.givesWorkTo?.includes(target.id) ? GIVE_WORK : null;
   }
 
-  // Shows the user the request, and returns the target on a yes. The call waits no longer than its CLI does; the request
-  // stays open then, and the answer comes to the chat as a message.
-  private async userSaysYes(caller: Chat, target: Chat, signal?: AbortSignal): Promise<Chat> {
-    const r = this.runtime(caller.id);
-    let pair = [...r.pairs.values()].find((p) => p.to === target.id);
-    if (!pair) {
-      const requestId = `${PAIR}${randomUUID()}`;
-      const [x, y] = [plainName(caller.name), plainName(target.name)];
-      const question = `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?`;
-      pair = { from: caller, to: target.id, question, waiting: new Set() };
-      r.pairs.set(requestId, pair);
-      r.permissionRequests.add(requestId);
-      caller.openRequests = [...(caller.openRequests ?? []), { requestId, question }];
-      this.transcript(caller.id, { type: 'permission_request', requestId, tool: GIVE_WORK, input: { question } });
-      if (r.needsPermission) this.saveChat(caller);
-      else this.showPermission(caller, r);
-    }
-    const { waiting } = pair;
-    const said = await new Promise<boolean | 'later' | 'closed'>((resolve) => {
-      const answer = (said: boolean | 'later' | 'closed') => {
-        clearTimeout(timer);
-        waiting.delete(answer);
-        resolve(said);
-      };
-      const timer = setTimeout(() => answer('later'), this.callWaitMs(caller));
-      signal?.addEventListener('abort', () => answer('later'), { once: true });
-      waiting.add(answer);
-    });
-    if (said === true) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
-    if (said === 'closed') throw new ToolError(`Nothing was sent to "${target.name}": the user has not answered, and the request is closed.`);
-    if (said === false) throw new ToolError(`Refused: the user said no, you may not give "${target.name}" work. Do without it, or ask the user what they want.`);
-    throw new ToolError(
-      `The user has not said yet whether you may give "${target.name}" work. Nothing was sent. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.`,
+  private loopRefused(target: Chat): ToolError {
+    return new ToolError(
+      `Refused: the user said no, you and "${target.name}" may not write to each other any more until the user writes to one of you. Do not try again: finish with what you have and say where things stand.`,
     );
   }
 
-  // remember: the user answered; else the request is not needed any more, as one of the two chats changed its mode.
-  private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true): void {
-    const { from, to, waiting } = r.pairs.get(requestId)!;
+  private countLoop(caller: Chat, target: Chat): void {
+    const key = pairKey(caller.id, target.id);
+    this.loops.set(key, { sent: (this.loops.get(key)?.sent ?? 0) + 1, no: false });
+  }
+
+  // The user said something to this chat: its pairs count from zero, and what they hold goes out.
+  private userWord(chat: Chat): void {
+    chat.userSpokeAt = this.iso();
+    for (const key of this.loops.keys()) if (key.split('|').includes(chat.id)) this.loops.delete(key);
+    this.letGoOn((p) => p.from.id === chat.id || p.to === chat.id, chat);
+  }
+
+  private letGoOn(which: (p: PairRequest) => boolean, spokenTo?: Chat): void {
+    for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (p.tool === GO_ON && which(p)) this.answerPair(r, id, true, false, spokenTo);
+  }
+
+  // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its
+  // CLI does; the request stays open then, and the answer comes to the chat as a message.
+  private async userSaysYes(caller: Chat, target: Chat, tool: PairRequest['tool'], since: number, signal?: AbortSignal): Promise<Chat> {
+    const r = this.runtime(caller.id);
+    const same = (p: PairRequest) => p.tool === tool && ((p.from.id === caller.id && p.to === target.id) || (tool === GO_ON && p.from.id === target.id && p.to === caller.id));
+    let pair = [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()]).find(same);
+    if (!pair) {
+      const requestId = `${tool === GO_ON ? PAIR_GO_ON : PAIR}${randomUUID()}`;
+      const [x, y] = [plainName(caller.name), plainName(target.name)];
+      const question =
+        tool === GO_ON
+          ? `${x} and ${y} have written to each other ${this.loopMessages} times without a word from you. Let them go on?`
+          : `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?`;
+      pair = { from: caller, to: target.id, tool, question, waiting: new Set(), askers: new Map() };
+      r.pairs.set(requestId, pair);
+      r.permissionRequests.add(requestId);
+      caller.openRequests = [...(caller.openRequests ?? []), { requestId, question }];
+      this.transcript(caller.id, { type: 'permission_request', requestId, tool, input: { question } });
+      if (r.needsPermission) this.saveChat(caller);
+      else this.showPermission(caller, r, tool === GO_ON ? question : undefined);
+    }
+    const { waiting, askers } = pair;
+    askers.set(r, caller);
+    const said = await new Promise<boolean | 'later' | 'closed'>((resolve) => {
+      const call = {
+        by: r,
+        answer: (said: boolean | 'later' | 'closed') => {
+          clearTimeout(timer);
+          waiting.delete(call);
+          resolve(said);
+        },
+      };
+      const timer = setTimeout(() => call.answer('later'), this.callWaitMs(caller) - (Date.now() - since));
+      signal?.addEventListener('abort', () => call.answer('later'), { once: true });
+      waiting.add(call);
+    });
+    if (said === true) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
+    if (said === 'closed') throw new ToolError(`Nothing was sent to "${target.name}": the user has not answered, and the request is closed.`);
+    if (said === false && tool === GO_ON) throw this.loopRefused(target);
+    if (said === false) throw new ToolError(`Refused: the user said no, you may not give "${target.name}" work. Do without it, or ask the user what they want.`);
+    const asked = tool === GO_ON ? `you and "${target.name}" may go on: you wrote to each other ${this.loopMessages} times without a word from them` : `you may give "${target.name}" work`;
+    throw new ToolError(
+      `The user has not said yet whether ${asked}. Nothing was sent. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.`,
+    );
+  }
+
+  // remember: the user answered; else the request is not needed any more: one of the two chats changed its mode, the user
+  // wrote to one of them (spokenTo), or wants no such question.
+  private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true, spokenTo?: Chat): void {
+    const { from, to, tool, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
-    if (yes && remember) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
+    if (tool === GO_ON) this.loops.set(pairKey(from.id, to), { sent: 0, no: !yes });
+    else if (yes && remember) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
     this.saveChat(from);
     const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
-    if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You let ${from.name} give ${name} work.` : `You did not let ${from.name} give ${name} work.` });
+    const did = tool === GO_ON ? `let ${from.name} and ${name} go on` : `let ${from.name} give ${name} work`;
+    if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You ${did}.` : `You did not ${did}.` });
     this.afterAnswer(from, r);
-    if (waiting.size) {
-      for (const answer of waiting) answer(yes);
-      return;
+    const held = new Set([...waiting].map((w) => w.by));
+    for (const w of waiting) w.answer(yes);
+    for (const [asker, chat] of askers) {
+      if (held.has(asker)) continue;
+      const other = chat === from ? name : from.name;
+      const said =
+        tool === GO_ON
+          ? yes
+            ? `${remember ? 'The user said yes' : spokenTo ? `The user wrote to ${spokenTo === chat ? 'you' : `"${spokenTo.name}"`}` : 'The user lets chats go on'}: you and "${other}" may write to each other again`
+            : `The user said no: you and "${other}" may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
+          : !remember ? `You can give "${other}" work now` : yes ? `The user said yes: you may give "${other}" work from now on` : `The user said no: you may not give "${other}" work`;
+      const text = `${said}.${yes ? ' Nothing was sent before: send it now if it is still needed.' : ''}`;
+      // The chat the user writes to gets a turn from that: it reads this in front of it.
+      if (chat === spokenTo) this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, status: 'queued' });
+      else this.deliver(chat, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: null, byApp: true });
     }
-    const said = !remember ? `You can give "${name}" work now` : yes ? `The user said yes: you may give "${name}" work from now on` : `The user said no: you may not give "${name}" work`;
-    this.deliver(from, { text: `[From the app] ${said}.${yes ? ' Nothing was sent before: send it now if it is still needed.' : ''}`, from: 'user', waiter: null, messageId: null, byApp: true });
   }
 
   toolListChats(chatId: Id): ToolResult {
@@ -2634,7 +2737,7 @@ export class Engine {
     const asked = self.resumes;
     const since = Date.now();
     let target = await this.arrives(caller, this.meant(caller, args.chat));
-    if (this.needsWord(caller, target, 'ask')) target = await this.userSaysYes(caller, target, signal);
+    for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, signal);
     const refused = this.refuseIfLimited(caller, target, 'ask', args);
     if (refused) return refused;
     this.liftStop(target);
@@ -2689,6 +2792,7 @@ export class Engine {
       reason: args.reason,
       summary: args.summary,
     });
+    this.countLoop(caller, target);
 
     // The target waits, directly or through a chain, on the caller: queueing would lock both.
     // End the target's waiting call now with the question; its own ask becomes a ticket.
@@ -2946,8 +3050,9 @@ export class Engine {
   }
 
   private async tell(caller: Chat, args: { chat: string; message: string; reason: string; summary?: string | null; ticket?: string }, signal?: AbortSignal): Promise<ToolResult> {
+    const since = Date.now();
     let target = await this.arrives(caller, args.chat);
-    if (this.needsWord(caller, target, 'tell')) target = await this.userSaysYes(caller, target, signal);
+    for (let word; (word = this.needsWord(caller, target, 'tell')); ) target = await this.userSaysYes(caller, target, word, since, signal);
     const open = this.runtime(caller.id).during.filter((x) => x.rec.from === target.id && !x.rec.done);
     const asked = args.ticket ? open.find((x) => short(x.rec.id) === short(args.ticket!.trim())) : open.length === 1 ? open[0] : undefined;
     if (asked) return this.answerNow(caller, asked, args, signal);
@@ -2980,6 +3085,7 @@ export class Engine {
       };
     }
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
+    this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
     const tr = this.runtime(target.id);
     // Not past one that waits for the turn to end.
@@ -3708,7 +3814,7 @@ export class Engine {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
     }
     if (!r.proc) this.assertRunnable(this.accountOf(chat));
-    chat.userSpokeAt = this.iso();
+    this.userWord(chat);
     this.saveChat(chat);
     r.failed.clear();
     // The user writing to a chat at its limit means: try again.
@@ -3758,7 +3864,8 @@ export class Engine {
   // A CLI takes a message only between tool calls: the asks it waits on become tickets, so it reads the message now.
   private endWaits(r: Runtime): void {
     for (const rec of [...r.outgoing]) this.ticket(rec);
-    for (const p of r.pairs.values()) for (const answer of p.waiting) answer('later');
+    r.resumes = []; // a call on its way, or let go by this message, gets its ticket at once too (endIfAsked)
+    for (const w of this.heldCalls(r)) w.answer('later');
   }
 
   // The user wrote on the chat's own screen, or (null) the CLI there went on by itself: its turn counts like any other.
@@ -3766,7 +3873,7 @@ export class Engine {
     if (text !== null) {
       r.failed.clear();
       this.clearLimit(chat, r);
-      chat.userSpokeAt = this.iso();
+      this.userWord(chat);
     }
     const d: Delivery = text === null ? { text: '', from: chat.id, waiter: null, messageId: null } : this.fromUser(chat, text);
     if (!r.inTurn) return this.startTurn(chat, r, d, true);
@@ -3778,7 +3885,7 @@ export class Engine {
   // The user said something that its running turn reads.
   private userSpoke(chat: Chat, r: Runtime): void {
     r.userSpokeLast = true;
-    chat.userSpokeAt = this.iso();
+    this.userWord(chat);
     this.saveChat(chat);
   }
 
@@ -4155,6 +4262,13 @@ export class Engine {
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
+        return null;
+      case 'set_loop_brake':
+        this.loopBrake = cmd.on;
+        this.store.putSetting('loopBrake', cmd.on ? 'on' : 'off');
+        this.loops.clear(); // also a no: every pair starts again
+        if (!cmd.on) this.letGoOn(() => true);
+        this.emit({ type: 'loop_brake', on: cmd.on });
         return null;
       case 'create_project': {
         const badName = nameProblem(cmd.name.trim()) ?? (await branchNameProblem(cmd.baseBranch.trim()));
