@@ -148,6 +148,7 @@ interface Job {
   turnFor: TurnFor; // of the turn that left it
 }
 
+  agents: boolean; // subagents of the chat still worked on it: its next turn goes on with it
 // Whom a turn works for. 'user': the user started it or wrote during it. 'own': it goes on with its own job, woken by
 // the answer to one of its tickets or by another chat's tell (a worker's report). 'chat': it answers another chat's ask.
 type TurnFor = 'user' | 'own' | 'chat';
@@ -1204,7 +1205,7 @@ export class Engine {
     }
   }
 
-  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
+  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, agentsRun, usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
     const { contextTokens, contextWindow } = usage;
     r.inTurn = false;
     if (error) {
@@ -1244,7 +1245,7 @@ export class Engine {
     // The turn's result answers every ask it was started for or goes on with, and any circle question the chat ended its
     // turn without asking back; not yet those it can only answer with what an ask of this turn still brings.
     const replied = !!(earlierText?.trim() || resultText.trim());
-    const answered = this.finishJobs(chat, r, whole, replied);
+    const answered = this.finishJobs(chat, r, whole, replied, !!agentsRun && !r.interrupting);
     // An asker that gets this result in a live call needs no ticket wake with the same text.
     const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
     for (const rec of answered) {
@@ -1284,12 +1285,12 @@ export class Engine {
   // same job) stay, with what the turn replied. One whose own answer is needed for that is answered now: else both wait.
   // An ask that is still a live call holds nobody (its answer ends that call and starts no turn), nor does one to a chat
   // that gives no sign: it may hang for ever. If it goes quiet later, the notice starts a turn that comes here again.
-  private finishJobs(chat: Chat, r: Runtime, reply: string, hasReply: boolean): AskRec[] {
+  private finishJobs(chat: Chat, r: Runtime, reply: string, hasReply: boolean, agents: boolean): AskRec[] {
     const unread = new Set(r.queue.map((d) => d.answerTo));
     const awaited = (a: AskRec) => unread.has(a) || (!a.done && !a.call && a.from === chat.id);
     const quiet = (a: AskRec) => !a.done && !!this.chats.get(a.to)?.quietSince;
     const jobs = r.jobs.filter((j) => j.active);
-    jobs.push({ askers: [...r.turnWaiters, ...r.questions], needs: [], active: true, turnFor: r.turnFor });
+    jobs.push({ askers: [...r.turnWaiters, ...r.questions], needs: [], active: true, agents: false, turnFor: r.turnFor });
     r.jobs = r.jobs.filter((j) => !j.active);
     r.turnWaiters = [];
     r.questions = [];
@@ -1297,13 +1298,13 @@ export class Engine {
     for (const job of jobs) {
       const needs = [...new Set([...job.needs, ...r.opened])].filter(awaited);
       const open = job.askers.filter((a) => !a.done);
-      const held = needs.every(quiet) ? [] : open.filter((a) => !needs.some((n) => this.needsAnswer(n, a)));
+      const held = agents ? open : needs.every(quiet) ? [] : open.filter((a) => !needs.some((n) => this.needsAnswer(n, a)));
       answered.push(...open.filter((a) => !held.includes(a)));
       const missing = [...new Set(needs.filter(quiet).map((a) => a.to))].map((id) => this.missingText(this.chats.get(id)!, chat));
       if (missing.length) for (const a of open.filter((x) => !held.includes(x))) a.missing = missing;
       if (!held.length) continue;
       if (hasReply) for (const a of held) (a.said ??= []).push(reply);
-      r.jobs.push({ askers: held, needs, active: false, turnFor: job.turnFor });
+      r.jobs.push({ askers: held, needs, active: false, agents, turnFor: job.turnFor });
     }
     r.opened = [];
     return answered;
@@ -1345,7 +1346,7 @@ export class Engine {
         continue;
       }
       j.needs = j.needs.filter((a) => a !== ask);
-      if (j.needs.length || !chat) continue;
+      if (j.needs.length || j.agents || !chat) continue;
       r!.jobs = r!.jobs.filter((x) => x !== j);
       for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`);
     }
@@ -1873,6 +1874,7 @@ export class Engine {
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
     }
+    for (const j of r.jobs) j.active ||= j.agents;
     for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);

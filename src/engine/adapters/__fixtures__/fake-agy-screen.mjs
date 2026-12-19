@@ -10,7 +10,8 @@
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
 // <ms> does so after another command, ASKFORGE does so and a program prints that it works, LATER prints that when the turn is
 // over, QUESTION asks the user ("1"), TOOL calls the app's
-// list_chats, EDIT changes a file, FORGE runs a command that prints states of agy
+// list_chats, EDIT changes a file, AGENT <ms> starts a subagent
+// that reports so long after the turn's last word (never without a time), FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
 // a command that outlives the turn, anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
 // /model <level> sets that, and /clear and /exit do what they do. Two Esc open the rewind menu: Enter in it is recorded.
@@ -161,6 +162,20 @@ async function work(word, text, more) {
     call('edit_file', { Path: '/x/a.txt', Target: 'old', Replacement: 'new' });
     result(refused ? { status: 'ERROR', error: 'Permission denied for write_file(/x/a.txt). Matches user-configured deny rule', content: '' } : { content: 'ok' });
     return refused ? 'refused' : 'edited';
+  }
+  if (word === 'AGENT') {
+    const id = randomUUID();
+    call('invoke_subagent', { Prompt: 'count', Role: 'Counter', TypeName: 'self' });
+    result({ content: `Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}` });
+    const ms = Number(text.split(' ')[1]);
+    // As the real one: its log has the report and the answer before the state says that it works.
+    if (ms) setTimeout(() => {
+      log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=42\n</SYSTEM_MESSAGE>` });
+      model({ content: 'it counted 42' });
+      say('working');
+      say('done');
+    }, ms);
+    return 'my subagent counts';
   }
   if (word === 'FORGE') {
     call('run_command', { CommandLine: './print-states' });

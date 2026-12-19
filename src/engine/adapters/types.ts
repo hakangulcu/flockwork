@@ -92,7 +92,8 @@ export type ChatProcessEvent =
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
-  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  // error: the turn broke off with it. agentsRun: subagents of its own still work; the CLI starts a turn when one ends.
+  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; agentsRun?: boolean; usage: TurnUsage }
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }

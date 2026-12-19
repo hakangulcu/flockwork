@@ -108,6 +108,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private background = 0; // tasks that run on after the turn
 
   private cost: number | null = null;
+  private agentsRun = false; // subagents among them
   private costSoFar: number | null; // null: what it says next
   private contextTokens: number | null = null;
   private contextWindow: number | null = null;
@@ -416,6 +417,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'StopFailure':
         return this.ends('', String(body.last_assistant_message || body.error || 'The turn ended with an error.'), body.error === 'rate_limit');
     }
+        this.agentsRun = !!this.background && body.background_tasks.some((t: Json) => t?.type === 'subagent' && t.status === 'running');
   }
 
   private callOf(body: Json): string {
@@ -682,6 +684,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.spent.clear();
   }
 
+    this.agentsRun = false;
   // The CLI says that it is done. Its last lines, and what it cost, come a moment later.
   private ends(text: string, error?: string, limit = false): void {
     this.ending?.now();
@@ -749,7 +752,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       type: 'turn_end',
       resultText,
       ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}),
-      ...(error ? { error } : {}),
+      ...(error ? { error } : this.agentsRun ? { agentsRun: true } : {}),
       usage: {
         inputTokens: sum('input'),
         outputTokens: sum('output'),

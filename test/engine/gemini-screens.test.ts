@@ -268,3 +268,19 @@ it('in a task\'s worktree a Gemini chat starts without a screen: agy would ask t
   const screens = [...h.gemini.started, ...h.claude.started].map((s) => [s.name, !!s.options.screen]);
   expect(Object.fromEntries(screens)).toEqual({ Worker: false, Shared: true, Claude: true });
 });
+
+it('a turn goes on while a subagent works, so an ask gets what it found; a stop does not wait for it', async () => {
+  await begin(['Boss', 'A']);
+  await send('AGENT 1200');
+  await until('the report', async () => (await said()).includes('it counted 42'));
+  await answered('it counted 42');
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+
+  beMaster();
+  await send('AGENT');
+  await until('its last word', async () => (await said()).filter((t) => t === 'my subagent counts').length === 2);
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await send('next');
+  await answered('done: next');
+  expect(starts()).toHaveLength(2); // the same CLIs
+});
