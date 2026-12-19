@@ -1,6 +1,7 @@
 // The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
@@ -9,12 +10,13 @@ import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, Permission
 import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
+import { Agents } from './Agents';
 import { AccountSetup } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { Screen, hasScreen } from './Screen';
-import { Terminal, ViewSwitch } from './Terminal';
+import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 
 export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
 
@@ -34,6 +36,7 @@ export interface PanelProps {
   onRemove(chatId: Id): void;
   onRemoveProject(projectId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
+  agents: AgentsView;
   term: boolean; // a chat shows as its terminal
   onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
@@ -80,6 +83,7 @@ const isOpen = (info: ChatInfo, item: TranscriptItem): boolean =>
 
 function ChatPanel(props: PanelProps & { c: Chat }) {
   const { model, run, onClose, onMerge, onRemove, onAnswered, onDrafted, onFull, onOpenChat, draft: drafted, c, term, onApp } = props;
+  const { agentId } = props.agents;
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
   const k = model.kids(c.id).filter((x) => model.live(x));
@@ -100,7 +104,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
     // Still near the top: most of the items drew nothing. More of them, from the same place.
     if (first > 0 && b.scrollTop < b.clientHeight) setCount((items.length - first) * 2);
     else below.current = null;
-  }, [items.length, first, term]);
+  }, [items.length, first, term, agentId]);
   const older = () => {
     const b = scroll.current!;
     if (first === 0 || below.current !== null || b.scrollTop > b.clientHeight) return;
@@ -124,7 +128,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
       <header className="ch">
         <h2>{c.name}</h2>
         <div>
-          <ViewSwitch term={term} onTerm={props.onTerm} />
+          <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
           <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
             Full size
           </button>
@@ -148,7 +152,9 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
-      {term && hasScreen(model, c) ? (
+      {agentId !== undefined ? (
+        <Agents model={model} c={c} run={run} agentId={agentId} onAgent={props.agents.onAgent} />
+      ) : term && hasScreen(model, c) ? (
         <Screen key={c.id} model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>
@@ -192,13 +198,14 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                   );
                 case 'subagent': {
                   if (item.status !== 'started') return null;
-                  const s = info.subs.find((x) => x.callId === item.callId);
+                  const s = c.agents?.find((x) => x.callId === item.callId);
+                  const text = `${s?.name ?? (item.description || 'Agent')}, ${s ? agentState(s) : 'finished'}`;
                   return (
                     <div key={seq} className="row">
-                      <span className="sub" style={{ display: 'inline-flex' }}>
-                        <i className={'st ' + (s?.on ? 'working' : '')} />
-                        {item.description}, {s?.on ? 'working' : 'finished'}
-                      </span>
+                      <button className="sub" style={{ display: 'inline-flex' }} disabled={!s} onClick={() => s && props.agents.onAgent(s.id)}>
+                        <i className={'st ' + (s?.state === 'working' ? 'working' : '')} />
+                        {text}
+                      </button>
                     </div>
                   );
                 }

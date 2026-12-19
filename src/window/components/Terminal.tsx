@@ -2,6 +2,7 @@
 // from the same transcript and rows as the full-size chat; the side panel and the full size show this one component.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { workingAgents } from '../agents';
 import { readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
@@ -15,16 +16,28 @@ import { Transcript } from './Transcript';
 const OUT_LINES = 4;
 const SUB_CALLS = 4; // of a subagent: the last ones, until the user asks for all
 
-// "Chat | Terminal", in a chat's header.
-export function ViewSwitch({ term, onTerm }: { term: boolean; onTerm(term: boolean): void }) {
+// The agents of the open chat: which of them shows. Undefined: the chat itself does; null: the whole tree.
+export interface AgentsView {
+  agentId: Id | null | undefined;
+  onAgent(id: Id | null): void;
+}
+
+// "Chat | Terminal", in a chat's header, and "Agents" while it has some.
+export function ViewSwitch({ c, term, onTerm, agentId, onAgent }: AgentsView & { c: Chat; term: boolean; onTerm(term: boolean): void }) {
+  const agents = agentId !== undefined;
   return (
     <div className="seg" role="group" aria-label="Show as">
-      <button aria-pressed={!term} onClick={() => onTerm(false)}>
+      <button aria-pressed={!term && !agents} onClick={() => onTerm(false)}>
         Chat
       </button>
-      <button aria-pressed={term} onClick={() => onTerm(true)}>
+      <button aria-pressed={term && !agents} onClick={() => onTerm(true)}>
         Terminal
       </button>
+      {!!c.agents?.length && (
+        <button aria-pressed={agents} title="The agents it started, and theirs" onClick={() => onAgent(null)}>
+          Agents
+        </button>
+      )}
     </div>
   );
 }
@@ -44,7 +57,8 @@ export function Terminal(props: {
   const events = model.transcripts[c.id];
   const running = isRunning(c) || awaitsAnswer(c);
   const { live, said } = useBeside(c.id);
-  const done = useMemo(() => buildRows(events ?? [], running, said), [events, running, said]);
+  const agents = workingAgents(c).map((a) => a.callId).join('\n');
+  const done = useMemo(() => buildRows(events ?? [], running, said, new Set(agents.split('\n'))), [events, running, said, agents]);
   // What is being written stands behind the rest, until its finished text comes there.
   const rows = useMemo(
     () => [
@@ -181,7 +195,7 @@ export function Terminal(props: {
 }
 
 // A line with its sign in front; what wraps stays right of the sign.
-function Line({ sign, className = '', children }: { sign: string; className?: string; children: React.ReactNode }) {
+export function Line({ sign, className = '', children }: { sign: string; className?: string; children: React.ReactNode }) {
   return (
     <div className={`ln1 ${className}`}>
       <span className="sign">{sign}</span>
@@ -238,7 +252,7 @@ function Thinking({ row, live }: { row: Extract<Row, { kind: 'thinking' }>; live
 }
 
 // "● Bash(npm test)" and under it what came back: the first lines, the diff, or a subagent's own calls.
-function Tool({ t, run }: { t: ToolCall; run: Run }) {
+export function Tool({ t, run }: { t: ToolCall; run: Run }) {
   const [open, setOpen] = useUnfolded(`${t.key}:input`);
   const arg = shortPath(mainArg(t.name, t.input));
   const took = t.subagent || Date.parse(t.endAt ?? t.at) - Date.parse(t.at) >= 10_000 ? duration(t.at, t.endAt) : '';
