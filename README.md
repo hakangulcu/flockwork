@@ -80,12 +80,14 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   folder; two apps with different data folders run side by side.
 - `logs/orchestrator.log` in that folder: what happened and when, for finding a fault. At 5 MB it becomes
   `orchestrator.1.log`, and the one before it goes. Only you can read it, and the app sends it nowhere.
-  In it: starts and ends of the app, its engine and each chat's CLI, with versions, folders, exit codes and the last words of
-  a CLI that failed; chats that crashed, were cut off, hit a limit or gave no sign; messages that failed, and why; permission
-  requests by the tool's name, and your answers; the app's own errors.
-  Not in it: messages, prompts, answers, commands, file contents, tokens, keys and environment values. When a CLI's last
-  words quote one, the app cuts out what it recognises. Chats are named: one from **Existing chats** that never had a
-  title is named by the start of its first message, and that name is in the log too.
+  In it: starts and ends of the app, its engine and each chat's CLI, with versions, folders and exit codes; chats that
+  crashed, were cut off, hit a limit or gave no sign; messages that failed; permission requests by the tool's name, and your
+  answers; the app's own errors, by their kind and their place in the code. A chat stands there as its short id, provider and
+  account.
+  Not in it: messages, prompts, answers, commands, file contents, tokens, keys, environment values, and the names of chats,
+  tasks and projects. The words of a CLI that failed are not in it either: the log names the kind of fault when the app knows
+  it, such as "not signed in", "HTTP 529" or an option that the CLI does not know, and says where the whole text is, which
+  mostly is the chat. When the system refuses a file, its error names the path.
 - `~/.orchestrator/worktrees/<project>/<task>`: the tasks' worktrees. Set `ORCHESTRATOR_WORKTREES_DIR` to use
   another folder.
 
