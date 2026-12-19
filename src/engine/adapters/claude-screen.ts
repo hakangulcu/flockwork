@@ -69,6 +69,7 @@ export interface ScreenChatOptions {
   costSoFar: number; // the last total the CLI reported for this session
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
+  nudge?: () => string | null; // see StartOptions
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
 }
@@ -100,15 +101,16 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
   private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
-  private readonly tools = new Set<HookCall>(); // PreToolUse calls held while the app types, so that no permission can open
+  // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
+  private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly subagents = new Map<string, string>(); // agent id -> the call that started it
   private agentCalls: { callId: string; type: string; description: string }[] = []; // whose subagent has not started yet
   private background = 0; // tasks that run on after the turn
+  private agentsRun = false; // subagents among them
 
   private cost: number | null = null;
-  private agentsRun = false; // subagents among them
   private costSoFar: number | null; // null: what it says next
   private contextTokens: number | null = null;
   private contextWindow: number | null = null;
@@ -248,13 +250,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // With the user's keys: the next tool, which could ask for a permission.
   protected override releaseKeys(): void {
     super.releaseKeys();
-    for (const call of this.tools) this.letGo(call);
+    for (const call of [...this.tools.keys()]) this.letGo(call);
   }
 
   private letGo(call: HookCall): void {
+    const answer = this.tools.get(call);
     if (!this.tools.delete(call)) return;
     this.toolAt = Date.now();
-    call.reply();
+    call.reply(answer);
   }
 
   private mayAsk(): boolean {
@@ -368,8 +371,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   onHook(call: HookCall): void {
     const { event, body } = call;
+    const main = !body.agent_id;
+    const startsAgent = event === 'PreToolUse' && main && (body.tool_name === 'Agent' || body.tool_name === 'Task');
+    const nudge = startsAgent && !this.exited ? (this.options.nudge?.() ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
-      this.tools.add(call);
+      this.tools.set(call, nudge === null ? undefined : { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: nudge } });
       if (this.held === null) this.letGo(call);
       else this.after(HOLD_MS, () => this.letGo(call));
     } else if (event !== 'PermissionRequest') call.reply();
@@ -379,7 +385,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.follow(event, body);
     this.readTranscript();
     if (!this.ready) this.started();
-    const main = !body.agent_id;
     if (main) this.settings({ mode: body.permission_mode });
     const callId = String(body.tool_use_id);
     switch (event) {
@@ -390,7 +395,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'PreToolUse':
         if (main) {
           this.modelWorks();
-          if (body.tool_name === 'Agent' || body.tool_name === 'Task') this.agentCalls.push({ callId, type: String(body.tool_input?.subagent_type ?? ''), description: String(body.tool_input?.description ?? '') });
+          if (startsAgent && nudge === null) this.agentCalls.push({ callId, type: String(body.tool_input?.subagent_type ?? ''), description: String(body.tool_input?.description ?? '') });
         } else this.item({ type: 'tool_call', callId, name: String(body.tool_name), input: body.tool_input, subagentOf: this.callOf(body) });
         return;
       case 'PostToolUse':
@@ -412,12 +417,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         return;
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
+        this.agentsRun = !!this.background && body.background_tasks.some((t: Json) => t?.type === 'subagent' && t.status === 'running');
         this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
         return this.ends(String(body.last_assistant_message ?? ''));
       case 'StopFailure':
         return this.ends('', String(body.last_assistant_message || body.error || 'The turn ended with an error.'), body.error === 'rate_limit');
     }
-        this.agentsRun = !!this.background && body.background_tasks.some((t: Json) => t?.type === 'subagent' && t.status === 'running');
   }
 
   private callOf(body: Json): string {
@@ -679,12 +684,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private openTurn(): void {
     this.turnOpen = true;
+    this.agentsRun = false;
     this.earlier = [];
     this.unread = [];
     this.spent.clear();
   }
 
-    this.agentsRun = false;
   // The CLI says that it is done. Its last lines, and what it cost, come a moment later.
   private ends(text: string, error?: string, limit = false): void {
     this.ending?.now();
@@ -816,7 +821,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     clearInterval(this.lookTimer);
     this.tail?.close();
     ownPids.delete(this.pty.pid);
-    for (const call of [...this.tools, ...[...this.requests.values()].map((r) => r.call)]) call.reply();
+    for (const call of [...this.tools.keys(), ...[...this.requests.values()].map((r) => r.call)]) call.reply();
     this.requests.clear();
     this.options.onExit();
   }

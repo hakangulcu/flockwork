@@ -61,6 +61,9 @@ export interface StartOptions {
   instructions: string;
   // The app's MCP server for this chat. The chat's own MCP servers stay loaded too.
   mcp: { name: string; url: string; headers: Record<string, string> };
+  // The chat itself is about to start a subagent: what to refuse that with, once, or null to let it go. Only a Claude chat
+  // on a screen asks; the others have the instructions.
+  nudge?(): string | null;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;

@@ -120,6 +120,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         costSoFar: o.resumeSessionId ? (o.sessionCostUsd ?? 0) : 0,
         stopGraceMs: options.stopGraceMs ?? 1_000,
         saveImage: o.saveImage,
+        nudge: o.nudge,
         commands: () => {
           const list = commandLists.get(key) ?? initializeOnly(command, commandArgs, claudeEnv(o.account, home), o.cwd).then((r) => toCommands(r.commands) ?? []);
           commandLists.set(key, list);
@@ -170,8 +171,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       if (startOptions.screen) return startOnScreen(command, startOptions, sessionId, startOptions.screen);
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
       const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
-      const child = spawn(command, args, {
       if (startOptions.readOnly) args.push('--settings', JSON.stringify({ hooks: { SubagentStart: [{ hooks: [READER_SUBAGENT_HOOK] }] } }));
+      const child = spawn(command, args, {
         cwd: startOptions.cwd,
         env: claudeEnv(startOptions.account, home),
         stdio: ['pipe', 'pipe', 'pipe'],

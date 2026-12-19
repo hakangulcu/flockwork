@@ -7,7 +7,7 @@
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
-// starts a command that outlives the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
+// starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is refused, BACK starts one that reports after the turn, anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -37,6 +37,7 @@ async function screen() {
   let pending = '';
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
+  let background = []; // subagents that work on after the turn
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   const transcript = () => path.join(root, 'projects', 'p', `${session}.jsonl`);
@@ -54,7 +55,8 @@ async function screen() {
   const hook = async (event, body = {}) => {
     if (scenario.noHooks) return '';
     const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
-    const h = settings.hooks[event]?.[0].hooks[0];
+    const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
+    if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(execFileSync('/bin/sh', ['-c', also.command], { input: payload, encoding: 'utf8' })).hookSpecificOutput });
     if (h?.type === 'command') execFileSync('/bin/sh', ['-c', h.command], { input: payload });
     if (h?.type !== 'http') return '';
     const answer = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json', ...h.headers }, body: payload, signal: body.signal });
@@ -93,7 +95,7 @@ async function screen() {
       else line = prompt;
     } else {
       says({ type: 'text', text: how });
-      await hook('Stop', { last_assistant_message: how });
+      await hook('Stop', { last_assistant_message: how, background_tasks: background });
       write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
@@ -121,9 +123,37 @@ async function screen() {
       return new Promise(() => {});
     }
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
+    if (word === 'AGENT') return agent(prompt);
+    if (prompt.includes('BACK')) {
+      background = [{ id: 'a1', type: 'subagent', status: 'running' }];
+      setTimeout(() => ((background = []), take('<task-notification>42</task-notification>')), 1_500);
+      return 'my subagent counts';
+    }
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
+    return `done: ${prompt}`;
+  }
+
+  async function agent(prompt) {
+    const input = { subagent_type: 'Explore', description: 'look', prompt };
+    const start = async (by) => {
+      const id = `toolu_${randomUUID()}`;
+      if (!by.agent_id) says({ type: 'tool_use', id, name: 'Agent', input });
+      const answer = await hook('PreToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, ...by });
+      const refused = answer && JSON.parse(answer).hookSpecificOutput;
+      record({ kind: 'agent', id, by: by.agent_id ?? null, refused: refused?.permissionDecision === 'deny' ? refused.permissionDecisionReason : null });
+      if (!refused) return id;
+      user([{ type: 'tool_result', tool_use_id: id, content: refused.permissionDecisionReason, is_error: true }]);
+      return start(by);
+    };
+    const id = await start({});
+    const [outer, inner] = ['outer', 'inner'].map((n) => ({ agent_id: `${n}-${id}`, agent_type: 'Explore' }));
+    await hook('SubagentStart', outer);
+    await start(outer);
+    await hook('SubagentStart', inner);
+    for (const a of [inner, outer]) await hook('SubagentStop', a);
+    user([{ type: 'tool_result', tool_use_id: id, content: 'found', is_error: false }]);
     return `done: ${prompt}`;
   }
 

@@ -471,3 +471,46 @@ it('a late message of a chat is never the user\'s word, also after an Enter of t
   expect((await items()).filter(({ item }) => item.type === 'user_text' && item.from === 'user')).toEqual([]);
   expect(h.chat('A').userSpokeAt ?? null).toBeNull();
 });
+
+it('a reading chat starts subagents that only read, after one refusal that names the chats that know something', async () => {
+  await begin(['A', 'B']);
+  expect(starts().map((r) => r.args[r.args.indexOf('--disallowedTools') + 1])).toEqual(Array(2).fill('Edit,Write,NotebookEdit,Workflow'));
+  const calls = () => records().filter((r) => r.kind === 'agent');
+  const refusals = () => calls().flatMap((r) => r.refused ?? []);
+  await send('AGENT one');
+  await answered('done: AGENT one');
+  expect(refusals()).toEqual([]); // B knows nothing yet
+
+  await send('The staging relay listens on port 7', 'B');
+  await answered('done: The staging relay listens on port 7', 'B');
+  await send('AGENT two');
+  await answered('done: AGENT two');
+  expect(refusals()).toEqual([expect.stringContaining('- "B": lately asked: "The staging relay listens on port 7"')]);
+  // The same call went through, and the subagent belongs to it; the start of a subagent's own was never refused.
+  const [refused, through, nested] = calls().slice(2);
+  expect([refused.refused, through.refused, nested.refused]).toEqual([expect.any(String), null, null]);
+  expect([refused.by, through.by, nested.by]).toEqual([null, null, `outer-${through.id}`]);
+  const started = (await items()).flatMap(({ item }) => (item.type === 'subagent' && item.status === 'started' ? [item.callId] : []));
+  expect(started).toContain(through.id);
+  expect(started).not.toContain(refused.id);
+  // Both levels are told that they only read.
+  const told = records().filter((r) => r.kind === 'context' && r.agent.endsWith(through.id));
+  expect(told.map((r) => r.agent.split('-')[0])).toEqual(['outer', 'inner']);
+  for (const t of told) expect(t.additionalContext).toContain('Never write, change or delete files');
+
+  await send('AGENT three');
+  await answered('done: AGENT three');
+  expect(refusals()).toHaveLength(1); // nothing new
+  await send('The relay moved to port 8 today', 'B');
+  await answered('done: The relay moved to port 8 today', 'B');
+  await send('AGENT four');
+  await answered('done: AGENT four');
+  expect(refusals()).toHaveLength(2);
+});
+
+it('an ask whose job a subagent still works on is answered when the chat goes on with the report', async () => {
+  await begin(['Boss', 'A']);
+  const answer = await h.engine.toolAsk(h.chat('Boss').id, { chat: 'A', message: 'BACK count', reason: 'it knows' });
+  expect(answer.text).toMatch(/my subagent counts[\s\S]*final reply\]\ndone: <task-notification>42/);
+  expect((await items()).filter(({ item }) => item.type === 'turn_end')).toHaveLength(2);
+});

@@ -80,6 +80,9 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const SNAPSHOT_MESSAGES = 500;
+const JOBS = 3; // how many of a chat's last jobs other chats see
+const JOB_CHARS = 100;
+const NUDGE_CHATS = 6; // how many chats a nudge names at most
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
@@ -145,10 +148,10 @@ interface Job {
   askers: AskRec[];
   needs: AskRec[]; // the chat's own asks whose answers it still has to read
   active: boolean; // the current turn goes on with it
+  agents: boolean; // subagents of the chat still worked on it: its next turn goes on with it
   turnFor: TurnFor; // of the turn that left it
 }
 
-  agents: boolean; // subagents of the chat still worked on it: its next turn goes on with it
 // Whom a turn works for. 'user': the user started it or wrote during it. 'own': it goes on with its own job, woken by
 // the answer to one of its tickets or by another chat's tell (a worker's report). 'chat': it answers another chat's ask.
 type TurnFor = 'user' | 'own' | 'chat';
@@ -203,6 +206,7 @@ interface Runtime {
   calls: Map<string, NonNullable<Chat['step']>>; // the turn's own tool calls still running (not its subagents')
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
   quietTold: Set<Id>; // who knows of this quiet period: chats that wait on it, or 'user'
+  nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
   live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
 }
 
@@ -787,6 +791,7 @@ export class Engine {
         calls: new Map(),
         lastSign: this.now(),
         quietTold: new Set(),
+        nudged: { turn: 0, knew: new Map() },
         live: new Map(),
       };
       this.runtimes.set(chatId, r);
@@ -922,6 +927,14 @@ export class Engine {
           name: MCP_SERVER_NAME,
           url: `${this.mcpBase}/mcp/${chat.id}`,
           headers: { Authorization: `Bearer ${r.token}` },
+        },
+        nudge: () => {
+          try {
+            return this.nudge(chat.id);
+          } catch (err) {
+            this.log(`naming other chats to "${chat.name}" failed: ${String(err)}`);
+            return null; // its work goes on
+          }
         },
         saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
       });
@@ -1176,6 +1189,7 @@ export class Engine {
       chat.contextTokens = null;
     }
     chat.sessionId = sessionId;
+    r.nudged.knew.clear(); // nothing of it is in this session
     this.saveChat(chat);
   }
 
@@ -1860,6 +1874,7 @@ export class Engine {
       this.updateWaiting(rec.from);
     }
     for (const q of [d, ...restored]) for (const a of [...(q.answerTo ? [q.answerTo] : []), ...(q.about ?? [])]) this.goesOn(chat.id, a);
+    for (const j of r.jobs) j.active ||= j.agents;
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
@@ -1874,7 +1889,6 @@ export class Engine {
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
     }
-    for (const j of r.jobs) j.active ||= j.agents;
     for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
@@ -2417,6 +2431,7 @@ export class Engine {
           lastTurnAt: c.lastTurnAt,
           readOnly: c.openElsewhere,
           card: c.card,
+          ...(c.id === caller.id ? {} : { lastAsked: this.lastJobs(c).map((j) => j.line) }),
         };
       });
     // Accounts chats can be opened on, with the limit left: "not known yet" until the account's CLI reports it
@@ -2442,6 +2457,59 @@ export class Engine {
         coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
       }));
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
+  }
+
+  // What a chat was lately asked to do, newest first, one short line each: what it knows, also when its card is empty. Not
+  // a command, nor a word like "yes" or "go on", which says nothing to others.
+  private lastJobs(chat: Chat): { id: Id; from: Message['from']; line: string }[] {
+    return this.store
+      .lastAskedOf(chat.id, JOBS * 4)
+      .filter((m) => !m.byApp && !slashName(m.text))
+      .map((m) => ({ id: m.id, from: m.from, line: plainName(m.summary || m.text.trim().split('\n', 1)[0]!) }))
+      .filter((j) => j.line.length > 12)
+      .slice(0, JOBS)
+      .map((j) => ({ ...j, line: j.line.length > JOB_CHARS ? `${j.line.slice(0, JOB_CHARS - 1).trimEnd()}…` : j.line }));
+  }
+
+  // The chat itself is about to start a subagent: names the chats it may ask instead, which know something already. Null
+  // lets the call go: at most one nudge in a turn, and none when there is nobody to name or nothing new about them.
+  private nudge(chatId: Id): string | null {
+    const caller = this.chats.get(chatId);
+    const { nudged, inTurn, turn: last } = this.runtime(chatId);
+    const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
+    if (!caller || nudged.turn === turn) return null;
+    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const others = [...this.chats.values()]
+      .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
+      .map((chat) => ({ chat, knows: plainName(chat.card.knows), jobs: this.lastJobs(chat) }))
+      .filter((o) => o.knows || o.jobs.length)
+      .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''))
+      .slice(0, NUDGE_CHATS)
+      // What the caller asked of it itself is no news to the caller.
+      .map((o) => ({ ...o, news: `${o.knows}\n${o.jobs.find((j) => j.from !== caller.id)?.id ?? ''}` }));
+    if (others.every((o) => nudged.knew.get(o.chat.id) === o.news)) return null;
+    nudged.turn = turn;
+    for (const o of others) nudged.knew.set(o.chat.id, o.news);
+    const lines = others.map(({ chat, knows, jobs }) => {
+      const asked = jobs.length ? `lately asked: ${jobs.map((j) => `"${j.line}"`).join('; ')}` : '';
+      return `- "${this.refFor(caller, chat)}": ${[knows, asked].filter(Boolean).join('. ')}`;
+    });
+    return (
+      `[From the app] Not started yet. These open chats may know the subject already:\n${lines.join('\n')}\n` +
+      'If one does, use ask: it has the context, and can use subagents of its own. ' +
+      'If none does, or you want fresh eyes, make the same call again: it goes through now.'
+    );
+  }
+
+  // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.
+  private mayHelp(caller: Chat, chat: Chat, rules: MergedRules): boolean {
+    const r = this.runtimes.get(chat.id);
+    const limited = chat.state === 'account_limit' || (!!r?.limit && r.limit.until > this.now());
+    if (chat.state === 'stopped' || chat.openElsewhere || chat.screenWaits || limited || this.doneText(chat)) return false;
+    if (this.waitsOn(chat.id, caller.id) || r?.outgoing.some((a) => a.to === caller.id && !a.done)) return false;
+    if (this.hiddenReason(rules, chat)) return false;
+    const account = this.accountOf(chat);
+    return !accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) && !this.cannotRun(account);
   }
 
   // `sent` hears of the ask this call waits on.
@@ -4338,7 +4406,8 @@ export class Engine {
           permissionMode: 'auto',
           cwd: existing.cwd,
           sessionId: existing.sessionId,
-          card: { knows: '', sendMe: '', asksUserFirst: '' },
+          // The app has none of its messages: its title is all that tells other chats what it knows.
+          card: { knows: `An earlier chat: ${plainName(existing.title) || 'untitled'}`, sendMe: '', asksUserFirst: '' },
           openReason: null,
           openElsewhere: existing.openElsewhere,
         });

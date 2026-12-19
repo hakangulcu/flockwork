@@ -240,6 +240,15 @@ export class Store {
     );
   }
 
+  // The newest `limit` messages that gave a chat something to do and that it has read, newest first: the user's and other
+  // chats' asks.
+  lastAskedOf(toId: Id, limit: number): Message[] {
+    const rows = this.db
+      .prepare("SELECT data FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND kind IN ('user', 'ask') ORDER BY seq DESC LIMIT ?")
+      .all(toId, limit) as Row[];
+    return rows.map((r) => parse<Message>(r)!);
+  }
+
   messagesWithStatus(statuses: Message['status'][]): Message[] {
     const marks = statuses.map(() => '?').join(', ');
     return (
