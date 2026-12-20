@@ -1,10 +1,10 @@
 // The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, LimitHandoverMode, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { LOOP_MESSAGES } from '../../shared/protocol';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
-import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
+import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
@@ -672,9 +672,13 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
     level === 'app' ? { level: 'app' } : level === 'project' ? (project ? { level: 'project', projectId: project.id } : null) : taskId ? { level: 'task', taskId } : null;
   const saved = scope ? (model.app.rules.find((r) => sameScope(r.scope, scope)) ?? blank(scope)) : null;
   const [draft, setDraft] = useState<RuleSet | null>(saved);
+  const [handoverError, setHandoverError] = useState<string | null>(null);
   // Start again from what is saved when the level changes or the engine reports new rules.
   const savedKey = JSON.stringify(saved);
-  useEffect(() => setDraft(saved), [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setDraft(saved);
+    setHandoverError(null);
+  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const d = draft;
   const acc = d?.defaults.accountId ? model.account(d.defaults.accountId) : undefined;
@@ -682,7 +686,21 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
   const effortOpts = modelOpts.find((m) => m.id === d?.defaults.model)?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max'];
   // Only the providers the user has accounts for, and any a saved rule already names.
   const providers = PROVIDERS.filter((p) => model.accounts.some((a) => a.provider === p.id) || d?.allowedProviders?.includes(p.id));
-  const set = (patch: Partial<RuleSet>) => d && setDraft({ ...d, ...patch });
+  // Effective rules for this scope using the unsaved draft, so handover reflects account/provider edits live.
+  const eff = d
+    ? effectiveRules(
+        [...model.app.rules.filter((r) => !sameScope(r.scope, d.scope)), d],
+        level === 'app' ? null : (project?.id ?? null),
+        level === 'task' ? taskId || null : null,
+      )
+    : null;
+  const allowedIds = eff ? model.accounts.filter((a) => !accountBlocked(eff, a)).map((a) => a.id) : [];
+  const pickedAllowed = d?.handover && d.handover.mode !== 'off' ? d.handover.accounts.filter((id) => allowedIds.includes(id)) : [];
+  const set = (patch: Partial<RuleSet>) => {
+    if (!d) return;
+    if ('handover' in patch || 'allowedAccounts' in patch || 'allowedProviders' in patch) setHandoverError(null);
+    setDraft({ ...d, ...patch });
+  };
   const toggle = <T,>(list: T[] | null, x: T, all: T[]): T[] => {
     const cur = list ?? all;
     return cur.includes(x) ? cur.filter((y) => y !== x) : [...cur, x];
@@ -728,7 +746,17 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
-              void run({ type: 'set_rules', rules: d }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
+              if (d.handover && d.handover.mode !== 'off' && pickedAllowed.length === 0) {
+                setHandoverError(
+                  allowedIds.length === 0
+                    ? 'No account is allowed by these rules, so nothing would move. Allow an account above or choose Stop.'
+                    : 'Tick at least one account, or choose Stop — with none ticked nothing would move.',
+                );
+                return;
+              }
+              const rules: RuleSet = d.handover && d.handover.mode !== 'off' ? { ...d, handover: { ...d.handover, accounts: pickedAllowed } } : d;
+              setHandoverError(null);
+              void run({ type: 'set_rules', rules }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
             }}
           >
             <p className="note w">A lower level adds to a higher one and wins a clash.</p>
@@ -829,10 +857,8 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
               <select
                 value={d.handover?.mode ?? ''}
                 onChange={(e) => {
-                  const v = e.target.value;
-                  set({
-                    handover: v === '' ? null : { mode: v as 'off' | 'most_weekly' | 'order', accounts: v === 'off' ? [] : (d.handover?.accounts ?? []) },
-                  });
+                  const v = e.target.value as '' | LimitHandoverMode;
+                  set({ handover: handoverForMode(d.handover, v, allowedIds) });
                 }}
               >
                 <option value="">Not set here</option>
@@ -847,36 +873,38 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                 <div className="checks">
                   {(d.handover.mode === 'order'
                     ? [
-                        ...d.handover.accounts.flatMap((id) => model.accounts.filter((a) => a.id === id)),
-                        ...model.accounts.filter((a) => !d.handover!.accounts.includes(a.id)),
+                        ...pickedAllowed.flatMap((id) => model.accounts.filter((a) => a.id === id)),
+                        ...model.accounts.filter((a) => !pickedAllowed.includes(a.id)),
                       ]
                     : model.accounts
                   ).map((a) => {
-                    const list = d.handover!.accounts;
-                    const idx = list.indexOf(a.id);
-                    const picked = idx >= 0;
+                    const blocked = eff ? accountBlocked(eff, a) : null;
+                    const idx = pickedAllowed.indexOf(a.id);
+                    const picked = !blocked && idx >= 0;
                     const move = (delta: number) => {
-                      const next = [...list];
+                      const next = [...pickedAllowed];
                       const to = idx + delta;
                       if (to < 0 || to >= next.length) return;
                       [next[idx], next[to]] = [next[to]!, next[idx]!];
                       set({ handover: { ...d.handover!, accounts: next } });
                     };
                     return (
-                      <label key={a.id}>
+                      <label key={a.id} title={blocked ?? undefined}>
                         <input
                           type="checkbox"
+                          disabled={!!blocked}
                           checked={picked}
                           onChange={() =>
                             set({
                               handover: {
                                 ...d.handover!,
-                                accounts: picked ? list.filter((id) => id !== a.id) : [...list, a.id],
+                                accounts: picked ? pickedAllowed.filter((id) => id !== a.id) : [...pickedAllowed, a.id],
                               },
                             })
                           }
                         />
                         <Own account={a} full />
+                        {blocked && <span className="note">not allowed</span>}
                         {d.handover!.mode === 'order' && picked && (
                           <>
                             <button type="button" className="mini" disabled={idx === 0} aria-label={`Move ${a.name} up`} onClick={(e) => (e.preventDefault(), move(-1))}>
@@ -885,7 +913,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                             <button
                               type="button"
                               className="mini"
-                              disabled={idx === list.length - 1}
+                              disabled={idx === pickedAllowed.length - 1}
                               aria-label={`Move ${a.name} down`}
                               onClick={(e) => (e.preventDefault(), move(1))}
                             >
@@ -899,7 +927,12 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                 </div>
               </fieldset>
             )}
-            <p className="note w">Nothing moves automatically until you turn this on and pick the accounts here. History goes to the new account.</p>
+            {handoverError && (
+              <p className="err" role="alert">
+                {handoverError}
+              </p>
+            )}
+            <p className="note w">Claude to Claude takes the whole session; to or from Gemini a summary.</p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select
@@ -926,7 +959,14 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             <p className="note w">Accounts, providers, defaults and idle time are enforced. The default effort is also the most a chat can give a chat it opens. What chats are
               told, such as your words here, is usually followed, not guaranteed.</p>
             <div className="end">
-              <button type="button" className="btn" onClick={() => setDraft(saved)}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setDraft(saved);
+                  setHandoverError(null);
+                }}
+              >
                 Reset
               </button>
               <button className="btn main">Save</button>

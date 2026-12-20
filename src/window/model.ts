@@ -7,6 +7,7 @@ import type {
   ChatState,
   Effort,
   Id,
+  LimitHandoverMode,
   LimitHandoverRule,
   Message,
   ModelInfo,
@@ -231,6 +232,21 @@ export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | '
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
   return null;
+}
+
+// Transitions RuleSet.handover when the user picks a mode in Rules:
+// coming from "Not set here" or "Stop", ticks every account these rules allow in list order;
+// switching between the two active modes keeps the current ticks (filtered to allowed accounts).
+export function handoverForMode(
+  current: LimitHandoverRule | null | undefined,
+  mode: '' | LimitHandoverMode,
+  allowedIds: readonly Id[],
+): LimitHandoverRule | null {
+  if (mode === '') return null;
+  if (mode === 'off') return { mode: 'off', accounts: [] };
+  const wasOn = !!current && current.mode !== 'off';
+  const accounts = wasOn ? current.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
+  return { mode, accounts };
 }
 
 // The task header's button: Stop while a chat in it runs; otherwise what its chats are.

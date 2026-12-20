@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, effectiveRules, handoverForMode, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -354,5 +354,24 @@ describe('the window', () => {
     const agy = writePreview('edit_file', { Path: '/w/timer.py', Target: '"In seconds."', Replacement: '"In seconds, rounded to ms."' });
     expect(agy).toMatchObject({ path: '/w/timer.py', edit: true });
     expect(agy!.head).toEqual([{ k: '-', t: '"In seconds."' }, { k: '+', t: '"In seconds, rounded to ms."' }]);
+  });
+
+  it('ticks every allowed account when switching handover on, and keeps ticks between the two modes', () => {
+    const allowed = ['acc-work', 'acc-personal'];
+    // Turning on from "Not set here" or "Stop" ticks every allowed account in list order.
+    expect(handoverForMode(null, 'most_weekly', allowed)).toEqual({ mode: 'most_weekly', accounts: ['acc-work', 'acc-personal'] });
+    expect(handoverForMode({ mode: 'off', accounts: [] }, 'order', allowed)).toEqual({ mode: 'order', accounts: ['acc-work', 'acc-personal'] });
+    // Switching between the two active modes keeps the user's ticks and drops accounts no longer allowed.
+    expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-personal', 'acc-blocked'] }, 'order', allowed)).toEqual({
+      mode: 'order',
+      accounts: ['acc-personal'],
+    });
+    expect(handoverForMode({ mode: 'order', accounts: ['acc-personal'] }, 'most_weekly', allowed)).toEqual({
+      mode: 'most_weekly',
+      accounts: ['acc-personal'],
+    });
+    // Switching to Stop or Not set here clears the list or rule.
+    expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, 'off', allowed)).toEqual({ mode: 'off', accounts: [] });
+    expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, '', allowed)).toBeNull();
   });
 });
