@@ -1,0 +1,56 @@
+// Global keyboard shortcuts for the window. Never takes keys from text fields,
+// real CLI screens (xterm), or open dialogs.
+
+export type Shortcut =
+  | { kind: 'tab'; index: number } // Cmd+1..9 (0-based)
+  | { kind: 'needs' } // Cmd+J
+  | { kind: 'find' } // Cmd+F
+  | { kind: 'new_chat' } // Cmd+N
+  | { kind: 'zoom'; dir: 'in' | 'out' | 'fit' } // Cmd+= / Cmd++ / Cmd+- / Cmd+0
+  | { kind: 'fold_all'; fold: boolean }; // Cmd+Option+[ / Cmd+Option+]
+
+export interface KeyLike {
+  key: string;
+  code?: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  target: EventTarget | null;
+}
+
+const BLOCKED_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .screen, .xterm, dialog';
+
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Element).closest !== 'function') return false;
+  return !!(target as Element).closest(BLOCKED_TARGET);
+}
+
+export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null {
+  if (dialogOpen || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return null;
+  if (!e.metaKey || e.ctrlKey) return null;
+
+  // Cmd+Option+[ / Cmd+Option+] fold or unfold all open tasks in the project.
+  // Check e.code too because Option+[ / Option+] produce typographic quotes on macOS keyboards.
+  if (e.altKey && !e.shiftKey) {
+    if (e.code === 'BracketLeft' || e.key === '[') return { kind: 'fold_all', fold: true };
+    if (e.code === 'BracketRight' || e.key === ']') return { kind: 'fold_all', fold: false };
+    return null;
+  }
+  if (e.altKey) return null;
+
+  if (e.key === '=' || e.key === '+' || e.code === 'Equal') return { kind: 'zoom', dir: 'in' };
+  if (e.shiftKey) return null;
+  if (e.key === '-' || e.code === 'Minus') return { kind: 'zoom', dir: 'out' };
+  if (e.key === '0') return { kind: 'zoom', dir: 'fit' };
+
+  if (e.key >= '1' && e.key <= '9') return { kind: 'tab', index: Number(e.key) - 1 };
+
+  const k = e.key.toLowerCase();
+  if (k === 'j') return { kind: 'needs' };
+  if (k === 'f') return { kind: 'find' };
+  if (k === 'n') return { kind: 'new_chat' };
+  return null;
+}

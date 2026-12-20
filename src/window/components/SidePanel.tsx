@@ -1,10 +1,11 @@
 // The right panel: one chat, one exchange between chats, one task, the setup, or the rules.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Chat, Effort, FinishResult, Id, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, LimitHandoverMode, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { LOOP_MESSAGES } from '../../shared/protocol';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
-import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
+import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo, awaitsAnswer, isQuiet, restsOnYou } from '../model';
+import { chatUrgency } from '../taskFold';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
@@ -44,6 +45,8 @@ export interface PanelProps {
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
+  folded: ReadonlySet<Id>;
+  onToggleFold(taskId: Id, all?: boolean): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
 }
@@ -92,6 +95,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
   const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
+  const taskFolded = !!c.taskId && props.folded.has(c.taskId) && model.task(c.taskId)?.status === 'open';
 
   // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
   const [count, setCount] = useState(ITEMS);
@@ -130,6 +134,11 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         <h2>{c.name}</h2>
         <div>
           <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
+          {taskFolded && (
+            <button className="mini" title="Show this chat's task on the map" onClick={() => props.onToggleFold(c.taskId!)}>
+              Unfold task
+            </button>
+          )}
           <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
             Full size
           </button>
@@ -271,10 +280,12 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   );
 }
 
-function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t }: PanelProps & { t: Task }) {
-  const cs = model.chats.filter((c) => c.taskId === t.id).sort((a, b) => (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
-  const mx = cs[0]?.contextTokens || 1;
+function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: PanelProps & { t: Task }) {
+  const cs = model.chats
+    .filter((c) => c.taskId === t.id)
+    .sort((a, b) => chatUrgency(model, a) - chatUrgency(model, b) || (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
+  const isFolded = t.status === 'open' && folded.has(t.id);
   const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
   const [asking, setAsking] = useState(false);
@@ -349,6 +360,15 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
                   : `${t.branch ?? 'No branch'}, its own copy of the code from ${t.baseBranch}`}
           </p>
         </div>
+        {t.status === 'open' && (
+          <button
+            className="mini"
+            title={isFolded ? 'Unfold task on the map and in the list' : 'Fold task on the map and in the list'}
+            onClick={() => onToggleFold(t.id)}
+          >
+            {isFolded ? 'Unfold' : 'Fold'}
+          </button>
+        )}
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
@@ -383,11 +403,15 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             <dl className="facts">
               <dt>Branch</dt>
               <dd>{t.branch ?? 'none'}</dd>
-              <dt>Code is on</dt>
-              <dd>
-                {t.codeBranch ?? t.branch ?? 'not known'}
-                {elsewhere && t.codeWorktreePath ? <small>{shortPath(t.codeWorktreePath)}</small> : null}
-              </dd>
+              {(elsewhere || (t.codeBranch && t.codeBranch !== t.branch)) && (
+                <>
+                  <dt>Code is on</dt>
+                  <dd>
+                    {t.codeBranch ?? t.branch ?? 'not known'}
+                    {elsewhere && t.codeWorktreePath ? <small>{shortPath(t.codeWorktreePath)}</small> : null}
+                  </dd>
+                </>
+              )}
               <dt>Worktree</dt>
               <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
               <dt>Coder</dt>
@@ -400,22 +424,36 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
               </div>
             )}
             {t.status === 'open' && t.worktreePath && t.branch && <MergeBox t={t} coder={coder} run={run} />}
-            <p style={{ margin: '12px 0' }}>
-              <b>{tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}</b> tokens in context now
+            <p className="tchats-h">
+              <b>{cs.length} {cs.length === 1 ? 'chat' : 'chats'}</b>
+              {cs.length > 0 && ` · ${tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))} tokens in context`}
             </p>
-            {cs.map((c) => (
-              <div key={c.id} className="use">
-                <div>
-                  <Own account={model.account(c.accountId)} />
-                  <span>
-                    {c.name}
-                    {c.isCoder ? ', writes the code' : ''}
-                  </span>
-                  <span>{tok(c.contextTokens ?? 0)}</span>
-                </div>
-                <u style={{ width: `${((c.contextTokens ?? 0) / mx) * 100}%` }} />
+            {cs.length > 0 ? (
+              <div className="tchats">
+                {cs.map((c) => {
+                  const info = model.infoOf(c);
+                  const pct = model.ctxPct(c);
+                  const wait = awaitsAnswer(c) || c.screenWaits || isQuiet(c) || restsOnYou(c) || (model.needsYou(c) && c.state !== 'crashed');
+                  const bad = c.state === 'crashed' || c.state === 'account_limit';
+                  return (
+                    <button key={c.id} className={'tchat' + (wait ? ' waiting' : bad ? ' bad' : '')} onClick={() => onOpenChat(c.id)}>
+                      <div className="top">
+                        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+                        <strong>{c.name}</strong>
+                        {c.isCoder && <span className="tag">coder</span>}
+                        <Own account={model.account(c.accountId)} />
+                        <span className="pct" title={`${tok(c.contextTokens ?? 0)} tokens in context`}>
+                          {pct != null ? `${pct}%` : tok(c.contextTokens ?? 0)}
+                        </span>
+                      </div>
+                      <div className="doing">{info.doing}</div>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            ) : (
+              <p className="note">No chats in this task yet.</p>
+            )}
             {t.status === 'done' && t.worktreePath && (
               <div style={{ marginTop: 16 }}>
                 <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
@@ -672,9 +710,13 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
     level === 'app' ? { level: 'app' } : level === 'project' ? (project ? { level: 'project', projectId: project.id } : null) : taskId ? { level: 'task', taskId } : null;
   const saved = scope ? (model.app.rules.find((r) => sameScope(r.scope, scope)) ?? blank(scope)) : null;
   const [draft, setDraft] = useState<RuleSet | null>(saved);
+  const [handoverError, setHandoverError] = useState<string | null>(null);
   // Start again from what is saved when the level changes or the engine reports new rules.
   const savedKey = JSON.stringify(saved);
-  useEffect(() => setDraft(saved), [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setDraft(saved);
+    setHandoverError(null);
+  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const d = draft;
   const acc = d?.defaults.accountId ? model.account(d.defaults.accountId) : undefined;
@@ -682,7 +724,21 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
   const effortOpts = modelOpts.find((m) => m.id === d?.defaults.model)?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max'];
   // Only the providers the user has accounts for, and any a saved rule already names.
   const providers = PROVIDERS.filter((p) => model.accounts.some((a) => a.provider === p.id) || d?.allowedProviders?.includes(p.id));
-  const set = (patch: Partial<RuleSet>) => d && setDraft({ ...d, ...patch });
+  // Effective rules for this scope using the unsaved draft, so handover reflects account/provider edits live.
+  const eff = d
+    ? effectiveRules(
+        [...model.app.rules.filter((r) => !sameScope(r.scope, d.scope)), d],
+        level === 'app' ? null : (project?.id ?? null),
+        level === 'task' ? taskId || null : null,
+      )
+    : null;
+  const allowedIds = eff ? model.accounts.filter((a) => !accountBlocked(eff, a)).map((a) => a.id) : [];
+  const pickedAllowed = d?.handover && d.handover.mode !== 'off' ? d.handover.accounts.filter((id) => allowedIds.includes(id)) : [];
+  const set = (patch: Partial<RuleSet>) => {
+    if (!d) return;
+    if ('handover' in patch || 'allowedAccounts' in patch || 'allowedProviders' in patch) setHandoverError(null);
+    setDraft({ ...d, ...patch });
+  };
   const toggle = <T,>(list: T[] | null, x: T, all: T[]): T[] => {
     const cur = list ?? all;
     return cur.includes(x) ? cur.filter((y) => y !== x) : [...cur, x];
@@ -728,7 +784,17 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
-              void run({ type: 'set_rules', rules: d }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
+              if (d.handover && d.handover.mode !== 'off' && pickedAllowed.length === 0) {
+                setHandoverError(
+                  allowedIds.length === 0
+                    ? 'No account is allowed by these rules, so nothing would move. Allow an account above or choose Stop.'
+                    : 'Tick at least one account, or choose Stop — with none ticked nothing would move.',
+                );
+                return;
+              }
+              const rules: RuleSet = d.handover && d.handover.mode !== 'off' ? { ...d, handover: { ...d.handover, accounts: pickedAllowed } } : d;
+              setHandoverError(null);
+              void run({ type: 'set_rules', rules }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
             }}
           >
             <p className="note w">A lower level adds to a higher one and wins a clash.</p>
@@ -829,10 +895,8 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
               <select
                 value={d.handover?.mode ?? ''}
                 onChange={(e) => {
-                  const v = e.target.value;
-                  set({
-                    handover: v === '' ? null : { mode: v as 'off' | 'most_weekly' | 'order', accounts: v === 'off' ? [] : (d.handover?.accounts ?? []) },
-                  });
+                  const v = e.target.value as '' | LimitHandoverMode;
+                  set({ handover: handoverForMode(d.handover, v, allowedIds) });
                 }}
               >
                 <option value="">Not set here</option>
@@ -847,36 +911,38 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                 <div className="checks">
                   {(d.handover.mode === 'order'
                     ? [
-                        ...d.handover.accounts.flatMap((id) => model.accounts.filter((a) => a.id === id)),
-                        ...model.accounts.filter((a) => !d.handover!.accounts.includes(a.id)),
+                        ...pickedAllowed.flatMap((id) => model.accounts.filter((a) => a.id === id)),
+                        ...model.accounts.filter((a) => !pickedAllowed.includes(a.id)),
                       ]
                     : model.accounts
                   ).map((a) => {
-                    const list = d.handover!.accounts;
-                    const idx = list.indexOf(a.id);
-                    const picked = idx >= 0;
+                    const blocked = eff ? accountBlocked(eff, a) : null;
+                    const idx = pickedAllowed.indexOf(a.id);
+                    const picked = !blocked && idx >= 0;
                     const move = (delta: number) => {
-                      const next = [...list];
+                      const next = [...pickedAllowed];
                       const to = idx + delta;
                       if (to < 0 || to >= next.length) return;
                       [next[idx], next[to]] = [next[to]!, next[idx]!];
                       set({ handover: { ...d.handover!, accounts: next } });
                     };
                     return (
-                      <label key={a.id}>
+                      <label key={a.id} title={blocked ?? undefined}>
                         <input
                           type="checkbox"
+                          disabled={!!blocked}
                           checked={picked}
                           onChange={() =>
                             set({
                               handover: {
                                 ...d.handover!,
-                                accounts: picked ? list.filter((id) => id !== a.id) : [...list, a.id],
+                                accounts: picked ? pickedAllowed.filter((id) => id !== a.id) : [...pickedAllowed, a.id],
                               },
                             })
                           }
                         />
                         <Own account={a} full />
+                        {blocked && <span className="note">not allowed</span>}
                         {d.handover!.mode === 'order' && picked && (
                           <>
                             <button type="button" className="mini" disabled={idx === 0} aria-label={`Move ${a.name} up`} onClick={(e) => (e.preventDefault(), move(-1))}>
@@ -885,7 +951,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                             <button
                               type="button"
                               className="mini"
-                              disabled={idx === list.length - 1}
+                              disabled={idx === pickedAllowed.length - 1}
                               aria-label={`Move ${a.name} down`}
                               onClick={(e) => (e.preventDefault(), move(1))}
                             >
@@ -899,7 +965,12 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                 </div>
               </fieldset>
             )}
-            <p className="note w">Nothing moves automatically until you turn this on and pick the accounts here. History goes to the new account.</p>
+            {handoverError && (
+              <p className="err" role="alert">
+                {handoverError}
+              </p>
+            )}
+            <p className="note w">Claude to Claude takes the whole session; to or from Gemini a summary.</p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select
@@ -926,7 +997,14 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             <p className="note w">Accounts, providers, defaults and idle time are enforced. The default effort is also the most a chat can give a chat it opens. What chats are
               told, such as your words here, is usually followed, not guaranteed.</p>
             <div className="end">
-              <button type="button" className="btn" onClick={() => setDraft(saved)}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setDraft(saved);
+                  setHandoverError(null);
+                }}
+              >
                 Reset
               </button>
               <button className="btn main">Save</button>

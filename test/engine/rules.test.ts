@@ -1004,7 +1004,7 @@ describe('moving a chat to another account', () => {
     const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 }))
       .filter((e) => e.item.type === 'note')
       .map((e) => e.item.text);
-    expect(notes.some((t) => t?.includes('Moved from Claude Work to Claude Personal') && t.includes('Session copied.'))).toBe(true);
+    expect(notes.some((t) => t?.includes('Moved from Claude Work to Claude Personal') && t.includes('Session copied.') && t.includes('Now on '))).toBe(true);
     expect(notes.some((t) => t?.includes('You went to another session on its screen'))).toBe(false);
   });
 

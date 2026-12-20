@@ -3,8 +3,9 @@ import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, clock, freeMoveAccount, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
+import { Model, awaitsAnswer, clock, freeMoveAccount, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, writePreview, type Pending } from '../model';
 import { mapRoom } from '../state/sizes';
+import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -14,6 +15,9 @@ export interface MapProps {
   view: string;
   sel: string | null;
   only: Id | null;
+  folded: ReadonlySet<Id>;
+  foldEvent: { taskId: Id | null; seq: number };
+  zoomCmd: { dir: 'in' | 'out' | 'fit'; seq: number } | null;
   overlay: number; // width the side panel covers, when it floats over the map
   fitKey: number; // changes when the map should fit itself again
   showKey: number; // changes when the user opens a chat: its card comes into view
@@ -24,8 +28,10 @@ export interface MapProps {
   onFullChat(id: Id): void; // double-click: the chat full size
   onPickMsg(id: Id): void;
   onPickTask(id: Id): void;
-  onNewChatIn(taskId: Id): void; // from a task that has no chats yet
+  onToggleFold(taskId: Id, all?: boolean): void;
+  onNewChatIn(taskId: Id): void; // from a task
   onGo(projectId: Id): void;
+  onGoTask(projectId: Id, taskId: Id): void;
   onStopTask(id: Id): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
@@ -53,22 +59,24 @@ function placesOf(view: string): Kept | undefined {
   }
   return places.get(view);
 }
-function keepPlaces(view: string, kept: Kept, shown: Record<string, unknown>): void {
+function keepPlaces(view: string, kept: Kept, keep: ReadonlySet<string>): void {
   try {
-    localStorage.setItem(`map:${view}`, JSON.stringify({ ...kept, at: Object.fromEntries(Object.entries(kept.at).filter(([k]) => k in shown)) }));
+    localStorage.setItem(`map:${view}`, JSON.stringify({ ...kept, at: Object.fromEntries(Object.entries(kept.at).filter(([k]) => keep.has(k))) }));
   } catch {
     // storage blocked or full: the places hold until the window closes
   }
 }
 
-export function mapInput(model: Model, view: string): MapInput {
-  const open = new Set(model.tasks.filter((t) => t.status === 'open').map((t) => t.id));
+export function mapInput(model: Model, view: string, folded?: ReadonlySet<Id>): MapInput {
+  const openTasks = model.tasks.filter((t) => t.status === 'open');
+  const open = new Set(openTasks.map((t) => t.id));
   const live = model.chats.filter((c) => model.live(c));
   const ids = new Set(live.map((c) => c.id));
+  const foldedIds = folded?.size ? openTasks.filter((t) => t.projectId === view && folded.has(t.id)).map((t) => t.id) : undefined;
   return {
     view,
     projects: model.projects.map((p) => ({ id: p.id })),
-    tasks: model.tasks.filter((t) => t.status === 'open').map((t) => ({ id: t.id, project: t.projectId })),
+    tasks: openTasks.map((t) => ({ id: t.id, project: t.projectId })),
     chats: live.map((c) => ({
       id: c.id,
       project: c.projectId,
@@ -77,6 +85,7 @@ export function mapInput(model: Model, view: string): MapInput {
       foot: workingAgents(c).length ? AGENTS_FOOT : c.isCoder ? CHIP_FOOT : 0,
     })),
     suggested: model.tasks.filter((t) => t.status === 'suggested').map((t) => ({ id: t.id, project: t.projectId })),
+    ...(foldedIds?.length ? { folded: foldedIds } : {}),
   };
 }
 
@@ -172,7 +181,7 @@ export function MapView(props: MapProps) {
     () => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }),
     [box, overlay],
   );
-  const input = useMemo(() => mapInput(model, view), [model, view]);
+  const input = useMemo(() => mapInput(model, view, props.folded), [model, view, props.folded]);
   const msgs = useMemo(() => mapMessages(model), [model]);
   const every = useMemo(() => pairs(input, msgs, true), [input, msgs]);
   // Only the six newest pairs of chats get lines, unless the user asks for all.
@@ -186,7 +195,11 @@ export function MapView(props: MapProps) {
     places.set(view, b.kept);
     return b;
   }, [boardKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => keepPlaces(view, board.kept, board.pos), [board]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Retain kept.at for chats inside folded tasks so unfolding restores their exact positions across restarts.
+  useEffect(() => {
+    const keep = new Set([...Object.keys(board.pos), ...input.chats.filter((c) => c.project === view).map((c) => c.id)]);
+    keepPlaces(view, board.kept, keep);
+  }, [board]); // eslint-disable-line react-hooks/exhaustive-deps
   const routeKey = JSON.stringify(ps.map((p) => [p.k, p.from, p.to, p.n, p.m.id, p.m.lw]));
   const L = useMemo(() => routeMap(input, board, ps), [board, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
@@ -200,25 +213,50 @@ export function MapView(props: MapProps) {
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
   };
   // Where the cards and the tasks' frames stand: agents under a card change none of it.
-  const cards = useMemo(() => JSON.stringify([Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y]), board.regs.map((r) => [r.t, r.x, r.y, r.w, r.h])]), [board]);
-  const last = useRef<{ cards: string; room: Area; view: string; fitKey: number; sel: string | null; showKey: number }>(undefined);
+  const cards = useMemo(() => JSON.stringify([Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y]), board.regs.map((r) => [r.t, r.x, r.y, r.w, r.h, !!r.folded])]), [board]);
+  const prevRegs = useRef(new Map<Id, { x: number; y: number; w: number; h: number }>());
+  const last = useRef<{ cards: string; room: Area; view: string; fitKey: number; sel: string | null; showKey: number; foldSeq: number }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;
     const was = last.current;
     const v = t.current;
-    last.current = { cards, room, view, fitKey: props.fitKey, sel, showKey: props.showKey };
+    const snapRegs = () => {
+      prevRegs.current = new Map(L.regs.map((r) => [r.t, { x: r.x, y: r.y, w: r.w, h: r.h }]));
+    };
+    last.current = { cards, room, view, fitKey: props.fitKey, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq };
     const anew = !was || was.view !== view || was.fitKey !== props.fitKey;
+    const foldToggle = !!was && !anew && was.foldSeq !== props.foldEvent.seq;
     if (anew) v.manual = v.whole = false;
     if (anew || was.sel !== sel || was.showKey !== props.showKey) v.hold = true;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
-    // Opening or closing something beside the map is no reason to move it; only a resized window or other cards are.
-    if (anew || (!v.manual && (was.room !== room || (was.cards !== cards && !stillGood(L, area, to, v.whole))))) to = fitTransform(L, area, v.whole);
-    const card = sel ? (L.pos[sel] ?? L.regs.find((r) => 't:' + r.t === sel)) : undefined;
-    if (card && v.hold) to = reveal(to, card, area);
+    let ease = !!was;
+    if (foldToggle) {
+      // Keep the toggled task's top-left corner (and disclosure arrow) glued to the exact same screen pixel.
+      const tid = props.foldEvent.taskId;
+      const oldR = tid ? prevRegs.current.get(tid) : undefined;
+      const newR = tid ? L.regs.find((r) => r.t === tid) : undefined;
+      if (oldR && newR) {
+        to = { scale: v.scale, tx: v.tx - (newR.x - oldR.x) * v.scale, ty: v.ty - (newR.y - oldR.y) * v.scale };
+        ease = false;
+        if (!newR.folded) {
+          const rev = reveal(to, newR, area);
+          if (rev.tx !== to.tx || rev.ty !== to.ty) {
+            to = rev;
+            ease = true;
+          }
+        }
+      }
+    } else {
+      // Opening or closing something beside the map is no reason to move it; only a resized window or other cards are.
+      if (anew || (!v.manual && (was.room !== room || (was.cards !== cards && !stillGood(L, area, to, v.whole))))) to = fitTransform(L, area, v.whole);
+      const card = sel ? (L.pos[sel] ?? L.regs.find((r) => 't:' + r.t === sel)) : undefined;
+      if (card && v.hold) to = reveal(to, card, area);
+    }
+    snapRegs();
     if (was && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
     Object.assign(v, to);
-    move(!!was);
-  }, [cards, room, area, view, sel, props.fitKey, props.showKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    move(ease);
+  }, [cards, room, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const zoom = (f: number, x?: number, y?: number) => {
     const b = mapRef.current!.getBoundingClientRect();
@@ -233,12 +271,23 @@ export function MapView(props: MapProps) {
     move(false);
   };
 
+  useEffect(() => {
+    if (!props.zoomCmd) return;
+    if (props.zoomCmd.dir === 'in') zoom(1.2);
+    else if (props.zoomCmd.dir === 'out') zoom(1 / 1.2);
+    else {
+      Object.assign(t.current, fitTransform(L, area, true), { manual: false, whole: true, hold: false });
+      move(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.zoomCmd?.seq]);
+
   // Panning: drag the background, or scroll; pinch or Cmd+scroll zooms.
   useEffect(() => {
     const map = mapRef.current!;
     let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
     const down = (e: PointerEvent) => {
-      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.pill,.port,.proj,.node,.sugg,.first')) return;
+      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.chev-btn,.lnk,.pill,.port,.proj,.node,.sugg,.first')) return;
       drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
     };
     const moveP = (e: PointerEvent) => {
@@ -329,7 +378,10 @@ export function MapView(props: MapProps) {
   const selEnds = selMsg ? ends(input, selMsg, (x) => byId.get(x)) : null;
   const selPair = selEnds ? key(selEnds[0], selEnds[1]) : '';
   const hot = (p: { k: string; from: string; to: string }) =>
-    !!sel && (sel.startsWith('m#') ? p.k === selPair : p.from === sel || p.to === sel);
+    !!sel &&
+    (sel.startsWith('m#')
+      ? p.k === selPair
+      : p.from === sel || p.to === sel || (sel.startsWith('t:') && (p.from === 'task:' + sel.slice(2) || p.to === 'task:' + sel.slice(2))));
 
   const guard = (f: () => void) => (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -342,20 +394,44 @@ export function MapView(props: MapProps) {
     const cs = model.chats.filter((c) => c.taskId === r.t);
     const run = taskRun(cs);
     const bare = !cs.length;
+    const isFolded = !!r.folded;
+    const sum = taskSummary(model, cs);
+    const bodyId = `map-task-${r.t}`;
+    const firstAlert = sum.alerts[0];
+    const alertTip = sum.alerts.map((c) => `${c.name}: ${model.infoOf(c).doing}`).join('\n');
+    const regCls =
+      'region' +
+      (isFolded ? ' folded' : '') +
+      (isFolded && sum.border ? ' ' + sum.border : '') +
+      (sel === 't:' + r.t ? ' sel' : '');
     els.push(
       <section
         key={'r:' + r.t}
-        className="region"
-        style={{ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h, zIndex: 0 }}
+        className={regCls}
+        style={{ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h, zIndex: isFolded ? 2 : 0 }}
+        onClick={isFolded ? guard(() => props.onToggleFold(r.t)) : (e) => e.stopPropagation()}
       >
-        <div className="rhead">
-          <button className="name" onClick={guard(() => props.onPickTask(r.t))}>
+        <div className="rhead" onClick={!isFolded ? guard(() => props.onToggleFold(r.t)) : undefined}>
+          <button
+            className="chev-btn"
+            aria-expanded={!isFolded}
+            aria-controls={bodyId}
+            aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${task.name}`}
+            title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!skip.current) props.onToggleFold(r.t, e.altKey);
+            }}
+          >
+            <Icon name="chevron" />
+          </button>
+          <button className="name" title="Open task details" onClick={guard(() => props.onPickTask(r.t))}>
             {task.name}
           </button>
           <span className="br" title={task.worktreePath ? `Worktree ${shortPath(task.worktreePath)}` : 'No worktree'}>
             <Icon name="branch" />
-            {task.branch ?? 'no branch yet'}
-            {task.codeBranch && task.codeBranch !== task.branch && (
+            <span>{task.branch ?? 'no branch yet'}</span>
+            {!isFolded && task.codeBranch && task.codeBranch !== task.branch && (
               <span className="code" title="The branch the code is really on: another worktree the coder works in">
                 code on {task.codeBranch}
               </span>
@@ -366,37 +442,89 @@ export function MapView(props: MapProps) {
               Merged
             </button>
           )}
-          <span className="tok" title="Tokens in context now">
-            {tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}
-          </span>
-          <button
-            className="mini"
-            disabled={run !== 'Stop'}
-            title={run === 'Stop' ? 'Stop every chat in this task' : bare ? 'No chat in this task yet' : run === 'Idle' ? 'No chat in this task is running' : 'Every chat in this task is stopped'}
-            onClick={guard(() => props.onStopTask(r.t))}
-          >
-            {run}
-          </button>
-        </div>
-        {bare && (
-          <div className="first">
-            <p>No chats yet</p>
-            <button className="btn main" onClick={guard(() => props.onNewChatIn(r.t))}>
-              New chat
+          {!isFolded && !bare && (
+            <button className="mini" title="New chat in this task" onClick={guard(() => props.onNewChatIn(r.t))}>
+              + New chat
             </button>
+          )}
+          {run === 'Stop' && (
+            <button className="mini" title="Stop every chat in this task" onClick={guard(() => props.onStopTask(r.t))}>
+              Stop
+            </button>
+          )}
+        </div>
+        {isFolded ? (
+          <div id={bodyId} className="fbody">
+            <div className="fsum">
+              <i className={'st ' + sum.dot} />
+              <span>
+                {bare
+                  ? 'No chats yet'
+                  : task.merged && !sum.working && !sum.alerts.length
+                    ? 'Merged · ready to finish'
+                    : [
+                        `${cs.length} ${cs.length === 1 ? 'chat' : 'chats'}`,
+                        sum.working > 0 && `${sum.working} working`,
+                        sum.agents > 0 && `+${sum.agents} ${sum.agents === 1 ? 'agent' : 'agents'}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+              </span>
+            </div>
+            {firstAlert ? (
+              <div className={'ask' + (sum.border === 'bad' ? ' bad' : '')} title={alertTip} onClick={(e) => e.stopPropagation()}>
+                <button className="lnk" title={`Open ${firstAlert.name}`} onClick={guard(() => props.onOpenChat(firstAlert.id))}>
+                  {firstAlert.name}:
+                </button>
+                <span className="why">{alertReason(model, firstAlert)}</span>
+                {sum.alerts.length > 1 && (
+                  <button className="lnk more" title={alertTip} onClick={guard(() => props.onPickTask(r.t))}>
+                    +{sum.alerts.length - 1} more
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="fbot">
+                {bare ? (
+                  <button className="mini go" onClick={guard(() => props.onNewChatIn(r.t))}>
+                    New chat
+                  </button>
+                ) : (() => {
+                  const accs = model.accounts.map((a) => ({ a, list: cs.filter((c) => c.accountId === a.id) })).filter((x) => x.list.length > 0);
+                  const room = accs.length <= 3;
+                  return accs.map(({ a, list }) => (
+                    <span key={a.id} title={`${a.name}: ${chatsTitle(list, 'in this task')}`}>
+                      <Own account={a} /> {room ? chatsText(list.length) : list.length}
+                    </span>
+                  ));
+                })()}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div id={bodyId} style={{ display: 'contents' }}>
+            {bare && (
+              <div className="first">
+                <p>No chats yet</p>
+                <button className="btn main" onClick={guard(() => props.onNewChatIn(r.t))}>
+                  New chat
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>,
     );
   }
   for (const [k, n] of Object.entries(L.pos)) {
+    if (n.folded) continue; // drawn in the regions loop above
     const style: React.CSSProperties = { transform: `translate(${n.x}px,${n.y}px)`, zIndex: 2 };
     if (n.proj) {
       const p = model.project(k.slice(5))!;
       els.push(
-        <button key={k} className="proj" style={{ ...style, height: n.h }} onClick={guard(() => props.onGo(p.id))}>
-          <ProjCard model={model} projectId={p.id} />
-        </button>,
+        <section key={k} className="proj" style={{ ...style, height: n.h }} onClick={guard(() => props.onGo(p.id))}>
+          <ProjCard model={model} projectId={p.id} onGo={props.onGo} onGoTask={props.onGoTask} guard={guard} />
+        </section>,
       );
     } else if (n.port) {
       const p = model.project(k.slice(5));
@@ -505,10 +633,11 @@ export function MapView(props: MapProps) {
       </div>
       <div className="tools" onClick={(e) => e.stopPropagation()}>
         <div className="seg" role="group" aria-label="Zoom">
-          <button aria-label="Zoom out" onClick={() => zoom(1 / 1.2)}>
+          <button aria-label="Zoom out" title="Zoom out (⌘−)" onClick={() => zoom(1 / 1.2)}>
             −
           </button>
           <button
+            title="Fit map (⌘0)"
             onClick={() => {
               Object.assign(t.current, fitTransform(L, area, true), { manual: false, whole: true, hold: false });
               move(true);
@@ -516,7 +645,7 @@ export function MapView(props: MapProps) {
           >
             Fit
           </button>
-          <button aria-label="Zoom in" onClick={() => zoom(1.2)}>
+          <button aria-label="Zoom in" title="Zoom in (⌘+)" onClick={() => zoom(1.2)}>
             +
           </button>
         </div>
@@ -693,46 +822,65 @@ function Wanted({ p, of }: { p: Pending; of: number }) {
   );
 }
 
-function ProjCard({ model, projectId }: { model: Model; projectId: Id }) {
+function ProjCard({
+  model,
+  projectId,
+  onGo,
+  onGoTask,
+  guard,
+}: {
+  model: Model;
+  projectId: Id;
+  onGo(projectId: Id): void;
+  onGoTask(projectId: Id, taskId: Id): void;
+  guard(f: () => void): (e: React.MouseEvent) => void;
+}) {
   const p = model.project(projectId)!;
   const cs = model.chats.filter((c) => c.projectId === projectId && model.live(c));
   const q = cs.filter((c) => model.needsYou(c)).length;
   const agents = cs.reduce((n, c) => n + workingAgents(c).length, 0);
-  const row = (key: string, n: string, l: Chat[]) => {
-    const w = l.filter(isWorking).length;
+  const row = (key: string, n: string, l: Chat[], onClick: () => void) => {
+    const sum = taskSummary(model, l);
     return (
       <li key={key}>
-        <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : w ? 'working' : '')} />
-        <span>{n}</span>
-        <small>
-          {l.length} {l.length === 1 ? 'chat' : 'chats'}
-          {w ? `, ${w} working` : ''}
-        </small>
+        <button className="proj-row" title={chatsTitle(l, key === 'lone' ? `shared in ${p.name}` : `in ${n}`)} onClick={guard(onClick)}>
+          <i className={'st ' + sum.dot} />
+          <span>{n}</span>
+          <small>
+            {chatsText(l.length)}
+            {sum.working ? `, ${sum.working} working` : ''}
+          </small>
+        </button>
       </li>
     );
   };
   const lone = cs.filter((c) => !c.taskId);
+  const accs = model.accounts.map((a) => ({ a, list: cs.filter((c) => c.accountId === a.id) })).filter((x) => x.list.length > 0);
+  const room = accs.length <= 3;
   return (
     <>
       <h3>
-        {p.name}
-        {q > 0 && <span className="badge">{q} needs you</span>}
+        <button className="proj-title" onClick={guard(() => onGo(p.id))}>
+          {p.name}
+        </button>
+        {q > 0 && (
+          <span className="badge">
+            {q} {q === 1 ? 'needs you' : 'need you'}
+          </span>
+        )}
       </h3>
       <code>{shortPath(p.repoPath)}</code>
       {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
       <ul>
-        {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id)))}
-        {lone.length > 0 && row('lone', 'Shared chats', lone)}
+        {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id), () => onGoTask(projectId, t.id)))}
+        {lone.length > 0 && row('lone', 'Shared chats', lone, () => onGo(projectId))}
       </ul>
       <div className="f">
-        {model.accounts.map((a) => {
-          const n = cs.filter((c) => c.accountId === a.id).length;
-          return n ? (
-            <span key={a.id}>
-              <Own account={a} /> {n}
-            </span>
-          ) : null;
-        })}
+        {accs.map(({ a, list }) => (
+          <span key={a.id} title={`${a.name}: ${chatsTitle(list, `in ${p.name}`)}`}>
+            <Own account={a} /> {room ? chatsText(list.length) : list.length}
+          </span>
+        ))}
       </div>
     </>
   );

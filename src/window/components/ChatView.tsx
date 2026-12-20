@@ -30,6 +30,8 @@ export function ChatView(props: {
   onApp(what: 'new' | 'resume', c: Chat): void;
   draft: string; // text to put in the composer once
   onDrafted(): void;
+  taskFolded?: boolean;
+  onUnfoldTask?(): void;
   toast?: React.ReactNode;
 }) {
   const { model, c, run, onAnswered } = props;
@@ -148,6 +150,11 @@ export function ChatView(props: {
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
         <ViewSwitch c={c} term={props.term} onTerm={props.onTerm} {...props.agents} />
+        {props.taskFolded && props.onUnfoldTask && (
+          <button className="mini" title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
+            Unfold task
+          </button>
+        )}
         {stoppable && (
           <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop

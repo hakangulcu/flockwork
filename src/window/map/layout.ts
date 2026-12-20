@@ -34,6 +34,7 @@ export interface MapInput {
   tasks: { id: string; project: string }[]; // open tasks only, in display order
   chats: MapChat[]; // live chats only (not in a done task)
   suggested: { id: string; project: string }[]; // suggested tasks
+  folded?: readonly string[]; // open tasks folded into summary cards
 }
 
 export interface Box {
@@ -45,12 +46,14 @@ export interface Box {
   proj?: boolean;
   port?: boolean;
   suggest?: boolean;
+  folded?: boolean;
   reg?: Box;
   foot?: number; // room that what hangs under a card takes
 }
 
 export interface Region extends Box {
   t: string; // task id
+  folded?: boolean;
 }
 
 export interface MapPair<M extends MapMsg = MapMsg> {
@@ -88,6 +91,7 @@ export interface Kept {
   rows: string[][];
   grid: string; // the sizes of its grids (gridOf)
   at: Record<string, Pt>;
+  folded?: string[]; // sorted folded task ids when this layout was kept
 }
 
 // How a project is packed: the widest row of boxes, and the columns of a grid of helpers and of lone chats.
@@ -99,6 +103,8 @@ export interface Shape {
 }
 
 export const W = 252;
+export const FOLD_W = 380;
+export const FOLD_H = 108;
 export const PROJ_W = 330;
 export const PORT_H = 44;
 export const SUGGEST_H = 112;
@@ -125,7 +131,7 @@ export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a)
 export function projH(input: MapInput, projectId: string): number {
   const tasks = input.tasks.filter((t) => t.project === projectId).length;
   const lone = input.chats.some((c) => c.project === projectId && !c.task) ? 1 : 0;
-  return 126 + 22 * Math.max(1, tasks + lone);
+  return 126 + 24 * Math.max(1, tasks + lone);
 }
 
 // Which two boxes a message connects in this view, or null when it is not drawn.
@@ -135,7 +141,11 @@ export function ends(input: MapInput, m: MapMsg, chat: (id: string) => MapChat |
   if (!a || !b) return null;
   if (input.view === 'all') return a.project === b.project ? null : ['proj:' + a.project, 'proj:' + b.project];
   if (a.project !== input.view && b.project !== input.view) return null;
-  return [a.project === input.view ? a.id : 'port:' + a.project, b.project === input.view ? b.id : 'port:' + b.project];
+  const folded = input.folded?.length ? new Set(input.folded) : null;
+  const end = (c: MapChat) => (c.project !== input.view ? 'port:' + c.project : c.task && folded?.has(c.task) ? 'task:' + c.task : c.id);
+  const ea = end(a);
+  const eb = end(b);
+  return ea === eb ? null : [ea, eb];
 }
 
 // One line per pair of boxes, newest first; only the six newest unless `all`.
@@ -348,6 +358,7 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
     return { items: list, out };
   }
 
+  const folded = input.folded?.length ? new Set(input.folded) : null;
   const fs = prep.forests(shape.leaf);
   prep.groups.forEach((g, gi) => {
     const f = fs[gi]!;
@@ -383,16 +394,30 @@ function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
       }
       return;
     }
-    // A task: its trees side by side, and its lone chats in the same grid as shared ones, beside or under them.
+    // A task: folded into a fixed-size summary card, or its trees side by side and its lone chats in a grid.
     // Without chats it is as large as with one, so the first chat moves nothing.
     const tid = g.task;
+    if (folded?.has(tid)) {
+      list.push({
+        key: 'task:' + tid,
+        w: FOLD_W,
+        h: FOLD_H,
+        put: (x, y) => {
+          const r: Region = { t: tid, x, y, w: FOLD_W, h: FOLD_H, folded: true };
+          out.regs.push(r);
+          const o: Box = (pos['task:' + tid] = { x, y, w: FOLD_W, h: FOLD_H, root: true, folded: true });
+          o.reg = o;
+        },
+      });
+      return;
+    }
     const tw = trees.reduce((s, c) => s + f.size(c).w, 0) + GX * Math.max(0, trees.length - 1);
     const th = trees.length ? Math.max(...trees.map((c) => f.size(c).h)) : 0;
     const gr = lone.length ? loneGrid(lone, shape.single) : null;
     const stack = !!gr && trees.length > 0 && shape.stack;
     const cw = !gr ? tw || W : !trees.length ? gr.w : stack ? Math.max(tw, gr.w) : tw + GX + gr.w;
     const ch = !gr ? th || NODE_H : !trees.length ? gr.h : stack ? th + SGY + gr.h : Math.max(th, gr.h);
-    const w = Math.max(380, cw + PAD * 2);
+    const w = Math.max(FOLD_W, cw + PAD * 2);
     const h = HEAD + ch + LOW;
     list.push({
       key: 'task:' + tid,
@@ -1126,7 +1151,8 @@ export interface Board {
 function cardGrid(pos: Record<string, Box>, regs: Region[]): Grid {
   const g = new Grid();
   for (const [k, b] of Object.entries(pos)) g.add(solid(b), k);
-  for (const r of regs) g.add({ x: r.x, y: r.y, w: r.w, h: RHEAD }, 'head:' + r.t);
+  // Folded tasks are already in `pos` as full solid cards under `task:<id>`, so do not double-add their header.
+  for (const r of regs) if (!r.folded) g.add({ x: r.x, y: r.y, w: r.w, h: RHEAD }, 'head:' + r.t);
   return g;
 }
 
@@ -1144,11 +1170,24 @@ function worldOf(pos: Record<string, Box>, regs: Region[]): Rect {
 }
 
 function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Rect): Pt[][] {
+  const folded = input.folded?.length ? new Set(input.folded) : null;
+  const byId = new Map(input.chats.map((c) => [c.id, c]));
+  const endOf = (c: MapChat) => (c.task && folded?.has(c.task) ? 'task:' + c.task : c.id);
+  const seen = new Set<string>();
   const boss: Pt[][] = [];
   for (const c of input.chats) {
-    const n = pos[c.id];
-    const b = c.parent ? pos[c.parent] : undefined;
+    if (!c.parent) continue;
+    const p = byId.get(c.parent);
+    if (!p) continue;
+    const toKey = endOf(c);
+    const fromKey = endOf(p);
+    if (toKey === fromKey) continue; // internal to a folded task
+    const pairKey = `${fromKey}>${toKey}`;
+    if (seen.has(pairKey)) continue; // one line per (master, folded task)
+    const n = pos[toKey];
+    const b = pos[fromKey];
     if (!n || !b || b.proj || b.port) continue;
+    seen.add(pairKey);
     const x = cx(b);
     const y = bot(b);
     const X = cx(n);
@@ -1165,7 +1204,7 @@ function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Re
             [X, n.y],
           ];
     // The prototype's line where it is clear: a chat under its master, in the same tree.
-    if (n.y >= y + 38 + 12 && !hitsAny(g, pref, [c.id, c.parent!], M - 2)) {
+    if (n.y >= y + 38 + 12 && !hitsAny(g, pref, [toKey, fromKey], M - 2)) {
       boss.push(pref);
       continue;
     }
@@ -1180,11 +1219,19 @@ function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Re
   return boss;
 }
 
+const foldedKey = (folded?: readonly string[]) => (folded?.length ? [...new Set(folded)].sort().join('\0') : '');
+
 function boardOf(input: MapInput, placed: Placed, rows: string[][], grid: string, was?: Kept): Board {
   const world = worldOf(placed.pos, placed.regs);
+  const folded = input.folded?.length ? [...new Set(input.folded)].sort() : undefined;
   return {
     ...placed,
-    kept: { rows, grid, at: { ...was?.at, ...Object.fromEntries(Object.entries(placed.pos).map(([k, b]): [string, Pt] => [k, [b.x, b.y]])) } },
+    kept: {
+      rows,
+      grid,
+      at: { ...was?.at, ...Object.fromEntries(Object.entries(placed.pos).map(([k, b]): [string, Pt] => [k, [b.x, b.y]])) },
+      ...(folded ? { folded } : {}),
+    },
     boss: bossLines(input, placed.pos, cardGrid(placed.pos, placed.regs), world),
   };
 }
@@ -1225,7 +1272,7 @@ export function routeMap<M extends MapMsg>(input: MapInput, board: Board, ps: Ma
     lev: {} as Record<string, number>,
     g: 0,
   };
-  const obstacles = [...regs, ...Object.values(pos).filter((b) => b.suggest)];
+  const obstacles = [...regs.filter((r) => !r.folded), ...Object.values(pos).filter((b) => b.suggest || b.folded)];
   // Lines between a chat and its master first, nearest first, as the prototype stacks their trunks.
   const order = ps
     .map((p) => ({ p, a: pos[p.from], b: pos[p.to] }))
@@ -1393,7 +1440,10 @@ export function placeMap(input: MapInput, box: Area, kept?: Kept): Board {
       score = sc;
     }
   }
-  const same = kept && stay(input, all, kept, box, score[0] * WORTH_IT);
+  // Folding/unfolding known tasks keeps every item in its exact row, order and grid instead of reshuffling.
+  const known = kept ? new Set(kept.rows.flat()) : null;
+  const foldOnly = !!kept && foldedKey(input.folded) !== foldedKey(kept.folded) && !!all[0]?.list.every((i) => known!.has(i.key));
+  const same = kept && stay(input, all, kept, box, foldOnly ? 0 : score[0] * WORTH_IT, foldOnly);
   if (same) return same;
   if (!best)
     return placeShape(input, prep, {
@@ -1408,7 +1458,7 @@ export function placeMap(input: MapInput, box: Area, kept?: Kept): Board {
 
 // The layout that moves the fewest cards from where they were, and those the least: each box in the row it was in, new
 // ones where they push the fewest away. Undefined when no such layout shows at `min` or larger.
-function stay(input: MapInput, all: { shape: Shape; list: Item[]; out: Placed }[], kept: Kept, box: Area, min: number): Board | undefined {
+function stay(input: MapInput, all: { shape: Shape; list: Item[]; out: Placed }[], kept: Kept, box: Area, min: number, foldOnly = false): Board | undefined {
   type Try = { grid: string; out: Placed; items: Map<string, Item>; rows: string[][] };
   const boxesOf = (t: Try) => t.rows.map((r) => r.flatMap((k) => t.items.get(k) ?? [])).filter((r) => r.length);
   // The cards that move, whether the grids change, how far the cards move in all, and how large the map shows; null
@@ -1425,7 +1475,8 @@ function stay(input: MapInput, all: { shape: Shape; list: Item[]; out: Placed }[
       if (d > 0.5) moved++;
       far += d;
     }
-    return [moved, t.grid === kept.grid ? 0 : 1, far, -f];
+    const gridDiff = t.grid === kept.grid ? 0 : 1;
+    return foldOnly ? [gridDiff, moved, far, -f] : [moved, gridDiff, far, -f];
   };
   const bestOf = (tries: Try[]): Try | undefined => {
     let best: { t: Try; cost: number[] } | undefined;

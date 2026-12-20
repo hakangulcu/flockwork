@@ -2891,7 +2891,9 @@ export class Engine {
               : hasHistory
                 ? 'Started fresh with a summary.'
                 : '';
-        const noteText = [`Moved from ${fromAccount.name} to ${freshTo.name}${whyText}.`, byYou, howText].filter(Boolean).join(' ');
+        const modelLabel = freshTo.models.find((m) => m.id === mapped.model)?.label ?? mapped.model;
+        const nowOn = `Now on ${modelLabel}${mapped.effort ? `, ${mapped.effort}` : ''}.`;
+        const noteText = [`Moved from ${fromAccount.name} to ${freshTo.name}${whyText}.`, byYou, howText, nowOn].filter(Boolean).join(' ');
         this.transcript(chat.id, { type: 'note', text: noteText });
         this.newMessage({
           from: 'app',

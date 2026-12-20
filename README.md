@@ -235,6 +235,12 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   a chat put into a task works in the task's worktree (Claude copies and forks the session there; Gemini starts fresh
   with a summary of what was said). For a Claude chat still open in a terminal, you can copy it so you can write at once
   or link it read-only until closed there. Original outside session files are never modified or deleted.
+- **Folding tasks and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of its
+  header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
+  folds or unfolds every open task in the project. Folded state and whether Messages is shut stay across restarts. A
+  folded task still surfaces any chat that waits for you, crashed or hit its limit, and routes its lines to the task
+  card. `Cmd+1`–`9` switches tabs, `Cmd+J` jumps to the next chat needing you, `Cmd+F` focuses the chat filter, `Cmd+N`
+  opens New chat, and `Cmd+0`/`+`/`-` fits or zooms the map (never inside text fields, dialogs or a CLI's own screen).
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
   its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**
