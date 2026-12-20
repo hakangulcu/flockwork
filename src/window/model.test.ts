@@ -197,6 +197,10 @@ describe('chats that need the user', () => {
     expect([needs(idle), needs(waits), info(waits).doing]).toEqual([false, true, 'Needs you: A menu is open on its screen.']);
     const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-tcode')!;
     expect([isWorking(coder(setState(idle, 'working'))), isWorking(coder(setState(waits, 'working')))]).toEqual([true, false]);
+    // One in its turn that waits at its CLI's start question shows that, not the step it had before.
+    const asks = setState(reduce(waits, { type: 'chat', chat: { ...coder(waits), step: { text: 'Thinking', since: at } } }), 'working');
+    const m = new Model(asks.app!, asks.transcripts, new Set(), NOW, asks.answered);
+    expect([m.dot(coder(asks)), m.label(coder(asks)), m.longStep(coder(asks)), m.infoOf(coder(asks)).doing]).toEqual(['waiting', 'Needs you', null, 'Needs you: A menu is open on its screen.']);
     expect(needs(setState(start(), 'asked_you'))).toBe(true);
     expect(needs(setState(start(), 'crashed'))).toBe(true);
     expect(needs(setState(add(start(), quitNote), 'finished_unread'))).toBe(true);

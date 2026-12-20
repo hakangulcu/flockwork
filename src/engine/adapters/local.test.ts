@@ -775,18 +775,16 @@ describe('engine local model behaviour', () => {
       accountId: claudeAcc.id, model: 'opus', effort: 'high', permissionMode: 'auto', firstMessage: null,
     })) as Chat;
 
-    // Rule off: list_chats and open_chat stay unchanged.
+    // Rule off: list_chats gives no hint, and open_chat with no account opens on the caller's own.
     const listOff = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOff.smallJobsRule).toBeUndefined();
-    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude, Gemini, Ollama.',
-    );
+    expect(engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' }).text).toContain('on Claude');
 
-    // Rule on + runnable local account: both hints appear and Ollama is named first.
+    // Rule on + runnable local account: both hints appear and Ollama is named first; the caller's own account is not taken.
     await cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'project', projectId: proj.id }), localFirst: true } });
     const listOn = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOn.smallJobsRule).toContain('try a local account first (Ollama)');
-    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
+    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder2', purpose: 'edit', reason: 'small' })).toThrow(
       /Name an account: the rules set no default account\. User rule:.*\(Ollama\)\. Accounts: Ollama, Claude, Gemini\./,
     );
 
@@ -795,9 +793,7 @@ describe('engine local model behaviour', () => {
     await engine.probeAccounts();
     const listOffline = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOffline.smallJobsRule).toBeUndefined();
-    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude, Gemini, Ollama.',
-    );
+    expect(engine.toolOpenChat(lead.id, { name: 'Coder2', purpose: 'edit', reason: 'small' }).text).not.toContain('Ollama');
   });
 
   it('treats local accounts as non-shared and enforces Keep separate across the wall and small-jobs hints', async () => {
@@ -840,9 +836,7 @@ describe('engine local model behaviour', () => {
     expect(leadList1.smallJobsRule).toBeUndefined();
     expect(leadList1.chats.map((c: { id: Id }) => c.id)).toEqual([lead.id]);
     expect(leadList1.limitsLeft.map((a: { account: string }) => a.account)).toEqual(['Claude', 'Gemini']);
-    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude, Gemini.',
-    );
+    expect(engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' }).text).toContain('on Claude');
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small', account: localAcc.name })).toThrow(/Refused:/);
     await expect(engine.toolAsk(lead.id, { chat: localChat.id, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
     await expect(engine.toolAsk(localChat.id, { chat: lead.id, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
@@ -854,9 +848,7 @@ describe('engine local model behaviour', () => {
     const leadList2 = JSON.parse(engine.toolListChats(lead.id).text);
     expect(leadList2.smallJobsRule).toBeUndefined();
     expect(leadList2.limitsLeft.map((a: { account: string }) => a.account)).toEqual(['Claude']);
-    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude.',
-    );
+    expect(engine.toolOpenChat(lead.id, { name: 'Coder2', purpose: 'edit', reason: 'small' }).text).toContain('on Claude');
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small', account: localAcc.id })).toThrow(/Refused:/);
   });
 
