@@ -81,7 +81,8 @@ offered for a new chat, and the app refuses to start chats on it.
   `claude auth logout` or `agy logout` — which signs out that CLI in every terminal on this Mac, not only in Orchestrator.
 - **Add Claude account** creates a new `~/.claude-<name>` folder (with optional links to your settings, skills, agents,
   hooks and plugins in `~/.claude`, never overwriting existing files). If that folder already exists and holds a Claude
-  config, Orchestrator uses it without changing anything inside.
+  config, Orchestrator uses it without changing anything inside. When **When an account limit is full** is on in Rules,
+  Setup also notes any account not yet included in it and offers a one-click option to let it take over.
 - **Remove** unlists an account with no open chats from Orchestrator and remembers not to re-add it on Rescan; it
   never deletes the folder or signs out. Removed accounts stay listed in Setup with **Add back**, which restores
   them with their original folder and settings so older chats and rules still match.
@@ -249,12 +250,16 @@ offered for a new chat, and the app refuses to start chats on it.
   a chat put into a task works in the task's worktree (Claude copies and forks the session there; Gemini starts fresh
   with a summary of what was said). For a Claude chat still open in a terminal, you can copy it so you can write at once
   or link it read-only until closed there. Original outside session files are never modified or deleted.
-- **Folding tasks and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of its
-  header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
-  folds or unfolds every open task in the project. Folded state and whether Messages is shut stay across restarts. A
-  folded task still surfaces any chat that waits for you, crashed or hit its limit, and routes its lines to the task
-  card. `Cmd+1`–`9` switches tabs, `Cmd+J` jumps to the next chat needing you, `Cmd+F` focuses the chat filter, `Cmd+N`
-  opens New chat, and `Cmd+0`/`+`/`-` fits or zooms the map (never inside text fields, dialogs or a CLI's own screen).
+- **Folding tasks, triage and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of
+  its header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
+  folds or unfolds every open task in the project. In **All projects**, a project row in the sidebar unfolds to its tasks
+  and chats. Folded state and whether Messages is shut stay across restarts. A folded task still surfaces any chat that
+  waits for you, crashed or hit its limit, and routes its lines to the task card. Pressing **need you** opens a queue with
+  each waiting chat's full command or question, explicit **Allow** and **Deny** buttons, and a filter for the sidebar list;
+  hovering or clicking a request strip on a map card also shows the full command without opening the chat. `Cmd+K` opens the
+  command palette across all projects, tasks, chats and actions; `Cmd+1`–`9` switches tabs, `Cmd+J` jumps to the next chat
+  needing you, `Cmd+F` focuses the chat filter, `Cmd+N` opens New chat, `Cmd+0`/`+`/`-` fits or zooms the map, and arrow
+  keys move and fold rows in the sidebar list (never inside text fields, dialogs or a CLI's own screen).
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
   its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { accountProblem, type Account, type Id, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug } from '../../shared/slug';
 import { COLORS, Model, clock, isRunning, limitsText, shortPath, until } from '../model';
+import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { onAuthScreen } from '../state/screens';
 import type { Run } from './chat';
 import { Icon, Own } from './icons';
@@ -59,7 +60,7 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
       ))}
       <div className="acct-add">
         {adding ? (
-          <AddAccountForm run={run} onClose={() => setAdding(false)} />
+          <AddAccountForm model={model} run={run} onClose={() => setAdding(false)} />
         ) : (
           <button type="button" className="btn" onClick={() => setAdding(true)}>
             + Add Claude account
@@ -103,10 +104,12 @@ export function AccountSetup({
   onAskSignOut(): void;
   onAskRemove(): void;
 }) {
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState(a.name);
   const [look, setLook] = useState(a.look);
   const [showCli, setShowCli] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [handoverBusy, setHandoverBusy] = useState(false);
 
   useEffect(() => {
     setName(a.name);
@@ -119,8 +122,32 @@ export function AccountSetup({
     if (!signingIn) setShowCli(false);
   }, [signingIn]);
 
+  const problem = accountProblem(a);
+  const checking = a.installed === null && a.signedIn === null;
   const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
   const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
+  const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
+  const cli = a.provider === 'claude' ? 'claude' : 'agy';
+  const shortProblem = problem
+    ? (() => {
+        const s = problem.what.startsWith(`${a.name} is `) ? problem.what.slice(a.name.length + 4) : problem.what;
+        return s[0]!.toUpperCase() + s.slice(1);
+      })()
+    : null;
+  const statusLine = checking
+    ? `Checking ${cli}…`
+    : shortProblem
+      ? shortProblem
+      : expired
+        ? 'Sign-in expired'
+        : null;
+  const fullLimits = limits
+    ? limits.parts.length
+      ? limits.parts.map((x) => `${x.label} ${x.left}% left`).join(' · ')
+      : limits.none
+    : null;
+  const missingHandover = handoverRulesMissing(model, a);
+  const bodyId = `acct-${a.id}`;
 
   const startSignIn = async () => {
     setBusy(true);
@@ -144,82 +171,161 @@ export function AccountSetup({
     }
   };
 
+  const includeInHandover = async () => {
+    if (!missingHandover.length) return;
+    setHandoverBusy(true);
+    try {
+      for (let i = 0; i < missingHandover.length; i++) {
+        const last = i === missingHandover.length - 1;
+        await run(
+          { type: 'set_rules', rules: withAccountInHandover(missingHandover[i]!, a.id) },
+          last ? `${a.name} can now take over when a limit is full` : false,
+        );
+      }
+    } catch {
+      // toast already shown by run()
+    } finally {
+      setHandoverBusy(false);
+    }
+  };
+
+  const needsSignIn = a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired);
+
   return (
-    <form
-      className="form acct"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void run({ type: 'rename_account', accountId: a.id, name: name.trim(), look }, `Saved as ${name.trim()}`);
-      }}
-    >
-      <div className="w">
-        <div className="acct-head">
-          <Own account={{ ...a, name: name.trim() || a.name, look }} full />
+    <section className="acct">
+      <div className="acct-row">
+        <button
+          type="button"
+          className="acct-toggle"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Icon name="chevron" />
+          <span className="acct-main">
+            <span className="acct-top">
+              <Own account={{ ...a, name: name.trim() || a.name, look }} full />
+              {a.plan && <span className="acct-plan">{a.plan}</span>}
+            </span>
+            {statusLine ? (
+              <span
+                className={'acct-meta' + (problem || expired ? ' bad' : '')}
+                title={problem ? `${problem.what}. ${problem.fix}` : statusLine}
+              >
+                <span className="acct-status">{statusLine}</span>
+              </span>
+            ) : (
+              <span className="acct-meta" title={[a.email, a.plan, fullLimits].filter(Boolean).join(' · ') || 'Signed in'}>
+                {a.email && <span className="acct-mail">{a.email}</span>}
+                {limits ? (
+                  <span className="acct-lim">
+                    {limits.parts.length
+                      ? limits.parts.map((x, i) => (
+                          <span key={x.label}>
+                            {i > 0 && ' · '}
+                            <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''}>
+                              {x.label === 'week' ? 'wk' : x.label} {x.left}%
+                            </span>
+                          </span>
+                        ))
+                      : limits.none}
+                  </span>
+                ) : (
+                  !a.email && <span className="acct-status">Signed in</span>
+                )}
+              </span>
+            )}
+          </span>
+        </button>
+        {signingIn ? (
+          <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+            Cancel
+          </button>
+        ) : signingOut ? (
+          <span className="note">Signing out…</span>
+        ) : needsSignIn ? (
+          <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+            Sign in
+          </button>
+        ) : (
+          <button type="button" className="mini" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
+            {open ? 'Done' : 'Edit'}
+          </button>
+        )}
+      </div>
+      {signingIn && (
+        <div className="auth-box" role="status">
+          <p>Waiting for sign-in in your browser for {a.name}. Finish there, or open the CLI view if nothing opened.</p>
           <div className="acct-acts">
-            {a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired) && (
-              <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-                Sign in
-              </button>
-            )}
-            {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
-              <button type="button" className="mini" disabled={busy || model.offline} onClick={onAskSignOut}>
-                Sign out
-              </button>
-            )}
-            <button type="button" className="mini" disabled={busy || signingIn || signingOut || model.offline} onClick={onAskRemove}>
-              Remove
+            <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
+              {showCli ? 'Hide CLI' : 'Show CLI'}
+            </button>
+            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+              Cancel
             </button>
           </div>
+          {showCli && <AuthScreen accountId={a.id} run={run} />}
         </div>
-        <AccountStatus a={a} model={model} />
-        {signingIn && (
-          <div className="auth-box" role="status">
-            <p>Waiting for sign-in in your browser for {a.name}. Finish there, or open the CLI view if nothing opened.</p>
-            <div className="acct-acts">
-              <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
-                {showCli ? 'Hide CLI' : 'Show CLI'}
+      )}
+      {missingHandover.length > 0 && (
+        <div className="acct-handover" role="status">
+          <span title={`Not listed in “When an account limit is full” (${missingHandover.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>
+            Not used when another account hits its limit.
+          </span>
+          <button type="button" className="mini" disabled={handoverBusy || model.offline} onClick={() => void includeInHandover()}>
+            {handoverBusy ? 'Adding…' : 'Let it take over'}
+          </button>
+        </div>
+      )}
+      {open && (
+        <div id={bodyId} className="acct-body">
+          <AccountStatus a={a} model={model} />
+          <form
+            className="form acct-edit"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run({ type: 'rename_account', accountId: a.id, name: name.trim(), look }, `Saved as ${name.trim()}`);
+            }}
+          >
+            <label className="w">
+              Name
+              <input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label>
+              Colour
+              <select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
+                {COLOR_NAMES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <fieldset className="icons">
+              <legend>Icon</legend>
+              {ICON_NAMES.map((i) => (
+                <button key={i} type="button" className="mini" aria-label={i} aria-pressed={look.icon === i} onClick={() => setLook({ ...look, icon: i })}>
+                  <Icon name={i} />
+                </button>
+              ))}
+            </fieldset>
+            <div className="acct-foot w">
+              {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
+                <button type="button" className="mini" disabled={busy || model.offline} onClick={onAskSignOut}>
+                  Sign out
+                </button>
+              )}
+              <button type="button" className="mini" disabled={busy || signingIn || signingOut || model.offline} onClick={onAskRemove}>
+                Remove
               </button>
-              <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
-                Cancel
+              <button className="btn main" style={{ marginLeft: 'auto' }} disabled={!changed || !name.trim()}>
+                Save
               </button>
             </div>
-            {showCli && <AuthScreen accountId={a.id} run={run} />}
-          </div>
-        )}
-        {signingOut && (
-          <div className="auth-box" role="status">
-            <p>Signing out of {a.name}…</p>
-          </div>
-        )}
-      </div>
-      <label className="w">
-        Name
-        <input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label>
-        Colour
-        <select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
-          {COLOR_NAMES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-      </label>
-      <fieldset className="icons">
-        <legend>Icon</legend>
-        {ICON_NAMES.map((i) => (
-          <button key={i} type="button" className="mini" aria-label={i} aria-pressed={look.icon === i} onClick={() => setLook({ ...look, icon: i })}>
-            <Icon name={i} />
-          </button>
-        ))}
-      </fieldset>
-      <div className="end">
-        <button className="btn main" disabled={!changed || !name.trim()}>
-          Save
-        </button>
-      </div>
-    </form>
+          </form>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -382,15 +488,17 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
   return <div className="auth-term" ref={box} />;
 }
 
-function AddAccountForm({ run, onClose }: { run: Run; onClose(): void }) {
+function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
   const [name, setName] = useState('');
   const [shareSettings, setShareSettings] = useState(true);
   const [signIn, setSignIn] = useState(true);
+  const [takeOver, setTakeOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const trimmed = name.trim();
   const folder = trimmed ? `~/.claude-${claudeAccountSlug(trimmed)}` : '~/.claude-<name>';
+  const handoverRules = handoverRulesForNewAccount(model, 'claude');
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -398,7 +506,12 @@ function AddAccountForm({ run, onClose }: { run: Run; onClose(): void }) {
     setBusy(true);
     setError('');
     try {
-      await run({ type: 'add_account', provider: 'claude', name: trimmed, shareSettings, signIn }, `Added ${trimmed}`);
+      const created = (await run({ type: 'add_account', provider: 'claude', name: trimmed, shareSettings, signIn }, `Added ${trimmed}`)) as Account | null;
+      if (takeOver && created?.id) {
+        for (const r of handoverRules) {
+          await run({ type: 'set_rules', rules: withAccountInHandover(r, created.id) }, false);
+        }
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -427,6 +540,17 @@ function AddAccountForm({ run, onClose }: { run: Run; onClose(): void }) {
         <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
         Sign in right away
       </label>
+      {handoverRules.length > 0 && (
+        <label className="w chk">
+          <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
+          <span>
+            Let it take over when another account hits its limit
+            <small className="note" style={{ display: 'block' }}>
+              Otherwise it takes no part in “When an account limit is full” ({handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}).
+            </small>
+          </span>
+        </label>
+      )}
       <p className="note w" style={{ margin: 0 }}>
         Existing files are never overwritten. If that folder is already a Claude config folder, Orchestrator uses it without changing anything inside.
       </p>

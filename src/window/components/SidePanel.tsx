@@ -5,6 +5,7 @@ import { LOOP_MESSAGES } from '../../shared/protocol';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo, awaitsAnswer, isQuiet, restsOnYou } from '../model';
+import { rulesEqual, scopeLabel } from '../rulesHelper';
 import { chatUrgency } from '../taskFold';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
@@ -47,6 +48,7 @@ export interface PanelProps {
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
   folded: ReadonlySet<Id>;
   onToggleFold(taskId: Id, all?: boolean): void;
+  rulesGuard: React.MutableRefObject<((proceed: () => void, what: string) => boolean) | null>;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
 }
@@ -222,7 +224,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                 }
                 case 'permission_request':
                   return info.open.some((o) => o.requestId === item.requestId) ? (
-                    <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
+                    <PermissionCard key={seq} requestId={`${c.id}:${item.requestId}`} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
                   ) : (
                     <div key={seq} className="row tool">
                       {askedTo(item.tool, item.input)}
@@ -698,7 +700,7 @@ const blank = (scope: RuleScope): RuleSet => ({
   text: '',
 });
 
-function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
+function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) {
   const project = view !== 'all' ? model.project(view) : undefined;
   const tasks = project ? model.tasks.filter((t) => t.projectId === project.id && t.status === 'open') : [];
   const selTask = sel?.startsWith('t:') ? sel.slice(2) : model.chat(sel)?.taskId;
@@ -709,14 +711,43 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
   const saved = scope ? (model.app.rules.find((r) => sameScope(r.scope, scope)) ?? blank(scope)) : null;
   const [draft, setDraft] = useState<RuleSet | null>(saved);
   const [handoverError, setHandoverError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ proceed: () => void; what: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveBarRef = useRef<HTMLButtonElement>(null);
   // Start again from what is saved when the level changes or the engine reports new rules.
   const savedKey = JSON.stringify(saved);
   useEffect(() => {
     setDraft(saved);
     setHandoverError(null);
+    setPending(null);
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const d = draft;
+  const dirty = !rulesEqual(d, saved);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    if (!dirty && pending) setPending(null);
+  }, [dirty, pending]);
+  useEffect(() => {
+    if (pending) saveBarRef.current?.focus();
+  }, [pending]);
+  useEffect(() => {
+    rulesGuard.current = (proceed, what) => {
+      if (!dirtyRef.current) return false;
+      setPending({ proceed, what });
+      return true;
+    };
+    return () => {
+      rulesGuard.current = null;
+    };
+  }, [rulesGuard]);
+
+  const guardLeave = (proceed: () => void, what: string) => {
+    if (dirty) setPending({ proceed, what });
+    else proceed();
+  };
+
   const acc = d?.defaults.accountId ? model.account(d.defaults.accountId) : undefined;
   const modelOpts = acc?.models ?? [];
   const effortOpts = modelOpts.find((m) => m.id === d?.defaults.model)?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -742,6 +773,29 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
     return cur.includes(x) ? cur.filter((y) => y !== x) : [...cur, x];
   };
 
+  const saveDraft = async (): Promise<boolean> => {
+    if (!d) return false;
+    if (d.handover && d.handover.mode !== 'off' && pickedAllowed.length === 0) {
+      setHandoverError(
+        allowedIds.length === 0
+          ? 'No account is allowed by these rules, so nothing would move. Allow an account above or choose Stop.'
+          : 'Tick at least one account, or choose Stop — with none ticked nothing would move.',
+      );
+      return false;
+    }
+    const rules: RuleSet = d.handover && d.handover.mode !== 'off' ? { ...d, handover: { ...d.handover, accounts: pickedAllowed } } : d;
+    setHandoverError(null);
+    setSaving(true);
+    try {
+      await run({ type: 'set_rules', rules }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <>
       <header>
@@ -751,22 +805,85 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
         </div>
         <Close onClose={onClose} />
       </header>
+      {pending && (
+        <div
+          className="unsaved-bar"
+          role="status"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setPending(null);
+            }
+          }}
+        >
+          <p>
+            <b>Unsaved changes</b> to {scope ? scopeLabel(model, scope) : 'Rules'}. Save before you {pending.what}?
+          </p>
+          <div>
+            <button
+              ref={saveBarRef}
+              type="button"
+              className="mini go"
+              disabled={saving}
+              onClick={() =>
+                void saveDraft().then((ok) => {
+                  if (!ok) return;
+                  const next = pending.proceed;
+                  dirtyRef.current = false;
+                  setPending(null);
+                  next();
+                })
+              }
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              type="button"
+              className="mini"
+              disabled={saving}
+              onClick={() => {
+                const next = pending.proceed;
+                dirtyRef.current = false;
+                setDraft(saved);
+                setHandoverError(null);
+                setPending(null);
+                next();
+              }}
+            >
+              Discard
+            </button>
+            <button type="button" className="mini" disabled={saving} onClick={() => setPending(null)}>
+              Keep editing
+            </button>
+          </div>
+        </div>
+      )}
       <div className="scroll">
         <div className="seg scope" role="group" aria-label="Level">
-          <button aria-pressed={level === 'app'} onClick={() => setLevel('app')}>
+          <button aria-pressed={level === 'app'} onClick={() => level !== 'app' && guardLeave(() => setLevel('app'), 'switch to Whole app')}>
             Whole app
           </button>
-          <button aria-pressed={level === 'project'} disabled={!project} onClick={() => setLevel('project')}>
+          <button
+            aria-pressed={level === 'project'}
+            disabled={!project}
+            onClick={() => project && level !== 'project' && guardLeave(() => setLevel('project'), `switch to ${project.name}`)}
+          >
             {project ? project.name : 'Project'}
           </button>
-          <button aria-pressed={level === 'task'} disabled={!tasks.length} onClick={() => setLevel('task')}>
+          <button aria-pressed={level === 'task'} disabled={!tasks.length} onClick={() => level !== 'task' && guardLeave(() => setLevel('task'), 'switch to Task')}>
             Task
           </button>
         </div>
         {level === 'task' && tasks.length > 0 && (
           <label style={{ marginBottom: 12 }}>
             Task
-            <select value={taskId} onChange={(e) => setTaskId(e.target.value)}>
+            <select
+              value={taskId}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (next !== taskId) guardLeave(() => setTaskId(next), `switch to ${model.task(next)?.name ?? 'that task'}`);
+              }}
+            >
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -782,17 +899,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (d.handover && d.handover.mode !== 'off' && pickedAllowed.length === 0) {
-                setHandoverError(
-                  allowedIds.length === 0
-                    ? 'No account is allowed by these rules, so nothing would move. Allow an account above or choose Stop.'
-                    : 'Tick at least one account, or choose Stop — with none ticked nothing would move.',
-                );
-                return;
-              }
-              const rules: RuleSet = d.handover && d.handover.mode !== 'off' ? { ...d, handover: { ...d.handover, accounts: pickedAllowed } } : d;
-              setHandoverError(null);
-              void run({ type: 'set_rules', rules }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
+              void saveDraft();
             }}
           >
             <p className="note w">A lower level adds to a higher one and wins a clash.</p>
@@ -995,17 +1102,22 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             <p className="note w">Accounts, providers, defaults and idle time are enforced. The default effort is also the most a chat can give a chat it opens. What chats are
               told, such as your words here, is usually followed, not guaranteed.</p>
             <div className="end">
+              {dirty && <span className="note" style={{ marginRight: 'auto', alignSelf: 'center' }}>Unsaved changes</span>}
               <button
                 type="button"
                 className="btn"
+                disabled={!dirty || saving}
                 onClick={() => {
                   setDraft(saved);
                   setHandoverError(null);
+                  setPending(null);
                 }}
               >
                 Reset
               </button>
-              <button className="btn main">Save</button>
+              <button className="btn main" disabled={!dirty || saving}>
+                {saving ? 'Saving…' : 'Save'}
+              </button>
             </div>
           </form>
         )}

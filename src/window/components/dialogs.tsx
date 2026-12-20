@@ -7,7 +7,7 @@ import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { FilterList } from './FilterList';
-import { Own } from './icons';
+import { Icon, Own } from './icons';
 import { GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
 import { idOf, openNewChat, taskOfPlace } from './newChat';
@@ -44,6 +44,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const [coder, setCoder] = useSession('newchat:coder', false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
   const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
   const under = model.chat(where);
   const openTasks = model.openTasks(projectId);
@@ -117,6 +118,12 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
     }
   };
 
+  const stuck = !!none || !acc || !mi;
+  const showMore = moreOpen || stuck;
+  const roleLabel = canCode && coder ? 'writes the code' : 'reads only';
+  const modeLabel = mode === 'auto' ? 'Auto' : 'Ask first';
+  const summaryParts = [mi?.label ?? (acc ? 'loading models…' : null), eff, modeLabel, roleLabel].filter(Boolean).join(' · ');
+
   return (
     <dialog ref={ref}>
       <h2>New chat</h2>
@@ -131,21 +138,6 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
           What is it for?
           <input autoFocus required maxLength={40} placeholder="Payments questions" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        {none && (
-          <div className="hint" role="alert">
-            <span>{none} Setup says what to install or sign in to.</span>
-            <button
-              type="button"
-              className="btn main"
-              onClick={() => {
-                ref.current?.close();
-                onSetup();
-              }}
-            >
-              Open Setup
-            </button>
-          </div>
-        )}
         <label className="w">
           Where
           <select
@@ -171,71 +163,95 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
             <option value="+">In a new task (writes code)</option>
           </select>
         </label>
-        <p className="note w">
-          {place === '+'
-            ? 'A new task gets its own branch and worktree; this chat writes the code there.'
-            : place
-              ? canCode
-                ? "It works in the task's worktree. Tick the box below if it writes the code; otherwise it reads and reports."
-                : "It works in the task's worktree and reads and reports; the task's coder chat writes the code."
-              : 'Shared chats read and answer, they cannot edit files. To change code, pick "In a new task".'}
-        </p>
-        <label>
-          Account
-          <select value={acc?.id ?? ''} onChange={(e) => setAccountId(e.target.value)}>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {blocked.length > 0 && <p className="note w">{blocked.map((b) => b + '.').join(' ')}</p>}
-        <label>
-          Model
-          <select value={mi?.id ?? ''} onChange={(e) => setModelId(e.target.value)}>
-            {acc?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Effort
-          <select value={eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => setEffort(e.target.value as Effort)}>
-            {!mi?.efforts.length && <option value="">Not offered</option>}
-            {mi?.efforts.map((x) => (
-              <option key={x} value={x}>
-                {x}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Permissions
-          <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
-            <option value="auto">Auto</option>
-            <option value="manual">Ask first</option>
-          </select>
-        </label>
-        {acc?.provider === 'gemini' && mode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
-        {canCode && (
-          <label className="check w">
-            <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
-            <span>
-              Answers for the code
-              <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
-            </span>
-          </label>
-        )}
-        {acc?.provider === 'gemini' && !(canCode && coder) && (
-          <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>
-        )}
         <label className="w">
           First message
           <textarea placeholder="Optional" value={msg} onChange={(e) => setMsg(e.target.value)} />
         </label>
+        <button
+          type="button"
+          className="fold-line w"
+          aria-expanded={showMore}
+          aria-controls="newchat-opts"
+          onClick={() => setMoreOpen((o) => !o)}
+        >
+          <Icon name="chevron" />
+          <span className="fold-sum">
+            {acc ? <Own account={acc} /> : <span className="err-inline">No account</span>}
+            <span>{summaryParts}</span>
+          </span>
+          <span className="fold-act">{showMore ? 'Hide' : 'Change'}</span>
+        </button>
+        {showMore && (
+          <div id="newchat-opts" className="form w fold-box">
+            {none && (
+              <div className="hint" role="alert">
+                <span>{none} Setup says what to install or sign in to.</span>
+                <button
+                  type="button"
+                  className="btn main"
+                  onClick={() => {
+                    ref.current?.close();
+                    onSetup();
+                  }}
+                >
+                  Open Setup
+                </button>
+              </div>
+            )}
+            <label>
+              Account
+              <select value={acc?.id ?? ''} onChange={(e) => setAccountId(e.target.value)}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Model
+              <select value={mi?.id ?? ''} onChange={(e) => setModelId(e.target.value)}>
+                {acc?.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {blocked.length > 0 && <p className="note w">{blocked.map((b) => b + '.').join(' ')}</p>}
+            <label>
+              Effort
+              <select value={eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => setEffort(e.target.value as Effort)}>
+                {!mi?.efforts.length && <option value="">Not offered</option>}
+                {mi?.efforts.map((x) => (
+                  <option key={x} value={x}>
+                    {x}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Permissions
+              <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
+                <option value="auto">Auto</option>
+                <option value="manual">Ask first</option>
+              </select>
+            </label>
+            {acc?.provider === 'gemini' && mode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
+            {canCode && (
+              <label className="check w">
+                <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
+                <span>
+                  Answers for the code
+                  <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
+                </span>
+              </label>
+            )}
+            {acc?.provider === 'gemini' && !(canCode && coder) && (
+              <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>
+            )}
+          </div>
+        )}
         {error && <p className="err">{error}</p>}
         <div className="end">
           <button type="button" className="btn" onClick={() => ref.current?.close()}>

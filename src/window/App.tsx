@@ -5,10 +5,12 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemovePro
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
+import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
+import type { PaletteAction } from './palette';
 import { matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
@@ -37,6 +39,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [panel, setPanel] = useSession<Panel>('panel', '');
   const [full, setFull] = useSession<boolean>('full', false); // the chat in the panel shows full size
   const [only, setOnly] = useState<Id | null>(null);
+  const [needsOnly, setNeedsOnly] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [shut, setShut] = useLogShut();
   const { folded, toggle: toggleFoldId, setMany: setFoldedMany, prune: pruneFoldedIds } = useFoldedTasks();
   const [foldEvent, setFoldEvent] = useState<{ taskId: Id | null; seq: number }>({ taskId: null, seq: 0 });
@@ -65,6 +69,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
+  const panelRef = useRef<Panel>(panel);
+  panelRef.current = panel;
+  const rulesGuard = useRef<((proceed: () => void, what: string) => boolean) | null>(null);
+  const leaveRules = useCallback((proceed: () => void, what: string) => {
+    if (panelRef.current === 'rules' && rulesGuard.current?.(proceed, what)) return;
+    proceed();
+  }, []);
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const openChat = panel === 'chat' ? sel : null;
@@ -242,18 +253,20 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     (id: Id) => {
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
-      if (c.projectId !== view) {
-        setView(c.projectId);
-        setFitKey((k) => k + 1);
-      }
-      setAgentOf(null);
-      setSel(id);
-      setShowKey((k) => k + 1);
-      setPanel('chat');
-      loadTranscript(id);
-      if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
+      leaveRules(() => {
+        if (c.projectId !== view) {
+          setView(c.projectId);
+          setFitKey((k) => k + 1);
+        }
+        setAgentOf(null);
+        setSel(id);
+        setShowKey((k) => k + 1);
+        setPanel('chat');
+        loadTranscript(id);
+        if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
+      }, `open ${c.name}`);
     },
-    [app, view, conn, loadTranscript],
+    [app, view, conn, loadTranscript, leaveRules],
   );
 
   const openRef = useRef(open);
@@ -267,23 +280,35 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
-        setSel('t:' + id);
-        setPanel('task');
+        leaveRules(() => {
+          setSel('t:' + id);
+          setPanel('task');
+        }, 'open the task');
       })
       .catch(() => {})
       .finally(() => setStartingTasks((x) => new Set([...x].filter((t) => t !== id))));
   };
   const go = (v: string) => {
-    setView(v);
-    setSel(null);
-    setPanel('');
-    setFitKey((k) => k + 1);
+    leaveRules(() => {
+      setView(v);
+      setSel(null);
+      setPanel('');
+      setFitKey((k) => k + 1);
+    }, 'switch views');
   };
   const goTask = (projectId: Id, taskId: Id) => {
-    setView(projectId);
-    setSel('t:' + taskId);
-    setPanel('task');
-    setFitKey((k) => k + 1);
+    leaveRules(() => {
+      setView(projectId);
+      setSel('t:' + taskId);
+      setPanel('task');
+      setFitKey((k) => k + 1);
+    }, 'open the task');
+  };
+  const openTask = (taskId: Id) => {
+    leaveRules(() => {
+      setSel('t:' + taskId);
+      setPanel('task');
+    }, 'open the task');
   };
   const toggleFold = (taskId: Id, all = false) => {
     const task = model?.task(taskId);
@@ -318,20 +343,26 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setDialog('new');
   };
   const shutAll = () => {
-    setSel(null);
-    setPanel('');
+    leaveRules(() => {
+      setSel(null);
+      setPanel('');
+    }, 'close Rules');
   };
   // A message from the log or its line on the map: the exchange it belongs to opens in the side panel. Again closes it.
   const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
   const pickMessage = (id: Id) => {
     const e = model?.exchange(id);
     if (!e || e.id === exchange?.id) return shutAll();
-    setSel('m#' + e.id);
-    setPanel('message');
+    leaveRules(() => {
+      setSel('m#' + e.id);
+      setPanel('message');
+    }, 'open that message');
   };
   const openAgent = (chatId: Id, agentId: Id | null) => {
-    open(chatId);
-    setAgentOf({ chatId, agentId });
+    leaveRules(() => {
+      open(chatId);
+      setAgentOf({ chatId, agentId });
+    }, 'open that agent');
   };
   // The list goes with the chat's next message: then the chat itself shows again.
   const hasAgents = agentOf?.chatId === openChat && !!model?.chat(openChat)?.agents?.length;
@@ -344,8 +375,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setTerm(t);
   };
   const openFull = (id: Id) => {
-    open(id);
-    setFull(true);
+    leaveRules(() => {
+      open(id);
+      setFull(true);
+    }, 'open that chat');
   };
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
@@ -355,13 +388,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (dialog) return;
+        if (dialog || paletteOpen) return;
         if (fullChat) setFull(false); // back to the map, the same chat still selected
         else if (sel || panel) shutAll();
         return;
       }
       if (!model) return;
-      const hit = matchShortcut(e, !!dialog || !!document.querySelector('dialog[open]'));
+      const hit = matchShortcut(e, !!dialog || paletteOpen || !!document.querySelector('dialog[open]'));
       if (!hit) return;
       switch (hit.kind) {
         case 'tab': {
@@ -370,6 +403,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           if (!target) return;
           e.preventDefault();
           go(target);
+          return;
+        }
+        case 'palette': {
+          e.preventDefault();
+          setPaletteOpen(true);
           return;
         }
         case 'needs': {
@@ -615,7 +653,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
-  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width / 2) : SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
@@ -631,38 +669,97 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       ? 'No account can run a chat yet: Setup says what to install or sign in to.'
       : 'Chats need Claude Code (claude) or the Antigravity CLI (agy), installed and signed in. Setup says how.';
   const openSetup = () => {
-    setSel(null);
-    setPanel('setup');
+    leaveRules(() => {
+      setSel(null);
+      setPanel('setup');
+    }, 'open Setup');
   };
+  const openProjectSettings = () => {
+    leaveRules(() => {
+      setSel(null);
+      setPanel('project');
+    }, 'open Project settings');
+  };
+  const openNewChat = () => {
+    if (view === 'all' && projectForNew) setView(projectForNew);
+    setDialog('new');
+  };
+  const openNewTask = () => {
+    if (view === 'all' && projectForNew) setView(projectForNew);
+    setDialog('task');
+  };
+  const runPalette = (a: PaletteAction) => {
+    switch (a.type) {
+      case 'chat':
+        open(a.chatId);
+        return;
+      case 'task':
+        goTask(a.projectId, a.taskId);
+        return;
+      case 'project':
+        go(a.view);
+        return;
+      case 'new_chat':
+        openNewChat();
+        return;
+      case 'new_task':
+        openNewTask();
+        return;
+      case 'new_project':
+        setDialog('project');
+        return;
+      case 'existing':
+        setDialog('existing');
+        return;
+      case 'rules':
+        setPanel('rules');
+        return;
+      case 'setup':
+        openSetup();
+        return;
+      case 'project_settings':
+        openProjectSettings();
+        return;
+      case 'next_needs': {
+        const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
+        if (next) open(next);
+        return;
+      }
+      case 'toggle_log':
+        setShut(!shut);
+        return;
+      case 'fold_all':
+        foldAllInView(a.fold);
+        return;
+      case 'fit_map':
+        setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 }));
+        return;
+    }
+  };
+  const viewTasks = view !== 'all' ? model.openTasks(view) : [];
+  const hasFolded = viewTasks.some((t) => folded.has(t.id));
+  const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
 
   return (
     <>
       <TopBar
         model={model}
         view={view}
+        needsOnly={needsOnly}
         onGo={go}
-        onNeeds={() => {
-          const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length]; // pressed again: the one after it
-          if (next) open(next);
-        }}
+        onOpenChat={open}
+        onAnswer={answer}
+        onToggleNeedsOnly={() => setNeedsOnly((x) => !x)}
+        onPalette={() => setPaletteOpen(true)}
         onRules={() => {
           setPanel('rules');
         }}
         onSetup={openSetup}
         onExisting={() => setDialog('existing')}
         onNewProject={() => setDialog('project')}
-        onNewTask={() => {
-          if (view === 'all' && projectForNew) setView(projectForNew);
-          setDialog('task');
-        }}
-        onProject={() => {
-          setSel(null);
-          setPanel('project');
-        }}
-        onNew={() => {
-          if (view === 'all' && projectForNew) setView(projectForNew);
-          setDialog('new');
-        }}
+        onNewTask={openNewTask}
+        onProject={openProjectSettings}
+        onNew={openNewChat}
       />
       <div className="body" ref={bodyRef}>
         <Tree
@@ -670,17 +767,17 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           view={view}
           sel={sel}
           only={only}
+          needsOnly={needsOnly}
           folded={folded}
           filterRef={filterRef}
           onOpen={open}
           onFull={openFull}
           onGo={go}
-          onTask={(id) => {
-            setSel('t:' + id);
-            setPanel('task');
-          }}
+          onGoTask={goTask}
+          onTask={openTask}
           onToggleFold={toggleFold}
           onOnly={setOnly}
+          onNeedsOnly={setNeedsOnly}
         />
         {fullChat && (
           <ChatView
@@ -748,10 +845,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onFullChat={openFull}
             onOpenAgent={openAgent}
             onPickMsg={pickMessage}
-            onPickTask={(id) => {
-              setSel('t:' + id);
-              setPanel('task');
-            }}
+            onPickTask={openTask}
             onToggleFold={toggleFold}
             onNewChatIn={newChatIn}
             onGo={go}
@@ -838,6 +932,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
           folded={folded}
           onToggleFold={toggleFold}
+          rulesGuard={rulesGuard}
           starting={startingTasks}
           onStartTask={startSuggested}
           onNewChatIn={newChatIn}
@@ -881,12 +976,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setDialog('');
             forget('newtask:');
           }}
-          onCreated={(id) =>
-            setTimeout(() => {
-              setSel('t:' + id);
-              setPanel('task');
-            }, 50)
-          }
+          onCreated={(id) => setTimeout(() => openTask(id), 50)}
         />
       )}
       {dialog === 'project' && (
@@ -916,6 +1006,18 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         />
       )}
       {stoppingCover}
+      {paletteOpen && (
+        <Palette
+          model={model}
+          view={view}
+          shut={shut}
+          hasFolded={hasFolded}
+          hasUnfolded={hasUnfolded}
+          needingCount={needing.length}
+          onPick={runPalette}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
       {dialog === 'existing' && (
         <ImportDialog
           model={model}

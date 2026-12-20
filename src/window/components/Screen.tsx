@@ -50,6 +50,7 @@ export function Screen(props: {
       {asks.map((o) => (
         <PermissionCard
           key={o.requestId}
+          requestId={`${c.id}:${o.requestId}`}
           tool={o.tool}
           input={o.input}
           onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId: o.requestId, allow }).then(() => props.onAnswered(c.id, o.requestId))}
