@@ -317,6 +317,10 @@ async function screen() {
     if (command === '/exit') process.exit(0);
     if (command === '/clear') return go(randomUUID(), 'clear');
     if (command === '/resume') return go(rest, 'resume');
+    if (command === '/compact') {
+      user('<command-name>/compact</command-name>');
+      return hook('SessionStart', { source: 'compact' }).then(() => record({ kind: 'compacted' }));
+    }
     if (command === '/mode') return void (mode = rest);
     if (command === '/model') return void ((model = rest), statusLine());
     if (command === '/menu') {

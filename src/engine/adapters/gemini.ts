@@ -40,7 +40,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EventHub, StderrTail, chatEnv, findCli, imageNote, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import { writeChatFolder } from './gemini-config.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
@@ -54,8 +54,6 @@ export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
 // else that fails says nothing about the sign-in.
 const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
-
-const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export interface GeminiAdapterOptions {
   command?: string; // default: `agy` on PATH, else ~/.local/bin/agy
@@ -257,11 +255,6 @@ export function modelName(models: ModelInfo[], id: string, effort: Effort | null
   if (!effort || known?.efforts.length === 0) return id;
   const level = known ? (nearest(effort, known.efforts) ?? known.efforts[0]!) : effort;
   return `${id}-${level}`;
-}
-
-// The same level, else the nearest below it that is offered.
-function nearest(effort: Effort, offered: readonly string[]): string | undefined {
-  return EFFORTS.slice(0, EFFORTS.indexOf(effort) + 1).reverse().find((e) => offered.includes(e));
 }
 
 // agy's /usage answer (1.6.0) is markdown; its Gemini quotas read

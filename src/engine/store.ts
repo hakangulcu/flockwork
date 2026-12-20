@@ -72,6 +72,10 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+  // The rules each chat was last told, as ruleLines() writes them.
+  `
+  CREATE TABLE told_rules (chat_id TEXT PRIMARY KEY, text TEXT NOT NULL);
+  `,
 ];
 
 export function scopeKey(scope: RuleScope): string {
@@ -188,6 +192,15 @@ export class Store {
   putChat(chat: Chat): void {
     const { agents: _, ...kept } = chat; // they end with the engine
     this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
+  }
+
+  toldRules(chatId: Id): string | undefined {
+    const row = this.db.prepare('SELECT text FROM told_rules WHERE chat_id = ?').get(chatId) as Row | undefined;
+    return row ? String(row.text) : undefined;
+  }
+
+  putToldRules(chatId: Id, text: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO told_rules (chat_id, text) VALUES (?, ?)').run(chatId, text);
   }
 
   /* messages */

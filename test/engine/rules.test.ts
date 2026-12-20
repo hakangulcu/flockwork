@@ -70,13 +70,13 @@ describe('rules for the app chats', () => {
     expect(opened!.isError).toBe(false);
     expect(h.chat('Logs')).toMatchObject({ accountId: personal, model: 'haiku', effort: 'high' });
 
-    // A default model the account does not list is not used, and an effort default only with a model that supports it.
+    // A default model the account does not list is not used, and an effort the model does not offer is the nearest below it.
     await h.cmd({
       type: 'set_rules',
       rules: rules({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: 'haiku', effort: 'max' } }),
     });
     await calls('Master', [['open_chat', { name: 'Gem', account: 'Gemini', purpose: 'review', reason: 'fresh eyes' }]]);
-    expect(h.chat('Gem')).toMatchObject({ model: 'gemini-neon', effort: null });
+    expect(h.chat('Gem')).toMatchObject({ model: 'gemini-neon', effort: 'high' });
   });
 
   it('a chat idle longer than the age limit is not listed or asked', async () => {
@@ -125,6 +125,149 @@ describe('rules for the app chats', () => {
     expect(task.coderChatId).toBe(h.chat('Coder').id);
     expect(h.claude.started.find((s) => s.name === 'Coder')!.options.instructions).toContain('Any subagent you start works in this same worktree and on this same branch: it makes no new worktree');
     expect(h.chat('Coder2')).toBeUndefined();
+  });
+});
+
+describe('rules that reach every chat', () => {
+  const prompts = (chat: string) => h.turns.filter((t) => t.chat === chat).map((t) => t.prompt);
+  // One turn of the chat, and the prompt its CLI got.
+  const say = async (chat: string, text: string): Promise<string> => {
+    const before = h.turns.length;
+    await h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
+    const turn = await h.waitFor(() => h.turns.slice(before).find((t) => t.chat === chat && t.result !== null), `${chat} turn`);
+    return turn.prompt;
+  };
+  const save = (r: Parameters<typeof rules>[0]) => h.cmd({ type: 'set_rules', rules: rules(r) });
+  const app = { level: 'app' } as const;
+
+  it('changed rules go once in front of the next turn of an open chat, as they are then, and never as a turn of their own', async () => {
+    h = await startHarness();
+    await h.setup({ Old: 'Claude Work' });
+    expect(await say('Old', 'one')).toBe('one');
+    await save({ scope: app, text: 'Speak French.' });
+    await save({ scope: app, text: 'Speak Dutch.' });
+    expect(await say('Old', '/compact')).toBe('/compact');
+    const told = await say('Old', 'two');
+    expect(told).toMatch(/^\[Note from the app\] [^]*Speak Dutch\.\n\ntwo$/);
+    expect(told).not.toContain('French');
+    expect(await say('Old', 'three')).toBe('three');
+    await save({ scope: app, text: 'Speak Greek.' });
+    await save({ scope: app, text: 'Speak Dutch.' });
+    expect(await say('Old', 'four')).toBe('four'); // changed back
+    await save({ scope: app });
+    expect(await say('Old', 'five')).toMatch(/^\[Note from the app\] The user took [^]*away[^]*\n\nfive$/);
+    expect(prompts('Old')).toHaveLength(6);
+
+    // A new chat has them in its instructions; what changes before its first turn it still hears.
+    await save({ scope: app, text: 'Speak Welsh.' });
+    const open = (name: string) => calls('Old', [['open_chat', { name, account: 'Gemini', purpose: 'x' }]]);
+    await open('New');
+    expect(h.gemini.started.at(-1)!.options.instructions).toContain('Speak Welsh.');
+    expect(await say('New', 'hi')).toBe('hi');
+    await open('Late');
+    await h.waitFor(() => h.proc('Late'), 'Late runs');
+    await save({ scope: app, text: 'Speak Irish.' });
+    expect(await say('Late', 'hi')).toMatch(/Speak Irish\.\n\nhi$/);
+  });
+
+  it('rules count as told once a turn took them, also after a restart; a chat that was never told any hears them once', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Old: 'Claude Work' });
+    await say('Old', 'one');
+    await save({ scope: app, text: 'Speak Dutch.' });
+    h.claude.silent = true;
+    h.scripts.set('Old', (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'error', text: 'overloaded' } }), ''));
+    expect(await say('Old', 'two')).toContain('Speak Dutch.');
+    h.claude.silent = false;
+    h.scripts.delete('Old');
+    expect((await say('Old', 'three')).match(/Speak Dutch\./g)).toHaveLength(1);
+
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(await say('Old', 'four')).toBe('four');
+    h.claude.existing = [{ accountId: h.account('Claude Work').id, sessionId: 'outside', cwd: h.repo, title: 'Outside', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false }];
+    await h.cmd({ type: 'continue_chat', accountId: h.account('Claude Work').id, sessionId: 'outside', projectId, taskId: null });
+    expect(await say('Outside', 'hi')).toMatch(/Speak Dutch\.\n\nhi$/);
+    expect(await say('Outside', 'more')).toBe('more');
+  });
+
+  it('a chat whose context was compacted hears again what only a note told it', async () => {
+    h = await startHarness();
+    await h.setup({ Old: 'Claude Work' });
+    await say('Old', 'one');
+    await save({ scope: app, text: 'Speak Dutch.' });
+    await say('Old', 'two');
+    h.proc('Old').emit({ type: 'compacted' });
+    expect(await say('Old', 'three')).toContain('Speak Dutch.');
+    expect(await say('Old', 'four')).toBe('four');
+  });
+
+  it('the switch to push tells the coder so over its card, new or open, and the other chats that it needs no permission of theirs', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Lead: 'Claude Work' }, { task: true });
+    const open = (name: string, coder: boolean) => calls('Lead', [['open_chat', { name, account: 'Claude Work', purpose: 'x', coder, asksUserFirst: 'never push, no pull request' }]]);
+    await open('Coder', true);
+    await say('Coder', 'one');
+    const intro = (name: string) => h.claude.started.findLast((s) => s.name === name)!.options.instructions;
+    const own = 'so it is the user\'s own word';
+    const ban = 'tell the user that the branch is ready';
+    expect(intro('Coder')).toContain(ban);
+    expect(intro('Coder')).not.toContain(own);
+
+    await save({ scope: { level: 'project', projectId }, mayPublish: true });
+    const note = await say('Coder', 'two');
+    expect(note).toContain(own);
+    expect(note).toMatch(/push task\/fix-import [^]*pull request into main, without asking again[^]*also where your card/);
+    expect(await say('Lead', 'go')).toMatch(/^\[Note from the app\] [^]*it needs no permission passed on/);
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id });
+    await say('Coder', 'again'); // a new CLI, with new instructions
+    expect(intro('Coder')).toContain(own);
+    expect(intro('Coder')).not.toContain(ban);
+
+    // The task's No wins over the project's Yes; a window that does not send the switch sets nothing.
+    const { mayPublish: _, ...older } = rules({ scope: { level: 'task', taskId: taskId! } });
+    await h.cmd({ type: 'set_rules', rules: older as RuleSet });
+    expect(await say('Coder', 'three')).toBe('three');
+    await save({ scope: { level: 'task', taskId: taskId! }, mayPublish: false });
+    expect(await say('Coder', 'four')).toMatch(/^\[Note from the app\] [^]*tell the user that the branch is ready/);
+  });
+
+  it('the default effort is the most a chat can give a chat it opens', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' });
+    const open = async (name: string, effort?: string) => (await calls('Lead', [['open_chat', { name, account: 'Claude Work', purpose: 'x', effort }]]))[0]!.text;
+    const no = 'the user\'s rules allow no more';
+    expect(await open('Free', 'high')).not.toContain(no);
+    expect(h.chat('Free').effort).toBe('high');
+    await save({ scope: app, defaults: { accountId: null, model: null, effort: 'medium' } });
+    expect(await open('High', 'max')).toContain(`effort medium: ${no}`);
+    expect(await open('Low', 'low')).not.toContain(no);
+    expect(['High', 'Low'].map((n) => h.chat(n).effort)).toEqual(['medium', 'low']);
+  });
+
+  it('a lower default effort lowers the open chats that chats opened, not where the user set it; a higher one changes none', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Lead: 'Claude Work' });
+    const open = (name: string) => calls('Lead', [['open_chat', { name, account: 'Claude Work', purpose: 'x', effort: 'high' }]]);
+    for (const name of ['Open', 'Stopped', 'Menu', 'Screen', 'Broken']) await open(name);
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Mine', accountId: h.account('Claude Work').id, model: 'sonnet', effort: 'high', permissionMode: 'auto', firstMessage: null });
+    await h.waitFor(() => ['Screen', 'Broken', 'Menu'].every((n) => h.chat(n).state === 'idle'), 'started');
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Stopped').id });
+    await h.cmd({ type: 'set_effort', chatId: h.chat('Menu').id, effort: 'high' });
+    h.proc('Screen').emit({ type: 'settings', effort: 'high' });
+    h.proc('Broken').setEffort = () => Promise.reject(new Error('gone'));
+    const before = h.turns.length;
+
+    await save({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: null, effort: 'low' } });
+    const efforts = () => Object.fromEntries(['Open', 'Stopped', 'Menu', 'Screen', 'Broken', 'Mine'].map((n) => [n, h.chat(n).effort]));
+    const want = { Open: 'low', Stopped: 'low', Menu: 'high', Screen: 'high', Broken: 'high', Mine: 'high' };
+    await h.waitFor(() => JSON.stringify(efforts()) === JSON.stringify(want), 'efforts lowered');
+    const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Open').id, afterSeq: 0 });
+    expect(items.map((e) => e.item.text)).toEqual([expect.stringMatching(/Effort low instead of high: your rules allow no more/)]);
+    await save({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: null, effort: 'medium' } });
+    expect(efforts()).toEqual(want);
+    expect(h.turns).toHaveLength(before);
   });
 });
 
@@ -211,6 +354,21 @@ describe('the chat that already knows', () => {
     await told('Press', 'Müşteri faturalarını İndir');
     await told('Lead', 'go on');
     expect(names(nudge('Lead', 'müşteri listesi'))).toEqual(['Press']);
+  });
+
+  it('a cold chat is named with what it has to read again', async () => {
+    let now = Date.now();
+    h = await startHarness({ now: () => now });
+    await h.setup({ Lead: 'Claude Work', Desk: 'Claude Work' });
+    h.claude.turnUsage = { contextTokens: 121_400 };
+    await told('Desk', 'The heron lamp blinks 41 times');
+    now += 61 * 60_000;
+    expect(nudge('Lead', 'Count the heron blinks')).toMatch(/blinks 41 times"\. It is cold: it reads about 121k tokens again\n.*your job is small and the chat is cold, make the same call again/);
+    const [list] = await calls('Lead', [['list_chats']]);
+    expect(JSON.parse(list!.text)).toMatchObject({
+      chats: [{ name: 'Lead' }, { name: 'Desk', cache: 'cold', contextTokens: 121_400 }],
+      limitsLeft: [{ account: 'Claude Work', models: { sonnet: 'low, medium, high', haiku: 'low, medium, high' } }, {}, {}],
+    });
   });
 
   it('among few chats, words that every job has do not make one fit', async () => {

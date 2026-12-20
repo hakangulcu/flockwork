@@ -100,6 +100,7 @@ export type ChatProcessEvent =
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
+  | { type: 'compacted' } // the CLI put a summary in place of what the chat had read; Gemini's does not say so
   | { type: 'agents_rest' } // the CLI says that none of the chat's agents runs
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }

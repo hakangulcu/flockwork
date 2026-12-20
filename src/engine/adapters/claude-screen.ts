@@ -394,6 +394,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (main) this.settings({ mode: body.permission_mode });
     const callId = String(body.tool_use_id);
     switch (event) {
+      case 'SessionStart':
+        return main && body.source === 'compact' ? this.emit({ type: 'compacted' }) : undefined;
       case 'UserPromptSubmit':
         return this.took(String(body.prompt ?? ''));
       case 'MessageDisplay':

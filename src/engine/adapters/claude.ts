@@ -39,7 +39,7 @@ import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv,
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
+import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
@@ -53,7 +53,6 @@ import {
 
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353'];
 
-const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 // How the app talks to a CLI without a screen.
 const STREAM_ARGS = [
   '-p',
@@ -601,6 +600,7 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onSystem(m: Json): void {
+    if (m.subtype === 'compact_boundary') return this.emit({ type: 'compacted' });
     if (m.subtype === 'commands_changed') return this.setCommands(toCommands(m.commands));
     if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
       // Names only (some of them aliases): keep what is already known about each command, once.

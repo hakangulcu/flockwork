@@ -33,6 +33,7 @@ import {
   type UserQuestion,
   type TranscriptItem,
   type WindowCommand,
+  type WindowCommandBody,
   type Effort,
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
@@ -51,7 +52,7 @@ import {
   type PromptImage,
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
-import { isPidAlive, killTree, processStart, slashName } from './adapters/common.js';
+import { EFFORTS, isPidAlive, killTree, nearest, processStart, slashName } from './adapters/common.js';
 import { appError, factsIn } from '../shared/clean.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
@@ -59,7 +60,7 @@ import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
-import { buildInstructions } from './instructions.js';
+import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type TaskBranch } from './merge.js';
@@ -231,6 +232,9 @@ interface Runtime {
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
+  instructed: string; // the rules in the instructions of its CLI (ruleLines)
+  fresh: boolean; // these are all it knows of them: its session began with them, and no turn has told it any yet
+  telling: string | null; // the rules its running turn got, told once the turn took up what it was given
   turn: number; // counts its turns
   cut: number; // the last of them that did not end by itself: a stop, a crash, an interrupt, a limit or an error ended it
   restart: boolean; // the user changed a setting its CLI takes only when it starts
@@ -298,6 +302,14 @@ const closedText = (why: string, requestId: string, question: string): string =>
     requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
   }`;
 const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
+
+const isAbove = (a: Effort, b: Effort): boolean => EFFORTS.indexOf(a) > EFFORTS.indexOf(b);
+// This level on this model, or the nearest one below it that the model offers; its lowest when it offers none below. Null:
+// the model has no levels, or they are not known (agy takes a model by a name with the level in it).
+function effortUpTo(level: Effort, account: Account, model: string): Effort | null {
+  const offered = account.models.find((m) => m.id === model)?.efforts ?? (account.provider === 'claude' ? EFFORTS : []);
+  return nearest(level, offered) ?? offered[0] ?? null;
+}
 
 const short = (id: string): string => id.slice(0, 8);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
@@ -397,7 +409,7 @@ export class Engine {
       const project = this.projects.get(t.projectId);
       (this.removedProjects.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
-    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), r);
+    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null }); // stored before the switch
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId)) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
@@ -868,6 +880,9 @@ export class Engine {
         given: null,
         failed: new Set(),
         shown: new Set(),
+        instructed: '',
+        fresh: false,
+        telling: null,
         turn: 0,
         cut: 0,
         restart: false,
@@ -972,18 +987,29 @@ export class Engine {
   /* ---------- chat processes ---------- */
 
   private instructionsFor(chat: Chat): string {
-    const account = this.accountOf(chat);
-    const task = chat.taskId ? this.tasks.get(chat.taskId) : undefined;
-    const coder = task?.coderChatId ? this.chats.get(task.coderChatId) : undefined;
+    const ruled = this.ruledFor(chat);
+    const coder = ruled.task?.coderChatId ? this.chats.get(ruled.task.coderChatId) : undefined;
     return buildInstructions({
-      chat,
-      account,
+      ...ruled,
+      account: this.accountOf(chat),
       project: this.projects.get(chat.projectId),
-      task,
       parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
       coder,
-      rulesText: this.rulesFor(chat.projectId, chat.taskId).text,
     });
+  }
+
+  private ruledFor(chat: Chat): Parameters<typeof ruleLines>[0] {
+    const { mayPublish, text } = this.rulesFor(chat.projectId, chat.taskId);
+    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish, rulesText: text };
+  }
+
+  // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. A chat that was never
+  // told any, from before the app kept this or continued from outside, hears them once.
+  private rulesNews(chat: Chat, r: Runtime): string | null {
+    const ruled = this.ruledFor(chat);
+    const told = this.store.toldRules(chat.id);
+    r.telling = ruleLines(ruled);
+    return r.telling === (told ?? (r.fresh ? r.instructed : '')) ? null : rulesNote(ruled);
   }
 
   // Starts the chat's process if it has none. Queued deliveries go in once it runs.
@@ -1002,6 +1028,9 @@ export class Engine {
     const setup = (chat.taskId && this.setups.get(chat.taskId)?.done) || Promise.resolve();
     const started = Promise.all([setup, r.killed]).then(() => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
+      // A new session begins with the instructions, and so does every CLI of Claude's.
+      r.fresh = !chat.sessionId || (r.fresh && account.provider === 'claude');
+      r.instructed = ruleLines(this.ruledFor(chat));
       const start = adapter.start({
         account,
         cwd: chat.cwd,
@@ -1094,7 +1123,10 @@ export class Engine {
       case 'alive':
         return;
       case 'works':
-        this.tookUp(r);
+        this.tookUp(chat, r);
+        return;
+      case 'compacted':
+        this.store.putToldRules(chatId, r.instructed);
         return;
       case 'agents_rest':
         if (r.agents.stop()) this.showAgents(chat, r);
@@ -1116,7 +1148,7 @@ export class Engine {
       }
       case 'settings': {
         if (event.model) chat.model = this.modelOf(chat, event.model);
-        if (event.effort) chat.effort = event.effort;
+        if (event.effort) Object.assign(chat, { effort: event.effort, effortByUser: true });
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
         this.saveChat(chat);
         return;
@@ -1309,6 +1341,7 @@ export class Engine {
     if (chat.sessionId) {
       this.transcript(chat.id, { type: 'note', text: 'You went to another session on its screen: what is above is not in its context any more.' });
       chat.contextTokens = null;
+      this.store.putToldRules(chat.id, r.instructed); // the CLI still has these
     }
     chat.sessionId = sessionId;
     r.nudged.knew.clear(); // nothing of it is in this session
@@ -1350,7 +1383,7 @@ export class Engine {
       r.failed = new Set([...(r.given ?? []), ...r.sentNow.map((d) => d.messageId)]);
     }
     if (error || r.interrupting) r.given = null;
-    else this.tookUp(r);
+    else this.tookUp(chat, r);
     this.clearPermissions(r);
     this.clearStep(chat, r);
     const at = this.now();
@@ -1496,8 +1529,13 @@ export class Engine {
   }
 
   // The chat's model went on after what it was given: all of it counts as delivered.
-  private tookUp(r: Runtime): void {
+  private tookUp(chat: Chat, r: Runtime): void {
     r.failed.clear();
+    if (r.given && r.telling !== null) {
+      this.store.putToldRules(chat.id, r.telling);
+      r.shown.delete(r.telling);
+      r.telling = null;
+    }
     for (const id of r.given ?? []) {
       r.shown.delete(id);
       if (this.store.getMessage(id)?.status === 'queued') this.setMessageStatus(id, 'delivered');
@@ -2097,7 +2135,8 @@ export class Engine {
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
     // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
     // still waits in the queue.
-    const notes = command || (typed && !d.text) ? [] : this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id));
+    const takesNotes = !command && !(typed && !d.text);
+    const notes = takesNotes ? this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id)) : [];
     if (notes.length) {
       text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
       for (const n of notes) {
@@ -2105,6 +2144,12 @@ export class Engine {
         // From a chat: an answer that was kept for this turn.
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
       }
+    }
+    r.telling = null;
+    const news = takesNotes ? this.rulesNews(chat, r) : null;
+    if (news) {
+      text = `[Note from the app] ${news}\n\n${text}`;
+      if (!shown(r.telling)) this.transcript(chat.id, { type: 'note', text: news });
     }
     for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
@@ -2443,7 +2488,7 @@ export class Engine {
     recs.push(...r.queue.flatMap((d) => d.waiter ?? []));
     r.queue = [];
     r.sentNow = [];
-    r.given = null;
+    r.given = r.telling = null;
     r.cut = r.turn;
     for (const rec of recs) this.failAsk(rec, reason);
     const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
@@ -2706,7 +2751,8 @@ export class Engine {
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
           master: master?.name ?? null,
           coder: c.isCoder,
-          cache: account?.provider === 'gemini' ? 'unknown' : c.warmUntil && Date.parse(c.warmUntil) > now ? 'warm' : 'cold',
+          cache: account?.provider === 'gemini' ? 'unknown' : this.isWarm(c) ? 'warm' : 'cold',
+          ...(c.contextTokens ? { contextTokens: c.contextTokens } : {}),
           lastTurnAt: c.lastTurnAt,
           readOnly: c.openElsewhere,
           card: c.card,
@@ -2721,7 +2767,8 @@ export class Engine {
       const silent = a.provider === 'gemini' || l?.reported === false;
       const left = (w: AccountLimits['fiveHour'] | undefined) =>
         w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : silent || l ? 'not reported' : 'not known yet';
-      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly) };
+      const models = Object.fromEntries(a.models.map((m) => [m.id, m.efforts.join(', ') || 'no levels']));
+      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), models };
     });
     const unusable = [...this.accounts.values()].filter((a) => !usable.includes(a));
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
@@ -2736,6 +2783,10 @@ export class Engine {
         coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
       }));
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
+  }
+
+  private isWarm(chat: Chat): boolean {
+    return !!chat.warmUntil && Date.parse(chat.warmUntil) > this.now();
   }
 
   // What a chat was lately asked to do, newest first, one short line each: what it knows, also when its card is empty. Not
@@ -2779,16 +2830,19 @@ export class Engine {
     if (others.every((o) => nudged.knew.get(o.chat.id) === o.news)) return null;
     nudged.turn = turn;
     for (const o of others) nudged.knew.set(o.chat.id, o.news);
+    const isCold = (c: Chat) => !!c.lastTurnAt && this.accountOf(c).provider === 'claude' && !this.isWarm(c);
+    const small = others.some((o) => isCold(o.chat)) ? ', or your job is small and the chat is cold' : '';
     const lines = others.map(({ chat, knows, jobs }) => {
       const says = (j: (typeof jobs)[number]) => score(words(j.line));
       const hits = fit ? jobs.filter(says).sort((a, b) => says(b) - says(a)) : [];
       const asked = (hits.length ? hits : jobs).map((j) => `"${j.line}"`).join('; ');
-      return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`].filter(Boolean).join('. ')}`;
+      const reads = chat.contextTokens ? `: it reads about ${Math.round(chat.contextTokens / 1000)}k tokens again` : '';
+      return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`, isCold(chat) && `It is cold${reads}`].filter(Boolean).join('. ')}`;
     });
     const [first, how] = fit
       ? [`"${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:`, 'It has the context, and can use subagents of its own. If it does not know']
       : ['These open chats may know the subject already:', 'If one does, use ask: it has the context, and can use subagents of its own. If none does'];
-    return `[From the app] Not started yet. ${first}\n${lines.join('\n')}\n${how}, or you want fresh eyes, make the same call again: it goes through now.`;
+    return `[From the app] Not started yet. ${first}\n${lines.join('\n')}\n${how}, or you want fresh eyes${small}, make the same call again: it goes through now.`;
   }
 
   // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.
@@ -3247,7 +3301,10 @@ export class Engine {
       }
     }
     const modelInfo = listed.find((m) => m.id === model);
-    const defaultEffort = rules.defaults.effort && modelInfo?.efforts.includes(rules.defaults.effort) ? rules.defaults.effort : null;
+    // The user's default is also the most a chat can give.
+    const most = rules.defaults.effort;
+    const tooMuch = !!args.effort && !!most && isAbove(args.effort, most);
+    const effort = args.effort && !tooMuch ? args.effort : most && (effortUpTo(most, account, model) ?? (tooMuch ? most : null));
     const card: ChatCard = { knows: args.purpose, sendMe: args.sendMe ?? '', asksUserFirst: args.asksUserFirst ?? '' };
     const chat = this.createChat({
       name: args.name.trim(),
@@ -3257,7 +3314,7 @@ export class Engine {
       parentId: caller.id,
       isCoder: !!args.coder,
       model,
-      effort: args.effort ?? defaultEffort,
+      effort,
       permissionMode: caller.permissionMode,
       // Chats in a task work in its worktree: the coder writes there, the others read it. Others work in the project.
       cwd: task ? task.worktreePath! : this.projects.get(caller.projectId)!.repoPath,
@@ -3272,7 +3329,7 @@ export class Engine {
     this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, summary: args.summary, status: 'delivered' });
     this.ensureProcess(chat);
     const where = task ? ` in task "${task.name}"` : '';
-    return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}. Give it its job with ask or tell.` };
+    return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}${tooMuch ? `, effort ${effort}: the user's rules allow no more` : ''}. Give it its job with ask or tell.` };
   }
 
   // A task of the caller's project, by id or name, that chats can be opened in.
@@ -4310,6 +4367,44 @@ export class Engine {
     if (note(from, old)) for (const rec of [...fr.outgoing]) this.ticket(rec);
   }
 
+  private async changeSetting(chat: Chat, cmd: Extract<WindowCommandBody, { type: 'set_model' | 'set_effort' | 'set_permission_mode' }>, byRules = false): Promise<void> {
+    // Its settings belong to the session the terminal runs: the next turn there would run on what was set here.
+    if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    const r = this.runtime(chat.id);
+    const before = [chat.model, chat.effort, chat.permissionMode].join();
+    let done: void | 'restart';
+    if (cmd.type === 'set_model') {
+      done = await r.proc?.setModel(cmd.model);
+      chat.model = cmd.model;
+    } else if (cmd.type === 'set_effort') {
+      done = await r.proc?.setEffort(cmd.effort);
+      chat.effort = cmd.effort;
+      if (!byRules) chat.effortByUser = true;
+    } else {
+      done = await r.proc?.setPermissionMode(cmd.mode);
+      this.setMode(chat, cmd.mode);
+    }
+    this.saveChat(chat);
+    if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
+      r.restart = true;
+      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.` });
+    }
+  }
+
+  // The user's rules allow less effort now than a chat has that another chat opened; not where the user set its effort.
+  private async lowerEffort(chat: Chat, most: Effort): Promise<void> {
+    if (!chat.openReason || chat.effortByUser) return;
+    const was = chat.effort;
+    const effort = effortUpTo(most, this.accountOf(chat), chat.model);
+    if (!effort || (was && !isAbove(was, effort))) return;
+    try {
+      await this.changeSetting(chat, { type: 'set_effort', chatId: chat.id, effort }, true);
+      this.transcript(chat.id, { type: 'note', text: `Effort ${effort} instead of ${was ?? 'its own default'}: your rules allow no more for a chat that another chat opened.` });
+    } catch (err) {
+      this.log(`lowering the effort of ${this.who(chat.id, chat)} failed: ${appError(err)}`); // the rules are saved all the same
+    }
+  }
+
   /* ---------- window commands ---------- */
 
   // from: the window that sent it.
@@ -4589,26 +4684,7 @@ export class Engine {
       case 'set_effort':
       case 'set_permission_mode': {
         const chat = this.chat(cmd.chatId);
-        // Its settings belong to the session the terminal runs: the next turn there would run on what was set here.
-        if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
-        const r = this.runtime(chat.id);
-        const before = [chat.model, chat.effort, chat.permissionMode].join();
-        let done: void | 'restart';
-        if (cmd.type === 'set_model') {
-          done = await r.proc?.setModel(cmd.model);
-          chat.model = cmd.model;
-        } else if (cmd.type === 'set_effort') {
-          done = await r.proc?.setEffort(cmd.effort);
-          chat.effort = cmd.effort;
-        } else {
-          done = await r.proc?.setPermissionMode(cmd.mode);
-          this.setMode(chat, cmd.mode);
-        }
-        this.saveChat(chat);
-        if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
-          r.restart = true;
-          if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.` });
-        }
+        await this.changeSetting(chat, cmd);
         return chat;
       }
       case 'hand_over_master':
@@ -4647,12 +4723,18 @@ export class Engine {
       case 'get_messages':
         return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
       case 'set_rules': {
-        const rules = cmd.rules;
+        const rules = { ...cmd.rules, mayPublish: cmd.rules.mayPublish ?? null };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
         if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
+        const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
+        const before = [...this.chats.values()].map((chat) => ({ chat, most: effortFor(chat) }));
         this.rules.set(scopeKey(rules.scope), rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
+        for (const { chat, most: was } of before) {
+          const most = effortFor(chat);
+          if (most && !(was && isAbove(most, was))) void this.lowerEffort(chat, most); // a higher default changes no open chat
+        }
         return rules;
       }
       case 'list_existing_chats': {

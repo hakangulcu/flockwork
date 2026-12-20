@@ -8,6 +8,7 @@ import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import type { Viewer } from '../../src/engine/screens.js';
+import { emptyRuleSet } from '../../src/engine/rules.js';
 import { startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
@@ -283,6 +284,26 @@ it('follows /clear, keeps out of a session that another chat holds, and /exit st
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'screen' && h.chat('A').state !== 'starting', 'runs');
   expect(starts().at(-1)!.args.join(' ')).toContain(`--resume ${own}`);
+});
+
+it('a chat hears the rules that changed while its CLI ran again after /compact and /clear there', async () => {
+  await begin();
+  await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'app' }), text: 'Speak Dutch.' } });
+  const turn = async (text: string) => {
+    const before = prompts().length;
+    await send(text);
+    await h.waitFor(() => prompts().length > before && h.chat('A').state === 'finished_unread', text);
+    return prompts().at(-1);
+  };
+  const told = expect.stringMatching(/Speak Dutch\.\s+(two|four)$/);
+  expect([await turn('two'), await turn('three')]).toEqual([told, 'three']);
+  await keys('/compact\r');
+  await h.waitFor(() => records().some((r) => r.kind === 'compacted'), 'compacted');
+  expect([await turn('four'), await turn('five')]).toEqual([told, 'five']);
+  const first = h.chat('A').sessionId;
+  await keys('/clear\r');
+  await h.waitFor(() => h.chat('A').sessionId !== first, 'the new session');
+  expect([await turn('four'), await turn('five')]).toEqual([told, 'five']);
 });
 
 it('settings of the map take effect by continuing the session, and those of the screen show on the map', async () => {
