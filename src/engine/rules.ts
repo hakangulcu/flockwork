@@ -13,6 +13,7 @@ export interface MergedRules {
   allowedAccounts: Ruled<Id[]> | null;
   allowedProviders: Ruled<Provider[]> | null;
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
+  mayPublish: boolean;
   maxChatAgeMinutes: Ruled<number> | null;
   text: string;
 }
@@ -23,6 +24,7 @@ export function emptyRuleSet(scope: RuleScope): RuleSet {
     allowedAccounts: null,
     allowedProviders: null,
     defaults: { accountId: null, model: null, effort: null },
+    mayPublish: null,
     maxChatAgeMinutes: null,
     text: '',
   };
@@ -34,6 +36,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     allowedAccounts: null,
     allowedProviders: null,
     defaults: { accountId: null, model: null, effort: null },
+    mayPublish: false,
     maxChatAgeMinutes: null,
     text: '',
   };
@@ -46,6 +49,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     if (rules.defaults.accountId) merged.defaults.accountId = rules.defaults.accountId;
     if (rules.defaults.model) merged.defaults.model = rules.defaults.model;
     if (rules.defaults.effort) merged.defaults.effort = rules.defaults.effort;
+    if (rules.mayPublish != null) merged.mayPublish = rules.mayPublish;
     if (rules.maxChatAgeMinutes != null) merged.maxChatAgeMinutes = { value: rules.maxChatAgeMinutes, level };
     if (rules.text.trim()) texts.push(rules.text.trim());
   }

@@ -210,7 +210,7 @@ describe('chats that need the user', () => {
 describe('rules for a new chat', () => {
   const app = start().app!;
   const set = (scope: RuleSet['scope'], x: Partial<RuleSet>): RuleSet => ({
-    scope, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, maxChatAgeMinutes: null, text: '', ...x,
+    scope, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, text: '', ...x,
   });
   const gemini = app.accounts.find((a) => a.provider === 'gemini')!;
 

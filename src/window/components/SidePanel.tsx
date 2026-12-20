@@ -655,6 +655,7 @@ const blank = (scope: RuleScope): RuleSet => ({
   allowedAccounts: null,
   allowedProviders: null,
   defaults: { accountId: null, model: null, effort: null },
+  mayPublish: null,
   maxChatAgeMinutes: null,
   text: '',
 });
@@ -725,7 +726,7 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
-              void run({ type: 'set_rules', rules: d }, 'Rules saved. New chats follow them.');
+              void run({ type: 'set_rules', rules: d }, 'Rules saved. New chats follow them at once, open ones from their next turn.');
             }}
           >
             <p className="note w">A lower level adds to a higher one and wins a clash.</p>
@@ -822,14 +823,30 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
               </select>
             </label>
             <label className="w">
+              Chats may push their task's branch and open its pull request
+              <select
+                value={d.mayPublish == null ? '' : d.mayPublish ? 'yes' : 'no'}
+                onChange={(e) => set({ mayPublish: e.target.value ? e.target.value === 'yes' : null })}
+              >
+                <option value="">Not set here</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+            <p className="note w">
+              The app tells its chats this as your word: only the task's coder pushes, and nobody but you merges. Not set anywhere means No. No is not a
+              lock: the app cannot stop a push in a shell.
+            </p>
+            <label className="w">
               Anything else, in your words
               <textarea
                 value={d.text}
-                placeholder={providers.length > 1 ? 'No Gemini in this task. Ask before pushing.' : 'Ask before pushing. Keep answers short.'}
+                placeholder={providers.length > 1 ? 'No Gemini in this task. Keep answers short.' : 'Keep answers short. Run the tests before you finish.'}
                 onChange={(e) => set({ text: e.target.value })}
               />
             </label>
-            <p className="note w">Settings above are enforced. Free text is added to each chat's instructions: usually followed, not guaranteed.</p>
+            <p className="note w">Accounts, providers, defaults and idle time are enforced. The default effort is also the most a chat can give a chat it opens. What chats are
+              told, such as your words here, is usually followed, not guaranteed.</p>
             <div className="end">
               <button type="button" className="btn" onClick={() => setDraft(saved)}>
                 Reset
