@@ -459,6 +459,11 @@ export function AccountSetup({
           <span>{a.securityWarning}</span>
         </div>
       )}
+      {sharing?.warning && (
+        <div className="acct-warn" role="status">
+          <span>{sharing.warning}</span>
+        </div>
+      )}
       {needsSharingReview && !open && (
         <div className="acct-handover" role="status">
           <span>{sharing.needsReview ? 'You have not chosen yet what this account shares.' : 'New sharing option available.'}</span>

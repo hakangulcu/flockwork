@@ -661,4 +661,203 @@ describe('Keep separate isolation wall', () => {
       store.close();
     }
   });
+
+  it('keeps walled chats out of fromUser notes, handOverMaster, startFreshChat/move briefs, and delivers closeWalledAsks failure notes regardless of chat creation order', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-regressions-'));
+    tmpDirs.push(dir);
+    const home = path.join(dir, 'home');
+    const dataDir = path.join(dir, 'data');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.claude-personal', 'projects'), { recursive: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
+    const store = new Store(dataDir);
+    const proj: Project = { id: 'p-reg', name: 'App', repoPath: repoDir, baseBranch: 'main', setupCommand: null, copyFiles: [] };
+    store.putProject(proj);
+    const engine = new Engine({
+      store,
+      home,
+      adapters: { claude: fakeAdapter('claude', claudeModels, started) },
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: path.join(home, '.claude-personal'), look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    try {
+      await engine.probeAccounts();
+      const [workAcc, persAcc] = engine.snapshot().accounts;
+
+      // Create target (Personal Target) BEFORE asker (Work Asker) so target precedes asker in engine's chats Map! (tests #7)
+      const persTarget = (await engine.handleCommand({
+        id: 'c-pt',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: null,
+        name: 'Personal Target',
+        accountId: persAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      const workLead = (await engine.handleCommand({
+        id: 'c-wl',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: null,
+        name: 'Work Lead',
+        accountId: workAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      const workHeir = (await engine.handleCommand({
+        id: 'c-wh',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: workLead.id,
+        name: 'Work Heir',
+        accountId: workAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      // Personal Child has Work Lead as parent (created before walling)
+      const persChild = (await engine.handleCommand({
+        id: 'c-pc',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: workLead.id,
+        name: 'Personal Secret Child',
+        accountId: persAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+
+      // Seed a secret user message on Personal Secret Child before walling (for handOverMaster last-asked test)
+      await engine.handleCommand({ id: 'u-pre', type: 'send', chatId: persChild.id, text: 'PERSONAL_BANK_SECRET_1' });
+      // Finish persChild's turn so it is idle
+      started.at(-1)?.emit({
+        type: 'turn_end',
+        resultText: 'done',
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 200_000 },
+      });
+
+      // Open a ticketed ask from Work Lead -> Personal Target (target was created BEFORE asker!)
+      const ac = new AbortController();
+      const ticketedAsk = engine.toolAsk(
+        workLead.id,
+        { chat: persTarget.id, message: 'Quick check?', reason: 'r', summary: 's' },
+        ac.signal,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      // Convert live call to a ticket so failAsk queues a delivery (from: target, answerTo: rec) into workLead's queue!
+      ac.abort();
+      const ticketRes = await ticketedAsk;
+      expect(ticketRes.text).toMatch(/ticket/i);
+
+      // Now turn on Keep separate on Claude Personal!
+      const sepChoices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+      const plans = (await engine.handleCommand({ id: 'p-sep', type: 'plan_sharing', targets: [{ accountId: persAcc!.id, choices: sepChoices }] })) as SharingPlan[];
+      await engine.handleCommand({
+        id: 'a-sep',
+        type: 'apply_sharing',
+        plans: [{ target: { accountId: persAcc!.id, choices: sepChoices }, fingerprint: plans[0]!.fingerprint }],
+      });
+
+      // #7: Work Lead (created AFTER Personal Target) MUST still receive the failed-ask note, not have it dropped as undelivered!
+      const leadQueuedAfterWall = store.queuedTo(workLead.id);
+      const leadAllAfterWall = store.recentMessagesOf(workLead.id, 20);
+      expect(
+        leadQueuedAfterWall.some((m) => /ticket/i.test(m.text) && /failed/i.test(m.text)) ||
+          leadAllAfterWall.some((m) => m.to === workLead.id && m.kind === 'note' && /ticket/i.test(m.text) && m.status !== 'failed'),
+      ).toBe(true);
+      expect(leadAllAfterWall.some((m) => m.text.includes('was not delivered'))).toBe(false);
+
+      // #1: User writes to Personal Secret Child after walling -> Work Lead MUST NOT receive a note with that text!
+      await engine.handleCommand({ id: 'u-post', type: 'send', chatId: persChild.id, text: 'TOP_SECRET_USER_TEXT' });
+      const leadNotesAfterUser = store.messagesTo(workLead.id, 'note', 'queued');
+      expect(leadNotesAfterUser.some((m) => m.text.includes('TOP_SECRET_USER_TEXT'))).toBe(false);
+
+      // #2a: handOverMaster from Work Lead -> Work Heir must NOT move Personal Secret Child, name it, quote its last message, or notify it!
+      await engine.handleCommand({ id: 'ho-1', type: 'hand_over_master', fromChatId: workLead.id, toChatId: workHeir.id });
+      const heirNotes = store.messagesTo(workHeir.id, 'note', 'queued');
+      expect(heirNotes.some((m) => m.text.includes('Personal Secret Child') || m.text.includes('PERSONAL_BANK_SECRET_1'))).toBe(false);
+      const persChildAfterHo = engine.snapshot().chats.find((c) => c.id === persChild.id)!;
+      expect(persChildAfterHo.parentId).not.toBe(workHeir.id);
+      const persChildNotes = store.messagesTo(persChild.id, 'note', 'queued');
+      expect(persChildNotes.some((m) => m.text.includes('Work Heir'))).toBe(false);
+
+      // #2b: startFreshChat on Personal Secret Child (finish its turn first) must NOT include walled parent Work Lead in brief!
+      started.at(-1)?.emit({
+        type: 'turn_end',
+        resultText: 'done2',
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 200_000 },
+      });
+      await engine.handleCommand({ id: 'sf-1', type: 'start_fresh_chat', chatId: persChild.id });
+      const handoff = store.handoff(persChild.id);
+      expect(handoff?.brief ?? '').not.toContain('Work Lead');
+
+      // #8: With chatsCrossAccount off, moving a chat that has an open ask on the same account closes the ask with notes to both.
+      const unsepChoices = { settings: false, tools: false, sessions: false, separate: false, handover: true };
+      const unsepPlan = (await engine.handleCommand({
+        id: 'p-unsep',
+        type: 'plan_sharing',
+        targets: [{ accountId: persAcc!.id, choices: unsepChoices }],
+        chatsCrossAccount: false,
+      })) as SharingPlan[];
+      await engine.handleCommand({
+        id: 'a-unsep',
+        type: 'apply_sharing',
+        plans: [{ target: { accountId: persAcc!.id, choices: unsepChoices }, fingerprint: unsepPlan[0]!.fingerprint }],
+        chatsCrossAccount: false,
+      });
+      const wA = (await engine.handleCommand({
+        id: 'w-a',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: null,
+        name: 'Work A',
+        accountId: workAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      const wB = (await engine.handleCommand({
+        id: 'w-b',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: null,
+        name: 'Work B',
+        accountId: workAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      const moveAsk = engine.toolAsk(wA.id, { chat: wB.id, message: 'Still here?', reason: 'r', summary: 's' });
+      await new Promise((r) => setTimeout(r, 20));
+      await engine.handleCommand({ id: 'mv-wa', type: 'move_chat_account', chatId: wA.id, accountId: persAcc!.id });
+      const moveAskRes = await moveAsk;
+      expect(moveAskRes.text).toMatch(/moved to another account/i);
+      const wbNotes = store.messagesTo(wB.id, 'note', 'queued');
+      expect(wbNotes.some((m) => m.text.includes('Work A') && /moved to another account/i.test(m.text))).toBe(true);
+    } finally {
+      await engine.shutdown();
+      store.close();
+    }
+  });
 });

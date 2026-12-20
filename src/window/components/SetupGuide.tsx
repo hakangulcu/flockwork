@@ -371,16 +371,24 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
               <p className="note">No Claude or Gemini accounts were found yet. You can install a CLI and rescan, or add one in the next step.</p>
             ) : (
               <div className="sg-list">
-                {model.accounts.map((a) => (
-                  <div key={a.id} className="sg-card">
-                    <AccountSignInRow a={a} model={model} run={run} allowSignIn={false} showFolder />
-                    {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
-                      <p className="note" style={{ margin: '6px 0 0' }}>
-                        Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
-                      </p>
-                    )}
-                  </div>
-                ))}
+                {model.accounts.map((a) => {
+                  const warn = model.app.setup?.accounts[a.id]?.warning;
+                  return (
+                    <div key={a.id} className="sg-card">
+                      <AccountSignInRow a={a} model={model} run={run} allowSignIn={false} showFolder />
+                      {warn && (
+                        <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
+                          <span>{warn}</span>
+                        </p>
+                      )}
+                      {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
+                        <p className="note" style={{ margin: '6px 0 0' }}>
+                          Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
             <div style={{ marginTop: 10 }}>
@@ -499,6 +507,11 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                         Keep separate
                       </label>
                     </div>
+                    {item.sharing?.warning && (
+                      <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
+                        <span>{item.sharing.warning}</span>
+                      </p>
+                    )}
                     <p className="note" style={{ margin: '4px 0 8px' }}>
                       {c.separate
                         ? item.provider === 'local'

@@ -642,13 +642,72 @@ export function planSecondarySettingsJson(
   return { secondaryFile, secondaryLabel, next, settingsChanged, nextApplied, appliedChanged };
 }
 
-function linkMissingDirs(realHome: string, agyHome: string, dirs: readonly string[]): void {
+function resolveFollowingSymlinks(p: string): { resolved: string; loop: boolean } {
+  let cur = path.resolve(p);
+  const seen = new Set<string>();
+  for (let i = 0; i < 24; i++) {
+    if (seen.has(cur)) return { resolved: realPath(cur), loop: true };
+    seen.add(cur);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      return { resolved: realPath(cur), loop: false };
+    }
+    if (!st.isSymbolicLink()) return { resolved: realPath(cur), loop: false };
+    try {
+      const target = fs.readlinkSync(cur);
+      cur = path.resolve(path.dirname(cur), target);
+    } catch {
+      return { resolved: realPath(cur), loop: false };
+    }
+  }
+  return { resolved: realPath(cur), loop: true };
+}
+
+function isSymlinkToTarget(dst: string, expectedTarget: string): boolean {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(dst);
+  } catch {
+    return false;
+  }
+  if (!st.isSymbolicLink()) return false;
+  try {
+    const raw = fs.readlinkSync(dst);
+    return realPath(path.resolve(path.dirname(dst), raw)) === realPath(path.resolve(expectedTarget));
+  } catch {
+    return false;
+  }
+}
+
+// True when `src` resolves inside `accountRoot`, forms a symlink loop, or has the same real path as `dst`
+// (without `dst` already being a normal symlink to `src`).
+export function isCircularSharePath(src: string, dst: string, accountRoot: string): boolean {
+  const normRoot = realPath(path.resolve(accountRoot));
+  const srcRes = resolveFollowingSymlinks(src);
+  if (srcRes.loop) return true;
+  if (srcRes.resolved === normRoot || srcRes.resolved.startsWith(normRoot + path.sep)) return true;
+  if (!isSymlinkToTarget(dst, src)) {
+    const dstRes = resolveFollowingSymlinks(dst);
+    if (dstRes.loop) return true;
+    if (srcRes.resolved === dstRes.resolved) return true;
+  }
+  return false;
+}
+
+function linkMissingDirs(realHome: string, agyHome: string, dirs: readonly string[], warnings?: string[]): string[] {
   const srcRoot = path.join(realHome, '.gemini');
   const dstRoot = path.join(agyHome, '.gemini');
+  const created: string[] = [];
   for (const rel of dirs) {
     const src = path.join(srcRoot, rel);
     const dst = path.join(dstRoot, rel);
     if (!isDir(src)) continue;
+    if (isCircularSharePath(src, dst, agyHome)) {
+      warnings?.push(`${shortLabel(src, realHome)} points into ${shortLabel(agyHome, realHome)} and is left untouched.`);
+      continue;
+    }
     let exists = false;
     try {
       fs.lstatSync(dst);
@@ -659,15 +718,25 @@ function linkMissingDirs(realHome: string, agyHome: string, dirs: readonly strin
     if (!exists) {
       fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 });
       fs.symlinkSync(src, dst);
+      created.push(rel);
     }
   }
+  return created;
 }
 
-// Removes shared-folder symlinks in <agyHome>/.gemini that still point to ~/.gemini (never touches real dirs, hooks, or symlinks elsewhere).
-function unlinkSharedDirs(realHome: string, agyHome: string, dirs: readonly string[] = GEMINI_SHARED_DIRS): void {
+// Removes shared-folder symlinks in <agyHome>/.gemini owned by Orchestrator that still point to ~/.gemini
+// (never touches real dirs, hooks, hand-made links not recorded in the manifest, or symlinks elsewhere).
+function unlinkSharedDirs(
+  realHome: string,
+  agyHome: string,
+  dirs: readonly string[],
+  ownedLinks: ReadonlySet<string> | 'legacy',
+): string[] {
   const srcRoot = path.join(realHome, '.gemini');
   const dstRoot = path.join(agyHome, '.gemini');
+  const removed: string[] = [];
   for (const rel of dirs) {
+    if (ownedLinks !== 'legacy' && !ownedLinks.has(rel)) continue;
     const expectedSrc = path.join(srcRoot, rel);
     const dst = path.join(dstRoot, rel);
     let stat: fs.Stats;
@@ -687,8 +756,10 @@ function unlinkSharedDirs(realHome: string, agyHome: string, dirs: readonly stri
     const resolvedTarget = path.resolve(path.dirname(dst), rawTarget);
     if (realPath(resolvedTarget) === realPath(expectedSrc)) {
       fs.unlinkSync(dst);
+      removed.push(rel);
     }
   }
+  return removed;
 }
 
 export interface SecondarySyncResult {
@@ -769,11 +840,27 @@ export function syncSecondaryGeminiConfig(
   if (manifestUnreadable) {
     warnings.push(`Cannot read Orchestrator's sync state in ${label}; sharing with ~/.gemini is off.`);
   }
+  const hasPending = manifestState.status === 'ok' && manifestState.manifest.pending !== undefined;
   let hooksWeaker = false;
 
   /* ---- Phase 1: read and validate EVERY source and destination file before writing anything ---- */
 
-  const plannedSettings = planSecondarySettingsJson(agyHome, realHome, shareRules, manifest.appliedSettings);
+  const primarySettingsFile = path.join(realHome, '.gemini', 'antigravity-cli', 'settings.json');
+  const secondarySettingsFile = path.join(secondaryCli, 'settings.json');
+  let secSettingsStat: fs.Stats | null = null;
+  try {
+    secSettingsStat = fs.lstatSync(secondarySettingsFile);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`Cannot inspect ${shortLabel(secondarySettingsFile, realHome)}.`);
+  }
+  let plannedSettings: PlannedSettingsSync | null = null;
+  if (secSettingsStat?.isSymbolicLink()) {
+    warnings.push(`${shortLabel(secondarySettingsFile, realHome)} is a symlink and is left untouched.`);
+  } else if (isCircularSharePath(primarySettingsFile, secondarySettingsFile, agyHome)) {
+    warnings.push(`~/.gemini/antigravity-cli/settings.json points into ${label} and is left untouched.`);
+  } else {
+    plannedSettings = planSecondarySettingsJson(agyHome, realHome, shareRules, manifest.appliedSettings);
+  }
 
   const configFiles: GeminiManagedFile[] = ['hooks.json'];
   if (shareTools) configFiles.push('mcp_config.json');
@@ -781,7 +868,12 @@ export function syncSecondaryGeminiConfig(
   const targets: ManagedTarget[] = [];
   for (const name of configFiles) {
     const src = path.join(primaryCfg, name);
+    const dst = path.join(secondaryCfg, name);
     const srcLabel = `~/.gemini/config/${name}`;
+    if (isCircularSharePath(src, dst, agyHome)) {
+      warnings.push(`${srcLabel} points into ${label} and is left untouched.`);
+      continue;
+    }
     const srcRaw = readTextStrict(src, srcLabel);
     const desired =
       srcRaw === null
@@ -791,7 +883,7 @@ export function syncSecondaryGeminiConfig(
           : name === 'hooks.json'
             ? transformHooksConfig(srcRaw, realHome, srcLabel)
             : srcRaw;
-    targets.push({ key: name, dst: path.join(secondaryCfg, name), desired, ...(name === 'hooks.json' ? { hooksPrimaryRaw: srcRaw } : {}) });
+    targets.push({ key: name, dst, desired, ...(name === 'hooks.json' ? { hooksPrimaryRaw: srcRaw } : {}) });
   }
   targets.push({ key: '.zshenv', dst: path.join(agyHome, '.zshenv'), desired: ZSHENV_SHIM });
   targets.push({ key: '.gitconfig', dst: path.join(agyHome, '.gitconfig'), desired: buildSafeGitConfigContent(realHome, agyHome) });
@@ -854,7 +946,8 @@ export function syncSecondaryGeminiConfig(
   }
 
   // When either optional group is OFF, plan removal of any unchanged managed file we previously put there for that group.
-  if (!manifestUnreadable) {
+  // Never remove managed files while a write-ahead `pending` sharing plan is still unfinished.
+  if (!manifestUnreadable && !hasPending) {
     const disabledFiles: GeminiManagedFile[] = [];
     if (!shareTools) disabledFiles.push('mcp_config.json');
     if (!shareRules) disabledFiles.push('AGENTS.md');
@@ -892,15 +985,20 @@ export function syncSecondaryGeminiConfig(
     throw new Error(`Cannot prepare config folders inside ${label}.`);
   }
 
-  if (plannedSettings.nextApplied) manifest.appliedSettings = plannedSettings.nextApplied;
-  else delete manifest.appliedSettings;
+  if (plannedSettings) {
+    if (plannedSettings.nextApplied) manifest.appliedSettings = plannedSettings.nextApplied;
+    else delete manifest.appliedSettings;
+  }
 
   const prevResolved = manifestState.status === 'ok' ? resolvedGeminiSharing(manifestState.manifest) : null;
   const shareChanged =
     manifestState.status === 'ok' &&
     prevResolved !== null &&
     (prevResolved.settings !== shareRules || prevResolved.tools !== shareTools || manifestState.manifest.shareSettings !== shareSettings);
-  if (!manifestUnreadable && (manifestState.status === 'missing' || shareChanged || plannedSettings.appliedChanged || plannedSettings.settingsChanged)) {
+  if (
+    !manifestUnreadable &&
+    (manifestState.status === 'missing' || shareChanged || plannedSettings?.appliedChanged || plannedSettings?.settingsChanged)
+  ) {
     try {
       writeManagedManifest(agyHome, manifest);
     } catch {
@@ -908,7 +1006,7 @@ export function syncSecondaryGeminiConfig(
     }
   }
 
-  if (plannedSettings.settingsChanged) {
+  if (plannedSettings?.settingsChanged) {
     try {
       writeAtomic0600(plannedSettings.secondaryFile, JSON.stringify(plannedSettings.next, null, 2) + '\n', 0o600);
     } catch {
@@ -917,16 +1015,49 @@ export function syncSecondaryGeminiConfig(
   }
 
   try {
-    linkMissingDirs(realHome, agyHome, GEMINI_HOOK_DIRS);
+    linkMissingDirs(realHome, agyHome, GEMINI_HOOK_DIRS, warnings);
   } catch {
     throw new Error(`Cannot link hooks folder from ~/.gemini into ${label}.`);
   }
 
+  let linksDirty = false;
   try {
-    if (shareRules) linkMissingDirs(realHome, agyHome, GEMINI_RULE_DIRS);
-    else unlinkSharedDirs(realHome, agyHome, GEMINI_RULE_DIRS);
-    if (shareTools) linkMissingDirs(realHome, agyHome, GEMINI_TOOL_DIRS);
-    else unlinkSharedDirs(realHome, agyHome, GEMINI_TOOL_DIRS);
+    // Only unlink dirs Orchestrator owns (never touch hand-made links without a manifest or links from an unfinished pending apply).
+    const unlinkScope: ReadonlySet<string> | 'legacy' | null =
+      hasPending || manifestState.status !== 'ok'
+        ? null
+        : Array.isArray(manifestState.manifest.links)
+          ? new Set(manifestState.manifest.links)
+          : manifestState.manifest.shareSettings === true
+            ? 'legacy'
+            : null;
+    const linkSet = new Set(manifest.links ?? []);
+    const hadLinksField = Array.isArray(manifest.links);
+
+    if (shareRules) {
+      for (const rel of linkMissingDirs(realHome, agyHome, GEMINI_RULE_DIRS, warnings)) {
+        linkSet.add(rel);
+        linksDirty = true;
+      }
+    } else if (unlinkScope) {
+      for (const rel of unlinkSharedDirs(realHome, agyHome, GEMINI_RULE_DIRS, unlinkScope)) {
+        if (linkSet.delete(rel)) linksDirty = true;
+      }
+    }
+    if (shareTools) {
+      for (const rel of linkMissingDirs(realHome, agyHome, GEMINI_TOOL_DIRS, warnings)) {
+        linkSet.add(rel);
+        linksDirty = true;
+      }
+    } else if (unlinkScope) {
+      for (const rel of unlinkSharedDirs(realHome, agyHome, GEMINI_TOOL_DIRS, unlinkScope)) {
+        if (linkSet.delete(rel)) linksDirty = true;
+      }
+    }
+    if (linksDirty) {
+      if (linkSet.size > 0) manifest.links = [...linkSet].sort();
+      else if (hadLinksField) delete manifest.links;
+    }
   } catch {
     throw new Error(`Cannot update shared folders inside ${label}.`);
   }
@@ -955,7 +1086,7 @@ export function syncSecondaryGeminiConfig(
     }
   }
 
-  if (hashesDirty && !manifestUnreadable) {
+  if ((hashesDirty || linksDirty) && !manifestUnreadable) {
     try {
       writeManagedManifest(agyHome, manifest);
     } catch {
@@ -991,14 +1122,24 @@ export function inspectSecondaryGemini(
   const warnings: string[] = [];
   let hooksWeaker = false;
 
-  for (const [file, fileLabel] of [
-    [path.join(realHome, '.gemini', 'antigravity-cli', 'settings.json'), '~/.gemini/antigravity-cli/settings.json'],
-    [path.join(agyHome, '.gemini', 'antigravity-cli', 'settings.json'), shortLabel(path.join(agyHome, '.gemini', 'antigravity-cli', 'settings.json'), realHome)],
-  ] as const) {
-    try {
-      if (fs.existsSync(file)) parseJsonSafe(fs.readFileSync(file, 'utf8'), fileLabel);
-    } catch (err) {
-      warnings.push(err instanceof Error ? err.message : `Cannot read ${fileLabel}.`);
+  const primarySettings = path.join(realHome, '.gemini', 'antigravity-cli', 'settings.json');
+  const secondarySettings = path.join(agyHome, '.gemini', 'antigravity-cli', 'settings.json');
+  const secondarySettingsLabel = shortLabel(secondarySettings, realHome);
+  try {
+    if (fs.existsSync(primarySettings)) parseJsonSafe(fs.readFileSync(primarySettings, 'utf8'), '~/.gemini/antigravity-cli/settings.json');
+  } catch (err) {
+    warnings.push(err instanceof Error ? err.message : 'Cannot read ~/.gemini/antigravity-cli/settings.json.');
+  }
+  try {
+    const st = fs.lstatSync(secondarySettings);
+    if (st.isSymbolicLink()) {
+      warnings.push(`${secondarySettingsLabel} is a symlink and is left untouched.`);
+    } else {
+      parseJsonSafe(fs.readFileSync(secondarySettings, 'utf8'), secondarySettingsLabel);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      warnings.push(err instanceof Error ? err.message : `Cannot read ${secondarySettingsLabel}.`);
     }
   }
 

@@ -234,10 +234,16 @@ export class AccountAuth {
       if (isGemini && removedSame.configDir) {
         const realDir = geminiHome(removedSame, this.host.home);
         const existingManifest = readManagedManifestState(realDir);
+        const shareRules = cmd.sharing ? cmd.sharing.settings === true : cmd.shareSettings;
+        const shareTools = cmd.sharing ? cmd.sharing.tools === true : cmd.shareSettings;
+        const shareSettings = shareRules || shareTools;
         if (existingManifest.status === 'missing') {
-          writeManagedManifest(realDir, { shareSettings: cmd.shareSettings, hashes: {} });
-        } else if (existingManifest.status === 'ok' && existingManifest.manifest.shareSettings !== cmd.shareSettings) {
-          writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings: cmd.shareSettings });
+          writeManagedManifest(realDir, { shareSettings, shareRules, shareTools, hashes: {} });
+        } else if (existingManifest.status === 'ok') {
+          const prev = existingManifest.manifest;
+          if (prev.shareSettings !== shareSettings || prev.shareRules !== shareRules || prev.shareTools !== shareTools) {
+            writeManagedManifest(realDir, { ...prev, shareSettings, shareRules, shareTools });
+          }
         }
       }
       const account = this.host.restoreManagedAccount(removedSame, { name });

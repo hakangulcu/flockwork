@@ -810,6 +810,7 @@ export interface AccountSharingState {
   unansweredCapabilities: SharingCapability[]; // newly added capabilities absent from decidedItems
   needsReview: boolean; // discovered on a later rescan after setup completed
   hasPreShare: boolean;
+  warning?: string | null; // non-fatal per-account inspection warning (e.g. unreadable folder)
 }
 
 export interface SetupState {
@@ -832,7 +833,7 @@ export type SharingPlanOp =
 export interface SharingPlanWarning {
   item: string;
   path: string;
-  reason: 'running_sessions' | 'edited_outside' | 'unreadable_manifest' | 'missing_folder';
+  reason: 'running_sessions' | 'edited_outside' | 'unreadable_manifest' | 'missing_folder' | 'circular_link';
   message: string;
 }
 

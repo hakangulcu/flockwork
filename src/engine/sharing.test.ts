@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SharingCapability } from '../shared/protocol.js';
-import { writeManagedManifest } from './adapters/gemini-common.js';
+import { syncSecondaryGeminiConfig, writeManagedManifest } from './adapters/gemini-common.js';
 import {
   APP_VERSION,
   applySharing,
@@ -393,5 +393,201 @@ describe('sharing planner, writer, undo and recovery', () => {
     expect(newGemPlan.ops.some((o) => o.kind === 'write' && o.key === '.zshenv')).toBe(true);
     expect(newGemPlan.ops.some((o) => o.kind === 'write' && o.key === '.gitconfig')).toBe(true);
     expect(newGemPlan.ruleNotes).toContain('Before each chat the safety rules, hooks, .zshenv and .gitconfig are brought up to date from ~/.gemini.');
+  });
+
+  it('handles leftover pending on retry and revert (3 & 4) and never throws on unreadable/non-dir account folders (5)', () => {
+    const home = makeHome();
+    const primary = path.join(home, '.claude');
+    fs.mkdirSync(primary, { recursive: true });
+    fs.writeFileSync(path.join(primary, 'settings.json'), '{"main":true}\n');
+
+    // #3 & #4: Simulate a half-applied pending manifest left behind after settings.json was moved to .pre-share and link failed.
+    const secRetry = path.join(home, '.claude-retry');
+    fs.mkdirSync(path.join(secRetry, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(secRetry, 'settings.json.pre-share'), '{"mine":true}\n');
+    const halfPending = {
+      version: 1,
+      provider: 'claude',
+      ops: [
+        { kind: 'set_aside', from: path.join(secRetry, 'settings.json'), to: path.join(secRetry, 'settings.json.pre-share') },
+        { kind: 'link', path: path.join(secRetry, 'settings.json'), target: path.join(primary, 'settings.json') },
+      ],
+      finalClaudeManifest: {
+        version: 1,
+        choices: { settings: true, tools: false, sessions: false },
+        links: ['settings.json'],
+        setAside: [{ origPath: path.join(secRetry, 'settings.json'), asidePath: path.join(secRetry, 'settings.json.pre-share') }],
+      },
+      deleteManifestWhenDone: false,
+    };
+    fs.writeFileSync(
+      path.join(secRetry, '.orchestrator-managed.json'),
+      JSON.stringify({ version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [], pending: halfPending }),
+    );
+    const accRetry = { id: 'c-retry', name: 'Claude Retry', provider: 'claude' as const, configDir: secRetry };
+
+    // Retry ON: plans linking settings.json, clears pending, AND keeps settings.json.pre-share recorded so unticking restores it!
+    const retryPlan = planSharing(accRetry, { settings: true, tools: false, sessions: false, separate: false }, home);
+    expect(retryPlan.ops.some((o) => o.kind === 'link' && o.item === 'settings.json')).toBe(true);
+    expect(applySharing(retryPlan, home).ok).toBe(true);
+    const afterRetryManifest = JSON.parse(fs.readFileSync(path.join(secRetry, '.orchestrator-managed.json'), 'utf8')) as {
+      pending?: unknown;
+      setAside?: { origPath: string; asidePath: string }[];
+    };
+    expect(afterRetryManifest.pending).toBeUndefined();
+    expect(afterRetryManifest.setAside).toEqual([
+      { origPath: path.join(secRetry, 'settings.json'), asidePath: path.join(secRetry, 'settings.json.pre-share') },
+    ]);
+    // Untick now restores settings.json.pre-share!
+    const undoAfterRetry = planSharing(accRetry, { settings: false, tools: false, sessions: false, separate: false }, home);
+    expect(applySharing(undoAfterRetry, home).ok).toBe(true);
+    expect(fs.readFileSync(path.join(secRetry, 'settings.json'), 'utf8')).toBe('{"mine":true}\n');
+
+    // #4: User goes back to old choice (OFF) while leftover pending exists -> restores .pre-share AND clears pending (even when empty plan)!
+    const secRevert = path.join(home, '.claude-revert');
+    fs.mkdirSync(path.join(secRevert, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(secRevert, 'settings.json'), '{"mine":true}\n');
+    fs.writeFileSync(
+      path.join(secRevert, '.orchestrator-managed.json'),
+      JSON.stringify({
+        version: 1,
+        choices: { settings: false, tools: false, sessions: false },
+        links: [],
+        setAside: [],
+        pending: {
+          ...halfPending,
+          ops: [
+            { kind: 'set_aside', from: path.join(secRevert, 'settings.json'), to: path.join(secRevert, 'settings.json.pre-share') },
+            { kind: 'link', path: path.join(secRevert, 'settings.json'), target: path.join(primary, 'settings.json') },
+          ],
+          finalClaudeManifest: {
+            version: 1,
+            choices: { settings: true, tools: false, sessions: false },
+            links: ['settings.json'],
+            setAside: [{ origPath: path.join(secRevert, 'settings.json'), asidePath: path.join(secRevert, 'settings.json.pre-share') }],
+          },
+        },
+      }),
+    );
+    const accRevert = { id: 'c-revert', name: 'Claude Revert', provider: 'claude' as const, configDir: secRevert };
+    const revertPlan = planSharing(accRevert, { settings: false, tools: false, sessions: false, separate: false }, home);
+    expect(applySharing(revertPlan, home).ok).toBe(true);
+    // Old pending MUST be gone so next start does NOT link settings.json!
+    expect(recoverPendingSharing(accRevert, home)).toBe(false);
+    expect(fs.lstatSync(path.join(secRevert, 'settings.json')).isSymbolicLink()).toBe(false);
+
+    // #5: A regular file where an account folder is expected (ENOTDIR) or unreadable dir (EACCES) must NEVER throw in inspectAccountSharing or planSharing.
+    const fileInsteadOfDir = path.join(home, '.claude-file');
+    fs.writeFileSync(fileInsteadOfDir, 'not a folder');
+    const brokenAcc = { id: 'c-file', name: 'Claude File', provider: 'claude' as const, configDir: fileInsteadOfDir };
+    expect(() => inspectAccountSharing(brokenAcc, home, undefined, null)).not.toThrow();
+    const brokenPlan = planSharing(brokenAcc, { settings: true, tools: false, sessions: false, separate: false }, home);
+    expect(brokenPlan.ops).toEqual([]);
+    expect(brokenPlan.warnings.length).toBeGreaterThan(0);
+
+    const lockedDir = path.join(home, '.claude-locked');
+    fs.mkdirSync(lockedDir, { recursive: true });
+    fs.chmodSync(lockedDir, 0o000);
+    try {
+      const lockedAcc = { id: 'c-locked', name: 'Claude Locked', provider: 'claude' as const, configDir: lockedDir };
+      expect(() => inspectAccountSharing(lockedAcc, home, undefined, null)).not.toThrow();
+      expect(inspectAccountSharing(lockedAcc, home, undefined, null).warning).toBeTruthy();
+      const lockedPlan = planSharing(lockedAcc, { settings: true, tools: false, sessions: false, separate: false }, home);
+      expect(lockedPlan.ops).toEqual([]);
+      expect(lockedPlan.warnings.length).toBeGreaterThan(0);
+    } finally {
+      fs.chmodSync(lockedDir, 0o700);
+    }
+
+    // #3 live rollback newest-first when apply throws mid-way (after set_aside, before link):
+    const secRollback = path.join(home, '.claude-rb');
+    fs.mkdirSync(path.join(secRollback, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(secRollback, 'settings.json'), '{"keep":1}\n');
+    const accRb = { id: 'c-rb', name: 'Claude RB', provider: 'claude' as const, configDir: secRollback };
+    const rbPlan = planSharing(accRb, { settings: true, tools: false, sessions: false, separate: false }, home);
+    const symlinkSpy = vi.spyOn(fs, 'symlinkSync').mockImplementation(() => {
+      const e = new Error('EPERM') as NodeJS.ErrnoException;
+      e.code = 'EPERM';
+      throw e;
+    });
+    try {
+      expect(() => applySharing(rbPlan, home)).toThrow(/EPERM/);
+    } finally {
+      symlinkSpy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(secRollback, 'settings.json'), 'utf8')).toBe('{"keep":1}\n');
+    expect(fs.existsSync(path.join(secRollback, 'settings.json.pre-share'))).toBe(false);
+    expect(fs.existsSync(path.join(secRollback, '.orchestrator-managed.json'))).toBe(false);
+
+    // #6 circular link guard (main item links into secondary account folder):
+    const circHome = makeHome();
+    const circPrimary = path.join(circHome, '.claude');
+    const circSec = path.join(circHome, '.claude-work');
+    fs.mkdirSync(circPrimary, { recursive: true });
+    fs.mkdirSync(path.join(circSec, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(circSec, 'settings.json'), '{"real":true}\n');
+    fs.symlinkSync(path.join(circSec, 'settings.json'), path.join(circPrimary, 'settings.json'));
+    const circAcc = { id: 'c-circ', name: 'Claude Work', provider: 'claude' as const, configDir: circSec };
+    const circPlan = planSharing(circAcc, { settings: true, tools: false, sessions: false, separate: false }, circHome);
+    expect(circPlan.ops).toEqual([]);
+    expect(circPlan.warnings.some((w) => w.reason === 'circular_link')).toBe(true);
+    expect(fs.readFileSync(path.join(circSec, 'settings.json'), 'utf8')).toBe('{"real":true}\n');
+
+    // Small 1: set aside twice (.pre-share and .pre-share.2) -> unticking restores the LAST (.pre-share.2) one:
+    const twiceDir = path.join(home, '.claude-twice');
+    fs.mkdirSync(path.join(twiceDir, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(twiceDir, 'settings.json'), '{"v":1}\n');
+    const twiceAcc = { id: 'c-twice', name: 'Claude Twice', provider: 'claude' as const, configDir: twiceDir };
+    expect(applySharing(planSharing(twiceAcc, { settings: true, tools: false, sessions: false, separate: false }, home), home).ok).toBe(true);
+    // Replace symlink with a newer real file, then share again -> sets aside to .pre-share.2
+    fs.unlinkSync(path.join(twiceDir, 'settings.json'));
+    fs.writeFileSync(path.join(twiceDir, 'settings.json'), '{"v":2}\n');
+    expect(applySharing(planSharing(twiceAcc, { settings: true, tools: false, sessions: false, separate: false }, home), home).ok).toBe(true);
+    expect(fs.existsSync(path.join(twiceDir, 'settings.json.pre-share.2'))).toBe(true);
+    // Untick -> must restore v2 (newest), not v1!
+    expect(applySharing(planSharing(twiceAcc, { settings: false, tools: false, sessions: false, separate: false }, home), home).ok).toBe(true);
+    expect(fs.readFileSync(path.join(twiceDir, 'settings.json'), 'utf8')).toBe('{"v":2}\n');
+
+    // Small 2 & 3 + #3 Gemini pending: symlinked settings.json left alone; hand-made Gemini link without manifest stays on chat start;
+    // and Gemini chat start with pending keeps the new link.
+    const gHome = makeHome();
+    fs.mkdirSync(path.join(gHome, '.gemini', 'antigravity-cli'), { recursive: true });
+    fs.mkdirSync(path.join(gHome, '.gemini', 'config', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(gHome, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({ permissions: { deny: ['rm -rf /'], allow: ['Read'] } }));
+    const gSec = path.join(gHome, '.gemini-work');
+    fs.mkdirSync(path.join(gSec, '.gemini', 'antigravity-cli'), { recursive: true });
+    fs.mkdirSync(path.join(gSec, '.gemini', 'config'), { recursive: true });
+    const extTarget = path.join(gHome, 'my-settings.json');
+    fs.writeFileSync(extTarget, '{"custom":true}\n');
+    fs.symlinkSync(extTarget, path.join(gSec, '.gemini', 'antigravity-cli', 'settings.json'));
+    fs.symlinkSync(path.join(gHome, '.gemini', 'config', 'rules'), path.join(gSec, '.gemini', 'config', 'rules'));
+    const gAcc = { id: 'g-work', name: 'Gemini Work', provider: 'gemini' as const, configDir: gSec };
+    // Hand-made link without manifest shows as linkedAlready
+    expect(inspectAccountSharing(gAcc, gHome, undefined, null).settings).toEqual({ on: true, linkedAlready: true });
+    // Plan warns about symlinked settings.json and emits NO sync_settings op
+    const gPlan = planSharing(gAcc, { settings: true, tools: false, sessions: false, separate: false }, gHome);
+    expect(gPlan.ops.some((o) => o.kind === 'sync_settings')).toBe(false);
+    expect(gPlan.warnings.some((w) => w.item === 'settings.json' && /symlink/i.test(w.message))).toBe(true);
+    // First chat start (syncSecondaryGeminiConfig) preserves BOTH the symlinked settings.json AND the hand-made rules link!
+    const syncRes = syncSecondaryGeminiConfig(gAcc, gHome);
+    expect(syncRes.warnings.some((w) => /symlink/i.test(w))).toBe(true);
+    expect(fs.lstatSync(path.join(gSec, '.gemini', 'antigravity-cli', 'settings.json')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(gSec, '.gemini', 'config', 'rules')).isSymbolicLink()).toBe(true);
+
+    // #3 Gemini chat start with leftover pending does NOT remove a newly created link
+    const gPend = path.join(gHome, '.gemini-pend');
+    fs.mkdirSync(path.join(gPend, '.gemini', 'config'), { recursive: true });
+    fs.mkdirSync(path.join(gPend, '.gemini', 'antigravity-cli'), { recursive: true });
+    fs.symlinkSync(path.join(gHome, '.gemini', 'config', 'rules'), path.join(gPend, '.gemini', 'config', 'rules'));
+    writeManagedManifest(gPend, {
+      shareSettings: false,
+      shareRules: false,
+      shareTools: false,
+      hashes: {},
+      links: ['config/rules'],
+      pending: { version: 1, provider: 'gemini', ops: [], deleteManifestWhenDone: false },
+    });
+    syncSecondaryGeminiConfig({ configDir: gPend }, gHome);
+    expect(fs.lstatSync(path.join(gPend, '.gemini', 'config', 'rules')).isSymbolicLink()).toBe(true);
   });
 });

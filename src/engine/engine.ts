@@ -894,6 +894,27 @@ export class Engine {
     return accountsCanTalk(aId, bId, this.chatsCrossAccount, (id) => this.accountGroup(id));
   }
 
+  // Single gate for putting any chat's name, text or relationship into another chat (or into a brief for viewerAccountId).
+  private visiblePeer(viewerAccountId: Id, peer: Chat | Id | null | undefined): Chat | undefined {
+    if (!peer) return undefined;
+    const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
+    if (!chat) return undefined;
+    return this.canChatsTalk(viewerAccountId, chat.accountId) ? chat : undefined;
+  }
+
+  private visibleMessage(viewerAccountId: Id, m: Message): boolean {
+    if (m.from !== 'user' && m.from !== 'app' && !this.visiblePeer(viewerAccountId, m.from)) return false;
+    if (!this.visiblePeer(viewerAccountId, m.to)) return false;
+    if (m.replyTo) {
+      const orig = this.store.getMessage(m.replyTo);
+      if (orig) {
+        if (orig.from !== 'user' && orig.from !== 'app' && !this.visiblePeer(viewerAccountId, orig.from)) return false;
+        if (!this.visiblePeer(viewerAccountId, orig.to)) return false;
+      }
+    }
+    return true;
+  }
+
   private canAccountsMove(aId: Id, bId: Id): boolean {
     return accountsCanMove(aId, bId, (id) => this.accountGroup(id));
   }
@@ -930,7 +951,33 @@ export class Engine {
 
   // Ends open questions, queued tells and pair requests across accounts that can no longer talk,
   // notifying both sides with a plain note, as when a chat is removed.
+  // Cleans queued non-answer deliveries BEFORE ending asks so failAsk's failure letters (with answerTo) are never dropped.
   private closeWalledAsks(why: string): void {
+    // Pass 1: drop queued tells across the wall (never touching ask waiters or failure/answer letters) and close walled pairs.
+    for (const target of this.chats.values()) {
+      const tr = this.runtimes.get(target.id);
+      if (!tr) continue;
+      const keptQueue = [];
+      for (const d of tr.queue) {
+        if (!d.waiter && !d.answerTo && d.from !== 'user') {
+          const sender = this.chats.get(d.from);
+          if (sender && !this.canChatsTalk(sender.accountId, target.accountId)) {
+            this.undelivered(target, d.messageId, why);
+            continue;
+          }
+        }
+        keptQueue.push(d);
+      }
+      tr.queue = keptQueue;
+      for (const [reqId, pair] of [...tr.pairs]) {
+        const peer = this.chats.get(pair.to);
+        if (peer && !this.canChatsTalk(target.accountId, peer.accountId)) {
+          this.closePair(tr, reqId, why);
+        }
+      }
+    }
+
+    // Pass 2: end all open asks across the wall, sending failure letters to askers and plain notes to targets.
     const ended = new Set<AskRec>();
     const endRec = (rec: AskRec, asker: Chat, target: Chat) => {
       if (rec.done || ended.has(rec)) return;
@@ -955,6 +1002,7 @@ export class Engine {
         from: 'app',
         to: target.id,
         kind: 'note',
+        replyTo: rec.messageId,
         text: `The open question from "${asker.name}" ended: ${why}`,
         status: 'queued',
       });
@@ -981,24 +1029,6 @@ export class Engine {
       for (const rec of recs) {
         const asker = this.chats.get(rec.from);
         if (asker && !this.canChatsTalk(asker.accountId, target.accountId)) endRec(rec, asker, target);
-      }
-      const keptQueue = [];
-      for (const d of tr.queue) {
-        if (d.from !== 'user') {
-          const sender = this.chats.get(d.from);
-          if (sender && !this.canChatsTalk(sender.accountId, target.accountId)) {
-            this.undelivered(target, d.messageId, why);
-            continue;
-          }
-        }
-        keptQueue.push(d);
-      }
-      tr.queue = keptQueue;
-      for (const [reqId, pair] of [...tr.pairs]) {
-        const peer = this.chats.get(pair.to);
-        if (peer && !this.canChatsTalk(target.accountId, peer.accountId)) {
-          this.closePair(tr, reqId, why);
-        }
       }
     }
 
@@ -1775,10 +1805,8 @@ export class Engine {
 
   private instructionsFor(chat: Chat): string {
     const ruled = this.ruledFor(chat);
-    const rawCoder = ruled.task?.coderChatId ? this.chats.get(ruled.task.coderChatId) : undefined;
-    const rawParent = chat.parentId ? this.chats.get(chat.parentId) : undefined;
-    const coder = rawCoder && this.canChatsTalk(chat.accountId, rawCoder.accountId) ? rawCoder : undefined;
-    const parent = rawParent && this.canChatsTalk(chat.accountId, rawParent.accountId) ? rawParent : undefined;
+    const coder = this.visiblePeer(chat.accountId, ruled.task?.coderChatId);
+    const parent = this.visiblePeer(chat.accountId, chat.parentId);
     return buildInstructions({
       ...ruled,
       account: this.accountOf(chat),
@@ -3854,53 +3882,17 @@ export class Engine {
 
       let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
 
-      const buildFallbackBrief = (): { hasHistory: boolean; brief: string } => {
-        const transcript = this.store.lastTranscriptEvents(chat.id, 120);
-        const anyHistory =
-          !!srcSessionId ||
-          !!prevHandoff?.brief ||
-          !!prevHandoff?.geminiCopy?.fallbackBrief ||
-          transcript.length > 0 ||
-          !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
-          !!chat.needs?.length;
-        if (!anyHistory) return { hasHistory: false, brief: '' };
-        const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
-        const nameOf = (id: Id) => this.chats.get(id)?.name ?? this.removed.get(id)?.name ?? id;
-        const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
-        for (const a of r.outgoing.filter((x) => !x.done)) {
-          const m = this.store.getMessage(a.messageId);
-          openAsks.push({ direction: 'outgoing', peerName: nameOf(a.to), text: m?.text ?? '' });
-        }
-        const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
-        for (const a of incoming) {
-          const m = this.store.getMessage(a.messageId);
-          openAsks.push({ direction: 'incoming', peerName: nameOf(a.from), text: m?.text ?? '' });
-        }
-        const recentMessages = this.store.recentMessagesOf(chat.id, 6).map((m) => ({
-          from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
-          kind: m.kind,
-          text: m.text,
-          at: m.at,
-        }));
-        const brief = buildHandoverBrief(
-          {
-            chat,
-            fromAccount,
-            toAccount: freshTo,
-            project: this.projects.get(chat.projectId),
-            task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
-            parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
-            children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
-            openAsks,
-            recentMessages,
-            transcript,
-            historyPath,
-            why: opts.why,
-          },
-          nameOf,
+      const buildFallbackBrief = (): { hasHistory: boolean; brief: string } =>
+        this.buildSafeBrief(
+          chat,
+          fromAccount,
+          freshTo,
+          srcAccount,
+          srcSessionId,
+          opts.why,
+          r,
+          !!prevHandoff?.brief || !!prevHandoff?.geminiCopy?.fallbackBrief,
         );
-        return { hasHistory: true, brief };
-      };
 
       let mode: 'fork' | 'brief' = 'brief';
       let forkFallback = false;
@@ -4077,6 +4069,8 @@ export class Engine {
         if (opts.why === 'user') r.triedAccounts.clear();
         else this.notify(chat, `${chat.name} moved to ${freshTo.name}`, `${limitWho} hit its limit. ${howText || 'Continuing there.'}`);
       });
+      // Close any asks/tells/pairs that now cross the wall after moving accounts (manual or automatic handover).
+      this.closeWalledAsks(`"${chat.name}" moved to another account.`);
       // An unstarted Gemini copy goes only AFTER the new state is safely committed: its source may be the only other one.
       if (oldGeminiCopy) {
         removeGeminiCopy(oldGeminiCopy.copiedDbPath, oldGeminiCopy.copiedBrainPath, oldGeminiCopy.sourceDbPath);
@@ -4091,6 +4085,78 @@ export class Engine {
       this.ensureProcess(chat);
     }
     return { ...chat };
+  }
+
+  // Builds a handover/fresh-chat summary omitting every chat, message and relationship walled off from toAccount.
+  private buildSafeBrief(
+    chat: Chat,
+    fromAccount: Account,
+    toAccount: Account,
+    srcAccount: Pick<Account, 'id' | 'name' | 'provider' | 'configDir'>,
+    srcSessionId: string | null,
+    why: 'user' | 'limit',
+    r: Runtime,
+    hasExtraHistory = false,
+  ): { hasHistory: boolean; brief: string } {
+    const viewerAccountId = toAccount.id;
+    const rawTranscript = this.store.lastTranscriptEvents(chat.id, 120);
+    const transcript = rawTranscript.filter((ev) => {
+      if (ev.item.type === 'user_text' && ev.item.from !== 'user' && ev.item.from !== 'app') {
+        return !!this.visiblePeer(viewerAccountId, ev.item.from);
+      }
+      return true;
+    });
+    const anyHistory =
+      !!srcSessionId ||
+      hasExtraHistory ||
+      transcript.length > 0 ||
+      !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
+      !!chat.needs?.length;
+    if (!anyHistory) return { hasHistory: false, brief: '' };
+
+    const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
+    const nameOf = (id: Id) => this.visiblePeer(viewerAccountId, id)?.name ?? 'another chat';
+    const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
+    for (const a of r.outgoing.filter((x) => !x.done)) {
+      const peer = this.visiblePeer(viewerAccountId, a.to);
+      if (!peer) continue;
+      const m = this.store.getMessage(a.messageId);
+      openAsks.push({ direction: 'outgoing', peerName: peer.name, text: m?.text ?? '' });
+    }
+    const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
+    for (const a of incoming) {
+      const peer = this.visiblePeer(viewerAccountId, a.from);
+      if (!peer) continue;
+      const m = this.store.getMessage(a.messageId);
+      openAsks.push({ direction: 'incoming', peerName: peer.name, text: m?.text ?? '' });
+    }
+    const recentMessages = this.store
+      .recentMessagesOf(chat.id, 6)
+      .filter((m) => this.visibleMessage(viewerAccountId, m))
+      .map((m) => ({
+        from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
+        kind: m.kind,
+        text: m.text,
+        at: m.at,
+      }));
+    const brief = buildHandoverBrief(
+      {
+        chat,
+        fromAccount,
+        toAccount,
+        project: this.projects.get(chat.projectId),
+        task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
+        parent: this.visiblePeer(viewerAccountId, chat.parentId),
+        children: [...this.chats.values()].filter((c) => c.parentId === chat.id && !!this.visiblePeer(viewerAccountId, c)),
+        openAsks,
+        recentMessages,
+        transcript,
+        historyPath,
+        why,
+      },
+      nameOf,
+    );
+    return { hasHistory: true, brief };
   }
 
   // Where a previous session's full history lives on disk, only if the file actually exists.
@@ -4127,44 +4193,9 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
-      const transcript = this.store.lastTranscriptEvents(chat.id, 120);
-      const hasHistory = !!chat.sessionId || transcript.length > 0 || !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst);
-      const nameOf = (id: Id) => this.chats.get(id)?.name ?? this.removed.get(id)?.name ?? id;
-      const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
-      for (const a of r.outgoing.filter((x) => !x.done)) {
-        const m = this.store.getMessage(a.messageId);
-        openAsks.push({ direction: 'outgoing', peerName: nameOf(a.to), text: m?.text ?? '' });
-      }
-      const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
-      for (const a of incoming) {
-        const m = this.store.getMessage(a.messageId);
-        openAsks.push({ direction: 'incoming', peerName: nameOf(a.from), text: m?.text ?? '' });
-      }
-      const recentMessages = this.store.recentMessagesOf(chat.id, 6).map((m) => ({
-        from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
-        kind: m.kind,
-        text: m.text,
-        at: m.at,
-      }));
-      const brief = hasHistory
-        ? buildHandoverBrief(
-            {
-              chat,
-              fromAccount: account,
-              toAccount: account,
-              project: this.projects.get(chat.projectId),
-              task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
-              parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
-              children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
-              openAsks,
-              recentMessages,
-              transcript,
-              historyPath: this.historyFileOf(account, chat.sessionId, chat.cwd),
-              why: 'user',
-            },
-            nameOf,
-          )
-        : '';
+      const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r);
+      const hasHistory = built.hasHistory;
+      const brief = built.brief;
       const defaultCtx =
         account.models.find((m) => m.id === chat.model)?.contextWindow ??
         (account.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
@@ -5177,11 +5208,10 @@ export class Engine {
     const rules = this.rulesFor(caller.projectId, caller.taskId);
     const now = this.now();
     const chats = [...this.chats.values()]
-      .filter((c) => c.id === caller.id || (this.canChatsTalk(caller.accountId, c.accountId) && !this.hiddenReason(rules, c)))
+      .filter((c) => c.id === caller.id || (!!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)))
       .map((c) => {
         const account = this.accounts.get(c.accountId);
-        const rawMaster = c.parentId ? this.chats.get(c.parentId) : undefined;
-        const master = rawMaster && this.canChatsTalk(caller.accountId, rawMaster.accountId) ? rawMaster : undefined;
+        const master = this.visiblePeer(caller.accountId, c.parentId);
         return {
           id: c.id,
           name: c.name,
@@ -5247,8 +5277,7 @@ export class Engine {
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
       .map((t) => {
-        const coderChat = t.coderChatId ? this.chats.get(t.coderChatId) : undefined;
-        const visibleCoder = coderChat && this.canChatsTalk(caller.accountId, coderChat.accountId) ? coderChat.name : null;
+        const visibleCoder = this.visiblePeer(caller.accountId, t.coderChatId)?.name ?? null;
         return {
           id: t.id,
           name: t.name,
@@ -5324,7 +5353,7 @@ export class Engine {
 
   // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.
   private mayHelp(caller: Chat, chat: Chat, rules: MergedRules): boolean {
-    if (!this.canChatsTalk(caller.accountId, chat.accountId)) return false;
+    if (!this.visiblePeer(caller.accountId, chat)) return false;
     const r = this.runtimes.get(chat.id);
     const limited = chat.state === 'account_limit' || (!!r?.limit && r.limit.until > this.now());
     if (chat.state === 'stopped' || chat.openElsewhere || chat.screenWaits || r?.needsPermission || r?.userQuestions.size || limited || this.doneText(chat)) return false;
@@ -5343,9 +5372,13 @@ export class Engine {
     const since = Date.now();
     let target = await this.arrives(caller, this.meant(caller, args.chat));
     for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, signal);
+    const wallBeforeHandover = this.chatWallReason(caller.accountId, target.accountId);
+    if (wallBeforeHandover) throw new ToolError(`Refused: cannot reach that chat because ${wallBeforeHandover}.`);
     const targetBlock = this.chatLimitBlock(target);
     if (targetBlock.blocked && this.handoverEnabled(target)) {
       const moved = await this.tryLazyHandover(target);
+      const wallAfterHandover = this.chatWallReason(caller.accountId, target.accountId);
+      if (wallAfterHandover) throw new ToolError(`Refused: cannot reach that chat because ${wallAfterHandover}.`);
       const still = !moved ? this.chatLimitBlock(target) : null;
       if (still?.blocked && !this.limitText(target) && target.state !== 'stopped' && !this.doneText(target)) {
         this.stopAtNoLimit(target, this.runtime(target.id), false, still.resetsAt, still.model);
@@ -5671,6 +5704,8 @@ export class Engine {
     const since = Date.now();
     let target = await this.arrives(caller, args.chat);
     for (let word; (word = this.needsWord(caller, target, 'tell')); ) target = await this.userSaysYes(caller, target, word, since, signal);
+    const wallBeforeHandover = this.chatWallReason(caller.accountId, target.accountId);
+    if (wallBeforeHandover) throw new ToolError(`Refused: cannot reach that chat because ${wallBeforeHandover}.`);
     const open = this.runtime(caller.id).during.filter((x) => x.rec.from === target.id && !x.rec.done);
     const asked = args.ticket ? open.find((x) => short(x.rec.id) === short(args.ticket!.trim())) : open.length === 1 ? open[0] : undefined;
     if (asked) return this.answerNow(caller, asked, args, signal);
@@ -5681,6 +5716,8 @@ export class Engine {
     const targetBlock = this.chatLimitBlock(target);
     if (targetBlock.blocked && this.handoverEnabled(target)) {
       const moved = await this.tryLazyHandover(target);
+      const wallAfterHandover = this.chatWallReason(caller.accountId, target.accountId);
+      if (wallAfterHandover) throw new ToolError(`Refused: cannot reach that chat because ${wallAfterHandover}.`);
       const still = !moved ? this.chatLimitBlock(target) : null;
       if (still?.blocked && !this.limitText(target) && target.state !== 'stopped' && !this.doneText(target)) {
         this.stopAtNoLimit(target, this.runtime(target.id), false, still.resetsAt, still.model);
@@ -6368,7 +6405,8 @@ export class Engine {
     const waited = this.closeMergeNeeds(task);
     for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
-    for (const id of [coder?.id, coder?.parentId]) {
+    const coderParent = coder ? this.visiblePeer(coder.accountId, coder.parentId) : undefined;
+    for (const id of [coder?.id, coderParent?.id]) {
       if (id && this.chats.has(id) && !waited.some((w) => w.chat.id === id)) this.newMessage({ from: 'app', to: id, kind: 'note', text: said, status: 'queued' });
     }
   }
@@ -6740,9 +6778,10 @@ export class Engine {
   // Keeps what the user wrote to a chat.
   private fromUser(chat: Chat, text: string, images?: Delivery['images']): Delivery {
     const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
-    if (chat.parentId && this.chats.has(chat.parentId)) {
+    const parent = chat.parentId ? this.chats.get(chat.parentId) : undefined;
+    if (parent && this.visiblePeer(parent.accountId, chat)) {
       // Its master reads this on its next turn, without being woken.
-      this.newMessage({ from: 'app', to: chat.parentId, kind: 'note', text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
+      this.newMessage({ from: 'app', to: parent.id, kind: 'note', replyTo: message.id, text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
     }
     return { text, from: 'user', waiter: null, messageId: message.id, images };
   }
@@ -6898,7 +6937,7 @@ export class Engine {
     const stopped = [this.stopChat(chat, `The user removed "${chat.name}" from the app.`), this.endShells((id) => id === chat.id, 'The chat was removed')];
     for (const child of this.chats.values()) {
       if (child.parentId !== chat.id) continue;
-      child.parentId = chat.parentId;
+      child.parentId = this.visiblePeer(child.accountId, chat.parentId)?.id ?? null;
       this.saveChat(child);
     }
     for (const task of this.tasks.values()) {
@@ -6995,12 +7034,12 @@ export class Engine {
     }
     if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
     if (to.parentId === from.id) {
-      to.parentId = from.parentId;
+      to.parentId = this.visiblePeer(to.accountId, from.parentId)?.id ?? null;
       this.saveChat(to);
     }
     const team: Chat[] = [];
     for (const child of this.chats.values()) {
-      if (child.parentId === from.id && child.id !== to.id) {
+      if (child.parentId === from.id && child.id !== to.id && this.visiblePeer(to.accountId, child)) {
         child.parentId = to.id;
         this.saveChat(child);
         team.push(child);
@@ -7011,15 +7050,20 @@ export class Engine {
     const fr = this.runtime(from.id);
     // Its own running asks: all of them move when it is in no turn, as nobody else would go on with them. In a turn it may
     // still use those to chats outside its team. An ask to the heir itself ends: it is the heir's own job now.
-    const own = [...fr.outgoing, ...fr.left];
+    const own = [...fr.outgoing, ...fr.left].filter((a) => !!this.visiblePeer(to.accountId, a.to));
     const toHeir = (a: AskRec) => !fr.inTurn && own.includes(a) && a.to === to.id;
     const moves = (a: AskRec) => own.includes(a) && a.to !== to.id && (!fr.inTurn || (!a.question && team.some((c) => c.id === a.to)));
     // A notice on an ask that stays with the old master stays too: it wakes the jobs which wait for that ask.
-    const moving = fr.queue.filter((d) => d.from !== 'user' && (!d.about || d.about.some(moves)));
+    const moving = fr.queue.filter(
+      (d) =>
+        d.from !== 'user' &&
+        (d.from === 'app' || !!this.visiblePeer(to.accountId, d.from)) &&
+        (!d.about || d.about.some(moves)),
+    );
     fr.queue = fr.queue.filter((d) => !moving.includes(d));
-    const questions = [...fr.questions, ...fr.during.map((x) => x.rec)].filter((q) => !q.done);
-    fr.questions = [];
-    fr.during = [];
+    const questions = [...fr.questions, ...fr.during.map((x) => x.rec)].filter((q) => !q.done && !!this.visiblePeer(to.accountId, q.from));
+    fr.questions = fr.questions.filter((q) => !questions.includes(q));
+    fr.during = fr.during.filter((x) => !questions.includes(x.rec));
     // Askers that wait for an answer which goes to the heir now get theirs from it, with what the old master replied.
     const goes = (a: AskRec) => moving.some((d) => d.answerTo === a) || moves(a);
     for (const job of fr.jobs.filter((j) => !j.active && j.needs.some((a) => goes(a) || toHeir(a)))) {
@@ -7067,7 +7111,11 @@ export class Engine {
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
-    for (const n of this.store.messagesTo(from.id, 'note', 'queued')) if (!own.some((a) => a.messageId === n.replyTo) && !fr.given?.includes(n.id)) this.saveMessage({ ...n, to: to.id });
+    for (const n of this.store.messagesTo(from.id, 'note', 'queued')) {
+      if (own.some((a) => a.messageId === n.replyTo) || fr.given?.includes(n.id)) continue;
+      if (!this.visibleMessage(to.accountId, n)) continue;
+      this.saveMessage({ ...n, to: to.id });
+    }
 
     for (const a of own.filter(toHeir)) this.cancelAsk(a, `The user handed the master role of "${from.name}" to "${to.name}": this is its own job now.`);
     // The asks that move: the answers go to the new master, and a call still waiting ends now.
@@ -7107,7 +7155,11 @@ export class Engine {
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
     const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
     const line = (c: Chat) => {
-      const last = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
+      const rawLast = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
+      const last =
+        rawLast && (rawLast.from === 'user' || rawLast.from === 'app' || !!this.visiblePeer(to.accountId, rawLast.from))
+          ? rawLast
+          : undefined;
       const open = (openAsks.get(c.id) ?? []).map((rec) => {
         const m = this.store.getMessage(rec.messageId);
         return `open ask ${quote(m?.text ?? '')} (${rec.from === to.id ? `ticket ${short(rec.id)}: its answer comes to you` : `still runs for "${from.name}": its answer goes there, so do not ask it again`})`;
@@ -7118,7 +7170,11 @@ export class Engine {
         ...open,
       ].join('; ');
     };
-    const others = [...openAsks.keys()].flatMap((id) => (team.some((c) => c.id === id) ? [] : (this.chats.get(id) ?? [])));
+    const others = [...openAsks.keys()].flatMap((id) => {
+      if (team.some((c) => c.id === id)) return [];
+      const peer = this.visiblePeer(to.accountId, id);
+      return peer && this.chats.has(peer.id) ? [peer] : [];
+    });
     // The job goes with the role: what the user asked the old master from the message whose turn formed this team (its
     // last message before the first child), and everything after (else its last few messages); and its last report.
     const teamSince = team.map((c) => c.createdAt).sort()[0];

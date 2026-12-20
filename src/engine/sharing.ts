@@ -28,6 +28,7 @@ import {
   ZSHENV_SHIM,
   buildSafeGitConfigContent,
   geminiHome,
+  isCircularSharePath,
   isEmptyManagedContent,
   isSecondaryGemini,
   planSecondarySettingsJson,
@@ -213,13 +214,20 @@ export function displayPath(full: string, home: string): string {
   return normFull;
 }
 
-function lstatOrNull(p: string): fs.Stats | null {
+function lstatSafe(p: string): { stat: fs.Stats | null; error: NodeJS.ErrnoException | null } {
   try {
-    return fs.lstatSync(p);
+    return { stat: fs.lstatSync(p), error: null };
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw err;
+    const e = err as NodeJS.ErrnoException;
+    if (e.code === 'ENOENT') return { stat: null, error: null };
+    return { stat: null, error: e };
   }
+}
+
+function lstatOrNull(p: string): fs.Stats | null {
+  const { stat, error } = lstatSafe(p);
+  if (error) throw error;
+  return stat;
 }
 
 function existsLstat(p: string): boolean {
@@ -232,6 +240,27 @@ function isDir(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+function folderAccessError(dir: string, label: string): string | null {
+  const { stat, error } = lstatSafe(dir);
+  if (error) return `Cannot inspect ${label} (${error.code ?? 'error'}).`;
+  if (!stat) return null;
+  if (!isDir(dir)) return `${label} is not a folder.`;
+  try {
+    fs.accessSync(dir, fs.constants.R_OK | fs.constants.X_OK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return `Cannot read ${label}${code ? ` (${code})` : ''}.`;
+  }
+  return null;
+}
+
+function findLastAsideIndex(list: readonly AsideItem[], origPath: string): number {
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]!.origPath === origPath) return i;
+  }
+  return -1;
 }
 
 // True when `dst` is a symlink whose target resolves to `expectedTarget`.
@@ -399,26 +428,151 @@ export function inspectAccountSharing(
     };
   }
 
-  if (account.provider === 'claude') {
-    const mState = readClaudeManifestState(fullDir);
-    const manifest = mState.status === 'ok' ? mState.manifest : null;
-    const ownedLinks = new Set(manifest?.links ?? []);
+  const makeWarnState = (warning: string): AccountSharingState => ({
+    accountId: account.id,
+    isSecondary: true,
+    folder,
+    primaryFolder,
+    settings: off,
+    tools: off,
+    sessions: off,
+    separate,
+    group,
+    decidedAt: consent?.decidedAt ?? null,
+    unansweredCapabilities: unanswered,
+    needsReview,
+    hasPreShare: false,
+    warning,
+  });
 
-    const inspectGroup = (items: readonly string[], cap: 'settings' | 'tools' | 'sessions'): CapabilityDiskState => {
-      let anyLinked = false;
+  if (account.provider === 'claude') {
+    const accessErr = folderAccessError(fullDir, folder);
+    if (accessErr) return makeWarnState(accessErr);
+    try {
+      const mState = readClaudeManifestState(fullDir);
+      const manifest = mState.status === 'ok' ? mState.manifest : null;
+      const ownedLinks = new Set(manifest?.links ?? []);
+
+      const inspectGroup = (items: readonly string[], cap: 'settings' | 'tools' | 'sessions'): CapabilityDiskState => {
+        let anyLinked = false;
+        let anyUnclaimed = false;
+        let anyPrimaryExists = false;
+        for (const item of items) {
+          const src = path.join(primaryRoot, item);
+          const dst = path.join(fullDir, item);
+          if (existsLstat(src)) anyPrimaryExists = true;
+          if (isSymlinkTo(dst, src)) {
+            anyLinked = true;
+            if (!ownedLinks.has(item)) anyUnclaimed = true;
+          }
+        }
+        if (anyLinked) return { on: true, linkedAlready: anyUnclaimed };
+        if (!anyPrimaryExists && manifest?.choices[cap] === true) return { on: true, linkedAlready: false };
+        return { on: false, linkedAlready: false };
+      };
+
+      const hasPreShare = (manifest?.setAside ?? []).some((a) => existsLstat(a.asidePath));
+      return {
+        accountId: account.id,
+        isSecondary: true,
+        folder,
+        primaryFolder,
+        settings: inspectGroup(CLAUDE_SETTINGS_ITEMS, 'settings'),
+        tools: inspectGroup(CLAUDE_TOOLS_ITEMS, 'tools'),
+        sessions: inspectGroup(CLAUDE_SESSIONS_ITEMS, 'sessions'),
+        separate,
+        group,
+        decidedAt: consent?.decidedAt ?? null,
+        unansweredCapabilities: unanswered,
+        needsReview,
+        hasPreShare,
+      };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return makeWarnState(`Cannot inspect ${folder}${code ? ` (${code})` : ''}.`);
+    }
+  }
+
+  // Secondary Gemini
+  const agyHome = geminiHome(account, home);
+  const dotGemini = path.join(agyHome, '.gemini');
+  const gemAccessErr =
+    folderAccessError(agyHome, folder) ??
+    folderAccessError(dotGemini, displayPath(dotGemini, home)) ??
+    folderAccessError(path.join(dotGemini, 'config'), displayPath(path.join(dotGemini, 'config'), home)) ??
+    folderAccessError(path.join(dotGemini, 'antigravity-cli'), displayPath(path.join(dotGemini, 'antigravity-cli'), home));
+  if (gemAccessErr) return makeWarnState(gemAccessErr);
+
+  try {
+    const mState = readManagedManifestState(agyHome);
+    const manifest = mState.status === 'ok' ? mState.manifest : null;
+    const resolved = resolvedGeminiSharing(manifest);
+    const ownedLinks = new Set(manifest?.links ?? []);
+    const legacyShared = manifest !== null && manifest.links === undefined && manifest.shareSettings === true;
+
+    const inspectGeminiGroup = (
+      dirs: readonly string[],
+      managedFile: 'AGENTS.md' | 'mcp_config.json',
+      cap: 'settings' | 'tools',
+    ): CapabilityDiskState => {
+      let anyActive = false;
       let anyUnclaimed = false;
       let anyPrimaryExists = false;
-      for (const item of items) {
-        const src = path.join(primaryRoot, item);
-        const dst = path.join(fullDir, item);
-        if (existsLstat(src)) anyPrimaryExists = true;
+
+      for (const rel of dirs) {
+        const src = path.join(primaryRoot, rel);
+        const dst = path.join(dotGemini, rel);
+        if (isDir(src)) anyPrimaryExists = true;
         if (isSymlinkTo(dst, src)) {
-          anyLinked = true;
-          if (!ownedLinks.has(item)) anyUnclaimed = true;
+          anyActive = true;
+          if (!ownedLinks.has(rel) && !legacyShared) anyUnclaimed = true;
         }
       }
-      if (anyLinked) return { on: true, linkedAlready: anyUnclaimed };
-      if (!anyPrimaryExists && manifest?.choices[cap] === true) return { on: true, linkedAlready: false };
+
+      const srcFile = path.join(primaryRoot, 'config', managedFile);
+      const dstFile = path.join(dotGemini, 'config', managedFile);
+      if (existsLstat(srcFile)) anyPrimaryExists = true;
+      if (isSymlinkTo(dstFile, srcFile)) {
+        anyActive = true;
+        anyUnclaimed = true;
+      } else if (manifest?.hashes[managedFile]) {
+        const st = lstatOrNull(dstFile);
+        if (st && !st.isSymbolicLink() && st.isFile()) {
+          try {
+            if (sha256(fs.readFileSync(dstFile, 'utf8')) === manifest.hashes[managedFile]) anyActive = true;
+          } catch {
+            // ignore unreadable
+          }
+        }
+      }
+
+      if (cap === 'settings') {
+        const primarySettingsPath = path.join(primaryRoot, 'antigravity-cli', 'settings.json');
+        const secSettingsPath = path.join(dotGemini, 'antigravity-cli', 'settings.json');
+        try {
+          if (existsLstat(primarySettingsPath)) {
+            const parsed = JSON.parse(fs.readFileSync(primarySettingsPath, 'utf8')) as { permissions?: { allow?: unknown[] } };
+            if (Array.isArray(parsed?.permissions?.allow) && parsed.permissions.allow.length > 0) anyPrimaryExists = true;
+          }
+        } catch {
+          // ignore invalid json during read-only status
+        }
+        const secSt = lstatOrNull(secSettingsPath);
+        if ((manifest?.appliedSettings?.allow?.length ?? 0) > 0 && secSt && !secSt.isSymbolicLink() && secSt.isFile()) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(secSettingsPath, 'utf8')) as { permissions?: { allow?: unknown[] } };
+            const secAllow = new Set(Array.isArray(parsed?.permissions?.allow) ? parsed.permissions.allow : []);
+            if (manifest!.appliedSettings!.allow.some((r) => secAllow.has(r))) anyActive = true;
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (anyActive) return { on: true, linkedAlready: anyUnclaimed };
+      if (!anyPrimaryExists && (cap === 'settings' ? resolved.settings : resolved.tools)) {
+        return { on: true, linkedAlready: false };
+      }
       return { on: false, linkedAlready: false };
     };
 
@@ -428,9 +582,9 @@ export function inspectAccountSharing(
       isSecondary: true,
       folder,
       primaryFolder,
-      settings: inspectGroup(CLAUDE_SETTINGS_ITEMS, 'settings'),
-      tools: inspectGroup(CLAUDE_TOOLS_ITEMS, 'tools'),
-      sessions: inspectGroup(CLAUDE_SESSIONS_ITEMS, 'sessions'),
+      settings: inspectGeminiGroup(GEMINI_RULE_DIRS, 'AGENTS.md', 'settings'),
+      tools: inspectGeminiGroup(GEMINI_TOOL_DIRS, 'mcp_config.json', 'tools'),
+      sessions: off,
       separate,
       group,
       decidedAt: consent?.decidedAt ?? null,
@@ -438,98 +592,10 @@ export function inspectAccountSharing(
       needsReview,
       hasPreShare,
     };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return makeWarnState(`Cannot inspect ${folder}${code ? ` (${code})` : ''}.`);
   }
-
-  // Secondary Gemini
-  const agyHome = geminiHome(account, home);
-  const dotGemini = path.join(agyHome, '.gemini');
-  const mState = readManagedManifestState(agyHome);
-  const manifest = mState.status === 'ok' ? mState.manifest : null;
-  const resolved = resolvedGeminiSharing(manifest);
-  const ownedLinks = new Set(manifest?.links ?? []);
-  const legacyShared = manifest !== null && manifest.links === undefined && manifest.shareSettings === true;
-
-  const inspectGeminiGroup = (
-    dirs: readonly string[],
-    managedFile: 'AGENTS.md' | 'mcp_config.json',
-    cap: 'settings' | 'tools',
-  ): CapabilityDiskState => {
-    let anyActive = false;
-    let anyUnclaimed = false;
-    let anyPrimaryExists = false;
-
-    for (const rel of dirs) {
-      const src = path.join(primaryRoot, rel);
-      const dst = path.join(dotGemini, rel);
-      if (isDir(src)) anyPrimaryExists = true;
-      if (isSymlinkTo(dst, src)) {
-        anyActive = true;
-        if (!ownedLinks.has(rel) && !legacyShared) anyUnclaimed = true;
-      }
-    }
-
-    const srcFile = path.join(primaryRoot, 'config', managedFile);
-    const dstFile = path.join(dotGemini, 'config', managedFile);
-    if (existsLstat(srcFile)) anyPrimaryExists = true;
-    if (isSymlinkTo(dstFile, srcFile)) {
-      anyActive = true;
-      anyUnclaimed = true;
-    } else if (manifest?.hashes[managedFile]) {
-      const st = lstatOrNull(dstFile);
-      if (st && !st.isSymbolicLink() && st.isFile()) {
-        try {
-          if (sha256(fs.readFileSync(dstFile, 'utf8')) === manifest.hashes[managedFile]) anyActive = true;
-        } catch {
-          // ignore unreadable
-        }
-      }
-    }
-
-    if (cap === 'settings') {
-      const primarySettingsPath = path.join(primaryRoot, 'antigravity-cli', 'settings.json');
-      const secSettingsPath = path.join(dotGemini, 'antigravity-cli', 'settings.json');
-      try {
-        if (existsLstat(primarySettingsPath)) {
-          const parsed = JSON.parse(fs.readFileSync(primarySettingsPath, 'utf8')) as { permissions?: { allow?: unknown[] } };
-          if (Array.isArray(parsed?.permissions?.allow) && parsed.permissions.allow.length > 0) anyPrimaryExists = true;
-        }
-      } catch {
-        // ignore invalid json during read-only status
-      }
-      if ((manifest?.appliedSettings?.allow?.length ?? 0) > 0 && existsLstat(secSettingsPath)) {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(secSettingsPath, 'utf8')) as { permissions?: { allow?: unknown[] } };
-          const secAllow = new Set(Array.isArray(parsed?.permissions?.allow) ? parsed.permissions.allow : []);
-          if (manifest!.appliedSettings!.allow.some((r) => secAllow.has(r))) anyActive = true;
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    if (anyActive) return { on: true, linkedAlready: anyUnclaimed };
-    if (!anyPrimaryExists && (cap === 'settings' ? resolved.settings : resolved.tools)) {
-      return { on: true, linkedAlready: false };
-    }
-    return { on: false, linkedAlready: false };
-  };
-
-  const hasPreShare = (manifest?.setAside ?? []).some((a) => existsLstat(a.asidePath));
-  return {
-    accountId: account.id,
-    isSecondary: true,
-    folder,
-    primaryFolder,
-    settings: inspectGeminiGroup(GEMINI_RULE_DIRS, 'AGENTS.md', 'settings'),
-    tools: inspectGeminiGroup(GEMINI_TOOL_DIRS, 'mcp_config.json', 'tools'),
-    sessions: off,
-    separate,
-    group,
-    decidedAt: consent?.decidedAt ?? null,
-    unansweredCapabilities: unanswered,
-    needsReview,
-    hasPreShare,
-  };
 }
 
 /* ---------- disk fingerprinting (drift detection between plan and apply) ---------- */
@@ -537,7 +603,8 @@ export function inspectAccountSharing(
 // Fingerprints only what the plan depends on: existence, kind, symlink target, and content hash ONLY for files
 // that will be written, removed, or compared. Never records directory mtime or directory contents.
 function fingerprintPath(p: string, includeHash: boolean): string {
-  const st = lstatOrNull(p);
+  const { stat: st, error } = lstatSafe(p);
+  if (error) return `${p}:err:${error.code ?? 'unknown'}`;
   if (!st) return `${p}:missing`;
   if (st.isSymbolicLink()) {
     let target = '';
@@ -665,10 +732,50 @@ function planSharingInternal(
     };
   }
 
-  if (account.provider === 'claude') {
-    return planClaudeInternal(account, choices, fullDir, primaryRoot, home, opts, ruleNotes);
+  const makePlanError = (message: string, reason: SharingPlanWarning['reason'] = 'missing_folder'): InternalPlanResult => ({
+    plan: {
+      accountId: account.id,
+      accountName: account.name,
+      provider: account.provider,
+      configDir: fullDir,
+      folder,
+      isNew: false,
+      choices,
+      fingerprint: sha256(`err:${account.provider}:${fullDir}:${message}`),
+      ops: [],
+      warnings: [{ item: folder, path: fullDir, reason, message }],
+      ruleNotes:
+        account.provider === 'gemini'
+          ? [...ruleNotes, 'Before each chat the safety rules, hooks, .zshenv and .gitconfig are brought up to date from ~/.gemini.']
+          : ruleNotes,
+    },
+    pending: null,
+    manifestDir: null,
+  });
+
+  try {
+    if (account.provider === 'claude') {
+      return planClaudeInternal(account, choices, fullDir, primaryRoot, home, opts, ruleNotes);
+    }
+    return planGeminiInternal(account, choices, fullDir, primaryRoot, home, opts, ruleNotes);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return makePlanError(`Cannot inspect ${folder}${code ? ` (${code})` : ''}. Existing files are left untouched.`);
   }
-  return planGeminiInternal(account, choices, fullDir, primaryRoot, home, opts, ruleNotes);
+}
+
+function addAsideIfMissing(list: AsideItem[], item: AsideItem): void {
+  if (!list.some((a) => a.origPath === item.origPath && a.asidePath === item.asidePath)) {
+    list.push(item);
+  }
+}
+
+function removeAsideEntry(list: AsideItem[], origPath: string, asidePath: string): void {
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]!.origPath === origPath && list[i]!.asidePath === asidePath) {
+      list.splice(i, 1);
+    }
+  }
 }
 
 function planClaudeInternal(
@@ -681,19 +788,16 @@ function planClaudeInternal(
   ruleNotes: string[],
 ): InternalPlanResult {
   const folder = displayPath(dir, home);
-  const dirStat = lstatOrNull(dir);
-  const isNew = opts.isNew === true || !dirStat;
+  const { stat: dirStat, error: dirErr } = lstatSafe(dir);
+  const isNew = opts.isNew === true || (!dirStat && !dirErr);
   const ops: SharingPlanOp[] = [];
   const execOps: ExecOp[] = [];
   const warnings: SharingPlanWarning[] = [];
   const manifestPath = path.join(dir, MANAGED_MANIFEST);
   const fpEntries: string[] = [fingerprintPath(dir, false), fingerprintPath(manifestPath, true)];
 
-  if (!dirStat) {
-    ops.push({ kind: 'create_dir', path: dir, label: `Create folder ${folder}` });
-    execOps.push({ kind: 'create_dir', path: dir });
-    execOps.push({ kind: 'create_dir', path: path.join(dir, 'projects') });
-  } else if (!isDir(dir)) {
+  const accessErr = folderAccessError(dir, folder);
+  if (accessErr) {
     return {
       plan: {
         accountId: account.id,
@@ -705,12 +809,18 @@ function planClaudeInternal(
         choices,
         fingerprint: sha256(fpEntries.sort().join('\n')),
         ops: [],
-        warnings: [{ item: folder, path: dir, reason: 'missing_folder', message: `${folder} is not a folder.` }],
+        warnings: [{ item: folder, path: dir, reason: 'missing_folder', message: accessErr }],
         ruleNotes,
       },
       pending: null,
       manifestDir: null,
     };
+  }
+
+  if (!dirStat) {
+    ops.push({ kind: 'create_dir', path: dir, label: `Create folder ${folder}` });
+    execOps.push({ kind: 'create_dir', path: dir });
+    execOps.push({ kind: 'create_dir', path: path.join(dir, 'projects') });
   }
 
   const mState = dirStat ? readClaudeManifestState(dir) : { status: 'missing' as const };
@@ -745,130 +855,197 @@ function planClaudeInternal(
       ? mState.manifest
       : { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] };
 
+  const hasStalePending = prevManifest.pending !== undefined;
+  const prevPending =
+    prevManifest.pending && typeof prevManifest.pending === 'object' && Array.isArray(prevManifest.pending.ops)
+      ? prevManifest.pending
+      : null;
+
   const ownedLinks = new Set(prevManifest.links);
   const nextLinks = new Set(prevManifest.links);
   const nextSetAside: AsideItem[] = [...prevManifest.setAside];
-  const findAside = (origPath: string) => nextSetAside.findIndex((a) => a.origPath === origPath);
+  const findAside = (origPath: string) => findLastAsideIndex(nextSetAside, origPath);
+  const pendingTouchedItems = new Set<string>();
 
-  const groups: { cap: 'settings' | 'tools' | 'sessions'; on: boolean; items: readonly string[] }[] = [
-    { cap: 'settings', on: choices.settings, items: CLAUDE_SETTINGS_ITEMS },
-    { cap: 'tools', on: choices.tools, items: CLAUDE_TOOLS_ITEMS },
-    { cap: 'sessions', on: choices.sessions, items: CLAUDE_SESSIONS_ITEMS },
+  if (prevPending) {
+    fpEntries.push(`pending:${sha256(JSON.stringify(prevPending))}`);
+    for (const op of prevPending.ops) {
+      if (op.kind === 'set_aside') {
+        pendingTouchedItems.add(path.basename(op.from));
+        if (existsLstat(op.to)) addAsideIfMissing(nextSetAside, { origPath: op.from, asidePath: op.to });
+      } else if (op.kind === 'link') {
+        const item = path.basename(op.path);
+        pendingTouchedItems.add(item);
+        if (isSymlinkTo(op.path, op.target)) {
+          ownedLinks.add(item);
+          nextLinks.add(item);
+        }
+      } else if (op.kind === 'unlink') {
+        pendingTouchedItems.add(path.basename(op.path));
+      } else if (op.kind === 'restore') {
+        pendingTouchedItems.add(path.basename(op.to));
+        if (!existsLstat(op.from) && existsLstat(op.to)) {
+          removeAsideEntry(nextSetAside, op.to, op.from);
+        }
+      }
+    }
+    for (const a of prevPending.finalClaudeManifest?.setAside ?? []) {
+      if (existsLstat(a.asidePath)) {
+        addAsideIfMissing(nextSetAside, a);
+        pendingTouchedItems.add(path.basename(a.origPath));
+      }
+    }
+  }
+
+  const allItems: { cap: 'settings' | 'tools' | 'sessions'; on: boolean; item: string }[] = [
+    ...CLAUDE_SETTINGS_ITEMS.map((item) => ({ cap: 'settings' as const, on: choices.settings, item })),
+    ...CLAUDE_TOOLS_ITEMS.map((item) => ({ cap: 'tools' as const, on: choices.tools, item })),
+    ...CLAUDE_SESSIONS_ITEMS.map((item) => ({ cap: 'sessions' as const, on: choices.sessions, item })),
+  ];
+  // Process any items left half-done by a previous pending record FIRST so finishing/undoing them leads the list.
+  const orderedItems = [
+    ...allItems.filter((x) => pendingTouchedItems.has(x.item)),
+    ...allItems.filter((x) => !pendingTouchedItems.has(x.item)),
   ];
 
   // Track effective choices (if sessions is blocked by running sessions, keep its choice false until closed).
   const effectiveChoices = { settings: choices.settings, tools: choices.tools, sessions: choices.sessions };
 
-  for (const { cap, on, items } of groups) {
-    for (const item of items) {
-      const src = path.join(primaryRoot, item);
-      const dst = path.join(dir, item);
-      const srcLabel = displayPath(src, home);
-      const dstLabel = displayPath(dst, home);
-      fpEntries.push(fingerprintPath(src, false));
-      fpEntries.push(fingerprintPath(dst, false));
-      const asideIdx = findAside(dst);
-      if (asideIdx >= 0) fpEntries.push(fingerprintPath(nextSetAside[asideIdx]!.asidePath, false));
+  for (const { cap, on, item } of orderedItems) {
+    const src = path.join(primaryRoot, item);
+    const dst = path.join(dir, item);
+    const srcLabel = displayPath(src, home);
+    const dstLabel = displayPath(dst, home);
+    fpEntries.push(fingerprintPath(src, false));
+    fpEntries.push(fingerprintPath(dst, false));
+    const asideIdx = findAside(dst);
+    if (asideIdx >= 0) fpEntries.push(fingerprintPath(nextSetAside[asideIdx]!.asidePath, false));
 
-      if (on) {
-        if (!existsLstat(src)) continue;
-        const dstStat = lstatOrNull(dst);
-        if (!dstStat) {
-          ops.push({ kind: 'link', path: dst, target: src, item, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
-          execOps.push({ kind: 'link', path: dst, target: src });
-          nextLinks.add(item);
-        } else if (isSymlinkTo(dst, src)) {
-          // Already linked to primary: leave untouched and unclaimed if we did not create it.
-        } else {
-          // Special guard for Claude `sessions`: refuse to set aside a real sessions folder holding running sessions.
-          if (cap === 'sessions' && hasRunningClaudeSessions(dst)) {
-            fpEntries.push(`running-sessions:${dst}:true`);
-            effectiveChoices.sessions = false;
-            warnings.push({
-              item: 'sessions',
-              path: dst,
-              reason: 'running_sessions',
-              message: `Close running Claude sessions in ${dstLabel} first. Apply leaves sessions out until they are closed.`,
+    if (on) {
+      if (!existsLstat(src)) {
+        // If a previous interrupted apply set aside dst and primary has since vanished, restore dst instead of stranding it.
+        if (pendingTouchedItems.has(item) && !existsLstat(dst) && asideIdx >= 0) {
+          const recorded = nextSetAside[asideIdx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
             });
-            continue;
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
           }
-          if (cap === 'sessions') fpEntries.push(`running-sessions:${dst}:false`);
-          const asidePath = nextPreSharePath(dst);
-          fpEntries.push(fingerprintPath(asidePath, false));
-          const asideLabel = displayPath(asidePath, home);
-          ops.push({
-            kind: 'set_aside',
-            from: dst,
-            to: asidePath,
-            item,
-            capability: cap,
-            label: `Set aside ${dstLabel} to ${asideLabel}`,
-          });
-          execOps.push({ kind: 'set_aside', from: dst, to: asidePath });
-          ops.push({ kind: 'link', path: dst, target: src, item, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
-          execOps.push({ kind: 'link', path: dst, target: src });
-          nextLinks.add(item);
-          nextSetAside.push({ origPath: dst, asidePath });
+          nextSetAside.splice(asideIdx, 1);
         }
+        continue;
+      }
+      if (isCircularSharePath(src, dst, dir)) {
+        warnings.push({
+          item,
+          path: dst,
+          reason: 'circular_link',
+          message: `${srcLabel} points into ${folder} and is left untouched.`,
+        });
+        continue;
+      }
+      const dstStat = lstatOrNull(dst);
+      if (!dstStat) {
+        ops.push({ kind: 'link', path: dst, target: src, item, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
+        execOps.push({ kind: 'link', path: dst, target: src });
+        nextLinks.add(item);
+      } else if (isSymlinkTo(dst, src)) {
+        // Already linked to primary: leave untouched and unclaimed if we did not create it.
       } else {
-        const dstStat = lstatOrNull(dst);
-        if (dstStat && isSymlinkTo(dst, src)) {
-          const unclaimed = !ownedLinks.has(item);
-          ops.push({
-            kind: 'unlink',
-            path: dst,
-            target: src,
-            item,
-            capability: cap,
-            unclaimed,
-            label: unclaimed ? `Remove link ${dstLabel} (linked already)` : `Remove link ${dstLabel}`,
-          });
-          execOps.push({ kind: 'unlink', path: dst, target: src });
-          nextLinks.delete(item);
-          const idx = findAside(dst);
-          if (idx >= 0) {
-            const recorded = nextSetAside[idx]!;
-            if (existsLstat(recorded.asidePath)) {
-              ops.push({
-                kind: 'restore',
-                from: recorded.asidePath,
-                to: dst,
-                item,
-                capability: cap,
-                label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
-              });
-              execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
-            }
-            nextSetAside.splice(idx, 1);
-          }
-        } else if (!dstStat) {
-          nextLinks.delete(item);
-          const idx = findAside(dst);
-          if (idx >= 0) {
-            const recorded = nextSetAside[idx]!;
-            if (existsLstat(recorded.asidePath)) {
-              ops.push({
-                kind: 'restore',
-                from: recorded.asidePath,
-                to: dst,
-                item,
-                capability: cap,
-                label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
-              });
-              execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
-            }
-            nextSetAside.splice(idx, 1);
-          }
-        } else if (ownedLinks.has(item)) {
-          // User replaced our symlink with a real file/folder: leave it untouched with a note.
-          nextLinks.delete(item);
+        // Special guard for Claude `sessions`: refuse to set aside a real sessions folder holding running sessions.
+        if (cap === 'sessions' && hasRunningClaudeSessions(dst)) {
+          fpEntries.push(`running-sessions:${dst}:true`);
+          effectiveChoices.sessions = false;
           warnings.push({
-            item,
+            item: 'sessions',
             path: dst,
-            reason: 'edited_outside',
-            message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
+            reason: 'running_sessions',
+            message: `Close running Claude sessions in ${dstLabel} first. Apply leaves sessions out until they are closed.`,
           });
+          continue;
         }
+        if (cap === 'sessions') fpEntries.push(`running-sessions:${dst}:false`);
+        const asidePath = nextPreSharePath(dst);
+        fpEntries.push(fingerprintPath(asidePath, false));
+        const asideLabel = displayPath(asidePath, home);
+        ops.push({
+          kind: 'set_aside',
+          from: dst,
+          to: asidePath,
+          item,
+          capability: cap,
+          label: `Set aside ${dstLabel} to ${asideLabel}`,
+        });
+        execOps.push({ kind: 'set_aside', from: dst, to: asidePath });
+        ops.push({ kind: 'link', path: dst, target: src, item, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
+        execOps.push({ kind: 'link', path: dst, target: src });
+        nextLinks.add(item);
+        nextSetAside.push({ origPath: dst, asidePath });
+      }
+    } else {
+      const dstStat = lstatOrNull(dst);
+      if (dstStat && isSymlinkTo(dst, src)) {
+        const unclaimed = !ownedLinks.has(item);
+        ops.push({
+          kind: 'unlink',
+          path: dst,
+          target: src,
+          item,
+          capability: cap,
+          unclaimed,
+          label: unclaimed ? `Remove link ${dstLabel} (linked already)` : `Remove link ${dstLabel}`,
+        });
+        execOps.push({ kind: 'unlink', path: dst, target: src });
+        nextLinks.delete(item);
+        const idx = findAside(dst);
+        if (idx >= 0) {
+          const recorded = nextSetAside[idx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
+          }
+          nextSetAside.splice(idx, 1);
+        }
+      } else if (!dstStat) {
+        nextLinks.delete(item);
+        const idx = findAside(dst);
+        if (idx >= 0) {
+          const recorded = nextSetAside[idx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
+          }
+          nextSetAside.splice(idx, 1);
+        }
+      } else if (ownedLinks.has(item)) {
+        // User replaced our symlink with a real file/folder: leave it untouched with a note.
+        nextLinks.delete(item);
+        warnings.push({
+          item,
+          path: dst,
+          reason: 'edited_outside',
+          message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
+        });
       }
     }
   }
@@ -887,9 +1064,10 @@ function planClaudeInternal(
     (!effectiveChoices.sessions || isSymlinkTo(path.join(dir, 'sessions'), path.join(primaryRoot, 'sessions')));
 
   const hasManifestChange =
-    mState.status === 'ok'
+    hasStalePending ||
+    (mState.status === 'ok'
       ? JSON.stringify({ ...prevManifest, pending: undefined }) !== JSON.stringify(finalManifest) || deleteManifestWhenDone
-      : !deleteManifestWhenDone;
+      : !deleteManifestWhenDone);
 
   const fingerprint = sha256(fpEntries.sort().join('\n'));
   const pending: PendingSharingRecord | null =
@@ -936,8 +1114,8 @@ function planGeminiInternal(
   const secCfg = path.join(dotGemini, 'config');
   const secCli = path.join(dotGemini, 'antigravity-cli');
   const primaryCfg = path.join(primaryRoot, 'config');
-  const dirStat = lstatOrNull(agyHome);
-  const isNew = opts.isNew === true || !dirStat;
+  const { stat: dirStat, error: dirErr } = lstatSafe(agyHome);
+  const isNew = opts.isNew === true || (!dirStat && !dirErr);
 
   const ops: SharingPlanOp[] = [];
   const execOps: ExecOp[] = [];
@@ -952,13 +1130,12 @@ function planGeminiInternal(
     fingerprintPath(manifestPath, true),
   ];
 
-  if (!dirStat) {
-    ops.push({ kind: 'create_dir', path: agyHome, label: `Create folder ${folder}` });
-    execOps.push({ kind: 'create_dir', path: agyHome });
-    execOps.push({ kind: 'create_dir', path: dotGemini });
-    execOps.push({ kind: 'create_dir', path: secCli });
-    execOps.push({ kind: 'create_dir', path: secCfg });
-  } else if (!isDir(agyHome)) {
+  const accessErr =
+    folderAccessError(agyHome, folder) ??
+    folderAccessError(dotGemini, displayPath(dotGemini, home)) ??
+    folderAccessError(secCfg, displayPath(secCfg, home)) ??
+    folderAccessError(secCli, displayPath(secCli, home));
+  if (accessErr) {
     return {
       plan: {
         accountId: account.id,
@@ -970,12 +1147,20 @@ function planGeminiInternal(
         choices,
         fingerprint: sha256(fpEntries.sort().join('\n')),
         ops: [],
-        warnings: [{ item: folder, path: agyHome, reason: 'missing_folder', message: `${folder} is not a folder.` }],
+        warnings: [{ item: folder, path: agyHome, reason: 'missing_folder', message: accessErr }],
         ruleNotes: geminiRuleNotes,
       },
       pending: null,
       manifestDir: null,
     };
+  }
+
+  if (!dirStat) {
+    ops.push({ kind: 'create_dir', path: agyHome, label: `Create folder ${folder}` });
+    execOps.push({ kind: 'create_dir', path: agyHome });
+    execOps.push({ kind: 'create_dir', path: dotGemini });
+    execOps.push({ kind: 'create_dir', path: secCli });
+    execOps.push({ kind: 'create_dir', path: secCfg });
   }
 
   const mState = dirStat ? readManagedManifestState(agyHome) : { status: 'missing' as const };
@@ -1006,296 +1191,272 @@ function planGeminiInternal(
     };
   }
 
-  fpEntries.push(fingerprintPath(path.join(primaryRoot, 'antigravity-cli', 'settings.json'), true));
-  fpEntries.push(fingerprintPath(path.join(secCli, 'settings.json'), true));
+  const primarySettingsPath = path.join(primaryRoot, 'antigravity-cli', 'settings.json');
+  const secSettingsPath = path.join(secCli, 'settings.json');
+  fpEntries.push(fingerprintPath(primarySettingsPath, true));
+  fpEntries.push(fingerprintPath(secSettingsPath, true));
   const prevManifest: ManagedManifest =
     mState.status === 'ok'
       ? mState.manifest
       : { shareSettings: false, shareRules: false, shareTools: false, hashes: {} };
 
+  const hasStalePending = prevManifest.pending !== undefined;
+  const rawPending = prevManifest.pending;
+  const prevPending: PendingSharingRecord | null =
+    rawPending &&
+    typeof rawPending === 'object' &&
+    (rawPending as PendingSharingRecord).version === 1 &&
+    Array.isArray((rawPending as PendingSharingRecord).ops)
+      ? (rawPending as PendingSharingRecord)
+      : null;
+
   const ownedLinks = new Set(prevManifest.links ?? []);
   const legacyShared = mState.status === 'ok' && prevManifest.links === undefined && prevManifest.shareSettings === true;
   const nextLinks = new Set(prevManifest.links ?? []);
+  const effectivePrevHashes: Partial<Record<GeminiManagedKey, string>> = { ...prevManifest.hashes };
   const nextHashes: Partial<Record<GeminiManagedKey, string>> = { ...prevManifest.hashes };
   const nextSetAside: AsideItem[] = [...(prevManifest.setAside ?? [])];
-  const findAside = (origPath: string) => nextSetAside.findIndex((a) => a.origPath === origPath);
+  const findAside = (origPath: string) => findLastAsideIndex(nextSetAside, origPath);
 
-  // 1. Always-on hooks dirs (only when missing and primary has them; never touch existing user hooks).
-  for (const rel of GEMINI_HOOK_DIRS) {
+  let effectivePrevApplied: AppliedSettingsRecord | undefined = prevManifest.appliedSettings;
+  let createdSettingsJson = prevManifest.createdSettingsJson === true;
+  const pendingTouchedDirs = new Set<string>();
+  const pendingTouchedFiles = new Set<string>();
+
+  if (hasStalePending) {
+    fpEntries.push(`pending:${sha256(JSON.stringify(rawPending))}`);
+  }
+  if (prevPending) {
+    const relUnderDotGemini = (p: string): string | null => {
+      const rel = path.relative(dotGemini, p);
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : null;
+    };
+    for (const op of prevPending.ops) {
+      if (op.kind === 'set_aside') {
+        const rel = relUnderDotGemini(op.from);
+        if (rel) pendingTouchedDirs.add(rel);
+        if (path.dirname(op.from) === secCfg) pendingTouchedFiles.add(path.basename(op.from));
+        if (existsLstat(op.to)) addAsideIfMissing(nextSetAside, { origPath: op.from, asidePath: op.to });
+      } else if (op.kind === 'link') {
+        const rel = relUnderDotGemini(op.path);
+        if (rel) {
+          pendingTouchedDirs.add(rel);
+          if (isSymlinkTo(op.path, op.target)) {
+            ownedLinks.add(rel);
+            nextLinks.add(rel);
+          }
+        }
+      } else if (op.kind === 'unlink') {
+        const rel = relUnderDotGemini(op.path);
+        if (rel) pendingTouchedDirs.add(rel);
+        if (path.dirname(op.path) === secCfg) pendingTouchedFiles.add(path.basename(op.path));
+      } else if (op.kind === 'write' && op.key) {
+        pendingTouchedFiles.add(op.key);
+        const st = lstatOrNull(op.path);
+        if (st && !st.isSymbolicLink() && st.isFile()) {
+          try {
+            if (sha256(fs.readFileSync(op.path, 'utf8')) === op.hash) {
+              effectivePrevHashes[op.key] = op.hash;
+              nextHashes[op.key] = op.hash;
+            }
+          } catch {
+            // ignore unreadable
+          }
+        }
+      } else if (op.kind === 'sync_settings') {
+        const st = lstatOrNull(op.path);
+        if (st && !st.isSymbolicLink() && st.isFile()) {
+          try {
+            if (sha256(fs.readFileSync(op.path, 'utf8')) === op.nextHash) {
+              effectivePrevApplied = prevPending.finalGeminiManifest?.appliedSettings ?? effectivePrevApplied;
+              createdSettingsJson = prevPending.finalGeminiManifest?.createdSettingsJson === true || createdSettingsJson;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      } else if (op.kind === 'restore') {
+        const rel = relUnderDotGemini(op.to);
+        if (rel) pendingTouchedDirs.add(rel);
+        if (path.dirname(op.to) === secCfg) pendingTouchedFiles.add(path.basename(op.to));
+        if (!existsLstat(op.from) && existsLstat(op.to)) {
+          removeAsideEntry(nextSetAside, op.to, op.from);
+        }
+      }
+    }
+    for (const a of prevPending.finalGeminiManifest?.setAside ?? []) {
+      if (existsLstat(a.asidePath)) {
+        addAsideIfMissing(nextSetAside, a);
+        const rel = relUnderDotGemini(a.origPath);
+        if (rel) pendingTouchedDirs.add(rel);
+        if (path.dirname(a.origPath) === secCfg) pendingTouchedFiles.add(path.basename(a.origPath));
+      }
+    }
+  }
+
+  // Helper to plan one optional Gemini shared dir (used so pending-touched items can run FIRST).
+  const planGeminiDir = (cap: 'settings' | 'tools', on: boolean, rel: string) => {
     const src = path.join(primaryRoot, rel);
     const dst = path.join(dotGemini, rel);
+    const srcLabel = displayPath(src, home);
+    const dstLabel = displayPath(dst, home);
     fpEntries.push(fingerprintPath(src, false));
     fpEntries.push(fingerprintPath(dst, false));
-    if (isDir(src) && !existsLstat(dst)) {
-      ops.push({
-        kind: 'link',
-        path: dst,
-        target: src,
-        item: rel,
-        capability: 'settings',
-        label: `Link hooks ${displayPath(dst, home)} to ${displayPath(src, home)}`,
-      });
-      execOps.push({ kind: 'link', path: dst, target: src });
-    }
-  }
+    const asideIdx = findAside(dst);
+    if (asideIdx >= 0) fpEntries.push(fingerprintPath(nextSetAside[asideIdx]!.asidePath, false));
 
-  // Always-on hooks.json (when primary has it and secondary has none or ours).
-  const primaryHooks = path.join(primaryCfg, 'hooks.json');
-  const secondaryHooks = path.join(secCfg, 'hooks.json');
-  fpEntries.push(fingerprintPath(primaryHooks, existsLstat(primaryHooks)));
-  fpEntries.push(fingerprintPath(secondaryHooks, existsLstat(primaryHooks)));
-  if (existsLstat(primaryHooks)) {
-    try {
-      const rawHooks = fs.readFileSync(primaryHooks, 'utf8');
-      const desiredHooks = transformHooksConfig(rawHooks, home, displayPath(primaryHooks, home));
-      const desiredHash = sha256(desiredHooks);
-      const dstStat = lstatOrNull(secondaryHooks);
-      if (!dstStat) {
-        ops.push({
-          kind: 'write',
-          path: secondaryHooks,
-          key: 'hooks.json',
-          capability: 'always',
-          label: `Write ${displayPath(secondaryHooks, home)} from ${displayPath(primaryHooks, home)}`,
-        });
-        execOps.push({ kind: 'write', path: secondaryHooks, key: 'hooks.json', content: desiredHooks, hash: desiredHash, prevHash: null });
-        nextHashes['hooks.json'] = desiredHash;
-      } else if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
-        const curRaw = fs.readFileSync(secondaryHooks, 'utf8');
-        const curHash = sha256(curRaw);
-        const isOurs = !!prevManifest.hashes['hooks.json'] && curHash === prevManifest.hashes['hooks.json'];
-        const isFillable = !prevManifest.hashes['hooks.json'] && isEmptyManagedContent('hooks.json', curRaw);
-        if ((isOurs || isFillable) && curHash !== desiredHash) {
-          ops.push({
-            kind: 'write',
-            path: secondaryHooks,
-            key: 'hooks.json',
-            capability: 'always',
-            label: `Update ${displayPath(secondaryHooks, home)} from ${displayPath(primaryHooks, home)}`,
-          });
-          execOps.push({ kind: 'write', path: secondaryHooks, key: 'hooks.json', content: desiredHooks, hash: desiredHash, prevHash: curHash });
-          nextHashes['hooks.json'] = desiredHash;
+    if (on) {
+      if (!isDir(src)) {
+        if (pendingTouchedDirs.has(rel) && !existsLstat(dst) && asideIdx >= 0) {
+          const recorded = nextSetAside[asideIdx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item: rel,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
+          }
+          nextSetAside.splice(asideIdx, 1);
         }
+        return;
       }
-    } catch {
-      // leave invalid hooks.json for inspectSecondaryGemini warning
-    }
-  }
-
-  // Always-on shell shim (.zshenv) and safe sandbox gitconfig (.gitconfig) when creating a new folder or updating existing managed ones.
-  const homeFiles: { key: '.zshenv' | '.gitconfig'; desired: string | null }[] = [
-    { key: '.zshenv', desired: ZSHENV_SHIM },
-    { key: '.gitconfig', desired: buildSafeGitConfigContent(home, isDir(agyHome) ? agyHome : home) },
-  ];
-  for (const { key, desired } of homeFiles) {
-    if (desired === null) continue;
-    const dst = path.join(agyHome, key);
-    const shouldPlan = isNew || !!prevManifest.hashes[key];
-    if (!shouldPlan) continue;
-    fpEntries.push(fingerprintPath(dst, true));
-    const desiredHash = sha256(desired);
-    const dstStat = lstatOrNull(dst);
-    if (!dstStat) {
-      ops.push({
-        kind: 'write',
-        path: dst,
-        key,
-        capability: 'always',
-        label: `Write ${displayPath(dst, home)}`,
-      });
-      execOps.push({ kind: 'write', path: dst, key, content: desired, hash: desiredHash, prevHash: null });
-      nextHashes[key] = desiredHash;
-    } else if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
-      const curRaw = fs.readFileSync(dst, 'utf8');
-      const curHash = sha256(curRaw);
-      const isOurs = !!prevManifest.hashes[key] && curHash === prevManifest.hashes[key];
-      const isFillable = !prevManifest.hashes[key] && isEmptyManagedContent(key, curRaw);
-      if ((isOurs || isFillable) && curHash !== desiredHash) {
-        ops.push({
-          kind: 'write',
+      if (isCircularSharePath(src, dst, agyHome)) {
+        warnings.push({
+          item: rel,
           path: dst,
-          key,
-          capability: 'always',
-          label: `Update ${displayPath(dst, home)}`,
+          reason: 'circular_link',
+          message: `${srcLabel} points into ${folder} and is left untouched.`,
         });
-        execOps.push({ kind: 'write', path: dst, key, content: desired, hash: desiredHash, prevHash: curHash });
-        nextHashes[key] = desiredHash;
+        return;
       }
-    }
-  }
-
-  // 2. settings.json (deny/ask/sandbox always on; allow rules controlled by choices.settings). Reuses planSecondarySettingsJson!
-  let nextApplied: AppliedSettingsRecord | undefined = prevManifest.appliedSettings;
-  let createdSettingsJson = prevManifest.createdSettingsJson === true;
-  try {
-    const plannedSettings = planSecondarySettingsJson(agyHome, home, choices.settings, prevManifest.appliedSettings);
-    nextApplied = plannedSettings.nextApplied;
-    const secSettingsPath = plannedSettings.secondaryFile;
-    const secSettingsExisted = existsLstat(secSettingsPath);
-    const prevRaw = secSettingsExisted ? fs.readFileSync(secSettingsPath, 'utf8') : null;
-    const prevHash = prevRaw !== null ? sha256(prevRaw) : null;
-    if (plannedSettings.settingsChanged) {
-      if (createdSettingsJson && Object.keys(plannedSettings.next).length === 0 && prevHash !== null) {
-        ops.push({
-          kind: 'remove',
-          path: secSettingsPath,
-          key: 'settings.json',
-          capability: 'settings',
-          label: `Remove generated ${displayPath(secSettingsPath, home)}`,
-        });
-        execOps.push({ kind: 'remove', path: secSettingsPath, expectedHash: prevHash });
-        createdSettingsJson = false;
+      const dstStat = lstatOrNull(dst);
+      if (!dstStat) {
+        ops.push({ kind: 'link', path: dst, target: src, item: rel, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
+        execOps.push({ kind: 'link', path: dst, target: src });
+        nextLinks.add(rel);
+      } else if (isSymlinkTo(dst, src)) {
+        // Leave existing symlink to primary untouched (and unclaimed if we did not create it).
       } else {
-        if (!secSettingsExisted) createdSettingsJson = true;
-        const nextContent = JSON.stringify(plannedSettings.next, null, 2) + '\n';
-        const nextHash = sha256(nextContent);
-        const allowCount = plannedSettings.nextApplied?.allow.length ?? 0;
-        const hadAllow = (prevManifest.appliedSettings?.allow.length ?? 0) > 0;
-        const label =
-          choices.settings && allowCount > 0
-            ? `Sync rules (including allow rules) in ${displayPath(secSettingsPath, home)}`
-            : !choices.settings && hadAllow
-              ? `Remove shared allow rules from ${displayPath(secSettingsPath, home)}`
-              : `Sync safety rules and sandbox switches in ${displayPath(secSettingsPath, home)}`;
+        const asidePath = nextPreSharePath(dst);
+        fpEntries.push(fingerprintPath(asidePath, false));
         ops.push({
-          kind: 'sync_settings',
-          path: secSettingsPath,
-          capability: choices.settings || hadAllow ? 'settings' : 'always',
-          label,
+          kind: 'set_aside',
+          from: dst,
+          to: asidePath,
+          item: rel,
+          capability: cap,
+          label: `Set aside ${dstLabel} to ${displayPath(asidePath, home)}`,
         });
-        execOps.push({ kind: 'sync_settings', path: secSettingsPath, content: nextContent, nextHash, prevHash });
+        execOps.push({ kind: 'set_aside', from: dst, to: asidePath });
+        ops.push({ kind: 'link', path: dst, target: src, item: rel, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
+        execOps.push({ kind: 'link', path: dst, target: src });
+        nextLinks.add(rel);
+        nextSetAside.push({ origPath: dst, asidePath });
+      }
+    } else {
+      const dstStat = lstatOrNull(dst);
+      if (dstStat && isSymlinkTo(dst, src)) {
+        const unclaimed = !ownedLinks.has(rel) && !legacyShared;
+        ops.push({
+          kind: 'unlink',
+          path: dst,
+          target: src,
+          item: rel,
+          capability: cap,
+          unclaimed,
+          label: unclaimed ? `Remove link ${dstLabel} (linked already)` : `Remove link ${dstLabel}`,
+        });
+        execOps.push({ kind: 'unlink', path: dst, target: src });
+        nextLinks.delete(rel);
+        const idx = findAside(dst);
+        if (idx >= 0) {
+          const recorded = nextSetAside[idx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item: rel,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
+          }
+          nextSetAside.splice(idx, 1);
+        }
+      } else if (!dstStat) {
+        nextLinks.delete(rel);
+        const idx = findAside(dst);
+        if (idx >= 0) {
+          const recorded = nextSetAside[idx]!;
+          if (existsLstat(recorded.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: recorded.asidePath,
+              to: dst,
+              item: rel,
+              capability: cap,
+              label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
+          }
+          nextSetAside.splice(idx, 1);
+        }
+      } else if (ownedLinks.has(rel)) {
+        nextLinks.delete(rel);
+        warnings.push({
+          item: rel,
+          path: dst,
+          reason: 'edited_outside',
+          message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
+        });
       }
     }
-  } catch (err) {
-    warnings.push({
-      item: 'settings.json',
-      path: path.join(secCli, 'settings.json'),
-      reason: 'edited_outside',
-      message: err instanceof Error ? err.message : `Cannot read ${displayPath(path.join(secCli, 'settings.json'), home)}.`,
-    });
-  }
+  };
 
-  // 3. Optional shared directories: GEMINI_RULE_DIRS (settings) and GEMINI_TOOL_DIRS (tools).
-  const dirGroups: { cap: 'settings' | 'tools'; on: boolean; dirs: readonly string[] }[] = [
-    { cap: 'settings', on: choices.settings, dirs: GEMINI_RULE_DIRS },
-    { cap: 'tools', on: choices.tools, dirs: GEMINI_TOOL_DIRS },
-  ];
-  for (const { cap, on, dirs } of dirGroups) {
-    for (const rel of dirs) {
-      const src = path.join(primaryRoot, rel);
-      const dst = path.join(dotGemini, rel);
-      const srcLabel = displayPath(src, home);
-      const dstLabel = displayPath(dst, home);
-      fpEntries.push(fingerprintPath(src, false));
-      fpEntries.push(fingerprintPath(dst, false));
-      const asideIdx = findAside(dst);
-      if (asideIdx >= 0) fpEntries.push(fingerprintPath(nextSetAside[asideIdx]!.asidePath, false));
-
-      if (on) {
-        if (!isDir(src)) continue;
-        const dstStat = lstatOrNull(dst);
-        if (!dstStat) {
-          ops.push({ kind: 'link', path: dst, target: src, item: rel, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
-          execOps.push({ kind: 'link', path: dst, target: src });
-          nextLinks.add(rel);
-        } else if (isSymlinkTo(dst, src)) {
-          // Leave existing symlink to primary untouched (and unclaimed if we did not create it).
-        } else {
-          const asidePath = nextPreSharePath(dst);
-          fpEntries.push(fingerprintPath(asidePath, false));
-          ops.push({
-            kind: 'set_aside',
-            from: dst,
-            to: asidePath,
-            item: rel,
-            capability: cap,
-            label: `Set aside ${dstLabel} to ${displayPath(asidePath, home)}`,
-          });
-          execOps.push({ kind: 'set_aside', from: dst, to: asidePath });
-          ops.push({ kind: 'link', path: dst, target: src, item: rel, capability: cap, label: `Link ${dstLabel} to ${srcLabel}` });
-          execOps.push({ kind: 'link', path: dst, target: src });
-          nextLinks.add(rel);
-          nextSetAside.push({ origPath: dst, asidePath });
-        }
-      } else {
-        const dstStat = lstatOrNull(dst);
-        if (dstStat && isSymlinkTo(dst, src)) {
-          const unclaimed = !ownedLinks.has(rel) && !legacyShared;
-          ops.push({
-            kind: 'unlink',
-            path: dst,
-            target: src,
-            item: rel,
-            capability: cap,
-            unclaimed,
-            label: unclaimed ? `Remove link ${dstLabel} (linked already)` : `Remove link ${dstLabel}`,
-          });
-          execOps.push({ kind: 'unlink', path: dst, target: src });
-          nextLinks.delete(rel);
-          const idx = findAside(dst);
-          if (idx >= 0) {
-            const recorded = nextSetAside[idx]!;
-            if (existsLstat(recorded.asidePath)) {
-              ops.push({
-                kind: 'restore',
-                from: recorded.asidePath,
-                to: dst,
-                item: rel,
-                capability: cap,
-                label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
-              });
-              execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
-            }
-            nextSetAside.splice(idx, 1);
-          }
-        } else if (!dstStat) {
-          nextLinks.delete(rel);
-          const idx = findAside(dst);
-          if (idx >= 0) {
-            const recorded = nextSetAside[idx]!;
-            if (existsLstat(recorded.asidePath)) {
-              ops.push({
-                kind: 'restore',
-                from: recorded.asidePath,
-                to: dst,
-                item: rel,
-                capability: cap,
-                label: `Restore ${displayPath(recorded.asidePath, home)} to ${dstLabel}`,
-              });
-              execOps.push({ kind: 'restore', from: recorded.asidePath, to: dst });
-            }
-            nextSetAside.splice(idx, 1);
-          }
-        } else if (ownedLinks.has(rel)) {
-          nextLinks.delete(rel);
-          warnings.push({
-            item: rel,
-            path: dst,
-            reason: 'edited_outside',
-            message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
-          });
-        }
-      }
-    }
-  }
-
-  // 4. Optional managed files: AGENTS.md (settings) and mcp_config.json (tools).
-  const fileGroups: { cap: 'settings' | 'tools'; on: boolean; name: 'AGENTS.md' | 'mcp_config.json' }[] = [
-    { cap: 'settings', on: choices.settings, name: 'AGENTS.md' },
-    { cap: 'tools', on: choices.tools, name: 'mcp_config.json' },
-  ];
-  for (const { cap, on, name } of fileGroups) {
+  // Helper to plan one optional Gemini managed file (AGENTS.md or mcp_config.json).
+  const planGeminiFile = (cap: 'settings' | 'tools', on: boolean, name: 'AGENTS.md' | 'mcp_config.json') => {
     const src = path.join(primaryCfg, name);
     const dst = path.join(secCfg, name);
     const srcLabel = displayPath(src, home);
     const dstLabel = displayPath(dst, home);
     if (on) fpEntries.push(fingerprintPath(src, true));
-    fpEntries.push(fingerprintPath(dst, on || !!prevManifest.hashes[name]));
+    fpEntries.push(fingerprintPath(dst, on || !!effectivePrevHashes[name]));
     const asideIdx = findAside(dst);
     if (asideIdx >= 0) fpEntries.push(fingerprintPath(nextSetAside[asideIdx]!.asidePath, false));
 
     if (on) {
-      if (!existsLstat(src)) continue;
+      if (!existsLstat(src)) {
+        if (pendingTouchedFiles.has(name) && !existsLstat(dst) && asideIdx >= 0) {
+          const r = nextSetAside[asideIdx]!;
+          if (existsLstat(r.asidePath)) {
+            ops.push({
+              kind: 'restore',
+              from: r.asidePath,
+              to: dst,
+              item: name,
+              capability: cap,
+              label: `Restore ${displayPath(r.asidePath, home)} to ${dstLabel}`,
+            });
+            execOps.push({ kind: 'restore', from: r.asidePath, to: dst });
+          }
+          nextSetAside.splice(asideIdx, 1);
+        }
+        return;
+      }
+      if (isCircularSharePath(src, dst, agyHome)) {
+        warnings.push({
+          item: name,
+          path: dst,
+          reason: 'circular_link',
+          message: `${srcLabel} points into ${folder} and is left untouched.`,
+        });
+        return;
+      }
       let desired: string;
       try {
         const raw = fs.readFileSync(src, 'utf8');
@@ -1307,7 +1468,7 @@ function planGeminiInternal(
           reason: 'edited_outside',
           message: err instanceof Error ? err.message : `Cannot read ${srcLabel}.`,
         });
-        continue;
+        return;
       }
       const desiredHash = sha256(desired);
       const dstStat = lstatOrNull(dst);
@@ -1320,7 +1481,7 @@ function planGeminiInternal(
       } else if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
         const curRaw = fs.readFileSync(dst, 'utf8');
         const curHash = sha256(curRaw);
-        const recorded = prevManifest.hashes[name];
+        const recorded = effectivePrevHashes[name];
         const isOurs = !!recorded && curHash === recorded;
         const isFillable = !recorded && isEmptyManagedContent(name, curRaw);
         if (isOurs || isFillable) {
@@ -1366,7 +1527,7 @@ function planGeminiInternal(
       }
     } else {
       const dstStat = lstatOrNull(dst);
-      const recorded = prevManifest.hashes[name];
+      const recorded = effectivePrevHashes[name];
       if (dstStat && isSymlinkTo(dst, src)) {
         ops.push({
           kind: 'unlink',
@@ -1430,7 +1591,211 @@ function planGeminiInternal(
         }
       }
     }
+  };
+
+  // 0. If a previous apply left a `pending` record, finish or undo its optional items FIRST as visible lines of the list.
+  const allDirs: { cap: 'settings' | 'tools'; on: boolean; rel: string }[] = [
+    ...GEMINI_RULE_DIRS.map((rel) => ({ cap: 'settings' as const, on: choices.settings, rel })),
+    ...GEMINI_TOOL_DIRS.map((rel) => ({ cap: 'tools' as const, on: choices.tools, rel })),
+  ];
+  const allFiles: { cap: 'settings' | 'tools'; on: boolean; name: 'AGENTS.md' | 'mcp_config.json' }[] = [
+    { cap: 'settings', on: choices.settings, name: 'AGENTS.md' },
+    { cap: 'tools', on: choices.tools, name: 'mcp_config.json' },
+  ];
+  for (const d of allDirs) if (pendingTouchedDirs.has(d.rel)) planGeminiDir(d.cap, d.on, d.rel);
+  for (const f of allFiles) if (pendingTouchedFiles.has(f.name)) planGeminiFile(f.cap, f.on, f.name);
+
+  // 1. Always-on hooks dirs (only when missing and primary has them; never touch existing user hooks).
+  for (const rel of GEMINI_HOOK_DIRS) {
+    const src = path.join(primaryRoot, rel);
+    const dst = path.join(dotGemini, rel);
+    fpEntries.push(fingerprintPath(src, false));
+    fpEntries.push(fingerprintPath(dst, false));
+    if (isDir(src) && !existsLstat(dst)) {
+      if (isCircularSharePath(src, dst, agyHome)) {
+        warnings.push({
+          item: rel,
+          path: dst,
+          reason: 'circular_link',
+          message: `${displayPath(src, home)} points into ${folder} and is left untouched.`,
+        });
+        continue;
+      }
+      ops.push({
+        kind: 'link',
+        path: dst,
+        target: src,
+        item: rel,
+        capability: 'settings',
+        label: `Link hooks ${displayPath(dst, home)} to ${displayPath(src, home)}`,
+      });
+      execOps.push({ kind: 'link', path: dst, target: src });
+    }
   }
+
+  // Always-on hooks.json (when primary has it and secondary has none or ours).
+  const primaryHooks = path.join(primaryCfg, 'hooks.json');
+  const secondaryHooks = path.join(secCfg, 'hooks.json');
+  fpEntries.push(fingerprintPath(primaryHooks, existsLstat(primaryHooks)));
+  fpEntries.push(fingerprintPath(secondaryHooks, existsLstat(primaryHooks)));
+  if (existsLstat(primaryHooks)) {
+    if (isCircularSharePath(primaryHooks, secondaryHooks, agyHome)) {
+      warnings.push({
+        item: 'hooks.json',
+        path: secondaryHooks,
+        reason: 'circular_link',
+        message: `${displayPath(primaryHooks, home)} points into ${folder} and is left untouched.`,
+      });
+    } else {
+      try {
+        const rawHooks = fs.readFileSync(primaryHooks, 'utf8');
+        const desiredHooks = transformHooksConfig(rawHooks, home, displayPath(primaryHooks, home));
+        const desiredHash = sha256(desiredHooks);
+        const dstStat = lstatOrNull(secondaryHooks);
+        if (!dstStat) {
+          ops.push({
+            kind: 'write',
+            path: secondaryHooks,
+            key: 'hooks.json',
+            capability: 'always',
+            label: `Write ${displayPath(secondaryHooks, home)} from ${displayPath(primaryHooks, home)}`,
+          });
+          execOps.push({ kind: 'write', path: secondaryHooks, key: 'hooks.json', content: desiredHooks, hash: desiredHash, prevHash: null });
+          nextHashes['hooks.json'] = desiredHash;
+        } else if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
+          const curRaw = fs.readFileSync(secondaryHooks, 'utf8');
+          const curHash = sha256(curRaw);
+          const isOurs = !!effectivePrevHashes['hooks.json'] && curHash === effectivePrevHashes['hooks.json'];
+          const isFillable = !effectivePrevHashes['hooks.json'] && isEmptyManagedContent('hooks.json', curRaw);
+          if ((isOurs || isFillable) && curHash !== desiredHash) {
+            ops.push({
+              kind: 'write',
+              path: secondaryHooks,
+              key: 'hooks.json',
+              capability: 'always',
+              label: `Update ${displayPath(secondaryHooks, home)} from ${displayPath(primaryHooks, home)}`,
+            });
+            execOps.push({ kind: 'write', path: secondaryHooks, key: 'hooks.json', content: desiredHooks, hash: desiredHash, prevHash: curHash });
+            nextHashes['hooks.json'] = desiredHash;
+          }
+        }
+      } catch {
+        // leave invalid hooks.json for inspectSecondaryGemini warning
+      }
+    }
+  }
+
+  // Always-on shell shim (.zshenv) and safe sandbox gitconfig (.gitconfig) when creating a new folder or updating existing managed ones.
+  const homeFiles: { key: '.zshenv' | '.gitconfig'; desired: string | null }[] = [
+    { key: '.zshenv', desired: ZSHENV_SHIM },
+    { key: '.gitconfig', desired: buildSafeGitConfigContent(home, isDir(agyHome) ? agyHome : home) },
+  ];
+  for (const { key, desired } of homeFiles) {
+    if (desired === null) continue;
+    const dst = path.join(agyHome, key);
+    const shouldPlan = isNew || !!effectivePrevHashes[key];
+    if (!shouldPlan) continue;
+    fpEntries.push(fingerprintPath(dst, true));
+    const desiredHash = sha256(desired);
+    const dstStat = lstatOrNull(dst);
+    if (!dstStat) {
+      ops.push({
+        kind: 'write',
+        path: dst,
+        key,
+        capability: 'always',
+        label: `Write ${displayPath(dst, home)}`,
+      });
+      execOps.push({ kind: 'write', path: dst, key, content: desired, hash: desiredHash, prevHash: null });
+      nextHashes[key] = desiredHash;
+    } else if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
+      const curRaw = fs.readFileSync(dst, 'utf8');
+      const curHash = sha256(curRaw);
+      const isOurs = !!effectivePrevHashes[key] && curHash === effectivePrevHashes[key];
+      const isFillable = !effectivePrevHashes[key] && isEmptyManagedContent(key, curRaw);
+      if ((isOurs || isFillable) && curHash !== desiredHash) {
+        ops.push({
+          kind: 'write',
+          path: dst,
+          key,
+          capability: 'always',
+          label: `Update ${displayPath(dst, home)}`,
+        });
+        execOps.push({ kind: 'write', path: dst, key, content: desired, hash: desiredHash, prevHash: curHash });
+        nextHashes[key] = desiredHash;
+      }
+    }
+  }
+
+  // 2. settings.json (deny/ask/sandbox always on; allow rules controlled by choices.settings). Reuses planSecondarySettingsJson!
+  let nextApplied: AppliedSettingsRecord | undefined = effectivePrevApplied;
+  const secSettingsStat = lstatOrNull(secSettingsPath);
+  if (secSettingsStat?.isSymbolicLink()) {
+    warnings.push({
+      item: 'settings.json',
+      path: secSettingsPath,
+      reason: 'edited_outside',
+      message: `${displayPath(secSettingsPath, home)} is a symlink and is left untouched.`,
+    });
+  } else if (isCircularSharePath(primarySettingsPath, secSettingsPath, agyHome)) {
+    warnings.push({
+      item: 'settings.json',
+      path: secSettingsPath,
+      reason: 'circular_link',
+      message: `${displayPath(primarySettingsPath, home)} points into ${folder} and is left untouched.`,
+    });
+  } else {
+    try {
+      const plannedSettings = planSecondarySettingsJson(agyHome, home, choices.settings, effectivePrevApplied);
+      nextApplied = plannedSettings.nextApplied;
+      const secSettingsExisted = existsLstat(secSettingsPath);
+      const prevRaw = secSettingsExisted ? fs.readFileSync(secSettingsPath, 'utf8') : null;
+      const prevHash = prevRaw !== null ? sha256(prevRaw) : null;
+      if (plannedSettings.settingsChanged) {
+        if (createdSettingsJson && Object.keys(plannedSettings.next).length === 0 && prevHash !== null) {
+          ops.push({
+            kind: 'remove',
+            path: secSettingsPath,
+            key: 'settings.json',
+            capability: 'settings',
+            label: `Remove generated ${displayPath(secSettingsPath, home)}`,
+          });
+          execOps.push({ kind: 'remove', path: secSettingsPath, expectedHash: prevHash });
+          createdSettingsJson = false;
+        } else {
+          if (!secSettingsExisted) createdSettingsJson = true;
+          const nextContent = JSON.stringify(plannedSettings.next, null, 2) + '\n';
+          const nextHash = sha256(nextContent);
+          const allowCount = plannedSettings.nextApplied?.allow.length ?? 0;
+          const hadAllow = (effectivePrevApplied?.allow.length ?? 0) > 0;
+          const label =
+            choices.settings && allowCount > 0
+              ? `Sync rules (including allow rules) in ${displayPath(secSettingsPath, home)}`
+              : !choices.settings && hadAllow
+                ? `Remove shared allow rules from ${displayPath(secSettingsPath, home)}`
+                : `Sync safety rules and sandbox switches in ${displayPath(secSettingsPath, home)}`;
+          ops.push({
+            kind: 'sync_settings',
+            path: secSettingsPath,
+            capability: choices.settings || hadAllow ? 'settings' : 'always',
+            label,
+          });
+          execOps.push({ kind: 'sync_settings', path: secSettingsPath, content: nextContent, nextHash, prevHash });
+        }
+      }
+    } catch (err) {
+      warnings.push({
+        item: 'settings.json',
+        path: secSettingsPath,
+        reason: 'edited_outside',
+        message: err instanceof Error ? err.message : `Cannot read ${displayPath(secSettingsPath, home)}.`,
+      });
+    }
+  }
+
+  // 3. Remaining optional shared directories and managed files (not already handled in step 0).
+  for (const d of allDirs) if (!pendingTouchedDirs.has(d.rel)) planGeminiDir(d.cap, d.on, d.rel);
+  for (const f of allFiles) if (!pendingTouchedFiles.has(f.name)) planGeminiFile(f.cap, f.on, f.name);
 
   const shareSettings = choices.settings || choices.tools;
   const finalManifest: ManagedManifest = {
@@ -1451,9 +1816,10 @@ function planGeminiInternal(
     nextSetAside.length === 0;
 
   const hasManifestChange =
-    mState.status === 'ok'
+    hasStalePending ||
+    (mState.status === 'ok'
       ? JSON.stringify({ ...prevManifest, pending: undefined }) !== JSON.stringify(finalManifest) || deleteManifestWhenDone
-      : !deleteManifestWhenDone;
+      : !deleteManifestWhenDone);
 
   const fingerprint = sha256(fpEntries.sort().join('\n'));
   const pending: PendingSharingRecord | null =
@@ -1463,7 +1829,7 @@ function planGeminiInternal(
           provider: 'gemini',
           ops: execOps,
           finalGeminiManifest: finalManifest,
-          ...(prevManifest.appliedSettings ? { prevAppliedSettings: prevManifest.appliedSettings } : {}),
+          ...(effectivePrevApplied ? { prevAppliedSettings: effectivePrevApplied } : {}),
           ...(prevManifest.createdSettingsJson ? { prevCreatedSettingsJson: true } : {}),
           deleteManifestWhenDone,
         }
@@ -1505,36 +1871,75 @@ interface ExecOutcome {
   skippedSettings: boolean;
 }
 
-function executePendingOps(pending: PendingSharingRecord): ExecOutcome {
+function mkdirTracking(dirPath: string): string[] {
+  const missing: string[] = [];
+  let cur = path.resolve(dirPath);
+  while (!existsLstat(cur)) {
+    missing.push(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  if (missing.length > 0) {
+    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  }
+  return missing; // innermost first -> reverse order for creation, direct order for rmdir rollback
+}
+
+function executePendingOps(pending: PendingSharingRecord, rollback?: (() => void)[]): ExecOutcome {
   const skippedKeys = new Set<GeminiManagedKey>();
   let skippedSettings = false;
+  const pushRollback = (fn: () => void) => {
+    if (rollback) rollback.push(fn);
+  };
 
   for (const op of pending.ops) {
     if (op.kind === 'create_dir') {
-      fs.mkdirSync(op.path, { recursive: true, mode: 0o700 });
+      const created = mkdirTracking(op.path);
+      for (let i = created.length - 1; i >= 0; i--) {
+        const d = created[i]!;
+        pushRollback(() => fs.rmdirSync(d));
+      }
     } else if (op.kind === 'set_aside') {
       if (existsLstat(op.from) && !existsLstat(op.to)) {
         fs.renameSync(op.from, op.to);
+        pushRollback(() => fs.renameSync(op.to, op.from));
       }
     } else if (op.kind === 'link') {
       if (!existsLstat(op.path)) {
-        fs.mkdirSync(path.dirname(op.path), { recursive: true, mode: 0o700 });
+        const created = mkdirTracking(path.dirname(op.path));
+        for (let i = created.length - 1; i >= 0; i--) {
+          const d = created[i]!;
+          pushRollback(() => fs.rmdirSync(d));
+        }
         fs.symlinkSync(op.target, op.path);
+        pushRollback(() => fs.unlinkSync(op.path));
       }
     } else if (op.kind === 'unlink') {
       if (isSymlinkTo(op.path, op.target)) {
+        const rawTarget = fs.readlinkSync(op.path);
         fs.unlinkSync(op.path);
+        pushRollback(() => fs.symlinkSync(rawTarget, op.path));
       }
     } else if (op.kind === 'write') {
       const st = lstatOrNull(op.path);
       if (!st) {
+        const created = mkdirTracking(path.dirname(op.path));
+        for (let i = created.length - 1; i >= 0; i--) {
+          const d = created[i]!;
+          pushRollback(() => fs.rmdirSync(d));
+        }
         writeAtomic0600(op.path, op.content, 0o600);
+        pushRollback(() => fs.rmSync(op.path, { force: true }));
       } else if (!st.isSymbolicLink() && st.isFile()) {
-        const curHash = sha256(fs.readFileSync(op.path, 'utf8'));
+        const prevBytes = fs.readFileSync(op.path);
+        const curHash = sha256(prevBytes);
         if (curHash === op.hash) {
           // already written before crash
         } else if (op.prevHash !== null && curHash === op.prevHash) {
+          const prevMode = st.mode & 0o777;
           writeAtomic0600(op.path, op.content, 0o600);
+          pushRollback(() => writeAtomic0600(op.path, prevBytes, prevMode || 0o600));
         } else if (op.key) {
           // Never overwrite an unexpected file (e.g. created by owner after a crash); keep it out of the manifest.
           skippedKeys.add(op.key);
@@ -1545,24 +1950,37 @@ function executePendingOps(pending: PendingSharingRecord): ExecOutcome {
     } else if (op.kind === 'remove') {
       const st = lstatOrNull(op.path);
       if (st && !st.isSymbolicLink() && st.isFile()) {
-        if (sha256(fs.readFileSync(op.path, 'utf8')) === op.expectedHash) {
+        const prevBytes = fs.readFileSync(op.path);
+        if (sha256(prevBytes) === op.expectedHash) {
+          const prevMode = st.mode & 0o777;
           fs.rmSync(op.path, { force: true });
+          pushRollback(() => writeAtomic0600(op.path, prevBytes, prevMode || 0o600));
         }
       }
     } else if (op.kind === 'restore') {
       if (existsLstat(op.from) && !existsLstat(op.to)) {
         fs.renameSync(op.from, op.to);
+        pushRollback(() => fs.renameSync(op.to, op.from));
       }
     } else if (op.kind === 'sync_settings') {
       const st = lstatOrNull(op.path);
       if (!st) {
+        const created = mkdirTracking(path.dirname(op.path));
+        for (let i = created.length - 1; i >= 0; i--) {
+          const d = created[i]!;
+          pushRollback(() => fs.rmdirSync(d));
+        }
         writeAtomic0600(op.path, op.content, 0o600);
+        pushRollback(() => fs.rmSync(op.path, { force: true }));
       } else if (!st.isSymbolicLink() && st.isFile()) {
-        const curHash = sha256(fs.readFileSync(op.path, 'utf8'));
+        const prevBytes = fs.readFileSync(op.path);
+        const curHash = sha256(prevBytes);
         if (curHash === op.nextHash) {
           // already written before crash
         } else if (op.prevHash !== null && curHash === op.prevHash) {
+          const prevMode = st.mode & 0o777;
           writeAtomic0600(op.path, op.content, 0o600);
+          pushRollback(() => writeAtomic0600(op.path, prevBytes, prevMode || 0o600));
         } else {
           // Never overwrite an unexpected settings.json; keep unapplied settings out of the manifest.
           skippedSettings = true;
@@ -1622,6 +2040,7 @@ export type ApplySharingOutcome =
 
 // Executes the exact list from planSharing(), refusing without writing if disk changed in between.
 // Writes the manifest with a write-ahead `pending` record BEFORE mutating target files/links.
+// If any step throws, rolls back completed steps newest-first; if rollback also fails, `pending` stays on disk.
 export function applySharing(plan: SharingPlan, home: string): ApplySharingOutcome {
   const account: PlanSharingAccount = {
     id: plan.accountId,
@@ -1645,55 +2064,104 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
   const pending = fresh.pending;
   const dir = fresh.manifestDir;
 
+  // Manifest-only update (e.g. clearing a stale `pending` on an empty plan): finalize directly without writing a new pending.
+  if (pending.ops.length === 0) {
+    finalizeManifest(plan.provider, dir, pending, { skippedKeys: new Set(), skippedSettings: false });
+    return { ok: true, plan: fresh.plan };
+  }
+
+  const rollbackSteps: (() => void)[] = [];
+  let prevClaudeManifest: ClaudeManagedManifest | null = null;
+  let prevGeminiManifest: ManagedManifest | null = null;
+
   // Ensure the account folder exists before writing the write-ahead manifest.
   if (plan.provider === 'claude') {
     if (!existsLstat(dir)) {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      fs.mkdirSync(path.join(dir, 'projects'), { recursive: true, mode: 0o700 });
+      const created = [
+        ...mkdirTracking(dir),
+        ...mkdirTracking(path.join(dir, 'projects')),
+      ];
+      for (let i = created.length - 1; i >= 0; i--) {
+        const d = created[i]!;
+        rollbackSteps.push(() => fs.rmdirSync(d));
+      }
     }
     const prevState = readClaudeManifestState(dir);
+    prevClaudeManifest = prevState.status === 'ok' ? prevState.manifest : null;
     const base: ClaudeManagedManifest =
-      prevState.status === 'ok'
-        ? prevState.manifest
-        : { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] };
+      prevClaudeManifest ?? { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] };
     writeClaudeManifest(dir, { ...base, pending });
   } else {
     if (!existsLstat(dir)) {
-      fs.mkdirSync(path.join(dir, '.gemini', 'antigravity-cli'), { recursive: true, mode: 0o700 });
-      fs.mkdirSync(path.join(dir, '.gemini', 'config'), { recursive: true, mode: 0o700 });
+      const created = [
+        ...mkdirTracking(path.join(dir, '.gemini', 'antigravity-cli')),
+        ...mkdirTracking(path.join(dir, '.gemini', 'config')),
+      ];
+      for (let i = created.length - 1; i >= 0; i--) {
+        const d = created[i]!;
+        rollbackSteps.push(() => fs.rmdirSync(d));
+      }
     }
     const prevState = readManagedManifestState(dir);
+    prevGeminiManifest = prevState.status === 'ok' ? prevState.manifest : null;
     const base: ManagedManifest =
-      prevState.status === 'ok'
-        ? prevState.manifest
-        : { shareSettings: false, shareRules: false, shareTools: false, hashes: {} };
+      prevGeminiManifest ?? { shareSettings: false, shareRules: false, shareTools: false, hashes: {} };
     writeManagedManifest(dir, { ...base, pending });
   }
 
-  // Execute the exact planned ops and finalize the manifest.
-  const execOutcome = executePendingOps(pending);
-  finalizeManifest(plan.provider, dir, pending, execOutcome);
-  return { ok: true, plan: fresh.plan };
+  // Execute the exact planned ops and finalize the manifest; on any throw, roll back newest-first.
+  try {
+    const execOutcome = executePendingOps(pending, rollbackSteps);
+    finalizeManifest(plan.provider, dir, pending, execOutcome);
+    return { ok: true, plan: fresh.plan };
+  } catch (err) {
+    let rollbackFailed = false;
+    for (let i = rollbackSteps.length - 1; i >= 0; i--) {
+      try {
+        rollbackSteps[i]!();
+      } catch {
+        rollbackFailed = true;
+      }
+    }
+    if (!rollbackFailed) {
+      try {
+        if (plan.provider === 'claude') {
+          if (prevClaudeManifest) writeClaudeManifest(dir, prevClaudeManifest);
+          else fs.rmSync(path.join(dir, MANAGED_MANIFEST), { force: true });
+        } else {
+          if (prevGeminiManifest) writeManagedManifest(dir, prevGeminiManifest);
+          else fs.rmSync(path.join(dir, '.gemini', 'config', MANAGED_MANIFEST), { force: true });
+        }
+      } catch {
+        // If manifest cleanup fails, leave pending on disk for recovery.
+      }
+    }
+    throw err;
+  }
 }
 
 // Finishes any sharing change left half-done by a crash between write-ahead manifest and completion.
 export function recoverPendingSharing(account: Pick<Account, 'provider' | 'configDir'>, home: string): boolean {
   if (!isSecondaryAccount(account, home)) return false;
-  if (account.provider === 'claude') {
-    const dir = path.resolve(expandHome(account.configDir!, home));
-    const state = readClaudeManifestState(dir);
-    if (state.status !== 'ok' || !state.manifest.pending) return false;
-    const pending = state.manifest.pending;
+  try {
+    if (account.provider === 'claude') {
+      const dir = path.resolve(expandHome(account.configDir!, home));
+      const state = readClaudeManifestState(dir);
+      if (state.status !== 'ok' || !state.manifest.pending) return false;
+      const pending = state.manifest.pending;
+      const execOutcome = executePendingOps(pending);
+      finalizeManifest('claude', dir, pending, execOutcome);
+      return true;
+    }
+    const agyHome = geminiHome(account, home);
+    const state = readManagedManifestState(agyHome);
+    if (state.status !== 'ok' || !state.manifest.pending || typeof state.manifest.pending !== 'object') return false;
+    const pending = state.manifest.pending as PendingSharingRecord;
+    if (pending.version !== 1 || !Array.isArray(pending.ops)) return false;
     const execOutcome = executePendingOps(pending);
-    finalizeManifest('claude', dir, pending, execOutcome);
+    finalizeManifest('gemini', agyHome, pending, execOutcome);
     return true;
+  } catch {
+    return false;
   }
-  const agyHome = geminiHome(account, home);
-  const state = readManagedManifestState(agyHome);
-  if (state.status !== 'ok' || !state.manifest.pending || typeof state.manifest.pending !== 'object') return false;
-  const pending = state.manifest.pending as PendingSharingRecord;
-  if (pending.version !== 1 || !Array.isArray(pending.ops)) return false;
-  const execOutcome = executePendingOps(pending);
-  finalizeManifest('gemini', agyHome, pending, execOutcome);
-  return true;
 }
