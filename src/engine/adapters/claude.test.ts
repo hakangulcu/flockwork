@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
+import { ScreenChat } from './claude-screen.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -1032,7 +1033,7 @@ describe('claude adapter', () => {
     expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
   });
 
-  it('reads account limits via /usage with no model call or session file, ignoring per-model lines and advice', async () => {
+  it('reads account limits via /usage with no model call or session file, including per-model weekly lines and ignoring advice', async () => {
     const usageText = [
       'Current session: 4% used · 46m of 5h · resets Dec 20 at 7:20pm (Europe/Brussels)',
       'Current week (all models): 49% used · day 5 of 7 · resets Dec 22 at 9pm (Europe/Brussels)',
@@ -1047,6 +1048,7 @@ describe('claude adapter', () => {
     expect(got).toEqual({
       fiveHour: { usedPct: 4, resetsAt: expect.stringMatching(/^\d{4}-12-20T18:20:00\.000Z$/) },
       weekly: { usedPct: 49, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) },
+      models: { fable: { usedPct: 3, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) } },
     });
     const start = records().find((r) => r.kind === 'start');
     expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
@@ -1066,8 +1068,455 @@ describe('claude adapter', () => {
     expect(noFiveHour).toEqual({
       fiveHour: { usedPct: 0, resetsAt: null },
       weekly: { usedPct: 100, resetsAt: '2027-01-03T20:00:00.000Z' },
+      models: { fable: { usedPct: 3, resetsAt: null } },
     });
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
+  });
+
+  it('distinguishes single-model limits from whole-account limits in plain mode and shows the limit sentence once', async () => {
+    const resetsAtEpoch = 1798038008;
+    const resetsAtIso = new Date(resetsAtEpoch * 1000).toISOString();
+    const fableMsg = "You've hit your Fable limit · resets Dec 23 at 4pm (Europe/Brussels). Switch to another model to continue.";
+    const opusMsg = "You've hit your Opus limit · resets Dec 23 at 4pm (Europe/Brussels)";
+    const spendMsg = "You've hit your monthly spend limit";
+    const costMsg = 'Total cost: $0.05';
+
+    const { start } = setup({
+      turns: [
+        // 1) Measured 2.1.353 Fable model limit: seven_day_overage_included with 5h=31%, 7d=42% allowed, synthetic assistant + 429 result.
+        [
+          {
+            out: {
+              type: 'rate_limit_event',
+              rate_limit_info: {
+                status: 'rejected',
+                resetsAt: resetsAtEpoch,
+                rateLimitType: 'seven_day_overage_included',
+                unifiedWindows: {
+                  five_hour: { utilization: 0.31, resetsAt: 1797600000, status: 'allowed' },
+                  seven_day: { utilization: 0.42, resetsAt: resetsAtEpoch, status: 'allowed' },
+                },
+              },
+            },
+          },
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: fableMsg }] } } },
+          result({ is_error: true, api_error_status: 429, result: fableMsg, subtype: 'error_during_execution' }),
+        ],
+        // 2) Opus model limit via seven_day_opus.
+        [
+          {
+            out: {
+              type: 'rate_limit_event',
+              rate_limit_info: { status: 'rejected', resetsAt: resetsAtEpoch, rateLimitType: 'seven_day_opus' },
+            },
+          },
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: opusMsg }] } } },
+          result({ is_error: true, api_error_status: 429, result: opusMsg, subtype: 'error_during_execution' }),
+        ],
+        // 3) Unknown limit text ("monthly spend limit") must stay a full-account limit (no model).
+        [
+          {
+            out: {
+              type: 'rate_limit_event',
+              rate_limit_info: { status: 'rejected', resetsAt: resetsAtEpoch, rateLimitType: 'monthly_spend' },
+            },
+          },
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: spendMsg }] } } },
+          result({ is_error: true, api_error_status: 429, result: spendMsg, subtype: 'error_during_execution' }),
+        ],
+        // 4) Non-error local slash command (/cost) using <synthetic> must still show its assistant_text.
+        [
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: costMsg }] } } },
+          result({ is_error: false, result: costMsg }),
+          { exit: 0 },
+        ],
+      ],
+    });
+
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+
+    // Turn 1: Fable limit
+    chat.prompt('write file 3');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    const t1Limits = events.find((e) => e.type === 'limits');
+    expect(t1Limits).toMatchObject({ fiveHour: { usedPct: 31 }, weekly: { usedPct: 42 } });
+    const t1AccLimit = events.find((e) => e.type === 'account_limit');
+    expect(t1AccLimit).toEqual({ type: 'account_limit', resetsAt: resetsAtIso, model: 'fable' });
+    // Limit sentence shown ONCE (as error, NOT duplicated as assistant_text).
+    const t1Texts = events.filter((e) => e.type === 'item').map((e) => e.item);
+    expect(t1Texts).toEqual([{ type: 'error', text: fableMsg }]);
+
+    // Turn 2: Opus limit
+    events.length = 0;
+    chat.prompt('try opus');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.find((e) => e.type === 'account_limit')).toEqual({ type: 'account_limit', resetsAt: resetsAtIso, model: 'opus' });
+    expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'error', text: opusMsg }]);
+
+    // Turn 3: Unknown kind -> whole account (no model)
+    events.length = 0;
+    chat.prompt('try spend');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.find((e) => e.type === 'account_limit')).toEqual({ type: 'account_limit', resetsAt: resetsAtIso });
+    expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'error', text: spendMsg }]);
+
+    // Turn 4: Non-error synthetic (/cost) still emits assistant_text
+    events.length = 0;
+    chat.prompt('/cost');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'assistant_text', text: costMsg }]);
+  });
+
+  it('identifies single-model limits and their reset times from StopFailure hooks on a screen', async () => {
+    const dir = tempDir();
+    const configRoot = path.join(dir, '.claude');
+    const transcript = path.join(configRoot, 'projects', 'p', `${SID}.jsonl`);
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.writeFileSync(transcript, '');
+    const exitCbs: ((e: { exitCode: number; signal?: number }) => void)[] = [];
+    const fakePty = {
+      pid: 999999,
+      cols: 80,
+      rows: 24,
+      process: 'claude',
+      handleFlowControl: false,
+      onData: () => ({ dispose() {} }),
+      onExit: (cb: (e: { exitCode: number; signal?: number }) => void) => {
+        exitCbs.push(cb);
+        return { dispose() {} };
+      },
+      write: () => {},
+      resize: () => {},
+      pause: () => {},
+      resume: () => {},
+      kill: () => {},
+      clear: () => {},
+    };
+    const chat = new ScreenChat({
+      pty: fakePty as never,
+      sessionId: SID,
+      resumed: false,
+      configRoot,
+      dir,
+      permissionMode: 'manual',
+      costSoFar: 0,
+      stopGraceMs: 100,
+      saveImage: () => null,
+      commands: async () => [],
+      onExit: () => {},
+    });
+    started.push(chat);
+    const { events, waitFor } = recorder(chat);
+    const hook = (event: string, body: Record<string, unknown>) =>
+      chat.onHook({ event, body: { session_id: SID, transcript_path: transcript, permission_mode: 'default', ...body }, reply: () => {}, onDropped: () => {} });
+
+    // StatusLine reports 5h=31%, 7d=42% (not full), then StopFailure reports Fable limit (2.1.353 text).
+    hook('StatusLine', {
+      model: { id: 'fable', display_name: 'Fable' },
+      cost: { total_cost_usd: 0.01 },
+      rate_limits: {
+        five_hour: { used_percentage: 31, resets_at: 1797600000 },
+        seven_day: { used_percentage: 42, resets_at: 1798038008 },
+      },
+    });
+    const fableMsg = "You've hit your Fable limit · resets Dec 23 at 4pm (Europe/Brussels). Switch to another model to continue.";
+    chat.prompt('go');
+    hook('UserPromptSubmit', { prompt: 'go' });
+    hook('StopFailure', { error: 'rate_limit', last_assistant_message: fableMsg });
+    await waitFor((e) => e.type === 'turn_end');
+    const lim1 = events.find((e) => e.type === 'account_limit');
+    expect(lim1).toEqual({
+      type: 'account_limit',
+      resetsAt: expect.stringMatching(/^\d{4}-12-23T15:00:00\.000Z$/),
+      model: 'fable',
+    });
+    expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'error', text: fableMsg }]);
+
+    // 2.1.330 phrasing ("/model to switch models.") also extracts model + reset.
+    events.length = 0;
+    const oldFableMsg = "You've hit your Fable limit · resets Dec 23 at 4pm (Europe/Brussels). /model to switch models.";
+    chat.prompt('go 2');
+    hook('UserPromptSubmit', { prompt: 'go 2' });
+    hook('StopFailure', { error: 'rate_limit', last_assistant_message: oldFableMsg });
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'account_limit')).toEqual({
+      type: 'account_limit',
+      resetsAt: expect.stringMatching(/^\d{4}-12-23T15:00:00\.000Z$/),
+      model: 'fable',
+    });
+
+    // Unknown limit text ("org's monthly usage limit") stays whole-account (no model).
+    events.length = 0;
+    chat.prompt('go 3');
+    hook('UserPromptSubmit', { prompt: 'go 3' });
+    hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your org's monthly usage limit" });
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'account_limit')).toEqual({
+      type: 'account_limit',
+      resetsAt: null,
+    });
+    for (const cb of exitCbs) cb({ exitCode: 0 });
+  });
+
+  it('on a screen, a late-written fork or /branch file skips copied history (and its tokens/metadata) and keeps only new items', async () => {
+    const dir = tempDir();
+    const configRoot = path.join(dir, '.claude');
+    const projectDir = path.join(configRoot, 'projects', 'p');
+    fs.mkdirSync(projectDir, { recursive: true });
+    const srcSid = 'src-0000-0000-0000-000000000001';
+    const forkSid = 'frk-0000-0000-0000-000000000002';
+    const branchSid = 'brn-0000-0000-0000-000000000003';
+    const srcFile = path.join(projectDir, `${srcSid}.jsonl`);
+    const forkFile = path.join(projectDir, `${forkSid}.jsonl`);
+    const branchFile = path.join(projectDir, `${branchSid}.jsonl`);
+
+    const oldAt = new Date(Date.now() - 2_000).toISOString();
+    const oldLines = [
+      { type: 'user', uuid: 'u-old-1', timestamp: oldAt, sessionId: srcSid, message: { role: 'user', content: 'write 3 files' } },
+      {
+        type: 'assistant',
+        uuid: 'a-old-1',
+        timestamp: oldAt,
+        sessionId: srcSid,
+        message: {
+          id: 'msg_old_1',
+          model: 'claude-sonnet-5-5',
+          content: [
+            { type: 'text', text: 'Writing file 1.' },
+            { type: 'tool_use', id: 'toolu_fake10', name: 'Write', input: { file_path: 'f1.txt', content: '1' } },
+          ],
+          usage: { input_tokens: 900, output_tokens: 40 },
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'tr-old-1',
+        timestamp: oldAt,
+        sessionId: srcSid,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fake10', content: 'ok' }] },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a-old-2',
+        timestamp: oldAt,
+        sessionId: srcSid,
+        message: {
+          id: 'msg_old_2',
+          model: 'claude-sonnet-5-5',
+          content: [
+            { type: 'text', text: 'Writing file 2.' },
+            { type: 'tool_use', id: 'toolu_fake11', name: 'Write', input: { file_path: 'f2.txt', content: '2' } },
+          ],
+          usage: { input_tokens: 900, output_tokens: 40 },
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'tr-old-2',
+        timestamp: oldAt,
+        sessionId: srcSid,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fake11', content: 'ok' }] },
+      },
+      { type: 'system', subtype: 'turn_duration', uuid: 'td-old-1', timestamp: oldAt, sessionId: srcSid },
+    ];
+    fs.writeFileSync(srcFile, oldLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+    const exitCbs: ((e: { exitCode: number; signal?: number }) => void)[] = [];
+    const fakePty = {
+      pid: 999998,
+      cols: 80,
+      rows: 24,
+      process: 'claude',
+      handleFlowControl: false,
+      onData: () => ({ dispose() {} }),
+      onExit: (cb: (e: { exitCode: number; signal?: number }) => void) => {
+        exitCbs.push(cb);
+        return { dispose() {} };
+      },
+      write: () => {},
+      resize: () => {},
+      pause: () => {},
+      resume: () => {},
+      kill: () => {},
+      clear: () => {},
+    };
+
+    const chat = new ScreenChat({
+      pty: fakePty as never,
+      sessionId: srcSid,
+      resumed: true,
+      forkSession: true,
+      configRoot,
+      dir,
+      permissionMode: 'auto',
+      costSoFar: 0.02,
+      stopGraceMs: 100,
+      saveImage: () => null,
+      commands: async () => [],
+      onExit: () => {},
+    });
+    started.push(chat);
+    const { events, waitFor } = recorder(chat);
+    const hook = (event: string, sid: string, file: string, body: Record<string, unknown> = {}) =>
+      chat.onHook({
+        event,
+        body: { session_id: sid, transcript_path: file, permission_mode: 'bypassPermissions', ...body },
+        reply: () => {},
+        onDropped: () => {},
+      });
+
+    try {
+      // 1) SessionStart arrives BEFORE forkFile exists on disk (as measured in Claude Code 2.1.353).
+      expect(fs.existsSync(forkFile)).toBe(false);
+      hook('SessionStart', forkSid, forkFile, { source: 'startup' });
+      hook('StatusLine', forkSid, forkFile, { cost: { total_cost_usd: 0.02 } });
+      expect(events.some((e) => e.type === 'session' && e.sessionId === forkSid)).toBe(true);
+
+      // 2) Turn starts; forkFile is created LATE with no-timestamp metadata + copied old lines (original uuid/timestamp) + new turn lines.
+      chat.prompt('continue');
+      await new Promise((r) => setTimeout(r, 10));
+      hook('UserPromptSubmit', forkSid, forkFile, { prompt: 'continue' });
+    const newAt = new Date().toISOString();
+    const forkLines = [
+      { type: 'derived-from', sessionId: forkSid, sourceSessionId: srcSid },
+      { type: 'session-owner', sessionId: forkSid },
+      { type: 'permission-mode', sessionId: forkSid, permissionMode: 'default' }, // old copied mode without timestamp: must NOT flip auto -> manual
+      ...oldLines.map((l) => ({ ...l, sessionId: forkSid })),
+      { type: 'user', uuid: 'u-new-1', timestamp: newAt, sessionId: forkSid, message: { role: 'user', content: 'continue' } },
+      {
+        type: 'assistant',
+        uuid: 'a-new-1',
+        timestamp: newAt,
+        sessionId: forkSid,
+        message: {
+          id: 'msg_new_1',
+          model: 'claude-sonnet-5-5',
+          content: [
+            { type: 'text', text: 'Writing file 3.' },
+            { type: 'tool_use', id: 'toolu_new1', name: 'Write', input: { file_path: 'f3.txt', content: '3' } },
+          ],
+          usage: { input_tokens: 900, output_tokens: 30 },
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'tr-new-1',
+        timestamp: newAt,
+        sessionId: forkSid,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_new1', content: 'ok' }] },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a-new-2',
+        timestamp: newAt,
+        sessionId: forkSid,
+        message: {
+          id: 'msg_new_2',
+          model: 'claude-sonnet-5-5',
+          content: [{ type: 'text', text: 'done' }],
+          usage: { input_tokens: 900, output_tokens: 10 },
+        },
+      },
+      { type: 'system', subtype: 'turn_duration', uuid: 'td-new-1', timestamp: newAt, sessionId: forkSid },
+    ];
+    fs.writeFileSync(forkFile, forkLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    hook('Stop', forkSid, forkFile, { last_assistant_message: 'done' });
+    hook('StatusLine', forkSid, forkFile, { cost: { total_cost_usd: 0.03 } });
+
+    const end1 = (await waitFor((e) => e.type === 'turn_end')) as { usage: { inputTokens: number | null; outputTokens: number | null } };
+    const items1 = events.filter((e) => e.type === 'item').map((e) => e.item);
+    expect(items1.map((i) => (i.type === 'assistant_text' ? i.text : i.type === 'tool_call' ? i.callId : i.type === 'tool_result' ? `res:${i.callId}` : i.type))).toEqual([
+      'Writing file 3.',
+      'toolu_new1',
+      'res:toolu_new1',
+      'done',
+    ]);
+    // Only the new turn's two requests (900 + 900 = 1800), NOT the copied old turn's tokens (which would be 3600).
+    expect(end1.usage.inputTokens).toBe(1800);
+    expect(end1.usage.outputTokens).toBe(40);
+    // Copied permission-mode: 'default' must NOT have emitted a settings change to manual.
+    expect(events.some((e) => e.type === 'settings' && e.permissionMode === 'manual')).toBe(false);
+
+      // 3) /branch on the screen switches to a new file not yet on disk; emits branched: true and keeps only the new reply.
+      events.length = 0;
+      hook('SessionStart', branchSid, branchFile, { source: 'branch' });
+      expect(events.find((e) => e.type === 'session')).toEqual({ type: 'session', sessionId: branchSid, branched: true });
+      chat.prompt('say ok');
+      await new Promise((r) => setTimeout(r, 10));
+      hook('UserPromptSubmit', branchSid, branchFile, { prompt: 'say ok' });
+      const branchAt = new Date(Date.now() + 5).toISOString();
+      const branchLines = [
+        { type: 'derived-from', sessionId: branchSid, sourceSessionId: forkSid },
+        ...forkLines.map((l) => ({ ...l, sessionId: branchSid })),
+        { type: 'user', uuid: 'u-br-1', timestamp: branchAt, sessionId: branchSid, message: { role: 'user', content: 'say ok' } },
+        {
+          type: 'assistant',
+          uuid: 'a-br-1',
+          timestamp: branchAt,
+          sessionId: branchSid,
+          message: { id: 'msg_br_1', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 500, output_tokens: 5 } },
+        },
+        { type: 'system', subtype: 'turn_duration', uuid: 'td-br-1', timestamp: branchAt, sessionId: branchSid },
+      ];
+      fs.writeFileSync(branchFile, branchLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+      hook('Stop', branchSid, branchFile, { last_assistant_message: 'ok' });
+      hook('StatusLine', branchSid, branchFile, { cost: { total_cost_usd: 0.035 } });
+      const end2 = (await waitFor((e) => e.type === 'turn_end')) as { usage: { inputTokens: number | null } };
+      expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'assistant_text', text: 'ok' }]);
+      expect(end2.usage.inputTokens).toBe(500);
+
+      // 4) Fast answer before the branched file even exists on disk: Stop fires first, file appears afterwards -> new answer kept once, old lines still skipped.
+      events.length = 0;
+      const fastSid = 'fst-0000-0000-0000-000000000004';
+      const fastFile = path.join(projectDir, `${fastSid}.jsonl`);
+      hook('SessionStart', fastSid, fastFile, { source: 'branch' });
+      chat.prompt('say ok again');
+      await new Promise((r) => setTimeout(r, 10));
+      hook('UserPromptSubmit', fastSid, fastFile, { prompt: 'say ok again' });
+      // Stop arrives BEFORE fastFile exists on disk.
+      hook('Stop', fastSid, fastFile, { last_assistant_message: 'ok' });
+      hook('StatusLine', fastSid, fastFile, { cost: { total_cost_usd: 0.04 } });
+      await waitFor((e) => e.type === 'turn_end');
+      expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'assistant_text', text: 'ok' }]);
+      // Now fastFile finally appears late with copied branchLines (including the earlier "ok") + the new "ok".
+      const fastAt = new Date(Date.now() + 10).toISOString();
+      const fastLines = [
+        { type: 'derived-from', sessionId: fastSid, sourceSessionId: branchSid },
+        ...branchLines.map((l) => ({ ...l, sessionId: fastSid })),
+        { type: 'user', uuid: 'u-f-1', timestamp: fastAt, sessionId: fastSid, message: { role: 'user', content: 'say ok again' } },
+        {
+          type: 'assistant',
+          uuid: 'a-f-1',
+          timestamp: fastAt,
+          sessionId: fastSid,
+          message: { id: 'msg_f_1', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 400, output_tokens: 4 } },
+        },
+        { type: 'system', subtype: 'turn_duration', uuid: 'td-f-1', timestamp: fastAt, sessionId: fastSid },
+      ];
+      fs.writeFileSync(fastFile, fastLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+      // Trigger a transcript read via a subsequent hook: neither old items nor a duplicate "ok" may be emitted.
+      hook('StatusLine', fastSid, fastFile, { cost: { total_cost_usd: 0.04 } });
+      hook('SessionStart', fastSid, fastFile, { source: 'compact' });
+      expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'assistant_text', text: 'ok' }]);
+
+      // 5) Switching via /resume to an unrelated session on disk emits branched: undefined, while a file holding copied uuids emits branched: true even when source is 'resume'.
+      events.length = 0;
+      const otherSid = 'oth-0000-0000-0000-000000000005';
+      const otherFile = path.join(projectDir, `${otherSid}.jsonl`);
+      fs.writeFileSync(otherFile, JSON.stringify({ type: 'user', uuid: 'u-unrelated', timestamp: oldAt, sessionId: otherSid, message: { role: 'user', content: 'other' } }) + '\n');
+      hook('SessionStart', otherSid, otherFile, { source: 'resume' });
+      expect(events.find((e) => e.type === 'session')).toEqual({ type: 'session', sessionId: otherSid });
+
+      events.length = 0;
+      const copiedSid = 'cpy-0000-0000-0000-000000000006';
+      const copiedFile = path.join(projectDir, `${copiedSid}.jsonl`);
+      fs.writeFileSync(copiedFile, JSON.stringify({ type: 'user', uuid: 'u-unrelated', timestamp: oldAt, sessionId: copiedSid, message: { role: 'user', content: 'other' } }) + '\n');
+      hook('SessionStart', copiedSid, copiedFile, { source: 'resume' });
+      expect(events.find((e) => e.type === 'session')).toEqual({ type: 'session', sessionId: copiedSid, branched: true });
+    } finally {
+      for (const cb of exitCbs) cb({ exitCode: 0 });
+    }
   });
 });

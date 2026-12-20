@@ -57,7 +57,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .nb{padding:7px 9px 0}.nb .t{display:flex;align-items:center;gap:7px}.nb strong{font-weight:600;font-size:13.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nb .d{color:var(--soft);font-size:12px;margin:1px 0 6px;display:flex;align-items:center;gap:6px;white-space:nowrap}.nb .d span{flex:1;overflow:hidden;text-overflow:ellipsis}.nb .d .mini{flex:none;height:18px;min-width:0;margin:-1px 0;padding:0 7px;font-size:11.5px;color:var(--soft)}.nb .d .mini:hover{color:var(--ink)}
 .ctx{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--soft);white-space:nowrap}.ctx u{flex:1;height:3px;border-radius:2px;background:var(--line)}.ctx u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.ctx.full u i{background:var(--need)}
-.ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ask .mini{flex:none;white-space:nowrap}.ask .mini.trim{flex:0 1 auto;min-width:0;margin-right:auto;overflow:hidden;text-overflow:ellipsis}
 .ask .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
 .first{display:flex;align-items:center;gap:12px;height:106px;margin:17px 19px 0;padding:0 16px;width:252px;border:1px dashed var(--line2);border-radius:6px;color:var(--soft)}.first p{flex:1}
 .subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
@@ -147,6 +147,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .permit code{display:block;font:11.5px var(--mono);margin-bottom:8px;overflow-wrap:anywhere}.permit div{display:flex;gap:6px}
 .row.tool{font:11.5px var(--mono);color:var(--soft);margin-bottom:6px}.row.err{color:var(--bad)}.row.think{color:var(--soft);font-style:italic}
 .ro .mini{float:right;margin:-2px 0 0 8px;color:var(--ink)}.ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
+.ro.lim-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ro.lim-bar .mini{float:none;margin:0}
 .status .lim{display:flex;gap:6px;align-items:center}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
 .st.offline{border-style:dashed;border-color:var(--gray)}

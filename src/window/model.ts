@@ -20,7 +20,10 @@ import type {
   UserQuestion,
 } from '../shared/protocol';
 import { agentsAtWork, describeTool as describe, span } from '../shared/describe';
+import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
+
+export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
@@ -101,6 +104,21 @@ export const ago = (iso: string, now = Date.now()) => {
   return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d';
 };
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// Formats a future limit reset time: "at 04:00 PM" today, weekday + time within 6 days, month + day + time beyond that.
+export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
+  const tz = timeZone ? { timeZone } : {};
+  const dayOf = (ms: number) => {
+    const parts = new Intl.DateTimeFormat('en-CA', { ...tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
+    const n = (k: string) => Number(parts.find((p) => p.type === k)?.value ?? 0);
+    return Date.UTC(n('year'), n('month') - 1, n('day'));
+  };
+  const targetMs = Date.parse(iso);
+  const diffDays = Math.round((dayOf(targetMs) - dayOf(now)) / 86_400_000);
+  const date = new Date(targetMs);
+  if (diffDays === 0) return `at ${date.toLocaleTimeString([], { ...tz, hour: '2-digit', minute: '2-digit' })}`;
+  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString([], { ...tz, weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleString([], { ...tz, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
   return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
@@ -191,7 +209,8 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
   return out;
 }
 
-// True when this account's limits or blockedUntil indicate it is currently full.
+// True when this account's whole-account limits or blockedUntil indicate it is currently full.
+// Per-model limits (l.models) never mark the whole account full.
 export function accountIsFull(l: AccountLimits | undefined, now: number): boolean {
   if (!l) return false;
   if (l.blockedUntil && Date.parse(l.blockedUntil) > now) return true;
@@ -199,13 +218,50 @@ export function accountIsFull(l: AccountLimits | undefined, now: number): boolea
   return full(l.fiveHour) || full(l.weekly);
 }
 
+// True when a specific model family (e.g. 'fable', 'opus') is known full or blocked on this account.
+export function modelIsFull(l: AccountLimits | undefined, modelKey: string | null | undefined, now: number): boolean {
+  if (!l || !modelKey) return false;
+  const entry = l.models?.[modelKey];
+  if (!entry) return false;
+  if (entry.blockedUntil && Date.parse(entry.blockedUntil) > now) return true;
+  return entry.usedPct != null && entry.usedPct >= 100 && (!entry.resetsAt || Date.parse(entry.resetsAt) > now);
+}
+
+// Best other non-full model on the SAME account to switch to with one click when a single model hits its limit.
+export function alternateModel(model: Model, c: Chat): ModelInfo | null {
+  if (!c.limitModel) return null;
+  const acc = model.account(c.accountId);
+  const lim = model.limits(c.accountId);
+  if (accountIsFull(lim, model.now) || !acc.models.length) return null;
+  const currentKey = claudeModelKey(c.model, acc.models);
+  const eligible = acc.models.filter((m) => {
+    if (m.id === c.model) return false;
+    const fam = claudeModelKey(m.id, acc.models);
+    if (fam && (fam === c.limitModel || fam === currentKey)) return false;
+    if (fam && modelIsFull(lim, fam, model.now)) return false;
+    return true;
+  });
+  return eligible.find((m) => m.id !== 'default') ?? eligible[0] ?? null;
+}
+
 // Best free allowed runnable account to move a chat at its limit to on a one-click Move; null when none is free.
+// When only one model is full (c.limitModel), only considers accounts that can run the same model without it being full.
 export function freeMoveAccount(model: Model, c: Chat): Account | null {
   const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
   const current = model.account(c.accountId);
-  const free = model.usableAccounts.filter(
-    (a) => a.id !== c.accountId && !accountBlocked(rules, a) && !accountIsFull(model.limits(a.id), model.now),
-  );
+  const wantedKey = c.limitModel ? (claudeModelKey(c.model, current.models) ?? c.limitModel) : null;
+  const free = model.usableAccounts.filter((a) => {
+    if (a.id === c.accountId || accountBlocked(rules, a)) return false;
+    const lim = model.limits(a.id);
+    if (accountIsFull(lim, model.now)) return false;
+    if (c.limitModel) {
+      if (a.provider !== current.provider) return false;
+      if (modelIsFull(lim, c.limitModel, model.now)) return false;
+      if (wantedKey && modelIsFull(lim, wantedKey, model.now)) return false;
+      if (wantedKey && a.models.length && !a.models.some((m) => claudeModelKey(m.id, a.models) === wantedKey)) return false;
+    }
+    return true;
+  });
   if (!free.length) return null;
   const staleMs = 6 * 60 * 60_000;
   const leftOf = (a: Account): number | null => {
@@ -475,7 +531,12 @@ export class Model {
     return this.offline ? 'offline' : isQuiet(c) || c.screenWaits || restsOnYou(c) ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.screenWaits || restsOnYou(c) ? 'Needs you' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
+    if (this.offline) return 'State not known while disconnected';
+    if (isQuiet(c)) return 'No sign';
+    if (c.screenWaits || restsOnYou(c)) return 'Needs you';
+    if (c.stopping && c.state === 'stopped') return 'Stopping';
+    if (c.state === 'account_limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
+    return STATE_LABEL[c.state];
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
@@ -530,6 +591,10 @@ export class Model {
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
     const l = this.limits(c.accountId);
+    if (c.limitModel) {
+      const m = l?.models?.[c.limitModel];
+      return m?.blockedUntil ?? m?.resetsAt ?? null;
+    }
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);
     return full[0]?.resetsAt ?? null;
   }
@@ -596,7 +661,12 @@ export class Model {
       }
       case 'account_limit': {
         const at = this.limitReset(c);
-        return at ? `Account limit, resets at ${clock(at)}` : 'Account limit reached';
+        if (c.limitModel) {
+          const label = modelLimitLabel(c.limitModel);
+          const accName = this.account(c.accountId).name;
+          return at ? `${label} limit on ${accName}, resets ${resetTime(at, this.now)}` : `${label} limit on ${accName}`;
+        }
+        return at ? `Account limit, resets ${resetTime(at, this.now)}` : 'Account limit reached';
       }
       case 'crashed': {
         const err = [...items].reverse().find((i) => i.type === 'error');

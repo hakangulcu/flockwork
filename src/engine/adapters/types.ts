@@ -108,7 +108,7 @@ export interface TurnUsage {
 }
 
 export type ChatProcessEvent =
-  | { type: 'session'; sessionId: string } // as soon as the CLI reports it
+  | { type: 'session'; sessionId: string; branched?: boolean } // as soon as the CLI reports it; branched: /branch or /fork on screen keeps context
   | { type: 'item'; item: TranscriptItem }
   // What the main model is writing, all of this piece so far; its 'item' follows. Only to look at: an error can still take
   // its place, so it is no sign that the chat took up what it was given ('works' is).
@@ -121,7 +121,7 @@ export type ChatProcessEvent =
   | { type: 'agents_rest' } // the CLI says that none of the chat's agents runs
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
-  | { type: 'account_limit'; resetsAt: string | null } // the account hit its limit; the turn could not run
+  | { type: 'account_limit'; resetsAt: string | null; model?: string | null } // the account or one model hit its limit; the turn could not run
   | { type: 'commands'; commands: SlashCommand[] } // the chat's slash commands, whenever the CLI reports them
   | { type: 'image_input'; supported: boolean } // whether prompts may carry images (Gemini: as agy advertises)
   // byUser: the user ended it on its screen (/exit); else, without a stop() call, this means crashed
@@ -184,7 +184,10 @@ export interface ImportedTranscript {
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
 }
 
-export type LimitsRead = { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | 'unsupported' | null;
+export type LimitsRead =
+  | { fiveHour: LimitWindow | null; weekly: LimitWindow | null; models?: Record<string, LimitWindow> }
+  | 'unsupported'
+  | null;
 
 export interface Adapter {
   readonly provider: Provider;

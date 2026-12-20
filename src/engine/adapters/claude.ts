@@ -40,7 +40,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeUsageJson } from './claude-usage.js';
+import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
@@ -112,6 +112,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     try {
       const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly);
       const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
+      const startedAt = Date.now();
       const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
       const key = `${configRoot}\n${o.cwd}`;
       chat = new ScreenChat({
@@ -120,6 +121,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         resumed: !!o.resumeSessionId,
         forkSession: !!o.forkSession,
         configRoot,
+        cwd: o.cwd,
+        startedAt,
         dir,
         permissionMode: o.permissionMode,
         costSoFar: o.resumeSessionId ? (o.sessionCostUsd ?? null) : 0,
@@ -444,7 +447,9 @@ class ClaudeChat implements ChatProcess {
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private lastModel: string | null = null;
   private lastContextTokens: number | null = null;
-  private limitResetsAt: string | null | undefined = undefined; // set when the account refused this turn
+  private limitResetsAt: string | null | undefined = undefined; // set when the account or model refused this turn
+  private limitType: string | null = null; // rateLimitType of the rejection (e.g. seven_day_overage_included)
+  private syntheticTexts: string[] = []; // <synthetic> assistant texts: flushed on success (/cost), dropped on error/limit
   private turnOpen = false; // between prompt() and its one turn_end
   private ownTurn = false; // the CLI went on by itself, with what an agent brought back for example
   private interrupted = false;
@@ -504,6 +509,8 @@ class ClaudeChat implements ChatProcess {
     this.unseen = [];
     this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
     this.limitResetsAt = undefined;
+    this.limitType = null;
+    this.syntheticTexts = [];
     this.promptUuid = this.writeUser(text, images);
     this.setState('working');
   }
@@ -695,15 +702,19 @@ class ClaudeChat implements ChatProcess {
     const parent = by && (this.wokenBy.get(by) ?? by);
     if (!parent && !this.turnOpen) this.ownTurn = true;
     if (this.state === 'idle' && !parent) this.setState('working'); // a queued message, or what an agent brought back, started a new turn
-    // '<synthetic>' is the CLI's own text: an error, a limit. A later block of the same reply was written before what came
-    // since its first one, such as the result of a call beside it.
-    if (!parent && message.model !== '<synthetic>' && (!message.id || message.id !== this.lastReply)) {
-      this.lastReply = message.id ?? null;
-      this.unseen = [];
-      this.emit({ type: 'works' });
+    // '<synthetic>' is the CLI's own text: an error, a limit, or a local command (/cost). Hold its text until result
+    // so limits and errors are shown once (as an error item), while non-error commands still show as assistant_text.
+    const synthetic = message.model === '<synthetic>';
+    if (!parent && !synthetic) {
+      for (const s of this.syntheticTexts.splice(0)) this.item({ type: 'assistant_text', text: s });
+      if (!message.id || message.id !== this.lastReply) {
+        this.lastReply = message.id ?? null;
+        this.unseen = [];
+        this.emit({ type: 'works' });
+      }
     }
     if (!parent) {
-      if (typeof message.model === 'string' && message.model !== '<synthetic>') this.lastModel = message.model;
+      if (typeof message.model === 'string' && !synthetic) this.lastModel = message.model;
       const u = message.usage;
       if (u) {
         this.lastContextTokens =
@@ -720,7 +731,8 @@ class ClaudeChat implements ChatProcess {
       } else if (parent) {
         continue; // a subagent's own words stay inside the subagent; its tool calls are shown
       } else if (block.type === 'text' && block.text) {
-        this.item({ type: 'assistant_text', text: block.text });
+        if (synthetic) this.syntheticTexts.push(block.text);
+        else this.item({ type: 'assistant_text', text: block.text });
       } else if (block.type === 'thinking' && block.thinking) {
         this.item({ type: 'thinking', text: block.thinking });
       }
@@ -799,7 +811,10 @@ class ClaudeChat implements ChatProcess {
       if (info.rateLimitType === 'seven_day') weekly = single;
     }
     if (fiveHour || weekly) this.emit({ type: 'limits', fiveHour, weekly });
-    if (info.status === 'rejected') this.limitResetsAt = epochToIso(info.resetsAt);
+    if (info.status === 'rejected') {
+      this.limitResetsAt = epochToIso(info.resetsAt);
+      this.limitType = typeof info.rateLimitType === 'string' ? info.rateLimitType : null;
+    }
   }
 
   private onResult(m: Json): void {
@@ -827,6 +842,11 @@ class ClaudeChat implements ChatProcess {
     if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const text = typeof m.result === 'string' ? m.result : '';
     const resultText = m.is_error ? '' : text; // an error comes as the result's text too
+    if (m.is_error) {
+      this.syntheticTexts = [];
+    } else {
+      for (const s of this.syntheticTexts.splice(0)) this.item({ type: 'assistant_text', text: s });
+    }
     let error: string | undefined;
     if (m.is_error && !this.interrupted) {
       error = text || (Array.isArray(m.errors) ? m.errors.join('\n') : '') || `The turn ended with ${m.subtype ?? 'an error'}.`;
@@ -860,9 +880,12 @@ class ClaudeChat implements ChatProcess {
     this.turnOpen = false;
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     if (this.limitResetsAt !== undefined || this.turn.rejected429) {
-      this.emit({ type: 'account_limit', resetsAt: this.limitResetsAt ?? null });
+      const parsed = parseClaudeLimit(this.limitType, text);
+      const resetsAt = this.limitResetsAt ?? parsed.resetsAt;
+      this.emit({ type: 'account_limit', resetsAt, ...(parsed.model ? { model: parsed.model } : {}) });
     }
     this.limitResetsAt = undefined;
+    this.limitType = null;
     this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), ...(error ? { error } : {}), usage });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
   }

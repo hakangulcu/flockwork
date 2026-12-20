@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, effectiveRules, handoverForMode, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -373,5 +373,78 @@ describe('the window', () => {
     // Switching to Stop or Not set here clears the list or rule.
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, 'off', allowed)).toEqual({ mode: 'off', accounts: [] });
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, '', allowed)).toBeNull();
+  });
+
+  it('handles per-model limits in the window without marking the account full, naming the model and offering another model on the same account', () => {
+    const s = start();
+    const app = s.app!;
+    const future = new Date(NOW + 4 * 3600_000).toISOString();
+    const claudeModels = [
+      { id: 'default', label: 'Default (Opus 5.5)', efforts: ['low', 'medium', 'high'] as const, contextWindow: 1_000_000 },
+      { id: 'opus', label: 'Opus 5.5', efforts: ['low', 'medium', 'high'] as const, contextWindow: 1_000_000 },
+      { id: 'fable', label: 'Fable', efforts: ['low', 'medium', 'high'] as const, contextWindow: 200_000 },
+      { id: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'] as const, contextWindow: 200_000 },
+    ].map((m) => ({ ...m, efforts: [...m.efforts] }));
+    const accounts = app.accounts.map((a) => (a.provider === 'claude' ? { ...a, models: claudeModels } : a));
+    const workId = accounts.find((a) => a.provider === 'claude')!.id;
+    const personalId = accounts.find((a) => a.provider === 'claude' && a.id !== workId)!.id;
+    const workLimits = {
+      accountId: workId,
+      fiveHour: { usedPct: 31, resetsAt: future },
+      weekly: { usedPct: 42, resetsAt: future },
+      updatedAt: at,
+      reported: true,
+      models: { fable: { usedPct: 100, resetsAt: future, blockedUntil: future } },
+    };
+    // Account itself is NOT full when only Fable is full.
+    expect(accountIsFull(workLimits, NOW)).toBe(false);
+
+    const chat: Chat = {
+      ...app.chats[0]!,
+      accountId: workId,
+      model: 'fable',
+      state: 'account_limit',
+      limitResetsAt: future,
+      limitModel: 'fable',
+    };
+    const m = new Model({ ...app, accounts, limits: [workLimits], chats: [chat] }, {}, new Set(), NOW);
+    // Card status names Fable and the account.
+    expect(m.infoOf(chat).doing).toMatch(/Fable limit on Claude Work, resets at /);
+    // Alternate model on the same account skips Fable and picks Opus 5.5.
+    expect(alternateModel(m, chat)?.id).toBe('opus');
+    // freeMoveAccount picks Claude Personal (has Fable), skipping Gemini; if Personal also has Fable full, returns null (never moves to Gemini).
+    expect(freeMoveAccount(m, chat)?.id).toBe(personalId);
+    const bothFull = new Model(
+      {
+        ...app,
+        accounts,
+        limits: [
+          workLimits,
+          { accountId: personalId, fiveHour: null, weekly: { usedPct: 10, resetsAt: future }, updatedAt: at, reported: true, models: { fable: { resetsAt: future, blockedUntil: future } } },
+        ],
+        chats: [chat],
+      },
+      {},
+      new Set(),
+      NOW,
+    );
+    expect(freeMoveAccount(bothFull, chat)).toBeNull();
+  });
+
+  it('formats resetTime with time only today, weekday within 6 days, and date beyond 6 days', () => {
+    // Sunday Dec 20, 2026 12:00 Brussels (UTC+1 -> 11:00Z).
+    const base = Date.parse('2026-12-20T11:00:00Z');
+    const tz = 'Europe/Brussels';
+    // Same day (16:00 Brussels = 15:00Z): time only with "at", no weekday or date.
+    const today = resetTime('2026-12-20T15:00:00Z', base, tz);
+    expect(today).toMatch(/^at /);
+    expect(today).not.toMatch(/Sun|Dec/);
+    // In three days (Wed Dec 23, 16:00 Brussels = 15:00Z): includes weekday, no month/day.
+    const in3 = resetTime('2026-12-23T15:00:00Z', base, tz);
+    expect(in3).toContain('Wed');
+    expect(in3).not.toContain('Dec');
+    // In eight days (Mon Dec 28, 16:00 Brussels = 15:00Z): includes month and day.
+    const in8 = resetTime('2026-12-28T15:00:00Z', base, tz);
+    expect(in8).toMatch(/Dec.*28|28.*Dec/);
   });
 });

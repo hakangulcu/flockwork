@@ -319,7 +319,7 @@ export class DemoEngine implements Connection {
           accountId: to.id,
           model,
           moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
-          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
+          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null, limitModel: null } : {}),
         });
         const pickedModel = to.models.find((m) => m.id === model);
         const nowOn = `Now on ${pickedModel?.label ?? model}${c.effort ? `, ${c.effort}` : ''}.`;
