@@ -53,6 +53,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .node.fade{opacity:.28}.node.drag{transition:none;z-index:9;opacity:.9;cursor:grabbing}.node.drop{outline:2px dashed var(--accent);outline-offset:2px}
 .acc{display:flex;align-items:center;gap:6px;height:25px;padding:0 9px;border-radius:5px 5px 0 0;background:color-mix(in srgb,var(--c) 15%,var(--card));color:var(--c);font-size:12px;font-weight:600;white-space:nowrap}
 .acc .m{margin-left:auto;overflow:hidden;text-overflow:ellipsis;font-weight:400;font-size:11.5px;color:var(--soft)}
+.acc .moved{overflow:hidden;text-overflow:ellipsis;font-weight:400;font-size:11px;color:var(--soft)}
 .nb{padding:7px 9px 0}.nb .t{display:flex;align-items:center;gap:7px}.nb strong{font-weight:600;font-size:13.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nb .d{color:var(--soft);font-size:12px;margin:1px 0 6px;display:flex;align-items:center;gap:6px;white-space:nowrap}.nb .d span{flex:1;overflow:hidden;text-overflow:ellipsis}.nb .d .mini{flex:none;height:18px;margin:-1px 0;padding:0 7px;font-size:11.5px;color:var(--soft)}.nb .d .mini:hover{color:var(--ink)}
 .ctx{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--soft);white-space:nowrap}.ctx u{flex:1;height:3px;border-radius:2px;background:var(--line)}.ctx u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.ctx.full u i{background:var(--need)}

@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RuleSet } from '../../src/shared/protocol.js';
+import type { Chat, RuleSet } from '../../src/shared/protocol.js';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness, type Script, type ToolReply } from './harness.js';
 
 let h: Harness;
@@ -736,5 +740,221 @@ describe('account models', () => {
     slow.open();
     await probing;
     expect(shown()).toContain('Gemini');
+  });
+});
+
+describe('moving a chat to another account', () => {
+  const writeClaudeTranscript = (home: string, configDir: string | null, cwd: string, sessionId: string, content = '{"type":"user","message":{"role":"user","content":"hi"}}\n') => {
+    const dir = path.join(claudeConfigRoot({ configDir }, home), 'projects', encodeClaudeFolder(cwd));
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${sessionId}.jsonl`);
+    fs.writeFileSync(file, content);
+    return file;
+  };
+
+  it('Claude to Claude stages a fork copy, suppresses the screen-switch note, deletes only the staged copy on fork, and survives restart', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.setup({ Chat: 'Claude Work' });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'first turn' });
+    const oldSessionId = await h.waitFor(() => (h.chat('Chat').lastTurnAt ? h.chat('Chat').sessionId : null), 'first turn done');
+    const chatId = h.chat('Chat').id;
+    const srcFile = writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, oldSessionId);
+
+    const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(moved.accountId).toBe(h.account('Claude Personal').id);
+    expect(moved.sessionId).toBeNull();
+    expect(moved.commands).toEqual([]);
+    expect(moved.warmUntil).toBeNull();
+    expect(moved.moved).toMatchObject({ fromAccountId: h.account('Claude Work').id, why: 'user', mode: 'fork' });
+
+    const stagedFile = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', encodeClaudeFolder(moved.cwd), `${oldSessionId}.jsonl`);
+    expect(fs.existsSync(stagedFile)).toBe(true);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Persisted in chat_handoff (schema v8): survives an engine restart before the next turn.
+    const dataDir = h.dataDir;
+    await h.close(true);
+    const checkStore = new Store(dataDir);
+    expect(checkStore.schemaVersion).toBe(8);
+    expect(checkStore.handoff(chatId)?.fork?.stagedPath).toBe(stagedFile);
+    checkStore.close();
+
+    h = await startHarness({
+      dataDir,
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.cmd({ type: 'send', chatId, text: 'after move' });
+    const newSessionId = await h.waitFor(() => h.chat('Chat').sessionId, 'forked session id');
+    expect(newSessionId).not.toBe(oldSessionId);
+    const startOpts = h.claude.started.at(-1)!.options;
+    expect(startOpts.resumeSessionId).toBe(oldSessionId);
+    expect(startOpts.forkSession).toBe(true);
+    expect(startOpts.sessionCostUsd).toBeUndefined();
+    // Staged copy was deleted on fork; source was never touched.
+    expect(fs.existsSync(stagedFile)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notes.some((t) => t?.includes('Moved from Claude Work to Claude Personal') && t.includes('Session copied.'))).toBe(true);
+    expect(notes.some((t) => t?.includes('You went to another session on its screen'))).toBe(false);
+  });
+
+  it('cross-provider move injects the handover brief once on success, keeps it on failure, and falls back when fork target already exists', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+    await h.cmd({ type: 'send', chatId, text: 'remember the token bug' });
+    const sid = await h.waitFor(() => (h.chat('Chat').lastTurnAt ? h.chat('Chat').sessionId : null), 'first turn');
+    const srcFile = writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, sid);
+
+    // Pre-existing file at destination: prepareFork refuses to overwrite and falls back to brief without deleting it.
+    const existingDst = writeClaudeTranscript(h.dataDir, '~/.claude-personal', h.chat('Chat').cwd, sid, 'do not touch\n');
+    const fallback = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(fallback.moved?.mode).toBe('brief');
+    expect(fs.readFileSync(existingDst, 'utf8')).toBe('do not touch\n');
+
+    // Move to Gemini: cross-provider brief with factual summary, cleared only after the model takes up the turn.
+    const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
+    expect(moved.accountId).toBe(h.account('Gemini').id);
+    expect(moved.contextTokens).toBeNull();
+    expect(moved.imageInput).toBeNull();
+    expect(moved.moved).toMatchObject({ fromAccountId: h.account('Claude Personal').id, why: 'user', mode: 'brief' });
+
+    // A turn that fails before works keeps the brief for the retry.
+    h.gemini.silent = true;
+    h.scripts.set('Chat', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'error', text: 'transient error' } });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'try 1' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 1') && t.result !== null), 'failed turn');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+    expect(h.turns.at(-1)!.prompt).toContain('remember the token bug');
+
+    // Next turn succeeds: brief is delivered and then cleared so the following turn does not repeat it.
+    h.gemini.silent = false;
+    h.scripts.set('Chat', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'try 2' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 2') && t.result === 'ok'), 'second turn');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+
+    await h.cmd({ type: 'send', chatId, text: 'try 3' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 3') && t.result === 'ok'), 'third turn');
+    expect(h.turns.at(-1)!.prompt).not.toContain('Summary made by Orchestrator');
+    expect(fs.existsSync(srcFile)).toBe(true);
+    expect(fs.readFileSync(existingDst, 'utf8')).toBe('do not touch\n');
+  });
+
+  it('guards in-turn, rules and openElsewhere; allows starting, stopped and account_limit chats; cleans up staged copy on move back', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    const { projectId } = await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+
+    // Refuses during an active turn, including while a question to the user is open.
+    const hold = gate();
+    h.scripts.set('Chat', async (_p, ctx) => {
+      ctx.emit({
+        type: 'item',
+        item: { type: 'question', requestId: 'q1', questions: [{ question: 'Pick one?', header: 'Q', options: [{ label: 'A', description: '' }], multiSelect: false }] },
+      });
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'busy' });
+    await h.waitFor(() => h.chat('Chat').state === 'asked_you', 'question open');
+    await expect(h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id })).rejects.toThrow('Wait for its turn to end');
+    hold.open();
+    await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'turn ended');
+
+    // Refuses when target account is disallowed by project rules.
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedProviders: ['claude'] }) });
+    await expect(h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id })).rejects.toThrow('project rules allow only claude');
+
+    // Moving a chat at account_limit clears the limit and preserves open needs.
+    h.scripts.set('Chat', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'hit limit' });
+    await h.waitFor(() => h.chat('Chat').state === 'account_limit', 'hit limit');
+    await h.engine.toolNeedUser(chatId, { what: 'Sign in on staging' });
+    const rescued = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(rescued.state).toBe('finished_unread');
+    expect(rescued.limitResetsAt).toBeNull();
+    expect(rescued.needs).toMatchObject([{ what: 'Sign in on staging' }]);
+    // Move back to Claude Work for the stopped / staged-cleanup check.
+    h.scripts.set('Chat', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'fresh turn' });
+    await h.waitFor(() => h.chat('Chat').sessionId, 'new session on personal');
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Work').id });
+    await h.cmd({ type: 'send', chatId, text: 'back on work' });
+    await h.waitFor(() => h.chat('Chat').sessionId, 'session on work');
+
+    // Refuses when open elsewhere.
+    h.claude.existing = [
+      { accountId: h.account('Claude Work').id, sessionId: 'ext-open', cwd: h.repo, title: 'Open', model: 'sonnet', lastUsedAt: '2026-12-20T10:00:00Z', openElsewhere: true },
+    ];
+    const openExt = await h.cmd<Chat>({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Claude Work').id, sessionId: 'ext-open' });
+    await expect(h.cmd({ type: 'move_chat_account', chatId: openExt.id, accountId: h.account('Claude Personal').id })).rejects.toThrow('open elsewhere');
+
+    // Allows moving a stopped chat and keeps it stopped; moving away and back before any turn restores the original sessionId and deletes staged copy.
+    const sid = h.chat('Chat').sessionId!;
+    writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, sid);
+    await h.cmd({ type: 'stop_chat', chatId });
+    const toPersonal = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(toPersonal.state).toBe('stopped');
+    const staged = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', encodeClaudeFolder(toPersonal.cwd), `${sid}.jsonl`);
+    expect(fs.existsSync(staged)).toBe(true);
+    const backToWork = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Work').id });
+    expect(backToWork.state).toBe('stopped');
+    expect(backToWork.sessionId).toBe(sid);
+    expect(fs.existsSync(staged)).toBe(false);
+
+    // Allows moving a chat whose CLI is still starting (detaches old start and starts on the new account for queued work).
+    const slow = gate();
+    h.claude.startGate = slow.promise;
+    const starter = await h.cmd<Chat>({
+      type: 'open_chat',
+      projectId,
+      taskId: null,
+      parentId: null,
+      name: 'Starter',
+      accountId: h.account('Claude Work').id,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: 'hello after start',
+    });
+    expect(h.chat('Starter').state).toBe('starting');
+    const moving = h.cmd<Chat>({ type: 'move_chat_account', chatId: starter.id, accountId: h.account('Claude Personal').id });
+    h.claude.startGate = null;
+    slow.open();
+    const movedStarter = await moving;
+    expect(movedStarter.accountId).toBe(h.account('Claude Personal').id);
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Starter' && t.prompt.includes('hello after start') && t.result), 'queued message delivered on new account');
+    expect(h.claude.started.at(-1)!.options.account.id).toBe(h.account('Claude Personal').id);
   });
 });

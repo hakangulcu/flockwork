@@ -1,0 +1,263 @@
+// Account handover helpers: mapping model & effort across accounts/providers, and building a bounded,
+// factual summary for a chat that starts fresh on another account or provider.
+
+import type { Account, Chat, Effort, ModelInfo, Project, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { EFFORTS, nearest } from './adapters/common.js';
+import type { MergedRules } from './rules.js';
+
+export const BRIEF_MAX_BYTES = 20_000;
+
+export interface MappedSettings {
+  model: string;
+  effort: Effort | null;
+  contextWindow: number | null;
+}
+
+// Extracts the family name from a Claude model id ("claude-opus-5-5" -> "opus", "sonnet" -> "sonnet").
+function claudeFamily(id: string): string | null {
+  const full = /^claude-([a-z]+)-/i.exec(id);
+  if (full) return full[1]!.toLowerCase();
+  const alias = /^(opus|sonnet|haiku)(?:[\s-]|$)/i.exec(id.trim());
+  return alias ? alias[1]!.toLowerCase() : null;
+}
+
+function matchInList(model: string, list: ModelInfo[]): ModelInfo | undefined {
+  const exact = list.find((m) => m.id === model);
+  if (exact) return exact;
+  const lower = model.toLowerCase();
+  const byLabel = list.find((m) => m.label.toLowerCase() === lower);
+  if (byLabel) return byLabel;
+  const fam = claudeFamily(model);
+  if (!fam) return undefined;
+  return list.find((m) => m.id.toLowerCase().includes(fam) || m.label.toLowerCase().includes(fam));
+}
+
+// Coarse tier hint when mapping across providers: 0 = strongest, 0.5 = balanced, 1 = lightest.
+function tierOf(model: string, list: ModelInfo[]): number {
+  const idx = list.findIndex((m) => m.id === model);
+  if (idx >= 0 && list.length > 1) return idx / (list.length - 1);
+  if (/\b(haiku|flash[_-]?lite|lite|mini|small)\b/i.test(model)) return 1;
+  if (/\b(opus|pro|ultra|heavy|max)\b/i.test(model)) return 0;
+  if (/\b(sonnet|flash)\b/i.test(model)) return 0.5;
+  return 0;
+}
+
+// Maps (model, effort) from one account to another. Same provider prefers exact or family match;
+// cross-provider uses the rule default if listed on the target, else matches the model-list tier.
+export function mapModelAndEffort(
+  from: Account,
+  to: Account,
+  model: string,
+  effort: Effort | null,
+  rules: MergedRules,
+): MappedSettings {
+  const list = to.models;
+  let picked: ModelInfo | undefined;
+  let targetModel: string;
+
+  if (list.length === 0) {
+    targetModel = from.provider === to.provider ? model : 'default';
+  } else if (from.provider === to.provider) {
+    picked = matchInList(model, list) ?? (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ?? list[0];
+    targetModel = picked!.id;
+  } else {
+    picked =
+      (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ??
+      list[Math.round(tierOf(model, from.models) * (list.length - 1))] ??
+      list[0];
+    targetModel = picked!.id;
+  }
+
+  const offered = picked ? picked.efforts : to.provider === 'claude' ? EFFORTS : [];
+  const targetEffort: Effort | null =
+    effort === null || offered.length === 0 ? null : (nearest(effort, offered) ?? offered[0] ?? null);
+
+  return { model: targetModel, effort: targetEffort, contextWindow: picked?.contextWindow ?? null };
+}
+
+export interface HandoverBriefInput {
+  chat: Chat;
+  fromAccount: Account;
+  toAccount: Account;
+  project?: Project;
+  task?: Task;
+  parent?: Chat;
+  children: Chat[];
+  openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[];
+  recentMessages: { from: string; kind: string; text: string; at: string }[];
+  transcript: TranscriptEvent[]; // oldest first
+  // Path to the previous session's file on disk, only when it is verified to exist.
+  historyPath: string | null;
+  why: 'user' | 'limit';
+  maxBytes?: number;
+}
+
+const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
+const trim = (text: string, max: number): string => {
+  const s = text.trim();
+  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
+};
+const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8');
+
+function summarizeToolInput(input: unknown): string {
+  if (!input || typeof input !== 'object') return '';
+  const o = input as Record<string, unknown>;
+  for (const key of ['command', 'file_path', 'filePath', 'path', 'Path', 'TargetFile', 'pattern', 'query', 'chat', 'name', 'url']) {
+    if (typeof o[key] === 'string' && o[key].trim()) return trim(oneLine(o[key]), 120);
+  }
+  return '';
+}
+
+function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => string): string | null {
+  switch (item.type) {
+    case 'user_text': {
+      const who = item.from === 'user' ? 'User' : item.from === 'app' ? 'App' : `Chat ${nameOf(item.from)}`;
+      const body = trim(item.text, 1_500);
+      return body ? `[${who}] ${body}` : null;
+    }
+    case 'assistant_text': {
+      const body = trim(item.text, 1_500);
+      return body ? `[Assistant] ${body}` : null;
+    }
+    case 'tool_call': {
+      if (item.subagentOf) return null; // keep the main chat's own steps
+      const arg = summarizeToolInput(item.input);
+      return `[Tool ${item.name}${arg ? `: ${arg}` : ''}]`;
+    }
+    case 'tool_result': {
+      const files = item.diffs?.map((d) => d.path).join(', ');
+      const detail = files ? `edited ${files}` : trim(oneLine(item.text), 240);
+      if (!detail && item.ok) return null;
+      return `[Result ${item.ok ? 'ok' : 'error'}${detail ? `: ${detail}` : ''}]`;
+    }
+    case 'question': {
+      const qs = item.questions.map((q) => q.question).filter(Boolean).join(' / ');
+      return qs ? `[Asked user] ${trim(qs, 300)}` : null;
+    }
+    case 'question_answered':
+      return `[User answered] ${trim(item.text, 300)}`;
+    case 'shell':
+      return `[User shell] !${trim(oneLine(item.command), 160)}`;
+    case 'shell_end': {
+      const out = trim(oneLine(item.text), 240);
+      return `[Shell ended${item.exitCode !== null ? ` (code ${item.exitCode})` : ''}${item.ended ? ` (${item.ended})` : ''}${out ? `: ${out}` : ''}]`;
+    }
+    case 'note':
+      return `[App note] ${trim(oneLine(item.text), 300)}`;
+    case 'error':
+      return `[Error] ${trim(oneLine(item.text), 300)}`;
+    case 'thinking':
+    case 'turn_end':
+    case 'subagent':
+    case 'permission_request':
+    case 'permission_closed':
+      return null;
+  }
+}
+
+// Truncates a string cleanly so its UTF-8 byte length is at most `limit`.
+function cutBytes(text: string, limit: number): string {
+  if (byteLen(text) <= limit) return text;
+  const suffix = '…';
+  const budget = Math.max(0, limit - byteLen(suffix));
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (byteLen(text.slice(0, mid)) <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return text.slice(0, lo) + suffix;
+}
+
+// Builds a bounded, factual summary from Orchestrator's own records for a chat starting a fresh session
+// on another account or provider. Never invents facts.
+export function buildHandoverBrief(input: HandoverBriefInput, nameOf: (id: string) => string = (id) => id): string {
+  const maxBytes = input.maxBytes ?? BRIEF_MAX_BYTES;
+  const reason = input.why === 'limit' ? ` (${input.fromAccount.name} hit its account limit)` : ' by the user';
+  const header: string[] = [
+    `Summary made by Orchestrator: this chat ("${input.chat.name}") was moved from ${input.fromAccount.name} to ${input.toAccount.name}${reason} and starts on a fresh session.`,
+    'Only facts from the app\'s records are listed below; nothing here was written by the previous model.',
+  ];
+  if (input.historyPath) {
+    header.push(`The full earlier session history can be read on disk at: ${input.historyPath}`);
+  }
+
+  const meta: string[] = [];
+  if (input.project) meta.push(`Project: ${input.project.name} (folder: ${input.chat.cwd})`);
+  else meta.push(`Folder: ${input.chat.cwd}`);
+  if (input.task) {
+    const branch = input.task.codeBranch ?? input.task.branch;
+    meta.push(
+      `Task: ${input.task.name}${branch ? `, branch ${branch}` : ''} (base: ${input.task.baseBranch}), ${input.chat.isCoder ? 'answers for the code' : 'reads only'}`,
+    );
+  } else {
+    meta.push('Place: shared chat (reads only)');
+  }
+  const { knows, sendMe, asksUserFirst } = input.chat.card;
+  if (knows || sendMe || asksUserFirst) {
+    meta.push('Card:');
+    if (knows) meta.push(`- Knows: ${oneLine(knows)}`);
+    if (sendMe) meta.push(`- Send me: ${oneLine(sendMe)}`);
+    if (asksUserFirst) meta.push(`- Asks user first: ${oneLine(asksUserFirst)}`);
+  }
+  if (input.parent) meta.push(`Managed by: "${input.parent.name}"`);
+  if (input.children.length) {
+    meta.push(`Manages: ${input.children.map((c) => `"${c.name}" (${c.state}${c.isCoder ? ', coder' : ''})`).join(', ')}`);
+  }
+  if (input.chat.needs?.length) {
+    meta.push('Open items waiting on the user:');
+    for (const n of input.chat.needs) meta.push(`- ${oneLine(n.what)}`);
+  }
+  if (input.openAsks.length) {
+    meta.push('Open asks:');
+    for (const a of input.openAsks) {
+      meta.push(`- ${a.direction === 'incoming' ? 'From' : 'To'} "${a.peerName}": ${trim(oneLine(a.text), 240)}`);
+    }
+  }
+
+  const sections: string[] = [header.join('\n'), meta.join('\n')];
+
+  if (input.recentMessages.length) {
+    const lines = input.recentMessages.slice(-6).map((m) => `- [${m.kind} from ${m.from}] ${trim(oneLine(m.text), 300)}`);
+    sections.push(['Last messages:', ...lines].join('\n'));
+  }
+
+  let base = sections.join('\n\n');
+  if (byteLen(base) >= maxBytes) return cutBytes(base, maxBytes);
+
+  // Fill the remaining budget with the newest transcript items, preserving chronological order.
+  const formatted = input.transcript
+    .map((e) => formatTranscriptItem(e.item, nameOf))
+    .filter((line): line is string => !!line);
+
+  if (!formatted.length) return base;
+
+  const heading = '\n\nLast part of the transcript:';
+  const omittedNote = '\n(Earlier transcript omitted for length.)';
+  const reserve = byteLen(base) + byteLen(heading) + byteLen(omittedNote);
+  let remaining = maxBytes - reserve;
+  if (remaining <= 80) return base;
+
+  const kept: string[] = [];
+  let omitted = false;
+  for (let i = formatted.length - 1; i >= 0; i--) {
+    const line = formatted[i]!;
+    const cost = byteLen(line) + 1; // leading '\n'
+    if (cost <= remaining) {
+      kept.push(line);
+      remaining -= cost;
+    } else {
+      if (kept.length === 0 && remaining > 40) {
+        kept.push(cutBytes(line, remaining - 1));
+        remaining = 0;
+      }
+      omitted = true;
+      break;
+    }
+  }
+  if (!kept.length) return base;
+  kept.reverse();
+  const body = `${base}${heading}${omitted ? omittedNote : ''}\n${kept.join('\n')}`;
+  return cutBytes(body, maxBytes);
+}

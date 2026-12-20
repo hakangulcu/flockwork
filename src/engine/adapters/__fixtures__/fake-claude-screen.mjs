@@ -354,6 +354,11 @@ async function screen() {
     process.stdout.write(known ? `Error: Session ID ${session} is already in use.\r\n` : `No conversation found with session ID: ${session}\r\n`);
     process.exit(1);
   }
+  if (arg('--resume') && args.includes('--fork-session')) {
+    const src = transcript();
+    session = randomUUID();
+    fs.copyFileSync(src, transcript());
+  }
   process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
   let begin;

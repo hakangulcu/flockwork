@@ -255,6 +255,26 @@ export class DemoEngine implements Connection {
       case 'set_permission_mode':
         this.updateChat(body.chatId, { permissionMode: body.mode });
         return null;
+      case 'move_chat_account': {
+        const c = this.chat(body.chatId);
+        const to = this.app.accounts.find((a) => a.id === body.accountId);
+        if (!c || !to) throw new Error('No such chat or account.');
+        const from = this.app.accounts.find((a) => a.id === c.accountId);
+        const sameProvider = from?.provider === to.provider;
+        const model = to.models.find((m) => m.id === c.model)?.id ?? to.models[0]?.id ?? c.model;
+        const mode = sameProvider && to.provider === 'claude' ? 'fork' : 'brief';
+        this.updateChat(c.id, {
+          accountId: to.id,
+          model,
+          moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
+          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
+        });
+        this.addTranscript(c.id, {
+          type: 'note',
+          text: `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'}`,
+        });
+        return this.chat(c.id);
+      }
       case 'mark_read': {
         const c = this.chat(body.chatId);
         if (c?.unread) this.updateChat(c.id, { unread: false, state: c.state === 'finished_unread' ? 'idle' : c.state });

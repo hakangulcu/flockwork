@@ -222,6 +222,14 @@ export interface UserNeed {
   at: IsoTime;
 }
 
+// Recorded when a chat moved from another account: shown as a subtle mark on its card while recent.
+export interface ChatMoved {
+  fromAccountId: Id;
+  at: IsoTime;
+  why: 'limit' | 'user';
+  mode: 'fork' | 'brief';
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -281,6 +289,7 @@ export interface Chat {
   // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
+  moved?: ChatMoved | null;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
@@ -593,6 +602,8 @@ export type WindowCommandBody =
   | { type: 'set_model'; chatId: Id; model: string }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
+  // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.
+  | { type: 'move_chat_account'; chatId: Id; accountId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told

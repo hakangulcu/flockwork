@@ -197,6 +197,11 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   card says how many messages wait. A message sent into a turn that died comes again: rather twice than never.
 - **Account limits.** When a limit resets you get one notification that names the chats with work waiting. Gemini does
   not say when a limit resets: a chat with work waiting tries again every 5 minutes.
+- **Moving a chat to another account.** Choose another allowed account in a chat's settings (while it is not in a turn) to
+  move it in place: same place on the map, card, team, coder role, asks, needs and transcript. Moving a Claude chat to
+  another Claude account copies its session file and forks it under a new session id, then deletes the staged copy. Moving
+  between Claude and Gemini (or when no session file can be copied) starts a fresh session with a summary made by the app
+  from its own records.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI
@@ -243,7 +248,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.
 
-The app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
+When a Claude chat moves to another Claude account, the app temporarily copies that one session's `.jsonl` file into
+the target config folder's `projects/` directory (without overwriting any existing file) and removes that copy once Claude
+has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
 
 ## Licence
 
