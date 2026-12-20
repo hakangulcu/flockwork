@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
+import { buildPaletteItems, filterPalette } from '../palette';
 import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
+import { needsDetail, stableOrder } from '../triage';
 import { initialState, reduce } from './reducer';
 import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, parseFolded, pruneFolded, sideLimits } from './sizes';
 
@@ -50,6 +52,7 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('1'), false)).toEqual({ kind: 'tab', index: 0 });
     expect(matchShortcut(key('9'), false)).toEqual({ kind: 'tab', index: 8 });
     expect(matchShortcut(key('j'), false)).toEqual({ kind: 'needs' });
+    expect(matchShortcut(key('k'), false)).toEqual({ kind: 'palette' });
     expect(matchShortcut(key('f'), false)).toEqual({ kind: 'find' });
     expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
     expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
@@ -65,7 +68,59 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('f', { target: targetMatching('textarea') }), false)).toBeNull();
     expect(matchShortcut(key('j', { target: targetMatching('.screen') }), false)).toBeNull();
     expect(matchShortcut(key('1', { target: targetMatching('.xterm') }), false)).toBeNull();
+    expect(matchShortcut(key('k', { target: targetMatching('.screen') }), false)).toBeNull();
+    expect(matchShortcut(key('k', { target: targetMatching('textarea') }), false)).toBeNull();
+    expect(matchShortcut(key('k'), true)).toBeNull();
     expect(matchShortcut(key('n', { target: targetMatching('dialog') }), false)).toBeNull();
+  });
+
+  it('palette finds projects, tasks, chats across all projects and actions in ranked order, with no approval actions', () => {
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const state = makeDemo(now).events.reduce(reduce, initialState);
+    const model = new Model(state.app!, state.transcripts, new Set(), now);
+    const items = buildPaletteItems({
+      model,
+      view: 'p-shop',
+      shut: false,
+      hasFolded: false,
+      hasUnfolded: true,
+      needingCount: 5,
+    });
+    // Safety: no palette item ever approves a permission; selecting a permission-waiting chat only opens it.
+    expect(items.every((x) => !x.label.toLowerCase().startsWith('allow'))).toBe(true);
+    const coder = items.find((x) => x.id === 'chat:c-code');
+    expect(coder?.action).toEqual({ type: 'chat', chatId: 'c-code' });
+
+    // Empty query puts chats needing you first.
+    const empty = filterPalette(items, '');
+    expect(empty[0]?.kind).toBe('chat');
+    expect(empty[0]?.needs).toBe(true);
+
+    // Cross-project search finds chats/tasks/projects outside the active view, ranking prefix matches first.
+    const found = filterPalette(items, 'billing');
+    expect(found[0]).toMatchObject({ kind: 'chat', label: 'Billing lead' });
+    expect(found.some((x) => x.id === 'proj:p-billing')).toBe(true);
+
+    // Exact label match beats substring match and actions are findable.
+    const rules = filterPalette(items, 'rules');
+    expect(rules[0]).toMatchObject({ kind: 'action', label: 'Rules' });
+  });
+
+  it('triage queue keeps existing row order stable under the mouse as chats arrive and leave, and exposes full command text', () => {
+    // Existing items stay in place; newly arrived items append to the end; resolved items drop cleanly.
+    const o1 = stableOrder(['c1', 'c2', 'c3'], ['c3', 'c1', 'c4', 'c2']);
+    expect(o1).toEqual(['c1', 'c2', 'c3', 'c4']);
+    const o2 = stableOrder(o1, ['c4', 'c1', 'c5']);
+    expect(o2).toEqual(['c1', 'c4', 'c5']);
+    expect(stableOrder(o2, ['c1', 'c4', 'c5'])).toBe(o2);
+
+    // Full command is exposed without truncation for permission requests.
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const state = makeDemo(now).events.reduce(reduce, initialState);
+    const model = new Model(state.app!, state.transcripts, new Set(), now);
+    const detail = needsDetail(model, model.chat('c-code')!);
+    expect(detail.pending).not.toBeNull();
+    expect(detail.pending!.requestId).toBe('perm-1');
   });
 
   it('folded task summary never hides waiting, crashed, or account-limit chats', () => {

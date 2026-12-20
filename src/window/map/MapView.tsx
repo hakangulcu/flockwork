@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
+import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, writePreview, type Pending } from '../model';
+import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
@@ -285,7 +286,7 @@ export function MapView(props: MapProps) {
     const map = mapRef.current!;
     let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
     const down = (e: PointerEvent) => {
-      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.chev-btn,.lnk,.pill,.port,.proj,.node,.sugg,.first')) return;
+      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.chev-btn,.lnk,.pill,.port,.proj,.node,.sugg,.first,.ask-pop')) return;
       drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
     };
     const moveP = (e: PointerEvent) => {
@@ -311,7 +312,7 @@ export function MapView(props: MapProps) {
       setTimeout(() => (skip.current = false));
     };
     const wheel = (e: WheelEvent) => {
-      if ((e.target as Element).closest('.undos')) return; // a long stack scrolls
+      if ((e.target as Element).closest('.undos,.ask-pop')) return; // a long stack or command preview scrolls
       e.preventDefault();
       const b = map.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - b.left, e.clientY - b.top);
@@ -682,11 +683,33 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
+  const [askPin, setAskPin] = useState(false);
+  const [askHover, setAskHover] = useState(false);
+  const pending = info.open[0];
+  const reqId = pending?.requestId ?? '';
+  const showAsk = !!pending && (askPin || askHover);
+  useEffect(() => setAskPin(false), [reqId]);
+  useEffect(() => {
+    if (!askPin) return;
+    const off = () => setAskPin(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setAskPin(false);
+      }
+    };
+    document.addEventListener('mousedown', off);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('mousedown', off);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [askPin]);
   const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) || restsOnYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}
-      style={props.style}
+      style={showAsk ? { ...props.style, zIndex: 12 } : props.style}
       tabIndex={0}
       role="button"
       aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
@@ -717,12 +740,31 @@ function ChatNode(props: {
           <span title={info.doing}>{info.doing}</span>
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
         </div>
-        {!info.open[0] && c.state !== 'crashed' && <Meter model={model} c={c} jobs={info.jobs} />}
+        {!pending && c.state !== 'crashed' && <Meter model={model} c={c} jobs={info.jobs} />}
       </div>
       {/* In the meter's place, so a card that asks is no larger and moves no other. */}
-      {info.open[0] ? (
-        <div className="ask" onClick={(e) => e.stopPropagation()}>
-          <Wanted p={info.open[0]} of={info.open.length} />
+      {pending ? (
+        <div
+          className="ask"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onMouseEnter={() => setAskHover(true)}
+          onMouseLeave={() => setAskHover(false)}
+          onFocus={() => setAskHover(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) setAskHover(false);
+          }}
+        >
+          {showAsk && (
+            <div className="ask-pop" role="region" aria-label="Full request">
+              <p>
+                Wants to {wantsTo(pending.tool)}
+                {info.open.length > 1 ? ` (1 of ${info.open.length})` : ''}
+              </p>
+              <ToolInput tool={pending.tool} input={pending.input} />
+            </div>
+          )}
+          <Wanted p={pending} of={info.open.length} pinned={askPin} onToggle={() => setAskPin((v) => !v)} />
           <button className="mini" onClick={() => props.onAnswer(true)}>
             Allow
           </button>
@@ -776,15 +818,18 @@ function Under({ c, onAgent }: { c: Chat; onAgent(id: Id | null): void }) {
 }
 
 // What a chat asks to do, in the room a card has: of a path its end, where the file's name is.
-function Wanted({ p, of }: { p: Pending; of: number }) {
+// Hovering or clicking opens the full command/diff preview without leaving the map.
+function Wanted({ p, of, pinned, onToggle }: { p: Pending; of: number; pinned: boolean; onToggle(): void }) {
   const text = inputText(p.input);
   const path = writePreview(p.tool, p.input)?.path ?? (/^\S*\/\S*$/.test(text) ? text : null);
   return (
     <>
       {of > 1 && <span>1 of {of}</span>}
-      <code className={path ? 'path' : ''} title={text}>
-        <bdi>{path ? shortPath(path) : text}</bdi>
-      </code>
+      <button type="button" className="want-btn" aria-expanded={pinned} title="Click to pin full request" onClick={onToggle}>
+        <code className={path ? 'path' : ''}>
+          <bdi>{path ? shortPath(path) : text}</bdi>
+        </code>
+      </button>
     </>
   );
 }

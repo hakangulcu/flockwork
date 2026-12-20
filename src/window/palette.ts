@@ -1,0 +1,205 @@
+// Pure item list, filtering, and ranking for the Cmd+K command palette.
+// Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
+import type { Account, Id } from '../shared/protocol';
+import { Model, isWorking } from './model';
+import { chatsText, taskSummary } from './taskFold';
+
+export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
+
+export type PaletteAction =
+  | { type: 'chat'; chatId: Id }
+  | { type: 'task'; projectId: Id; taskId: Id }
+  | { type: 'project'; view: string }
+  | { type: 'new_chat' }
+  | { type: 'new_task' }
+  | { type: 'new_project' }
+  | { type: 'existing' }
+  | { type: 'rules' }
+  | { type: 'setup' }
+  | { type: 'project_settings' }
+  | { type: 'next_needs' }
+  | { type: 'toggle_log' }
+  | { type: 'fold_all'; fold: boolean }
+  | { type: 'fit_map' };
+
+export interface PaletteItem {
+  id: string;
+  kind: PaletteKind;
+  label: string;
+  sub: string;
+  keywords: string;
+  shortcut?: string;
+  dot?: string;
+  account?: Account;
+  needs?: boolean;
+  inView: boolean;
+  action: PaletteAction;
+}
+
+export interface PaletteContext {
+  model: Model;
+  view: string;
+  shut: boolean;
+  hasFolded: boolean;
+  hasUnfolded: boolean;
+  needingCount: number;
+}
+
+export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
+  const { model, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
+  const items: PaletteItem[] = [];
+  const live = model.chats.filter((c) => model.live(c));
+
+  // Chats across all projects (opening a chat never approves a pending permission).
+  for (const c of live) {
+    const p = model.project(c.projectId);
+    const t = model.task(c.taskId);
+    const a = model.account(c.accountId);
+    const needs = model.needsYou(c);
+    const where = [p?.name, t ? t.name : 'Shared chats'].filter(Boolean).join(' / ');
+    items.push({
+      id: 'chat:' + c.id,
+      kind: 'chat',
+      label: c.name,
+      sub: needs ? `${where} · ${model.infoOf(c).doing}` : where,
+      keywords: `${c.name} ${p?.name ?? ''} ${t?.name ?? ''} ${a.name} ${needs ? 'needs you waiting' : ''}`,
+      dot: model.dot(c),
+      account: a,
+      needs,
+      inView: c.projectId === view,
+      action: { type: 'chat', chatId: c.id },
+    });
+  }
+
+  // Open, suggested, and done tasks across all projects.
+  for (const t of model.tasks) {
+    if (t.status === 'dismissed') continue;
+    const p = model.project(t.projectId);
+    const cs = live.filter((c) => c.taskId === t.id);
+    const sum = taskSummary(model, cs);
+    const meta =
+      t.status === 'suggested'
+        ? 'Suggested task'
+        : t.status === 'done'
+          ? 'Done task'
+          : [chatsText(cs.length), sum.working ? `${sum.working} working` : '', t.merged ? 'Merged' : ''].filter(Boolean).join(' · ');
+    items.push({
+      id: 'task:' + t.id,
+      kind: 'task',
+      label: t.name,
+      sub: [p?.name, meta].filter(Boolean).join(' · '),
+      keywords: `${t.name} ${t.branch ?? ''} ${p?.name ?? ''} task ${t.status}`,
+      dot: t.status === 'open' ? sum.dot : undefined,
+      needs: t.status === 'open' && sum.needCount > 0,
+      inView: t.projectId === view,
+      action: { type: 'task', projectId: t.projectId, taskId: t.id },
+    });
+  }
+
+  // Projects (including All projects).
+  items.push({
+    id: 'proj:all',
+    kind: 'project',
+    label: 'All projects',
+    sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
+    keywords: 'all projects overview',
+    shortcut: '⌘1',
+    inView: view === 'all',
+    action: { type: 'project', view: 'all' },
+  });
+  model.projects.forEach((p, i) => {
+    const cs = live.filter((c) => c.projectId === p.id);
+    const q = cs.filter((c) => model.needsYou(c)).length;
+    const w = cs.filter(isWorking).length;
+    items.push({
+      id: 'proj:' + p.id,
+      kind: 'project',
+      label: p.name,
+      sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
+      keywords: `${p.name} ${p.repoPath} project`,
+      shortcut: i + 1 < 9 ? `⌘${i + 2}` : undefined,
+      dot: q ? 'waiting' : w ? 'working' : '',
+      needs: q > 0,
+      inView: view === p.id,
+      action: { type: 'project', view: p.id },
+    });
+  });
+
+  // Existing window actions.
+  const act = (id: string, label: string, sub: string, keywords: string, action: PaletteAction, shortcut?: string) =>
+    items.push({ id: 'act:' + id, kind: 'action', label, sub, keywords: `${label} ${sub} ${keywords}`, shortcut, inView: true, action });
+
+  if (needingCount > 0) {
+    act('next-needs', 'Next chat needing you', `${needingCount} waiting`, 'triage jump waiting', { type: 'next_needs' }, '⌘J');
+  }
+  if (model.projects.length > 0) {
+    act('new-chat', 'New chat', 'Open a new chat', 'create start', { type: 'new_chat' }, '⌘N');
+    act('new-task', 'New task', 'Start a task with its own worktree', 'branch create', { type: 'new_task' });
+  }
+  act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
+  act('existing', 'Existing chats', 'Bring back a CLI session', 'resume import history', { type: 'existing' });
+  act('rules', 'Rules', 'Account, provider and model rules', 'defaults', { type: 'rules' });
+  act('setup', 'Setup', 'Accounts, CLIs and screen mode', 'settings preferences', { type: 'setup' });
+  if (view !== 'all' && model.project(view)) {
+    act('project-settings', `Project settings (${model.project(view)!.name})`, 'Base branch, setup command and files to copy', 'config', { type: 'project_settings' });
+  }
+  if (view !== 'all' && hasUnfolded) {
+    act('fold-all', 'Fold all tasks', 'Tuck open tasks in this project', 'collapse', { type: 'fold_all', fold: true }, '⌥⌘[');
+  }
+  if (view !== 'all' && hasFolded) {
+    act('unfold-all', 'Unfold all tasks', 'Expand folded tasks in this project', 'expand', { type: 'fold_all', fold: false }, '⌥⌘]');
+  }
+  act('toggle-log', shut ? 'Show Messages' : 'Hide Messages', 'Toggle the Messages drawer', 'log drawer', { type: 'toggle_log' });
+  if (model.projects.length > 0) {
+    act('fit-map', 'Fit map', 'Zoom the map to fit everything', 'zoom reset', { type: 'fit_map' }, '⌘0');
+  }
+
+  return items;
+}
+
+const KIND_RANK: Record<PaletteKind, number> = { chat: 0, task: 1, project: 2, action: 3 };
+
+function matchScore(item: PaletteItem, query: string, words: string[]): number | null {
+  const lbl = item.label.toLowerCase();
+  const hay = `${lbl} ${item.sub.toLowerCase()} ${item.keywords.toLowerCase()}`;
+  if (!words.every((w) => hay.includes(w))) return null;
+  if (lbl === query) return 0;
+  if (lbl.startsWith(query)) return 1;
+  if (words.every((w) => lbl.includes(w))) {
+    const wordStart = words.every((w) => lbl.startsWith(w) || lbl.includes(' ' + w) || lbl.includes('-' + w));
+    return wordStart ? 2 : 3;
+  }
+  return 4;
+}
+
+export function filterPalette(items: readonly PaletteItem[], rawQuery: string): PaletteItem[] {
+  const q = rawQuery.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    return [...items].sort((a, b) => {
+      // Empty query: chats needing you first, then projects, tasks, other chats, actions (preferring current view).
+      const bucket = (x: PaletteItem) =>
+        x.kind === 'chat' && x.needs ? 0 : x.kind === 'project' ? 1 : x.kind === 'task' ? 2 : x.kind === 'chat' ? 3 : 4;
+      const d = bucket(a) - bucket(b);
+      if (d) return d;
+      if (a.inView !== b.inView) return a.inView ? -1 : 1;
+      return 0;
+    });
+  }
+  const scored: { item: PaletteItem; score: number }[] = [];
+  for (const item of items) {
+    const score = matchScore(item, q, words);
+    if (score !== null) scored.push({ item, score });
+  }
+  return scored
+    .sort((a, b) => {
+      if (a.score !== b.score) return a.score - b.score;
+      const ka = KIND_RANK[a.item.kind];
+      const kb = KIND_RANK[b.item.kind];
+      if (ka !== kb) return ka - kb;
+      if (a.item.needs !== b.item.needs) return a.item.needs ? -1 : 1;
+      if (a.item.inView !== b.item.inView) return a.item.inView ? -1 : 1;
+      return a.item.label.localeCompare(b.item.label);
+    })
+    .map((x) => x.item);
+}

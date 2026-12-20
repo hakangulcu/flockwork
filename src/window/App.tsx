@@ -5,10 +5,12 @@ import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveP
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
+import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
+import type { PaletteAction } from './palette';
 import { matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
@@ -37,6 +39,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [panel, setPanel] = useSession<Panel>('panel', '');
   const [full, setFull] = useSession<boolean>('full', false); // the chat in the panel shows full size
   const [only, setOnly] = useState<Id | null>(null);
+  const [needsOnly, setNeedsOnly] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [shut, setShut] = useLogShut();
   const { folded, toggle: toggleFoldId, setMany: setFoldedMany, prune: pruneFoldedIds } = useFoldedTasks();
   const [foldEvent, setFoldEvent] = useState<{ taskId: Id | null; seq: number }>({ taskId: null, seq: 0 });
@@ -353,13 +357,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (dialog) return;
+        if (dialog || paletteOpen) return;
         if (fullChat) setFull(false); // back to the map, the same chat still selected
         else if (sel || panel) shutAll();
         return;
       }
       if (!model) return;
-      const hit = matchShortcut(e, !!dialog || !!document.querySelector('dialog[open]'));
+      const hit = matchShortcut(e, !!dialog || paletteOpen || !!document.querySelector('dialog[open]'));
       if (!hit) return;
       switch (hit.kind) {
         case 'tab': {
@@ -368,6 +372,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           if (!target) return;
           e.preventDefault();
           go(target);
+          return;
+        }
+        case 'palette': {
+          e.preventDefault();
+          setPaletteOpen(true);
           return;
         }
         case 'needs': {
@@ -613,7 +622,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
-  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width / 2) : SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
   const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
@@ -632,35 +641,90 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setSel(null);
     setPanel('setup');
   };
+  const openNewChat = () => {
+    if (view === 'all' && projectForNew) setView(projectForNew);
+    setDialog('new');
+  };
+  const openNewTask = () => {
+    if (view === 'all' && projectForNew) setView(projectForNew);
+    setDialog('task');
+  };
+  const runPalette = (a: PaletteAction) => {
+    switch (a.type) {
+      case 'chat':
+        open(a.chatId);
+        return;
+      case 'task':
+        goTask(a.projectId, a.taskId);
+        return;
+      case 'project':
+        go(a.view);
+        return;
+      case 'new_chat':
+        openNewChat();
+        return;
+      case 'new_task':
+        openNewTask();
+        return;
+      case 'new_project':
+        setDialog('project');
+        return;
+      case 'existing':
+        setDialog('existing');
+        return;
+      case 'rules':
+        setPanel('rules');
+        return;
+      case 'setup':
+        openSetup();
+        return;
+      case 'project_settings':
+        setSel(null);
+        setPanel('project');
+        return;
+      case 'next_needs': {
+        const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
+        if (next) open(next);
+        return;
+      }
+      case 'toggle_log':
+        setShut(!shut);
+        return;
+      case 'fold_all':
+        foldAllInView(a.fold);
+        return;
+      case 'fit_map':
+        setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 }));
+        return;
+    }
+  };
+  const viewTasks = view !== 'all' ? model.openTasks(view) : [];
+  const hasFolded = viewTasks.some((t) => folded.has(t.id));
+  const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
 
   return (
     <>
       <TopBar
         model={model}
         view={view}
+        needsOnly={needsOnly}
         onGo={go}
-        onNeeds={() => {
-          const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length]; // pressed again: the one after it
-          if (next) open(next);
-        }}
+        onOpenChat={open}
+        onAnswer={answer}
+        onToggleNeedsOnly={() => setNeedsOnly((x) => !x)}
+        onPalette={() => setPaletteOpen(true)}
         onRules={() => {
           setPanel('rules');
         }}
         onSetup={openSetup}
         onExisting={() => setDialog('existing')}
         onNewProject={() => setDialog('project')}
-        onNewTask={() => {
-          if (view === 'all' && projectForNew) setView(projectForNew);
-          setDialog('task');
-        }}
+        onNewTask={openNewTask}
         onProject={() => {
           setSel(null);
           setPanel('project');
         }}
-        onNew={() => {
-          if (view === 'all' && projectForNew) setView(projectForNew);
-          setDialog('new');
-        }}
+        onNew={openNewChat}
       />
       <div className="body" ref={bodyRef}>
         <Tree
@@ -668,17 +732,20 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           view={view}
           sel={sel}
           only={only}
+          needsOnly={needsOnly}
           folded={folded}
           filterRef={filterRef}
           onOpen={open}
           onFull={openFull}
           onGo={go}
+          onGoTask={goTask}
           onTask={(id) => {
             setSel('t:' + id);
             setPanel('task');
           }}
           onToggleFold={toggleFold}
           onOnly={setOnly}
+          onNeedsOnly={setNeedsOnly}
         />
         {fullChat && (
           <ChatView
@@ -904,6 +971,18 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         />
       )}
       {stoppingCover}
+      {paletteOpen && (
+        <Palette
+          model={model}
+          view={view}
+          shut={shut}
+          hasFolded={hasFolded}
+          hasUnfolded={hasUnfolded}
+          needingCount={needing.length}
+          onPick={runPalette}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
       {dialog === 'existing' && (
         <ExistingDialog
           model={model}

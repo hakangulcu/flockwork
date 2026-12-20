@@ -3,6 +3,7 @@
 
 export type Shortcut =
   | { kind: 'tab'; index: number } // Cmd+1..9 (0-based)
+  | { kind: 'palette' } // Cmd+K
   | { kind: 'needs' } // Cmd+J
   | { kind: 'find' } // Cmd+F
   | { kind: 'new_chat' } // Cmd+N
@@ -49,6 +50,7 @@ export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null 
   if (e.key >= '1' && e.key <= '9') return { kind: 'tab', index: Number(e.key) - 1 };
 
   const k = e.key.toLowerCase();
+  if (k === 'k') return { kind: 'palette' };
   if (k === 'j') return { kind: 'needs' };
   if (k === 'f') return { kind: 'find' };
   if (k === 'n') return { kind: 'new_chat' };
