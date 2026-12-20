@@ -639,6 +639,16 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
+            onMove={(id, accountId) =>
+              void run(
+                { type: 'move_chat_account', chatId: id, accountId },
+                `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`,
+              )
+            }
+            onRules={(id) => {
+              setSel(id);
+              setPanel('rules');
+            }}
             onRemove={remove}
             onBlank={() => (sel || panel) && shutAll()}
             toast={

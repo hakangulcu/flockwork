@@ -658,6 +658,7 @@ const blank = (scope: RuleScope): RuleSet => ({
   defaults: { accountId: null, model: null, effort: null },
   mayPublish: null,
   maxChatAgeMinutes: null,
+  handover: null,
   text: '',
 });
 
@@ -823,6 +824,82 @@ function RulesPanel({ model, run, onClose, view, sel }: PanelProps) {
                   ))}
               </select>
             </label>
+            <label className="w">
+              When an account limit is full
+              <select
+                value={d.handover?.mode ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  set({
+                    handover: v === '' ? null : { mode: v as 'off' | 'most_weekly' | 'order', accounts: v === 'off' ? [] : (d.handover?.accounts ?? []) },
+                  });
+                }}
+              >
+                <option value="">Not set here</option>
+                <option value="off">Stop</option>
+                <option value="most_weekly">Move to account with most weekly limit left</option>
+                <option value="order">Move in this order</option>
+              </select>
+            </label>
+            {d.handover && d.handover.mode !== 'off' && (
+              <fieldset className="w">
+                <legend>Accounts that may take over</legend>
+                <div className="checks">
+                  {(d.handover.mode === 'order'
+                    ? [
+                        ...d.handover.accounts.flatMap((id) => model.accounts.filter((a) => a.id === id)),
+                        ...model.accounts.filter((a) => !d.handover!.accounts.includes(a.id)),
+                      ]
+                    : model.accounts
+                  ).map((a) => {
+                    const list = d.handover!.accounts;
+                    const idx = list.indexOf(a.id);
+                    const picked = idx >= 0;
+                    const move = (delta: number) => {
+                      const next = [...list];
+                      const to = idx + delta;
+                      if (to < 0 || to >= next.length) return;
+                      [next[idx], next[to]] = [next[to]!, next[idx]!];
+                      set({ handover: { ...d.handover!, accounts: next } });
+                    };
+                    return (
+                      <label key={a.id}>
+                        <input
+                          type="checkbox"
+                          checked={picked}
+                          onChange={() =>
+                            set({
+                              handover: {
+                                ...d.handover!,
+                                accounts: picked ? list.filter((id) => id !== a.id) : [...list, a.id],
+                              },
+                            })
+                          }
+                        />
+                        <Own account={a} full />
+                        {d.handover!.mode === 'order' && picked && (
+                          <>
+                            <button type="button" className="mini" disabled={idx === 0} aria-label={`Move ${a.name} up`} onClick={(e) => (e.preventDefault(), move(-1))}>
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="mini"
+                              disabled={idx === list.length - 1}
+                              aria-label={`Move ${a.name} down`}
+                              onClick={(e) => (e.preventDefault(), move(1))}
+                            >
+                              ↓
+                            </button>
+                          </>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+            <p className="note w">Nothing moves automatically until you turn this on and pick the accounts here. History goes to the new account.</p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select

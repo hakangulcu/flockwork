@@ -3,7 +3,7 @@ import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, clock, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
+import { Model, awaitsAnswer, clock, freeMoveAccount, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
 import { mapRoom } from '../state/sizes';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
@@ -32,6 +32,8 @@ export interface MapProps {
   onDismissSuggested(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
+  onMove(chatId: Id, accountId: Id): void; // moves a chat at its limit to another free account
+  onRules(chatId: Id): void; // opens Rules to configure automatic handover
   onRemove(chatId: Id): void;
   onBlank(): void;
 }
@@ -438,6 +440,8 @@ export function MapView(props: MapProps) {
           onAgent={(id) => !skip.current && props.onOpenAgent(k, id)}
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
           onRestart={() => !skip.current && props.onRestart(c.id)}
+          onMove={(accountId) => !skip.current && props.onMove(c.id, accountId)}
+          onRules={() => !skip.current && props.onRules(c.id)}
           onRemove={(id) => !skip.current && props.onRemove(id)}
         />,
       );
@@ -546,6 +550,8 @@ function ChatNode(props: {
   onAgent: (id: Id | null) => void;
   onAnswer: (allow: boolean) => void;
   onRestart: () => void;
+  onMove: (accountId: Id) => void;
+  onRules: () => void;
   onRemove: (id: Id) => void;
 }) {
   const { model, c } = props;
@@ -598,7 +604,7 @@ function ChatNode(props: {
           <span title={info.doing}>{info.doing}</span>
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
         </div>
-        {!info.open[0] && c.state !== 'crashed' && <Meter model={model} c={c} jobs={info.jobs} />}
+        {!info.open[0] && c.state !== 'crashed' && c.state !== 'account_limit' && <Meter model={model} c={c} jobs={info.jobs} />}
       </div>
       {/* In the meter's place, so a card that asks is no larger and moves no other. */}
       {info.open[0] ? (
@@ -611,15 +617,32 @@ function ChatNode(props: {
             Deny
           </button>
         </div>
+      ) : c.state === 'crashed' ? (
+        <div className="ask" onClick={(e) => e.stopPropagation()}>
+          <code title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>It keeps what it knew.</code>
+          <button className="mini" onClick={props.onRestart}>
+            Restart
+          </button>
+        </div>
       ) : (
-        c.state === 'crashed' && (
-          <div className="ask" onClick={(e) => e.stopPropagation()}>
-            <code title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>It keeps what it knew.</code>
-            <button className="mini" onClick={props.onRestart}>
-              Restart
-            </button>
-          </div>
-        )
+        c.state === 'account_limit' && (() => {
+          const next = freeMoveAccount(model, c);
+          return (
+            <div className="ask" onClick={(e) => e.stopPropagation()}>
+              <code title={next ? `Move to ${next.name}, or set automatic handover in Rules.` : 'No other allowed account is free right now.'}>
+                {next ? `Move to ${next.name}` : 'No other account free'}
+              </code>
+              {next && (
+                <button className="mini" title={`Move this chat to ${next.name}`} onClick={() => props.onMove(next.id)}>
+                  Move
+                </button>
+              )}
+              <button className="mini" title="Turn on automatic handover in Rules" onClick={props.onRules}>
+                Rules
+              </button>
+            </div>
+          );
+        })()
       )}
       <Under c={c} onAgent={props.onAgent} />
     </div>

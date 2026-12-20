@@ -68,6 +68,8 @@ export interface AccountLimits {
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
   reported?: boolean; // false: this account's CLI cannot report limits at all
+  // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
+  blockedUntil?: IsoTime | null;
 }
 
 /* ---------- projects and tasks ---------- */
@@ -435,6 +437,14 @@ export interface LiveText {
 
 export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
 
+export type LimitHandoverMode = 'off' | 'most_weekly' | 'order';
+
+// What to do when a chat's account hits its limit. Nothing moves automatically unless mode !== 'off' and accounts is non-empty.
+export interface LimitHandoverRule {
+  mode: LimitHandoverMode;
+  accounts: Id[]; // accounts that may take over; order matters in 'order' mode and as tie-breaker
+}
+
 export interface RuleSet {
   scope: RuleScope;
   allowedAccounts: Id[] | null; // null = no restriction at this level
@@ -443,6 +453,7 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
+  handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 

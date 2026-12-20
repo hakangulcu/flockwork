@@ -31,13 +31,23 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
   const allowed = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
   const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
   const busy = isWorking(c) || c.state === 'asked_you';
+  const others = accounts.filter((x) => x.id !== a.id);
   const accountTitle = c.openElsewhere
     ? 'Read only while it is open elsewhere.'
     : busy
       ? 'Wait for its turn to end, or stop it first.'
-      : accounts.length <= 1
+      : !others.length
         ? 'No other allowed account is available.'
-        : 'Moves this chat to another account.';
+        : undefined;
+  const hasClaude = others.some((x) => x.provider === 'claude');
+  const hasOther = others.some((x) => x.provider !== 'claude');
+  const accountHint = !others.length
+    ? null
+    : a.provider === 'claude' && hasClaude && hasOther
+      ? 'Another Claude account keeps the whole session; Gemini starts fresh with a summary.'
+      : a.provider === 'claude' && hasClaude
+        ? 'Keeps the whole session on the new Claude account.'
+        : 'Starts fresh on the new account with a summary of this chat.';
   // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
   const models = a.models.some((m) => m.id === c.model)
     ? a.models
@@ -63,7 +73,7 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
           ))}
         </select>
       </label>
-      <p className="hintw">Moves this chat to another account.</p>
+      {accountHint && <p className="hintw">{accountHint}</p>}
       <label>
         Model
         <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>

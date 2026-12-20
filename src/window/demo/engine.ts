@@ -269,9 +269,11 @@ export class DemoEngine implements Connection {
           moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
           ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
         });
-        this.addTranscript(c.id, {
-          type: 'note',
-          text: `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'}`,
+        const text = `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'}`;
+        this.addTranscript(c.id, { type: 'note', text });
+        this.emit({
+          type: 'message',
+          message: { id: `m-${Date.now()}`, from: 'app', to: c.id, kind: 'note', text, replyTo: null, status: 'delivered', reason: 'Moved by you', at: now },
         });
         return this.chat(c.id);
       }
