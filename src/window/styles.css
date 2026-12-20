@@ -409,10 +409,14 @@ dialog.pal::backdrop{background:rgb(0 0 0/.35)}
 .acct-row{display:flex;align-items:center;gap:8px;min-height:38px}
 .acct-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:4px 4px 4px 0;border-radius:4px;text-align:left}
 .acct-toggle:hover{background:var(--hover)}
-.acct-toggle svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
-.acct-toggle[aria-expanded=true] svg.ic{transform:rotate(90deg)}
-.acct-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-.acct-meta{font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct-toggle>svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
+.acct-toggle[aria-expanded=true]>svg.ic{transform:rotate(90deg)}
+.acct-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.acct-top{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+.acct-top .own{flex:0 1 auto;min-width:0;overflow:hidden}.acct-plan{flex:0 10 auto;min-width:0;font-size:11.5px;color:var(--soft);overflow:hidden;text-overflow:ellipsis}
+.acct-meta{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;font-size:12px;color:var(--soft);white-space:nowrap}
+.acct-mail,.acct-status{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.acct-lim{flex:none;font-variant-numeric:tabular-nums}.acct-lim .low{color:var(--need)}.acct-lim .out{color:var(--bad)}
 .acct-meta.bad{color:var(--bad)}
 .acct-handover{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 9px;border-radius:5px;background:var(--needbg);font-size:12px;color:var(--need)}
 .acct-handover span{flex:1;min-width:0}
@@ -422,8 +426,8 @@ dialog.pal::backdrop{background:rgb(0 0 0/.35)}
 
 .fold-line{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:var(--card);font-size:12px;text-align:left}
 .fold-line:hover{background:var(--hover);border-color:var(--line2)}
-.fold-line svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
-.fold-line[aria-expanded=true] svg.ic{transform:rotate(90deg)}
+.fold-line>svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
+.fold-line[aria-expanded=true]>svg.ic{transform:rotate(90deg)}
 .fold-sum{flex:1;min-width:0;display:flex;align-items:center;gap:7px;overflow:hidden;white-space:nowrap;color:var(--soft)}
 .fold-sum>span:last-child{overflow:hidden;text-overflow:ellipsis}
 .fold-act{color:var(--accent);flex:none}

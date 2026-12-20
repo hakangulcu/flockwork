@@ -127,18 +127,25 @@ export function AccountSetup({
   const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
   const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
   const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
-  const limitSummary = limits
-    ? limits.parts.length
-      ? limits.parts.map((x) => `${x.label === 'week' ? 'wk' : x.label} ${x.left}%`).join(' · ')
-      : limits.none
+  const cli = a.provider === 'claude' ? 'claude' : 'agy';
+  const shortProblem = problem
+    ? (() => {
+        const s = problem.what.startsWith(`${a.name} is `) ? problem.what.slice(a.name.length + 4) : problem.what;
+        return s[0]!.toUpperCase() + s.slice(1);
+      })()
     : null;
-  const summaryLine = checking
-    ? `Checking ${a.provider === 'claude' ? 'claude' : 'agy'}…`
-    : problem
-      ? problem.what[0]!.toUpperCase() + problem.what.slice(1)
+  const statusLine = checking
+    ? `Checking ${cli}…`
+    : shortProblem
+      ? shortProblem
       : expired
         ? 'Sign-in expired'
-        : [a.email, a.plan, limitSummary].filter(Boolean).join(' · ') || 'Signed in';
+        : null;
+  const fullLimits = limits
+    ? limits.parts.length
+      ? limits.parts.map((x) => `${x.label} ${x.left}% left`).join(' · ')
+      : limits.none
+    : null;
   const missingHandover = handoverRulesMissing(model, a);
   const bodyId = `acct-${a.id}`;
 
@@ -196,8 +203,38 @@ export function AccountSetup({
         >
           <Icon name="chevron" />
           <span className="acct-main">
-            <Own account={{ ...a, name: name.trim() || a.name, look }} full />
-            <span className={'acct-meta' + (problem || expired ? ' bad' : '')}>{summaryLine}</span>
+            <span className="acct-top">
+              <Own account={{ ...a, name: name.trim() || a.name, look }} full />
+              {a.plan && <span className="acct-plan">{a.plan}</span>}
+            </span>
+            {statusLine ? (
+              <span
+                className={'acct-meta' + (problem || expired ? ' bad' : '')}
+                title={problem ? `${problem.what}. ${problem.fix}` : statusLine}
+              >
+                <span className="acct-status">{statusLine}</span>
+              </span>
+            ) : (
+              <span className="acct-meta" title={[a.email, a.plan, fullLimits].filter(Boolean).join(' · ') || 'Signed in'}>
+                {a.email && <span className="acct-mail">{a.email}</span>}
+                {limits ? (
+                  <span className="acct-lim">
+                    {limits.parts.length
+                      ? limits.parts.map((x, i) => (
+                          <span key={x.label}>
+                            {i > 0 && ' · '}
+                            <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''}>
+                              {x.label === 'week' ? 'wk' : x.label} {x.left}%
+                            </span>
+                          </span>
+                        ))
+                      : limits.none}
+                  </span>
+                ) : (
+                  !a.email && <span className="acct-status">Signed in</span>
+                )}
+              </span>
+            )}
           </span>
         </button>
         {signingIn ? (
