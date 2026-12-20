@@ -8,8 +8,19 @@ export const UNSUPPORTED_CLAUDE_USAGE =
   /unknown\s+(?:slash\s+)?(?:command|skill)[:\s]+["'`]?\/?usage\b|command\s+not\s+found[:\s]+["'`]?\/?usage\b|unknown\s+(?:option|flag)\s+['"`]?(?:--tools|--no-session-persistence|--output-format)\b/i;
 
 const SESSION_LINE = /^\s*Current session:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
-// Matches "Current week (all models):" or bare "Current week:", ignoring per-model lines like "Current week (Fable):".
+// Matches "Current week (all models):" or bare "Current week:".
 const WEEKLY_LINE = /^\s*Current week(?:\s*\(all models\))?:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
+// Matches per-model weekly lines such as "Current week (Fable): 3% used · resets ...".
+const MODEL_WEEKLY_LINE = /^\s*Current week\s*\(([^()]+)\):\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
+const KNOWN_CLAUDE_MODELS = /^(opus|sonnet|haiku|fable)$/i;
+const RATE_LIMIT_TYPE_MODEL: Record<string, string> = {
+  seven_day_opus: 'opus',
+  seven_day_sonnet: 'sonnet',
+  seven_day_haiku: 'haiku',
+  seven_day_fable: 'fable',
+};
+const HIT_MODEL_LIMIT = /\bYou've hit your (opus|sonnet|haiku|fable) limit\b/i;
+const LIMIT_RESETS_PART = /\bresets\s+([^.\n]+?\([^)]+\))/i;
 const RESETS_PART = /\bresets\s+(.+?)\s*$/i;
 const TZ_PART = /^(.*?)\s*\(([^()]+)\)\s*$/;
 const DATE_TIME = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
@@ -134,6 +145,28 @@ function parseWindow(pctStr: string, rest: string, nowMs: number): LimitWindow |
   return { usedPct: Math.round(pct * 10) / 10, resetsAt };
 }
 
+// Classifies a Claude rate-limit rejection into a single-model limit (strict allowlist) vs a whole-account limit,
+// and parses a reset timestamp from the CLI sentence when present. Unknown limit kinds always stay whole-account (model: null).
+export function parseClaudeLimit(
+  rateLimitType?: string | null,
+  message?: string | null,
+  nowMs: number = Date.now(),
+): { model: string | null; resetsAt: string | null } {
+  const text = message ?? '';
+  const resetMatch = LIMIT_RESETS_PART.exec(text);
+  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs) : null;
+
+  if (rateLimitType === 'five_hour' || rateLimitType === 'seven_day') {
+    return { model: null, resetsAt };
+  }
+  const byType = rateLimitType ? (RATE_LIMIT_TYPE_MODEL[rateLimitType] ?? null) : null;
+  if (byType) return { model: byType, resetsAt };
+  const textModel = HIT_MODEL_LIMIT.exec(text)?.[1]?.toLowerCase() ?? null;
+  if (textModel) return { model: textModel, resetsAt };
+  if (rateLimitType === 'seven_day_overage_included') return { model: 'fable', resetsAt };
+  return { model: null, resetsAt };
+}
+
 export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now()): LimitsRead {
   const trimmed = stdout.trim();
   if (!trimmed) return null;
@@ -156,6 +189,7 @@ export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now())
 
   let fiveHour: LimitWindow | null = null;
   let weekly: LimitWindow | null = null;
+  const models: Record<string, LimitWindow> = {};
   for (const line of parsed.result.split(/\r?\n/)) {
     const sm = SESSION_LINE.exec(line);
     if (sm) {
@@ -165,6 +199,16 @@ export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now())
     const wm = WEEKLY_LINE.exec(line);
     if (wm) {
       weekly = parseWindow(wm[1]!, wm[2]!, nowMs);
+      continue;
+    }
+    const mm = MODEL_WEEKLY_LINE.exec(line);
+    if (mm) {
+      const name = mm[1]!.trim();
+      const known = KNOWN_CLAUDE_MODELS.exec(name)?.[1]?.toLowerCase();
+      if (known) {
+        const win = parseWindow(mm[2]!, mm[3]!, nowMs);
+        if (win) models[known] = win;
+      }
     }
   }
 
@@ -175,5 +219,5 @@ export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now())
   if (!fiveHour && weekly) {
     fiveHour = { usedPct: 0, resetsAt: null };
   }
-  return { fiveHour, weekly };
+  return Object.keys(models).length ? { fiveHour, weekly, models } : { fiveHour, weekly };
 }

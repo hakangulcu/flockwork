@@ -7,7 +7,7 @@ import { workingAgents } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
+import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
 import { Agents } from './Agents';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
@@ -163,6 +163,7 @@ export function ChatView(props: {
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
+      <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {props.agents.agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />

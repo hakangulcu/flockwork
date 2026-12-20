@@ -2,8 +2,11 @@
 // factual summary for a chat that starts fresh on another account or provider.
 
 import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, Project, Provider, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.js';
 import { EFFORTS, nearest } from './adapters/common.js';
 import { accountRefusal, type MergedRules } from './rules.js';
+
+export { claudeFamily, claudeModelKey, modelLimitLabel };
 
 export const BRIEF_MAX_BYTES = 20_000;
 // Readings older than this are treated as stale (unknown) in most_weekly ranking unless their reset time has passed.
@@ -34,6 +37,25 @@ export function isAccountFull(limits: AccountLimits | undefined, now: number): {
   return { full: true, resetsAt: resets.at(-1) ?? null };
 }
 
+// True when a specific model family (e.g. 'fable', 'opus') is known full or blocked on this account.
+// Does NOT check whole-account limits (callers combine with isAccountFull).
+export function isModelFull(limits: AccountLimits | undefined, modelKey: string | null | undefined, now: number): { full: boolean; resetsAt: string | null } {
+  if (!limits || !modelKey) return { full: false, resetsAt: null };
+  const entry = limits.models?.[modelKey];
+  if (!entry) return { full: false, resetsAt: null };
+  const updated = Date.parse(limits.updatedAt) || 0;
+  const blocked = entry.blockedUntil && Date.parse(entry.blockedUntil) > now ? entry.blockedUntil : null;
+  const wk =
+    entry.usedPct != null
+      ? windowFull({ usedPct: entry.usedPct, resetsAt: entry.resetsAt }, updated, WEEK_MS, now)
+      : { full: false, resetsAt: null };
+  if (!blocked && !wk.full) return { full: false, resetsAt: null };
+  const resets = [blocked, wk.resetsAt]
+    .filter((r): r is string => !!r && Date.parse(r) > now)
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { full: true, resetsAt: resets.at(-1) ?? null };
+}
+
 // Known weekly percentage left (0-100), or null when the account has no fresh weekly reading (never read,
 // stale, no weekly window, or CLI does not report limits). An expired reset time means the window reset to 100%.
 export function weeklyLeftPct(limits: AccountLimits | undefined, now: number): number | null {
@@ -45,17 +67,46 @@ export function weeklyLeftPct(limits: AccountLimits | undefined, now: number): n
   return Math.max(0, 100 - w.usedPct);
 }
 
+// Effective weekly room left for a specific model on an account: the tighter of the account's weekly window
+// and the model's own weekly window when both are freshly reported.
+export function modelWeeklyLeftPct(limits: AccountLimits | undefined, modelKey: string | null | undefined, now: number): number | null {
+  const accLeft = weeklyLeftPct(limits, now);
+  if (!limits || limits.reported === false || !modelKey) return accLeft;
+  const entry = limits.models?.[modelKey];
+  if (!entry || entry.usedPct == null) return accLeft;
+  let modelLeft: number | null = null;
+  if (entry.resetsAt && Date.parse(entry.resetsAt) <= now) {
+    modelLeft = 100;
+  } else {
+    const updated = Date.parse(limits.updatedAt);
+    if (Number.isFinite(updated) && now - updated <= STALE_LIMIT_MS) modelLeft = Math.max(0, 100 - entry.usedPct);
+  }
+  if (modelLeft === null) return accLeft;
+  return accLeft !== null ? Math.min(accLeft, modelLeft) : modelLeft;
+}
+
 // Earliest future reset time across a set of accounts (for telling the user when any allowed account opens up again).
-export function earliestReset(accountIds: Iterable<Id>, limits: ReadonlyMap<Id, AccountLimits>, now: number): string | null {
+export function earliestReset(
+  accountIds: Iterable<Id>,
+  limits: ReadonlyMap<Id, AccountLimits>,
+  now: number,
+  model?: string | null,
+): string | null {
   let best: string | null = null;
   let bestMs = Infinity;
   for (const id of accountIds) {
-    const info = isAccountFull(limits.get(id), now);
-    if (!info.resetsAt) continue;
-    const ms = Date.parse(info.resetsAt);
+    const l = limits.get(id);
+    const acc = isAccountFull(l, now);
+    const mod = model ? isModelFull(l, model, now) : { full: false, resetsAt: null };
+    const resets = [acc.resetsAt, mod.resetsAt]
+      .filter((r): r is string => !!r && Date.parse(r) > now)
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
+    const until = resets.at(-1);
+    if (!until) continue;
+    const ms = Date.parse(until);
     if (ms > now && ms < bestMs) {
       bestMs = ms;
-      best = info.resetsAt;
+      best = until;
     }
   }
   return best;
@@ -70,6 +121,10 @@ export interface PickHandoverInput {
   triedAccounts: ReadonlySet<Id>;
   cannotRun: (account: Account) => string | null;
   now: number;
+  // When set (single-model limit), only pick accounts where the same model has room; never switch models silently.
+  requiredModel?: string | null;
+  currentModel?: string | null;
+  currentEffort?: Effort | null;
 }
 
 // Picks the next account to take over when a chat's account is full, or null when handover is off or none is free.
@@ -79,6 +134,7 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
   const handover = input.rules.handover;
   if (!handover || handover.mode === 'off' || handover.accounts.length === 0) return null;
 
+  const currentAccount = input.currentAccountId ? input.accounts.get(input.currentAccountId) : undefined;
   const seen = new Set<Id>();
   const eligible: { account: Account; order: number; weeklyLeft: number | null; sameProvider: boolean }[] = [];
   for (let i = 0; i < handover.accounts.length; i++) {
@@ -89,11 +145,23 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     if (!account) continue;
     if (accountRefusal(input.rules, account)) continue;
     if (input.cannotRun(account)) continue;
-    if (isAccountFull(input.limits.get(id), input.now).full) continue;
+    const lim = input.limits.get(id);
+    if (isAccountFull(lim, input.now).full) continue;
+    if (input.requiredModel) {
+      if (isModelFull(lim, input.requiredModel, input.now).full) continue;
+      if (currentAccount && input.currentModel) {
+        const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
+        if (!sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
+        const mappedKey = claudeModelKey(mapped.model, account.models);
+        if (mappedKey && isModelFull(lim, mappedKey, input.now).full) continue;
+      } else if (input.currentProvider !== null && account.provider !== input.currentProvider) {
+        continue;
+      }
+    }
     eligible.push({
       account,
       order: i,
-      weeklyLeft: weeklyLeftPct(input.limits.get(id), input.now),
+      weeklyLeft: input.requiredModel ? modelWeeklyLeftPct(lim, input.requiredModel, input.now) : weeklyLeftPct(lim, input.now),
       sameProvider: input.currentProvider !== null && account.provider === input.currentProvider,
     });
   }
@@ -117,12 +185,11 @@ export interface MappedSettings {
   contextWindow: number | null;
 }
 
-// Extracts the family name from a Claude model id ("claude-opus-5-5" -> "opus", "sonnet" -> "sonnet").
-function claudeFamily(id: string): string | null {
-  const full = /^claude-([a-z]+)-/i.exec(id);
-  if (full) return full[1]!.toLowerCase();
-  const alias = /^(opus|fable|sonnet|haiku)(?:[\s-]|$)/i.exec(id.trim());
-  return alias ? alias[1]!.toLowerCase() : null;
+function sameModelFamily(from: Account, fromModel: string, to: Account, toModel: string): boolean {
+  const a = claudeModelKey(fromModel, from.models);
+  const b = claudeModelKey(toModel, to.models);
+  if (a && b) return a === b;
+  return from.provider === to.provider && fromModel.toLowerCase() === toModel.toLowerCase();
 }
 
 function matchInList(model: string, list: ModelInfo[]): ModelInfo | undefined {

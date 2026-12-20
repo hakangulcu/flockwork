@@ -136,7 +136,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
       >
         <label className="w">
           What is it for?
-          <input autoFocus required maxLength={40} placeholder="Payments questions" value={name} onChange={(e) => setName(e.target.value)} />
+          <input autoFocus required maxLength={40} placeholder="Codebase questions" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="w">
           Where
@@ -268,6 +268,12 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
 
 const chatKey = (x: Pick<ExistingChat, 'accountId' | 'sessionId'>) => `${x.accountId}\0${x.sessionId}`;
 
+// Open on "All folders" when the current project has no outside chats and others exist.
+export function initialImportScope(projectId: Id | null, eligible: readonly Pick<ExistingChat, 'projectId'>[]): 'project' | 'all' {
+  if (!projectId) return 'all';
+  return !eligible.some((x) => x.projectId === projectId) && eligible.length > 0 ? 'all' : 'project';
+}
+
 export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   model: Model;
   projectId: Id | null;
@@ -279,6 +285,11 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const [list, setList] = useState<ExistingChat[] | null>(null);
   const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
+  const scopePickedByUser = useRef(false);
+  const pickScope = (next: 'project' | 'all') => {
+    scopePickedByUser.current = true;
+    setScope(next);
+  };
   const [accountFilter, setAccountFilter] = useState<Id | 'all'>('all');
   const [filter, setFilter] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
@@ -303,13 +314,21 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
     setList(null);
     setError('');
     run({ type: 'list_existing_chats' }).then(
-      (data) => live && setList(Array.isArray(data) ? (data as ExistingChat[]) : []),
+      (data) => {
+        if (!live) return;
+        const items = Array.isArray(data) ? (data as ExistingChat[]) : [];
+        setList(items);
+        if (!scopePickedByUser.current) {
+          const shown = items.filter((x) => !x.inAppChat && !x.removedProject && !x.removedChat);
+          setScope(initialImportScope(projectId, shown));
+        }
+      },
       (e: unknown) => live && (setList([]), setError(e instanceof Error ? e.message : String(e))),
     );
     return () => {
       live = false;
     };
-  }, [run]);
+  }, [run, projectId]);
 
   // Sessions already in the app or in a removed project are never offered. Removed app chats stay hidden unless opted in.
   const eligible = list?.filter((x) => !x.inAppChat && !x.removedProject && (showRemoved || !x.removedChat)) ?? [];
@@ -416,10 +435,10 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         <div className="w imp-bar">
           {proj && (
             <div className="seg" role="group" aria-label="Folder filter">
-              <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>
+              <button type="button" aria-pressed={scope === 'project'} onClick={() => pickScope('project')}>
                 This project{list ? ` (${projectCount})` : ''}
               </button>
-              <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
+              <button type="button" aria-pressed={scope === 'all'} onClick={() => pickScope('all')}>
                 All folders{list ? ` (${eligible.length})` : ''}
               </button>
             </div>
@@ -677,7 +696,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
       >
         <label className="w">
           What is the job?
-          <input autoFocus required maxLength={60} placeholder="Fix the checkout totals" value={name} onChange={(e) => setName(e.target.value)} />
+          <input autoFocus required maxLength={60} placeholder="Add dark mode" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
@@ -837,7 +856,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
         ) : (
           <label className="w">
             Another folder
-            <input placeholder="/Users/you/code/shop" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
+            <input placeholder="/Users/you/code/web-app" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
           </label>
         )}
         <label>

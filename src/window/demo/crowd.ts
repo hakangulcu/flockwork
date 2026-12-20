@@ -70,12 +70,12 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
   });
   const helpers: [Id, string][] = [
     ['m-build', 'Build helper'],
-    ['m-store', 'Store listing'],
+    ['m-store', 'App listing'],
     ['m-crash', 'Crash reports'],
     ['m-push', 'Push alerts'],
     ['m-sync', 'Offline sync'],
     ['m-signin', 'Sign-in flow'],
-    ['m-pay', 'Payments screen'],
+    ['m-profile', 'Profile screen'],
     ['m-i18n', 'Translations'],
   ];
   const inSettings = { taskId: task.id, cwd: task.worktreePath!, projectId: P2 };
@@ -119,7 +119,7 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
     msg('m-master', 'm-signin', 'tell', 'Look at the null session on resume next.', 12, 'It wrote the sign-in flow.'),
     msg('m-asker', 'm-expert', 'ask', 'What is the build label for this week?', 9),
     msg('m-expert', 'm-scout', 'ask', 'Which channel is the build on?', 8),
-    msg('m-scout', 'm-asker', 'ask', 'Is the label for beta or store?', 7),
+    msg('m-scout', 'm-asker', 'ask', 'Is the label for beta or release?', 7),
     msg('m-rule', 'm-sync', 'ask', 'Do you keep data on the device when offline?', 6),
     msg('m-lead', 'm-screens', 'open_chat', 'Build the new settings screens.', 38, 'First work on the screens.'),
     msg('m-lead', 'm-copy', 'open_chat', 'Review every label on the settings screens.', 36, 'Another model reads copy differently.'),
@@ -195,9 +195,9 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
     ...app,
     limits,
     projects: [
-      ...app.projects,
       { id: P, name: 'Mobile app', repoPath: REPO, baseBranch: 'main', setupCommand: null, copyFiles: [] },
       { id: P2, name: 'Settings app', repoPath: REPO2, baseBranch: 'main', setupCommand: null, copyFiles: [] },
+      ...app.projects,
     ],
     tasks: [...app.tasks, task, ...(inTask ? [release] : [])],
     chats: [...app.chats, ...chats],

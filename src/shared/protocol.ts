@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 
 /* ---------- basics ---------- */
 
@@ -74,6 +74,14 @@ export interface LimitWindow {
   resetsAt: IsoTime | null;
 }
 
+// Per-model weekly limit (e.g. Claude's Fable/Opus/Sonnet): does not block other models on the account.
+export interface ModelLimit {
+  usedPct?: number | null; // 0-100 from /usage, if reported
+  resetsAt: IsoTime | null;
+  blockedUntil?: IsoTime | null;
+  blockedAt?: IsoTime | null;
+}
+
 // The last limits an account's CLI reported, kept across restarts: updatedAt says as of when.
 // A null window is one the CLI does not report (Claude Personal reports no five-hour window).
 export interface AccountLimits {
@@ -85,6 +93,8 @@ export interface AccountLimits {
   // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
   blockedUntil?: IsoTime | null;
   blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
+  // Per-model limits keyed by normalized family (e.g. 'fable', 'opus', 'sonnet'); never marks the whole account full.
+  models?: Record<string, ModelLimit>;
 }
 
 /* ---------- projects and tasks ---------- */
@@ -289,7 +299,8 @@ export interface Chat {
   lastTurnAt: IsoTime | null;
   warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
   openElsewhere: boolean; // the same session runs outside the app right now: read only
-  limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account's limit resets, if known
+  limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
+  limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
@@ -632,7 +643,7 @@ export type WindowCommandBody =
   // Starts a chat's CLI, without a message: a crashed or stopped one, or one that has not run since the app started. Refused while its account cannot run chats.
   | { type: 'restart_chat'; chatId: Id }
   | { type: 'stop_task'; taskId: Id }
-  | { type: 'set_model'; chatId: Id; model: string }
+  | { type: 'set_model'; chatId: Id; model: string; resume?: boolean }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
   // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.

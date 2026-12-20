@@ -5,7 +5,7 @@ import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, accountBlocked, effectiveRules, inputText, isWorking, knowsParts, shortPath, wantsTo } from '../model';
+import { Model, accountBlocked, alternateModel, effectiveRules, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
@@ -160,6 +160,39 @@ export function Needs({ c, run }: { c: Chat; run: Run }) {
       Needs you: {n.what}
     </div>
   ));
+}
+
+// Shown under the chat header when a single model (not the whole account) hit its limit.
+export function LimitBanner({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  if (c.state !== 'account_limit' || !c.limitModel) return null;
+  const acc = model.account(c.accountId);
+  const at = model.limitReset(c);
+  const alt = alternateModel(model, c);
+  const next = freeMoveAccount(model, c);
+  return (
+    <div className="ro lim-bar" role="status">
+      <span>
+        {modelLimitLabel(c.limitModel)} limit on {acc.name}
+        {at ? `, resets ${resetTime(at, model.now)}` : ''}.
+      </span>
+      {alt && (
+        <button
+          className="mini"
+          onClick={() => void run({ type: 'set_model', chatId: c.id, model: alt.id, resume: true }, `Switched ${c.name} to ${alt.label}`)}
+        >
+          Use {alt.label}
+        </button>
+      )}
+      {next && (
+        <button
+          className="mini"
+          onClick={() => void run({ type: 'move_chat_account', chatId: c.id, accountId: next.id }, `Moved ${c.name} to ${next.name}`)}
+        >
+          Move to {next.name}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loading?: boolean }) {

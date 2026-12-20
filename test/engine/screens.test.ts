@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import type { Viewer } from '../../src/engine/screens.js';
@@ -19,15 +20,19 @@ let letAgentsEnd: () => void;
 afterEach(() => h.close());
 
 async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
-  h = await startHarness({ quietCheckMs: 200 });
   const home = tempDir();
+  const accounts = [
+    { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
+    { name: 'Claude Personal', provider: 'claude' as const, configDir: path.join(home, 'personal'), look: { color: 'orange' as const, icon: 'person' as const } },
+    { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+  ];
+  h = await startHarness({ quietCheckMs: 200, home, accounts });
   const s = scenario(home, { turns: [], ...cli });
   ({ records, letAgentsEnd } = s);
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
   h.claude.start = (o) => {
-    const configDir = path.join(home, 'account');
-    mkdirSync(configDir, { recursive: true });
-    return real.start({ ...o, account: { ...o.account, configDir } }) as never;
+    mkdirSync(claudeConfigRoot(o.account, home), { recursive: true });
+    return real.start(o) as never;
   };
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Claude Work'])));
   if (!cli.trust) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
@@ -333,6 +338,54 @@ it('at the account\'s limit the card says so, and the next message closes the CL
   await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
   await send('works');
   await answered('done: LIMIT\n\nworks'); // what met the limit goes with it: the model never had it
+});
+
+it('at a single-model limit on a screen the account stays free and switching model resumes the work', async () => {
+  await begin();
+  await h.cmd({ type: 'set_model', chatId: h.chat('A').id, model: 'fable' });
+  await send('FABLE_LIMIT');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'the fable limit');
+  expect(h.chat('A').limitModel).toBe('fable');
+  expect(h.chat('A').limitResetsAt).toMatch(/^\d{4}-12-23T15:00:00\.000Z$/);
+  const accLim = h.engine.snapshot().limits.find((l) => l.accountId === h.chat('A').accountId);
+  expect(accLim?.blockedUntil ?? null).toBeNull();
+  expect(accLim?.models?.fable?.blockedUntil).toMatch(/^\d{4}-12-23T15:00:00\.000Z$/);
+  // One-click switch to another model on the same account restarts the screen CLI on opus and runs the waiting prompt.
+  await h.cmd({ type: 'set_model', chatId: h.chat('A').id, model: 'opus', resume: true });
+  await answered('done: FABLE_LIMIT');
+  expect(h.chat('A').model).toBe('opus');
+  expect(h.chat('A').state).not.toBe('account_limit');
+});
+
+it('moving a screen chat to another Claude account or running /branch does not replay old history or old turn tokens', async () => {
+  await begin();
+  await send('first turn');
+  await answered('done: first turn');
+  const personal = h.account('Claude Personal');
+  // Move A to Claude Personal (forks session; fake-claude-screen writes the fork file late with copied old lines + timestamps).
+  await h.cmd({ type: 'move_chat_account', chatId: h.chat('A').id, accountId: personal.id });
+  expect(h.chat('A').moved?.mode).toBe('fork');
+  await send('second turn');
+  await answered('done: second turn');
+  const all = (await items()).map((e) => e.item);
+  // "done: first turn" must appear ONCE (never replayed after the move note), and turn_end tokens belong only to turn 2 (10, not 20).
+  expect(all.filter((i) => i.type === 'assistant_text' && i.text === 'done: first turn')).toHaveLength(1);
+  expect(all.filter((i) => i.type === 'assistant_text' && i.text === 'done: second turn')).toHaveLength(1);
+  const lastEnd = all.findLast((i) => i.type === 'turn_end');
+  expect(lastEnd).toMatchObject({ type: 'turn_end', inputTokens: 10 });
+
+  // /branch on the screen also writes its fork file late, must not replay earlier turns, and notes that it still knows what is above.
+  const beforeBranch = h.chat('A').sessionId;
+  await keys('/branch\r');
+  await h.waitFor(() => h.chat('A').sessionId !== beforeBranch, 'branched session');
+  await send('third turn');
+  await answered('done: third turn');
+  const afterBranch = (await items()).map((e) => e.item);
+  expect(afterBranch.some((i) => i.type === 'note' && i.text.includes('branched') && i.text.includes('still knows everything above'))).toBe(true);
+  expect(afterBranch.some((i) => i.type === 'note' && i.text.includes('not in its context'))).toBe(false);
+  expect(afterBranch.filter((i) => i.type === 'assistant_text' && i.text === 'done: first turn')).toHaveLength(1);
+  expect(afterBranch.filter((i) => i.type === 'assistant_text' && i.text === 'done: second turn')).toHaveLength(1);
+  expect(afterBranch.filter((i) => i.type === 'assistant_text' && i.text === 'done: third turn')).toHaveLength(1);
 });
 
 it('a stop, and a crash, leave no process behind', async () => {

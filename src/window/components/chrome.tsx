@@ -4,7 +4,7 @@ import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, until, isWorking } from '../model';
+import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail, needsRank, stableOrder } from '../triage';
 import { AllowButton } from './AllowButton';
@@ -417,13 +417,13 @@ export function Tree(props: {
             {isFolded && sum.needCount > 0 && (
               <span
                 className={'badge' + (sum.border === 'bad' ? ' bad' : '')}
-                title={sum.border === 'bad' ? 'Crashed or at account limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
+                title={sum.border === 'bad' ? 'Crashed or at limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
               </span>
             )}
             {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <span className="badge bad" title="Crashed or at account limit">
+              <span className="badge bad" title="Crashed or at limit">
                 !
               </span>
             )}
@@ -741,7 +741,7 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
                     : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
         const fullParts = l.parts
-          .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets in ${until(x.resetsAt, model.now)})` : ''}`)
+          .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`)
           .join(' · ');
         const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`;
         return (
@@ -752,7 +752,7 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
                 {i > 0 && '· '}
                 <span
                   className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
-                  title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets in ${until(x.resetsAt, model.now)}` : ''}`}
+                  title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets ${resetTime(x.resetsAt, model.now)}` : ''}`}
                 >
                   {x.label === 'week' ? (
                     <>

@@ -29,11 +29,12 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
 import { ClaudeAgents } from './claude-agents.js';
-import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
+import { parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
-import { slashName } from './common.js';
+import { parseLine, slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
@@ -68,6 +69,8 @@ export interface ScreenChatOptions {
   resumed: boolean;
   forkSession?: boolean; // --fork-session: wait for the CLI's new session_id and start Tail at end of copied transcript
   configRoot: string; // the account's ~/.claude
+  cwd?: string; // used to locate the source transcript before a fork starts
+  startedAt?: number; // timestamp captured before spawning the CLI, for filtering late-written copied lines
   dir: string; // the chat's own folder for files
   permissionMode: PermissionMode;
   costSoFar: number | null; // the last total the CLI reported for this session; null = read from first status line
@@ -85,6 +88,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected readonly line: InputLine;
   private sessionId: string;
   private forked = false;
+  private readonly startedAt: number;
+  // Prepared before the fork writes anything: uuids from the source file + start time, to skip copied lines written late.
+  private readonly forkFilter: { uuids: Set<string>; beforeMs: number; inPrefix: boolean } | null;
+  private lineFilter: { uuids: Set<string>; beforeMs: number; inPrefix: boolean } | null = null;
   private tail: Tail | null = null;
   private readonly lines: Json[] = []; // of the transcript, not handled yet
   private reading = false;
@@ -95,7 +102,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private lastWords = ''; // the last text of this prompt in the transcript
   private said = ''; // a last text that went out before the transcript had it
   private partial = { id: '', text: '' };
-  private ending: { now(): void; written: boolean; cost: boolean; limit: boolean } | null = null; // a turn that waits for its last lines
+  private ending: { now(): void; written: boolean; cost: boolean; limit: boolean; limitKnown: boolean } | null = null; // a turn that waits for its last lines
   private endedAt = 0;
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
@@ -131,6 +138,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   constructor(private readonly options: ScreenChatOptions) {
     super(options.pty, options.stopGraceMs);
     this.sessionId = options.sessionId;
+    this.startedAt = options.startedAt ?? Date.now();
+    const forkSource = options.forkSession ? (findTranscript(options.configRoot, options.sessionId, options.cwd)?.file ?? null) : null;
+    this.forkFilter = options.forkSession
+      ? { uuids: readLineUuids(forkSource), beforeMs: this.startedAt, inPrefix: true }
+      : null;
     this.costSoFar = options.costSoFar;
     this.shown = { model: null, effort: null, mode: options.permissionMode };
     this.chosen = options.permissionMode;
@@ -431,26 +443,57 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     }
   }
 
-  // The session can change on the screen: /clear starts a new one, /resume goes to another.
+  // The session can change on the screen: /clear starts a new one, /resume or /branch goes to another.
   private follow(event: string, body: Json): void {
     if (event === 'SessionEnd') return;
     const file = typeof body.transcript_path === 'string' ? body.transcript_path : null;
     const expectingFork = !!this.options.forkSession && !this.forked;
+    let branched = false;
     if (file && file !== this.tail?.file) {
-      // Of a session that was there before (resumed or forked), only what is new.
-      const before = body.source === 'resume' || body.source === 'fork' || (!this.tail && (this.options.resumed || !!this.options.forkSession)) || expectingFork;
+      const firstTail = !this.tail;
+      const switching = !firstTail && body.source !== 'clear';
+      // Of a session that was there before (resumed, forked, or branched), only what is new.
+      const before =
+        body.source === 'resume' ||
+        body.source === 'fork' ||
+        body.source === 'branch' ||
+        switching ||
+        (firstTail && (this.options.resumed || !!this.options.forkSession)) ||
+        expectingFork;
+      const prevFile = this.tail?.file ?? null;
       this.tail?.close();
-      this.tail = new Tail(file, before ? sizeOf(file) : 0, () => this.readTranscript());
+      const offset = before ? sizeOf(file) : 0;
+      this.tail = new Tail(file, offset, () => this.readTranscript());
+      if (!before) {
+        this.lineFilter = null;
+      } else if (expectingFork && this.forkFilter) {
+        this.lineFilter = this.forkFilter;
+      } else {
+        // When a forked/branched/resumed file is not on disk yet (or mid-flush), skip copied lines by uuid and timestamp.
+        const prevUuids = readLineUuids(prevFile);
+        const uuids = new Set(prevUuids);
+        if (offset === 0) for (const u of readLineUuids(file)) uuids.add(u);
+        this.lineFilter = { uuids, beforeMs: firstTail ? this.startedAt : Date.now(), inPrefix: true };
+        // Tell /branch or /fork apart from /resume of another session: by hook source, late file (not on disk yet),
+        // or shared copied uuids / derived-from pointing to the previous session.
+        if (switching) {
+          branched =
+            body.source === 'branch' ||
+            body.source === 'fork' ||
+            offset === 0 ||
+            sharesHistory(file, prevUuids, this.sessionId);
+        }
+      }
     }
     const id = String(body.session_id ?? this.sessionId);
     if (id === this.sessionId) return;
     if (expectingFork) this.forked = true;
     this.sessionId = id;
     this.cost = null;
-    this.costSoFar = expectingFork ? (this.options.costSoFar ?? null) : body.source === 'resume' || body.source === 'fork' ? null : 0;
-    this.contextTokens = null;
+    this.costSoFar = expectingFork ? (this.options.costSoFar ?? null) : body.source === 'clear' ? 0 : null;
+    if (!branched) this.contextTokens = null;
     this.line.ran();
-    this.emit({ type: 'session', sessionId: id });
+    this.emit({ type: 'session', sessionId: id, ...(branched ? { branched: true } : {}) });
   }
 
   private started(): void {
@@ -619,8 +662,26 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.reading = false;
   }
 
+  // Skips lines copied from the source session when a forked/branched/resumed transcript appears on disk after SessionStart.
+  private skipCopied(m: Json): boolean {
+    const f = this.lineFilter;
+    if (!f) return false;
+    if (typeof m.uuid === 'string' && m.uuid && f.uuids.has(m.uuid)) return true;
+    if (typeof m.timestamp === 'string') {
+      const ts = Date.parse(m.timestamp);
+      if (Number.isFinite(ts) && ts < f.beforeMs) return true;
+    }
+    // Copied header/metadata lines (mode, session-owner, derived-from, permission-mode) have no timestamp or uuid.
+    if (m.type === 'permission-mode' && f.inPrefix) return true;
+    if (m.type === 'user' || m.type === 'assistant' || m.type === 'system' || m.type === 'attachment') {
+      f.inPrefix = false;
+    }
+    return false;
+  }
+
   private onLine(m: Json): void {
     if (m.isSidechain) return; // a subagent's: its calls come with the hooks
+    if (this.skipCopied(m)) return;
     if (m.type === 'assistant') return this.onAssistant(m.message ?? {});
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
     if (m.type === 'attachment' && m.attachment?.type === 'queued_command') return this.read(textOf(m.attachment.prompt));
@@ -698,6 +759,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.ending?.now();
     if (!this.busy) this.modelWorks();
     this.endedAt = Date.now();
+    const parsedLimit = limit ? parseClaudeLimit(null, error) : null;
     const timer = this.after(SETTLE_MS, () => this.ending?.now());
     const now = () => {
       this.ending = null;
@@ -707,14 +769,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         this.said = squash(text);
         this.item({ type: 'assistant_text', text });
       }
-      this.cliDone(text, error, limit);
+      this.cliDone(text, error, limit, parsedLimit);
     };
-    this.ending = { now, written: false, cost: false, limit };
+    this.ending = { now, written: false, cost: false, limit, limitKnown: !!parsedLimit && (!!parsedLimit.model || !!parsedLimit.resetsAt) };
     this.readTranscript();
   }
 
   private settled(): void {
-    if (this.ending?.written && this.ending.cost && (!this.ending.limit || this.limitResets)) this.ending.now();
+    if (this.ending?.written && this.ending.cost && (!this.ending.limit || this.ending.limitKnown || this.limitResets)) this.ending.now();
   }
 
   // Esc, of the user or of the app.
@@ -725,7 +787,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.cliDone('', this.interrupting ? undefined : INTERRUPTED);
   }
 
-  private cliDone(text: string, error?: string, limit = false): void {
+  private cliDone(text: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.busy = false;
     this.closeRequests();
     if (limit) this.limitMenu = Date.now() + MENU_MS;
@@ -739,10 +801,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       if (goesOn) this.works();
       return this.pump();
     }
-    if (this.turnOpen) this.endTurn(text, error, limit);
+    if (this.turnOpen) this.endTurn(text, error, limit, parsedLimit);
   }
 
-  private endTurn(resultText: string, error?: string, limit = false): void {
+  private endTurn(resultText: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.outbox.length = 0;
     this.unread = [];
     this.command = null;
@@ -756,7 +818,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.cost !== null) this.costSoFar = this.cost;
     if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
-    if (limit) this.emit({ type: 'account_limit', resetsAt: this.limitResets });
+    if (limit) {
+      const model = parsedLimit?.model ?? null;
+      // For a single-model limit, do not substitute the account's five_hour/seven_day reset time.
+      const resetsAt = model ? (parsedLimit?.resetsAt ?? null) : (this.limitResets ?? parsedLimit?.resetsAt ?? null);
+      this.emit({ type: 'account_limit', resetsAt, ...(model ? { model } : {}) });
+    }
     this.emit({
       type: 'turn_end',
       resultText,
@@ -830,6 +897,35 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.requests.clear();
     this.options.onExit();
   }
+}
+
+function readLineUuids(file: string | null): Set<string> {
+  const ids = new Set<string>();
+  if (!file) return ids;
+  try {
+    for (const raw of readFileSync(file, 'utf8').split('\n')) {
+      const m = parseLine(raw);
+      if (typeof m?.uuid === 'string' && m.uuid) ids.add(m.uuid);
+    }
+  } catch {
+    // Source file missing or unreadable: timestamp cutoff still protects copied lines.
+  }
+  return ids;
+}
+
+// True when `file` holds copied lines from the previous session (shared uuid or derived-from metadata).
+function sharesHistory(file: string, prevUuids: ReadonlySet<string>, prevSessionId: string): boolean {
+  try {
+    for (const raw of readFileSync(file, 'utf8').split('\n')) {
+      const m = parseLine(raw);
+      if (!m) continue;
+      if (typeof m.uuid === 'string' && prevUuids.has(m.uuid)) return true;
+      if (m.type === 'derived-from' && m.sourceSessionId === prevSessionId) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 function textOf(content: unknown): string {

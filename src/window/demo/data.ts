@@ -116,10 +116,10 @@ export function makeDemo(now = Date.now()): DemoData {
     copyFiles: [],
   });
   const projects: Project[] = [
-    project('p-docs', 'Docs site', 'docs-site'),
-    project('p-shop', 'Shop API', 'shop-api'),
-    project('p-billing', 'Billing worker', 'billing-worker'),
-    project('p-cli', 'CLI tools', 'cli-tools'),
+    project('p-web', 'Web app', 'web-app'),
+    project('p-ai', 'AI agent', 'ai-agent'),
+    project('p-docs', 'Docs', 'docs'),
+    project('p-cli', 'CLI', 'cli'),
   ];
   const dirOf = (p: Id) => projects.find((x) => x.id === p)!.repoPath.split('/').pop()!;
 
@@ -141,21 +141,21 @@ export function makeDemo(now = Date.now()): DemoData {
     ...x,
   });
   const tasks: Task[] = [
-    task('t-search', 'p-docs', 'Search page', 'search-page', 60, { coderChatId: 'c-ui', codeBranch: 'task/search-page-ui' }),
-    task('t-links', 'p-docs', 'Check broken links', 'broken-links', 400, { status: 'done' }),
-    task('t-totals', 'p-shop', 'Fix checkout totals', 'fix-checkout-totals', 50, { coderChatId: 'c-code' }),
-    task('t-schema', 'p-shop', 'New order schema', 'new-order-schema', 40, { coderChatId: 'c-scode', merged: { head: 'a1', at: ago(2) } }),
-    task('t-refund', 'p-shop', 'Refund rounding', 'refund-rounding', 3, {
+    task('t-dark', 'p-web', 'Add dark mode', 'add-dark-mode', 50, { coderChatId: 'c-code' }),
+    task('t-login', 'p-web', 'Fix flaky login test', 'fix-flaky-login-test', 400, { status: 'done' }),
+    task('t-tokens', 'p-ai', 'Cut token cost', 'cut-token-cost', 60, { coderChatId: 'c-tcode', codeBranch: 'task/cut-token-cost-cache' }),
+    task('t-evals', 'p-ai', 'Add evals for tool calls', 'add-evals-for-tool-calls', 40, { coderChatId: 'c-ecode', merged: { head: 'a1', at: ago(2) } }),
+    task('t-docs', 'p-docs', 'Update quickstart', 'update-quickstart', 30, { coderChatId: 'c-dcode' }),
+    task('t-react', 'p-docs', 'Upgrade React', 'upgrade-react', 3, {
       status: 'suggested',
       worktreePath: null,
       branch: null,
       codeBranch: null,
       codeWorktreePath: null,
       log: [],
-      suggestedBy: 'c-fix',
-      reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
+      suggestedBy: 'c-dlead',
+      reason: 'The docs site is still on React 18. Upgrade it in its own task.',
     }),
-    task('t-retry', 'p-billing', 'Retry failed invoices', 'retry-failed-invoices', 30, { coderChatId: 'c-bcode' }),
   ];
 
   const modelOf: Record<Id, ModelInfo[]> = { 'acc-work': CLAUDE_MODELS, 'acc-personal': CLAUDE_MODELS, 'acc-gemini': GEMINI_MODELS };
@@ -226,62 +226,65 @@ export function makeDemo(now = Date.now()): DemoData {
     endedAt: step ? null : ago(startedAgo - 1),
   });
   const chats: Chat[] = [
-    // Docs site
-    chat('c-lead', 'Docs lead', 'acc-personal', 'p-docs', 't-search', null, 'opus-5.5', 'high', 'working', 48, 'the whole search plan, the docs layout'),
-    chat('c-ui', 'Search UI', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'sonnet-5.5', 'high', 'working', 57, 'search components, keyboard shortcuts', {
+    // Web app
+    chat('c-lead', 'Lead', 'acc-work', 'p-web', 't-dark', null, 'opus-5.5', 'high', 'working', 41, 'theme tokens, component layout'),
+    chat('c-code', 'Coder', 'acc-personal', 'p-web', 't-dark', 'c-lead', 'sonnet-5.5', 'high', 'working', 44, 'theme.ts, button styles', {
       isCoder: true,
-      agents: [
-        helper('s1', null, 'Keyboard shortcuts', 'implementer', 9, 'Running a subagent'),
-        helper('s4', 's1', 'Colour contrast', 'Explore', 6, null),
-        helper('s5', 's1', 'Test the shortcuts', 'general-purpose', 5, 'Running a subagent'),
-        helper('s6', 's5', 'Why Esc times out', 'Explore', 3, 'Searching the code'),
-        helper('s7', null, 'Clear button', 'implementer', 2, 'Editing ClearButton.tsx'),
-      ],
+      agents: [helper('s-theme', null, 'Find every use of theme.ts', 'Explore', 14, null)],
     }),
-    chat('c-index', 'Index research', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'opus-5.5', 'high', 'working', 46, 'how the index is built, deploy scripts', {
-      step: { text: 'Running node --test test/index', since: ago(8) },
-      agents: [helper('s2', null, 'Page renames', 'Explore', 12, null)],
-      quietSince: ago(6),
+    chat('c-review', 'Reviewer', 'acc-gemini', 'p-web', 't-dark', 'c-lead', 'gemini-4-neon', 'high', 'idle', 18, 'dark mode diff', {
+      openReason: 'Fresh eyes. The chat that wrote the code should not review it.',
     }),
-    chat('c-skep', 'Skeptic', 'acc-gemini', 'p-docs', 't-search', 'c-lead', 'gemini-4-neon', 'xhigh', 'idle', 22, 'the first search plan'),
-    chat('c-deploy', 'Deploy notes', 'acc-personal', 'p-docs', 't-search', 'c-lead', 'haiku-5.5', 'medium', 'crashed', 14, 'release steps', {
-      openReason: 'A different kind of work. Deploy notes share nothing with the search code.',
-    }),
-    chat('c-style', 'Style guide', 'acc-personal', 'p-docs', null, null, 'opus-5.5', 'high', 'asked_you', 61, 'every wording decision so far'),
-    chat('c-links', 'Link check', 'acc-personal', 'p-docs', 't-links', null, 'sonnet-5.5', 'medium', 'stopped', 20, 'the link checker'),
-    // Shop API
-    chat('c-fix', 'Checkout fix', 'acc-work', 'p-shop', 't-totals', null, 'opus-5.5', 'high', 'working', 41, 'checkout rules, coupon logic'),
-    chat('c-code', 'Coder', 'acc-work', 'p-shop', 't-totals', 'c-fix', 'sonnet-5.5', 'high', 'needs_permission', 44, 'checkout code, checkout tests', {
+    chat('c-guide', 'Codebase guide', 'acc-work', 'p-web', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'project layout, theme storage, auth flow'),
+    chat('c-login', 'Debugger', 'acc-personal', 'p-web', 't-login', null, 'sonnet-5.5', 'medium', 'stopped', 20, 'login tests, fake timers'),
+    // AI agent
+    chat('c-tlead', 'Lead', 'acc-work', 'p-ai', 't-tokens', null, 'opus-5.5', 'high', 'working', 48, 'token budget, prompt cache plan'),
+    chat('c-tcode', 'Coder', 'acc-work', 'p-ai', 't-tokens', 'c-tlead', 'sonnet-5.5', 'high', 'needs_permission', 57, 'prompt builder, cache headers', {
       isCoder: true,
       permissionMode: 'manual',
-    }),
-    chat('c-review', 'Reviewer', 'acc-gemini', 'p-shop', 't-totals', 'c-fix', 'gemini-4-neon', 'high', 'account_limit', 12, 'this diff only', {
-      openReason: 'Fresh eyes. The chat that wrote the fix should not review it.',
-    }),
-    chat('c-schema', 'Schema lead', 'acc-personal', 'p-shop', 't-schema', null, 'opus-5.5', 'high', 'working', 52, 'old schema, field plan', {
       agents: [
-        helper('g1', null, 'Compare the layouts', 'general-purpose', 5, 'Running a subagent'),
-        helper('g2', 'g1', 'Who reads the fields', 'Explore', 4, 'Running a subagent'),
-        helper('g3', 'g2', 'Read the old reports', 'Explore', 2, 'Reading weekly.sql'),
+        helper('s1', null, 'Cache system prompt', 'implementer', 9, 'Running a subagent'),
+        helper('s4', 's1', 'Measure cache hits', 'Explore', 6, null),
+        helper('s5', 's1', 'Test cache headers', 'general-purpose', 5, 'Running a subagent'),
+        helper('s6', 's5', 'Why tool order shifts', 'Explore', 3, 'Searching the code'),
+        helper('s7', null, 'Trim tool schemas', 'implementer', 2, 'Editing src/agent/cache.ts'),
       ],
     }),
-    chat('c-research', 'Research', 'acc-gemini', 'p-shop', 't-schema', 'c-schema', 'gemini-4-neon', 'high', 'idle', 38, 'old schema'),
-    chat('c-scode', 'Coder', 'acc-personal', 'p-shop', 't-schema', 'c-schema', 'sonnet-5.5', 'high', 'idle', 9, 'schema files', { isCoder: true }),
-    chat('c-data', 'Payments data', 'acc-work', 'p-shop', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'payments tools, order fields', {
-      needs: [{ id: 'need-1', what: 'Allow me to export the orders of last month', mergeOf: null, at: ago(4) }],
+    chat('c-tres', 'Researcher', 'acc-personal', 'p-ai', 't-tokens', 'c-tlead', 'opus-5.5', 'high', 'idle', 38, 'token traces, tool schemas', {
+      agents: [helper('s2', null, 'Check tool descriptions', 'Explore', 12, null)],
     }),
-    // Billing worker
-    chat('c-blead', 'Billing lead', 'acc-work', 'p-billing', 't-retry', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'billing rules', {
-      waitingFor: 'c-schema',
+    chat('c-tskep', 'Skeptic', 'acc-gemini', 'p-ai', 't-tokens', 'c-tlead', 'gemini-4-neon', 'xhigh', 'account_limit', 22, 'the prompt cache plan', {
+      openReason: 'Another model spots other failure modes.',
     }),
-    chat('c-bcode', 'Coder', 'acc-personal', 'p-billing', 't-retry', 'c-blead', 'sonnet-5.5', 'high', 'working', 49, 'invoice reader', {
+    chat('c-elead', 'Eval lead', 'acc-personal', 'p-ai', 't-evals', null, 'opus-5.5', 'high', 'working', 52, 'eval suite, tool mocks', {
+      agents: [
+        helper('g1', null, 'Compare grading prompts', 'general-purpose', 5, 'Running a subagent'),
+        helper('g2', 'g1', 'Check failing cases', 'Explore', 4, 'Running a subagent'),
+        helper('g3', 'g2', 'Read trace 14', 'Explore', 2, 'Reading evals/traces/14.json'),
+      ],
+    }),
+    chat('c-ecode', 'Coder', 'acc-personal', 'p-ai', 't-evals', 'c-elead', 'sonnet-5.5', 'high', 'idle', 11, 'eval runner, fixtures', { isCoder: true }),
+    chat('c-erev', 'Reviewer', 'acc-gemini', 'p-ai', 't-evals', 'c-elead', 'gemini-4-neon', 'high', 'idle', 16, 'eval cases'),
+    chat('c-traces', 'Trace guide', 'acc-work', 'p-ai', null, null, 'sonnet-5.5', 'medium', 'idle', 25, 'eval logs, token traces', {
+      needs: [{ id: 'need-1', what: 'Set EVAL_API_KEY in .env so I can run the live eval set', mergeOf: null, at: ago(4) }],
+    }),
+    chat('c-cguide', 'Code guide', 'acc-personal', 'p-ai', null, null, 'sonnet-5.5', 'medium', 'idle', 32, 'agent architecture, tool registry, runner mocks'),
+    // Docs
+    chat('c-dlead', 'Docs lead', 'acc-personal', 'p-docs', 't-docs', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'quickstart guide, CLI flags', {
+      waitingFor: 'c-elead',
+    }),
+    chat('c-dcode', 'Coder', 'acc-personal', 'p-docs', 't-docs', 'c-dlead', 'sonnet-5.5', 'high', 'working', 46, 'quickstart.md, code samples', {
       isCoder: true,
-      step: { text: 'Running pytest billing/tests', since: ago(3) },
-      agents: [helper('s3', null, 'Guard empty fields', 'implementer', 19, 'Editing invoice_reader.py')],
+      step: { text: 'Running npm run check-links', since: ago(8) },
+      agents: [helper('s3', null, 'Check code samples', 'Explore', 19, null)],
+      quietSince: ago(6),
     }),
-    chat('c-brev', 'Reviewer', 'acc-gemini', 'p-billing', 't-retry', 'c-blead', 'gemini-4-neon', 'high', 'idle', 16, 'last diff'),
-    // CLI tools
-    chat('c-cli', 'CLI chat', 'acc-personal', 'p-cli', null, null, 'sonnet-5.5', 'medium', 'finished_unread', 18, 'config loader, parser', {
+    chat('c-dedit', 'Writer', 'acc-personal', 'p-docs', 't-docs', 'c-dlead', 'haiku-5.5', 'medium', 'crashed', 14, 'release notes', {
+      openReason: 'A different kind of work. Release notes share nothing with the quickstart.',
+    }),
+    chat('c-style', 'Style guide', 'acc-personal', 'p-docs', null, null, 'opus-5.5', 'high', 'asked_you', 61, 'docs tone, wording rules'),
+    // CLI
+    chat('c-cli', 'CLI helper', 'acc-personal', 'p-cli', null, null, 'sonnet-5.5', 'medium', 'finished_unread', 18, 'config loader, flag parser', {
       unread: true,
       warmUntil: later(3),
     }),
@@ -302,76 +305,124 @@ export function makeDemo(now = Date.now()): DemoData {
   });
 
   const older: Message[] = [
-    msg('c-fix', 'c-data', 'ask', 'Are coupon totals stored per line? I need to know before changing the rounding.', 120, {
-      id: 'ask-coupon',
-      reason: 'The only chat with the payments tools.',
+    msg('c-lead', 'c-guide', 'ask', 'Where is the theme stored?', 120, {
+      id: 'ask-theme',
+      reason: 'It knows the project layout.',
     }),
-    msg('c-data', 'c-fix', 'answer', 'Per line. The order total is a sum of the lines.', 116, { replyTo: 'ask-coupon' }),
-    msg('c-schema', 'c-data', 'ask', 'How many orders have no currency? Only a rough count.', 100, { id: 'ask-currency', reason: 'It knows the order fields.' }),
-    msg('c-data', 'c-schema', 'answer', 'About one in fifty. All of them are test orders.', 97, { replyTo: 'ask-currency' }),
-    msg('c-lead', 'c-index', 'tell', 'Look at the deploy script too. The index is built there.', 90, { reason: 'It already read the build code.' }),
-    msg('c-blead', 'c-bcode', 'tell', 'Start with the retry queue. Leave the reader for later.', 80, { reason: 'It wrote the queue.' }),
+    msg('c-guide', 'c-lead', 'answer', 'In src/theme.ts, saved in localStorage under app-theme.', 116, { replyTo: 'ask-theme' }),
+    msg('c-elead', 'c-traces', 'ask', 'How many tool-call traces fail on timeout? Only a rough count.', 100, {
+      id: 'ask-timeouts',
+      reason: 'It reads the eval logs.',
+    }),
+    msg('c-traces', 'c-elead', 'answer', 'About one in forty. Most of them hit the search tool.', 97, { replyTo: 'ask-timeouts' }),
+    msg('c-tlead', 'c-tres', 'tell', 'Check the system prompt too. Half the tokens may sit there.', 90, {
+      reason: 'It already read the token traces.',
+    }),
+    msg('c-dlead', 'c-dcode', 'tell', 'Start with the install commands. Leave the examples for later.', 80, {
+      reason: 'It owns quickstart.md.',
+    }),
   ];
   mid = 100;
 
   const messages: Message[] = [
-    msg('c-lead', 'c-ui', 'open_chat', 'Build the search page. A reader should find any page in two keystrokes.', 47, { reason: 'First work on the search page.' }),
-    msg('c-lead', 'c-index', 'open_chat', 'Find out how the index is built today.', 46, { reason: 'First work on the index.' }),
-    msg('c-lead', 'c-skep', 'open_chat', 'Attacks plans: says what breaks first, and why.', 31, { reason: 'Another model sees other problems.' }),
-    msg('c-lead', 'c-skep', 'ask', SKEPTIC_ASK, 30, {
+    // Web app: one clean line inside Add dark mode between Coder and Reviewer
+    msg('c-code', 'c-review', 'ask', 'Review the diff: colours only.', 14, {
+      id: 'ask-diff',
+      reason: 'Fresh eyes on the theme diff.',
+    }),
+    msg('c-review', 'c-code', 'answer', 'Contrast on disabled buttons is too low.', 9, { replyTo: 'ask-diff' }),
+    msg('c-code', 'c-review', 'ask', 'Fixed, look again.', 3, {
+      id: 'ask-recheck',
+      status: 'delivered',
+      reason: 'Same reviewer, same diff.',
+    }),
+    // AI agent
+    msg('c-tlead', 'c-tcode', 'open_chat', 'Add prompt caching for the system prompt and tool schemas. Write a failing test first.', 47, {
+      reason: 'First work on the prompt builder.',
+    }),
+    msg('c-tlead', 'c-tres', 'open_chat', 'Find where most input tokens go across recent runs.', 46, {
+      reason: 'First look at the token traces.',
+    }),
+    msg('c-tlead', 'c-tskep', 'open_chat', 'Attacks plans: says what breaks first, and why.', 31, {
+      reason: 'Another model spots other failure modes.',
+    }),
+    msg('c-tlead', 'c-tskep', 'ask', SKEPTIC_ASK, 30, {
       id: 'ask-skep',
       summary: SKEPTIC_SUMMARY,
       reason: 'It knows the first version of the plan and runs on another model.',
     }),
-    msg('c-skep', 'c-lead', 'answer', SKEPTIC_ANSWER, 26, { replyTo: 'ask-skep' }),
-    msg('c-lead', 'c-deploy', 'open_chat', 'Write the deploy notes. Short enough to read before a release.', 20, {
-      reason: 'A different kind of work. Deploy notes share nothing with the search code.',
+    msg('c-tskep', 'c-tlead', 'answer', SKEPTIC_ANSWER, 26, { replyTo: 'ask-skep' }),
+    msg('c-tlead', 'c-tcode', 'tell', 'Sort tool names before caching. Otherwise the cache misses every turn.', 14, {
+      reason: 'Same files, already open.',
     }),
-    msg('c-lead', 'c-index', 'tell', 'Check the page-by-page update. Use the same shape as the full build.', 12, { reason: 'It read the index code an hour ago.' }),
-    msg('c-ui', 'c-index', 'ask', 'What is in an index entry? I need the title and the path to show results.', 6, {
-      id: 'ask-entry',
+    msg('c-tcode', 'c-tres', 'ask', 'Which tool schema is the largest? I want to trim that one first.', 8, {
+      id: 'ask-schema',
       status: 'delivered',
-      summary: 'What does the index keep for each page? The results need the title and the path.',
-      reason: 'It read how the index is built.',
+      summary: 'Which tool schema uses the most tokens?',
+      reason: 'It already profiled the tool schemas.',
     }),
-    msg('c-fix', 'c-code', 'open_chat', 'Keep the coupon discount per line. Write a failing test first.', 38, { reason: 'First work on the checkout code.' }),
-    msg('c-fix', 'c-code', 'tell', 'Also round per line, not per order. Same place in the code.', 14, { reason: 'Same files, already read.' }),
-    msg('c-fix', 'c-review', 'open_chat', 'Review the fix. Look for totals we still get wrong.', 9, {
-      reason: 'Fresh eyes. The chat that wrote the fix should not review it.',
-    }),
-    msg('c-fix', 'user', 'new_task', 'Refund rounding. Refunds use the same per-order rounding as checkout.', 3, {
-      reason: 'Refunds use the same per-order rounding as checkout. Fix them in their own task.',
-    }),
-    msg('c-schema', 'c-research', 'open_chat', 'Reads the old schema.', 34, { reason: 'First look at the old schema.' }),
-    msg('c-schema', 'c-research', 'ask', 'Read the old schema. List every field that other services read.', 33, {
-      id: 'ask-old',
-      summary: 'Which fields of the old schema do other services still use?',
-      reason: 'It has the old schema open.',
-    }),
-    msg('c-research', 'c-schema', 'answer', '12 fields are read. Three of them only by the billing worker.', 21, { replyTo: 'ask-old' }),
-    msg('c-schema', 'c-data', 'ask', 'Which fields are always filled? Check the live orders with the payments tools.', 11, {
-      id: 'ask-filled',
-      reason: 'It has the payments tools and knows the order fields.',
-    }),
-    msg('c-data', 'c-schema', 'answer', 'Four fields, always set. Total, currency, customer and created time.', 8, { replyTo: 'ask-filled' }),
-    msg('c-blead', 'c-bcode', 'tell', 'Guard missing fields. Do not fail when a field is empty.', 19, { reason: 'It wrote the invoice reader.' }),
-    msg('c-bcode', 'c-brev', 'ask', 'Check my change. Only the invoice reader changed.', 7, { id: 'ask-check', status: 'delivered' }),
-    msg('c-blead', 'c-schema', 'ask', 'Which fields are safe? Invoices fail on empty fields. Which ones will the new schema always fill in?', 4, {
-      id: 'ask-safe',
+    msg('c-ecode', 'c-erev', 'ask', 'Check the new tool mock cases. Only evals/tools.test.ts changed.', 7, {
+      id: 'ask-evals',
       status: 'delivered',
     }),
+    msg('c-elead', 'c-traces', 'ask', 'Which tool calls fail most often in recent traces?', 11, {
+      id: 'ask-fails',
+      reason: 'It has the eval logs open.',
+    }),
+    msg('c-traces', 'c-elead', 'answer', 'Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.', 6, {
+      replyTo: 'ask-fails',
+    }),
+    msg('c-tres', 'c-traces', 'ask', 'What is the median input prompt size across recent traces?', 9, {
+      id: 'ask-size',
+      reason: 'It reads the token traces.',
+    }),
+    msg('c-traces', 'c-tres', 'answer', '18.4k tokens per turn; 41% is tool schemas.', 5, {
+      replyTo: 'ask-size',
+    }),
+    msg('c-ecode', 'c-cguide', 'ask', 'How does the runner mock tool calls in tests?', 7, {
+      id: 'ask-mock',
+      reason: 'It knows the agent codebase.',
+    }),
+    msg('c-cguide', 'c-ecode', 'answer', 'Pass a map to createRunner; see evals/stub.ts.', 4, {
+      replyTo: 'ask-mock',
+    }),
+    msg('c-tlead', 'c-cguide', 'ask', 'Where are tool schemas registered before a turn?', 6, {
+      id: 'ask-reg',
+      reason: 'It knows the agent codebase.',
+    }),
+    msg('c-cguide', 'c-tlead', 'answer', 'In src/agent/registry.ts, loaded once at startup.', 3, {
+      replyTo: 'ask-reg',
+    }),
+    msg('user', 'c-elead', 'user', 'task/add-evals-for-tool-calls was merged into main. "Merge the evals task" is done: go on.', 2, { byApp: true }),
+    // Docs & cross-project ask to AI agent
+    msg('c-dlead', 'c-dedit', 'open_chat', 'Write the release notes. Short enough to read before an upgrade.', 20, {
+      reason: 'A different kind of work. Release notes share nothing with the quickstart.',
+    }),
+    msg('c-dlead', 'c-dcode', 'tell', 'Update the quickstart examples to the new --model flag.', 19, {
+      reason: 'It owns quickstart.md.',
+    }),
+    msg('c-dlead', 'c-elead', 'ask', 'Which env var sets the model in the new eval runner? The quickstart still lists the old one.', 12, {
+      id: 'ask-env',
+      status: 'delivered',
+    }),
+    msg('c-dlead', 'user', 'new_task', 'Upgrade React. The docs site is still on React 18.', 3, {
+      reason: 'The docs site is still on React 18. Upgrade it in its own task.',
+    }),
+    // CLI
     msg('user', 'c-cli', 'user', 'Why does the CLI skip empty config files?', 15),
-    msg('user', 'c-schema', 'user', 'task/new-order-schema was merged into main. "Merge the schema task" is done: go on.', 2, { byApp: true }),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   const pair = (a: Id, b: Id, roundTrips: number): PairCount => (a < b ? { a, b, roundTrips } : { a: b, b: a, roundTrips });
   const pairs: PairCount[] = [
-    pair('c-lead', 'c-skep', 1),
-    pair('c-lead', 'c-index', 2),
-    pair('c-schema', 'c-research', 1),
-    pair('c-schema', 'c-data', 2),
-    pair('c-fix', 'c-code', 2),
-    pair('c-fix', 'c-data', 1),
+    pair('c-code', 'c-review', 1),
+    pair('c-lead', 'c-guide', 1),
+    pair('c-tlead', 'c-tskep', 1),
+    pair('c-tlead', 'c-tcode', 2),
+    pair('c-elead', 'c-traces', 2),
+    pair('c-tres', 'c-traces', 1),
+    pair('c-tlead', 'c-cguide', 1),
+    pair('c-ecode', 'c-cguide', 1),
+    pair('c-dlead', 'c-dcode', 1),
   ];
 
   const rules: RuleSet[] = [
@@ -385,7 +436,7 @@ export function makeDemo(now = Date.now()): DemoData {
       text: 'Write in plain English. Run the tests before you finish.',
     },
     {
-      scope: { level: 'task', taskId: 't-retry' },
+      scope: { level: 'task', taskId: 't-docs' },
       allowedAccounts: null,
       allowedProviders: ['claude'],
       defaults: { accountId: null, model: null, effort: null },
@@ -442,29 +493,80 @@ export function makeDemo(now = Date.now()): DemoData {
   const answered = (id: string, text: string): TranscriptItem[] => [{ type: 'subagent', callId: id, status: 'done', description: '', text }, done(id, text)];
   const end = (): TranscriptItem => ({ type: 'turn_end', costUsd: null, inputTokens: 12_400, outputTokens: 900 });
 
-  say('c-lead', 50, you('Build the search page: the index, the UI and the deploy notes.'));
-  say('c-lead', 10, me('Search UI and Index research are working. I keep giving each one the work it already knows.'), end());
-  say('c-lead', 1, me('Planning the next step.'));
-  say('c-ui', 47, from('c-lead', 'Build the search page. A reader should find any page in two keystrokes.'));
-  say('c-ui', 20, me('The page works. I am adding keyboard shortcuts now.'));
-  say('c-ui', 9, ...agent('s1', 'Keyboard shortcuts', 'implementer', 'Add two shortcuts to the search page: `/` puts the cursor into the box, `Esc` empties it. Keep the ones of the browser. Write tests.'));
-  say('c-ui', 8, tool('s1-r', 'Read', { file_path: 'src/search/SearchBox.tsx' }, 's1'), done('s1-r', 'export function SearchBox() {'));
-  say('c-ui', 7, tool('e1', 'Edit', { file_path: 'src/search/SearchBox.tsx' }, 's1'), done('e1', 'updated', [
-    { path: 'src/search/SearchBox.tsx', created: false, truncated: false, hunks: [{ oldStart: 12, newStart: 12, lines: [' useEffect(() => {', "-  box.current?.focus();", "+  const keys = (e: KeyboardEvent) => e.key === '/' && box.current?.focus();", "+  addEventListener('keydown', keys);"] }] },
+  // Web app transcripts
+  say('c-lead', 45, you('Add dark mode to the web app. Keep colours in theme.ts and check contrast.'));
+  say('c-lead', 12, me('Coder updated the theme tokens and fixed disabled button contrast. Reviewer is checking the diff on Gemini.'), end());
+  say('c-lead', 1, me('Waiting for the second review.'));
+  say('c-code', 38, from('c-lead', 'Add dark mode tokens in src/theme.ts and wire the toggle.'));
+  say('c-code', 18, ...agent('s-theme', 'Find every use of theme.ts', 'Explore', 'Find every file that imports theme.ts or hardcodes button colours.'), ...answered('s-theme', '14 files import theme.ts. Only Button.tsx hardcodes a grey hex.'));
+  say('c-code', 15, tool('w1', 'Edit', { file_path: 'src/theme.ts' }), done('w1', 'updated', [demoDiff('task/add-dark-mode', 'src/theme.ts')]), me('Done, sent the diff to Reviewer.'), end());
+  say('c-code', 9, from('c-review', 'Contrast on disabled buttons is too low.'));
+  say('c-code', 4, tool('w2', 'Edit', { file_path: 'src/components/Button.tsx' }), done('w2', 'updated'), tool('w3', 'Bash', { command: 'npm test -- theme' }), done('w3', 'Tests: 14 passed'));
+  say('c-code', 3, me('Fixed disabled button contrast and sent it back to Reviewer.'));
+  say('c-review', 14, from('c-code', 'Review the diff: colours only.'), tool('r1', 'Read', { file_path: 'src/theme.ts' }), done('r1'), me('Contrast on disabled buttons is too low.'), end());
+  say('c-review', 3, from('c-code', 'Fixed, look again.'));
+  say('c-guide', 120, from('c-lead', 'Where is the theme stored?'));
+  say('c-guide', 116, me('In src/theme.ts, saved in localStorage under app-theme.'), end());
+  say('c-login', 390, you('Fix the flaky login test. It fails when the token expires mid-run.'));
+  say('c-login', 385, tool('l1', 'Bash', { command: 'npm test -- login' }), {
+    type: 'tool_result',
+    callId: 'l1',
+    ok: false,
+    text: ['FAIL  test/login.test.ts', '  refreshes expired token: expected 200, got 401', ...Array.from({ length: 8 }, (_, i) => `  ok ${i + 1}`), 'Tests: 1 failed, 8 passed'].join('\n'),
+  });
+  say('c-login', 380, tool('l2', 'Edit', { file_path: 'test/login.test.ts' }), done('l2', 'updated'), me('Fixed with fake timers. Ran npm test -- login 20 times, all green.'), end());
+
+  // AI agent transcripts
+  say('c-tlead', 50, you('Cut token cost by half without hurting eval scores.'));
+  say('c-tlead', 10, me('Coder is adding prompt caching and trimming schemas. Skeptic reviewed the plan on Gemini.'), end());
+  say('c-tlead', 1, me('Reviewing cache hit numbers.'));
+  say('c-tcode', 47, from('c-tlead', 'Add prompt caching for the system prompt and tool schemas. Write a failing test first.'));
+  say('c-tcode', 20, me('Sorting tool definitions now so the prompt prefix stays stable.'));
+  say('c-tcode', 9, ...agent('s1', 'Cache system prompt', 'implementer', 'Add a cache breakpoint after the system prompt and sorted tool definitions. Write tests.'));
+  say('c-tcode', 8, tool('s1-r', 'Read', { file_path: 'src/agent/prompt.ts' }, 's1'), done('s1-r', 'export function buildSystemPrompt() {'));
+  say('c-tcode', 7, tool('e1', 'Edit', { file_path: 'src/agent/prompt.ts' }, 's1'), done('e1', 'updated', [
+    { path: 'src/agent/prompt.ts', created: false, truncated: false, hunks: [{ oldStart: 12, newStart: 12, lines: [' export function buildSystemPrompt(tools: ToolDef[]) {', '-  const ordered = tools;', '+  const ordered = [...tools].sort((a, b) => a.name.localeCompare(b.name));', '+  return withCacheControl(SYSTEM_TEXT, ordered);'] }] },
   ]));
-  say('c-ui', 6, ...agent('s4', 'Colour contrast', 'Explore', 'Is the marked result readable in the dark theme? Give the ratio.', 's1'));
-  say('c-ui', 5, ...agent('s5', 'Test the shortcuts', 'general-purpose', 'Write tests for both shortcuts and run them until they pass.', 's1'), ...answered('s4', 'Yes: 7.2 to 1.'));
-  say('c-ui', 4, tool('s5-t', 'Bash', { command: 'npm test -- shortcuts' }, 's5'), { type: 'tool_result', callId: 's5-t', ok: false, text: 'FAIL  test/shortcuts.test.ts\n  Esc empties the box: timed out' });
-  say('c-ui', 3, ...agent('s6', 'Why Esc times out', 'Explore', 'The test "Esc empties the box" times out. Find out who else listens to Esc.', 's5'), tool('s6-g', 'Grep', { pattern: "key === 'Escape'" }, 's6'));
-  say('c-ui', 2, ...agent('s7', 'Clear button', 'implementer', 'Put a small button into the box that empties it.'), tool('s7-e', 'Edit', { file_path: 'src/search/ClearButton.tsx' }, 's7'));
-  say('c-index', 46, from('c-lead', 'Find out how the index is built today.'), me('It is rebuilt in full on every deploy.'), end());
-  say('c-index', 12, from('c-lead', 'Check the page-by-page update. Use the same shape as the full build.'), ...agent('s2', 'Page renames', 'Explore', 'What happens to the index when a page is renamed?'), ...answered('s2', 'Nothing: the old entry stays until the next full build.'));
-  say('c-index', 1, tool('g1', 'Grep', { pattern: 'buildIndex' }));
-  say('c-skep', 30, from('c-lead', `[From chat "Docs lead", project Docs site, account Claude Personal]\n${USER_LINE}${SKEPTIC_SUMMARY}\n${SKEPTIC_ASK}`));
-  say('c-skep', 26, me(SKEPTIC_ANSWER), end());
-  say('c-deploy', 20, from('c-lead', 'Write the deploy notes. Short enough to read before a release.'));
-  say('c-deploy', 18, { type: 'error', text: 'The CLI stopped unexpectedly (exit code 1).' });
-  say('c-style', 40, you('The error pages read too harsh.'));
+  say('c-tcode', 6, ...agent('s4', 'Measure cache hits', 'Explore', 'Replay 20 traces with the sorted prefix. What is the cache hit rate?', 's1'));
+  say('c-tcode', 5, ...agent('s5', 'Test cache headers', 'general-purpose', 'Write tests for stable prompt prefixes and run them until they pass.', 's1'), ...answered('s4', 'Hit rate jumps from 0% to 78%.'));
+  say('c-tcode', 4, tool('s5-t', 'Bash', { command: 'npm test -- cache' }, 's5'), { type: 'tool_result', callId: 's5-t', ok: false, text: 'FAIL  test/cache.test.ts\n  prefix stays stable across restarts: cache key changed' });
+  say('c-tcode', 3, ...agent('s6', 'Why tool order shifts', 'Explore', 'The test "prefix stays stable across restarts" fails. Find what mutates tool order.', 's5'), tool('s6-g', 'Grep', { pattern: 'registerTool' }, 's6'));
+  say('c-tcode', 2, ...agent('s7', 'Trim tool schemas', 'implementer', 'Drop verbose examples from tool descriptions.'), tool('s7-e', 'Edit', { file_path: 'src/agent/cache.ts' }, 's7'));
+  say('c-tcode', 2, me('Prefix sorting is in. I need your permission to run the prompt test suite.'), {
+    type: 'permission_request',
+    requestId: 'perm-1',
+    tool: 'Bash',
+    input: { command: 'npm test -- prompt' },
+  });
+  say('c-tres', 46, from('c-tlead', 'Find where most input tokens go across recent runs.'), ...agent('s2', 'Check tool descriptions', 'Explore', 'Measure token count per section of the system prompt.'), ...answered('s2', 'Tool schemas take 41% of every prompt.'));
+  say('c-tres', 22, me('Tool schemas take 41% of every prompt; search_code alone is 1,800 tokens.'), end());
+  say('c-tskep', 30, from('c-tlead', `[From chat "Lead", project AI agent, account Claude Work]\n${USER_LINE}${SKEPTIC_SUMMARY}\n${SKEPTIC_ASK}`));
+  say('c-tskep', 26, me(SKEPTIC_ANSWER), end());
+  say('c-tskep', 9, from('c-tlead', 'Check the updated cache key plan.'), tool('r2', 'Read', { file_path: 'src/agent/cache.ts' }), done('r2'));
+  say('c-tskep', 8, { type: 'error', text: 'The Gemini account reached its five-hour limit.' });
+  say('c-elead', 35, you('Add evals for tool calls. Ask Trace guide which tools fail most often.'));
+  say('c-elead', 5, me('Comparing two grading prompts.'), ...agent('g1', 'Compare grading prompts', 'general-purpose', 'Compare strict JSON matching against rubric grading on 30 tool-call traces.'));
+  say('c-elead', 4, ...agent('g2', 'Check failing cases', 'Explore', 'List every trace where the model picked the wrong tool.', 'g1'));
+  say('c-elead', 2, ...agent('g3', 'Read trace 14', 'Explore', 'Why did trace 14 call grep twice?', 'g2'), tool('g3-r', 'Read', { file_path: 'evals/traces/14.json' }, 'g3'));
+  say('c-ecode', 30, me('Eval runner fixtures are ready.'), end());
+  say('c-erev', 7, from('c-ecode', 'Check the new tool mock cases. Only evals/tools.test.ts changed.'), me('No open notes.'), end());
+  say('c-traces', 11, from('c-elead', 'Which tool calls fail most often in recent traces?'));
+  say('c-traces', 6, me('Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.'), end());
+  say('c-traces', 9, from('c-tres', 'What is the median input prompt size across recent traces?'));
+  say('c-traces', 5, me('18.4k tokens per turn; 41% is tool schemas.'), end());
+  say('c-cguide', 7, from('c-ecode', 'How does the runner mock tool calls in tests?'));
+  say('c-cguide', 4, me('Pass a map to createRunner; see evals/stub.ts.'), end());
+  say('c-cguide', 6, from('c-tlead', 'Where are tool schemas registered before a turn?'));
+  say('c-cguide', 3, me('In src/agent/registry.ts, loaded once at startup.'), end());
+
+  // Docs transcripts
+  say('c-dlead', 25, you('Update the quickstart for the new CLI flags. Ask AI agent which env var the eval runner expects.'));
+  say('c-dlead', 4, me('Asked Eval lead in AI agent which env var sets the model.'), tool('a1', 'mcp__orchestrator__ask', { to: 'Eval lead' }));
+  say('c-dcode', 19, from('c-dlead', 'Update the quickstart examples to the new --model flag.'), ...agent('s3', 'Check code samples', 'Explore', 'Find every docs snippet still using the old --engine flag.'), ...answered('s3', 'Two snippets still use the old flag.'));
+  say('c-dcode', 1, tool('e2', 'Edit', { file_path: 'docs/quickstart.md' }));
+  say('c-dedit', 20, from('c-dlead', 'Write the release notes. Short enough to read before an upgrade.'));
+  say('c-dedit', 18, { type: 'error', text: 'The CLI stopped unexpectedly (exit code 1).' });
+  say('c-style', 40, you('The error docs read too stiff.'));
   say('c-style', 5, me('Every error page now says what happened and what to do next. One question before the 404 page.'), {
     type: 'question',
     requestId: 'q-style',
@@ -480,40 +582,8 @@ export function makeDemo(now = Date.now()): DemoData {
       },
     ],
   });
-  say('c-links', 380, you('Find broken links in the docs.'), me('Finished. Four links were broken and are fixed.'), end());
-  say('c-fix', 45, you('Totals are off by a cent when a coupon is applied. Find out why and fix it.'));
-  say('c-fix', 12, me('The Coder fixed it. I gave the second bug to the same chat, because it had already read those files. The review goes to a fresh chat.'), end());
-  say('c-fix', 1, me('Reading the review.'));
-  say('c-code', 38, from('c-fix', 'Keep the coupon discount per line. Write a failing test first.'), tool('k1', 'Bash', { command: 'npm test -- totals' }), {
-    type: 'tool_result',
-    callId: 'k1',
-    ok: false,
-    text: ['FAIL  test/totals.test.ts', '  coupon on two lines: expected 18.49, got 18.50', ...Array.from({ length: 12 }, (_, i) => `  ok ${i + 1}`), 'Tests: 1 failed, 12 passed'].join('\n'),
-  });
-  say('c-code', 34, tool('k2', 'Edit', { file_path: 'src/checkout/totals.ts' }), done('k2', 'updated', [demoDiff('task/fix-checkout-totals', 'src/checkout/totals.ts')]), me('Done, with a test.'), end());
-  say('c-code', 14, from('c-fix', 'Also round per line, not per order. Same place in the code.'));
-  say('c-code', 2, me('Same files, so I only changed two lines. I need your permission to run the tests.'), {
-    type: 'permission_request',
-    requestId: 'perm-1',
-    tool: 'Bash',
-    input: { command: 'npm test -- checkout' },
-  });
-  say('c-review', 9, from('c-fix', 'Review the fix. Look for totals we still get wrong.'), tool('r1', 'Read', { file_path: 'src/checkout/totals.ts' }), done('r1'));
-  say('c-review', 8, { type: 'error', text: 'The Gemini account reached its five-hour limit.' });
-  say('c-schema', 35, you('Plan the new order schema. Ask Payments data for anything that needs the payments tools.'));
-  say('c-schema', 5, me('Comparing two field layouts.'), ...agent('g1', 'Compare the layouts', 'general-purpose', 'Compare the flat and the nested field layout. Which one breaks fewer readers?'));
-  say('c-schema', 4, ...agent('g2', 'Who reads the fields', 'Explore', 'List every service that reads an order field.', 'g1'));
-  say('c-schema', 2, ...agent('g3', 'Read the old reports', 'Explore', 'Do the old reports read order fields?', 'g2'), tool('g3-r', 'Read', { file_path: 'reports/weekly.sql' }, 'g3'));
-  say('c-research', 33, from('c-schema', 'Read the old schema. List every field that other services read.'));
-  say('c-research', 21, me('12 fields are read. Three of them only by the billing worker.'), end());
-  say('c-scode', 30, me('Waiting for the plan.'), end());
-  say('c-data', 11, from('c-schema', 'Which fields are always filled? Check the live orders with the payments tools.'));
-  say('c-data', 8, me('Four fields, always set: total, currency, customer and created time.'), end());
-  say('c-blead', 25, you('Invoices fail when a field is missing. Ask Shop API which fields are always set.'));
-  say('c-blead', 4, me('Asked Schema lead in Shop API which fields are safe.'), tool('a1', 'mcp__orchestrator__ask', { to: 'Schema lead' }));
-  say('c-bcode', 19, from('c-blead', 'Guard missing fields. Do not fail when a field is empty.'), ...agent('s3', 'Guard empty fields', 'implementer', 'Make the invoice reader skip empty fields. One test for each field.'));
-  say('c-bcode', 1, tool('e2', 'Edit', { file_path: 'billing/invoice_reader.py' }, 's3'));
-  say('c-brev', 7, from('c-bcode', 'Check my change. Only the invoice reader changed.'), me('No open notes.'), end());
+
+  // CLI transcripts
   say('c-cli', 15, you('Why does the CLI skip empty config files?'));
   say('c-cli', 13, me('The loader stops at the first missing key, so empty files never reach the parser.'), end());
 
@@ -528,36 +598,71 @@ export function makeDemo(now = Date.now()): DemoData {
 
   const live: EngineEvent[][] = [
     [
-      m('c-schema', 'c-data', 'ask', 'Is the currency always set? Check it with the payments tools, please.', 'It has the payments tools and knows the order fields.', { id: 'live-currency' }),
-      as('c-data', 'working'),
-      t('c-data', tool('live-q', 'mcp__payments__query', { table: 'orders' })),
+      m('c-review', 'c-code', 'answer', 'Looks good. Disabled buttons pass contrast now.', null, { replyTo: 'ask-recheck' }),
+      as('c-review', 'idle'),
+      t('c-review', me('Looks good. Disabled buttons pass contrast now.')),
     ],
-    [m('c-data', 'c-schema', 'answer', 'Currency can be empty. About one order in fifty has none.', null, { replyTo: 'live-currency' }), as('c-data', 'idle'), t('c-data', me('Currency can be empty in about one order in fifty.'))],
-    [m('c-lead', 'c-ui', 'tell', 'Make the results calmer. Fewer colours until something is selected.', 'It built the search UI and knows the code.'), as('c-ui', 'working')],
-    [m('c-index', 'c-ui', 'answer', 'Title, path and a short summary. All three are in every entry.', null, { replyTo: 'ask-entry' })],
     [
-      m('c-schema', 'c-scode', 'tell', 'Start with four fields. Total, currency, customer and created time.', 'It already opened the schema files.'),
-      as('c-scode', 'working'),
-      t('c-scode', me('Adding the required fields.')),
+      m('c-code', 'c-lead', 'tell', 'Reviewer signed off. Dark mode is ready to merge.', 'Lead manages this task.'),
+      as('c-code', 'idle'),
+      as('c-lead', 'idle'),
+      t('c-code', me('Reviewer signed off. Dark mode is ready to merge.')),
     ],
-    [m('c-lead', 'c-skep', 'ask', 'Check the index plan. Same question as before: what breaks first?', 'It attacked the first plan and remembers it.', { id: 'live-index' }), as('c-skep', 'working'), t('c-skep', me('Reading the index plan.'))],
-    [m('c-skep', 'c-lead', 'answer', 'One gap. Nobody rebuilds the index when a page is renamed.', null, { replyTo: 'live-index' }), as('c-skep', 'idle'), t('c-skep', me('One gap: nobody rebuilds the index when a page is renamed.'))],
-    [m('c-brev', 'c-bcode', 'answer', 'Looks good. One small note on an unused check.', null, { replyTo: 'ask-check' })],
-    [m('c-schema', 'c-blead', 'answer', 'Four fields are safe. Total, currency, customer and created time are always filled in.', null, { replyTo: 'ask-safe' }), as('c-blead', 'working'), t('c-blead', me('Passing the safe fields to the Coder.'))],
-    [m('c-bcode', 'c-blead', 'tell', 'Invoice reader is done. It no longer fails on empty fields.'), as('c-scode', 'idle')],
+    [
+      m('c-elead', 'c-traces', 'ask', 'Do tool timeouts happen more on large files?', 'It reads the eval logs.', { id: 'live-timeout' }),
+      as('c-traces', 'working'),
+      t('c-traces', tool('live-q', 'Grep', { pattern: 'timeout', path: 'evals/traces' })),
+    ],
+    [
+      m('c-traces', 'c-elead', 'answer', 'Mostly on web fetches over 10 seconds, not file reads.', null, { replyTo: 'live-timeout' }),
+      as('c-traces', 'idle'),
+      t('c-traces', me('Mostly on web fetches over 10 seconds, not file reads.')),
+    ],
+    [
+      m('c-tlead', 'c-cguide', 'ask', 'Does any tool mutate its schema at runtime?', 'It knows the tool registry.', { id: 'live-mutate' }),
+      as('c-cguide', 'working'),
+      t('c-cguide', tool('live-cg', 'Grep', { pattern: 'registerTool', path: 'src/agent' })),
+    ],
+    [
+      m('c-cguide', 'c-tlead', 'answer', 'Only registerPluginTools, once on load. Safe to cache after that.', null, { replyTo: 'live-mutate' }),
+      as('c-cguide', 'idle'),
+      t('c-cguide', me('Only registerPluginTools, once on load. Safe to cache after that.')),
+    ],
+    [
+      m('c-tlead', 'c-elead', 'ask', 'Does sorting tool names break any eval fixture?', 'Eval lead owns the tool-call suite.', { id: 'live-sort' }),
+      as('c-elead', 'working'),
+      t('c-elead', me('Checking sorted tool order against the eval fixtures.')),
+    ],
+    [
+      m('c-elead', 'c-tlead', 'answer', 'All 30 fixtures pass with sorted tools.', null, { replyTo: 'live-sort' }),
+      t('c-elead', me('All 30 fixtures pass with sorted tools.')),
+    ],
+    [m('c-tres', 'c-tcode', 'answer', 'search_code is the largest at 1,800 tokens. Trim its examples first.', null, { replyTo: 'ask-schema' })],
+    [
+      m('c-elead', 'c-ecode', 'tell', 'Add a regression case for missing paths in read_file.', 'It already owns the eval fixtures.'),
+      as('c-ecode', 'working'),
+      t('c-ecode', me('Adding the missing-path eval case.')),
+    ],
+    [m('c-erev', 'c-ecode', 'answer', 'Looks good. One small note on an unused mock.', null, { replyTo: 'ask-evals' })],
+    [
+      m('c-elead', 'c-dlead', 'answer', 'Use EVAL_MODEL. The old MODEL_NAME flag is gone.', null, { replyTo: 'ask-env' }),
+      as('c-dlead', 'working'),
+      t('c-dlead', me('Passing EVAL_MODEL to Coder for quickstart.md.')),
+    ],
+    [m('c-dcode', 'c-dlead', 'tell', 'Quickstart examples are updated to EVAL_MODEL.'), as('c-ecode', 'idle')],
   ];
 
   const existing: Record<Id, ExistingChat[]> = {
     'acc-work': [
-      { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/shop-api`, title: 'Why are refunds slow on Mondays?', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false, branch: 'main' },
-      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'claude-sonnet-5-5', lastUsedAt: ago(35), openElsewhere: true, branch: 'feat/retry-backoff' },
+      { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/web-app`, title: 'Audit keyboard focus in modals', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false, branch: 'main' },
+      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/ai-agent`, title: 'Compare system prompt layouts', model: 'claude-sonnet-5-5', lastUsedAt: ago(35), openElsewhere: true, branch: 'feat/prompt-cache' },
     ],
     'acc-personal': [
-      { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs-site`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false, branch: 'main' },
-      { accountId: 'acc-personal', sessionId: 'ex-4', cwd: `${HOME}/code/cli-tools`, title: 'Make the config loader accept YAML', model: 'sonnet-5.5', lastUsedAt: ago(60 * 50), openElsewhere: false, branch: 'feat/yaml' },
+      { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false, branch: 'main' },
+      { accountId: 'acc-personal', sessionId: 'ex-4', cwd: `${HOME}/code/cli`, title: 'Make the config loader accept YAML', model: 'sonnet-5.5', lastUsedAt: ago(60 * 50), openElsewhere: false, branch: 'feat/yaml' },
     ],
     'acc-gemini': [
-      { accountId: 'acc-gemini', sessionId: 'ex-5', cwd: `${HOME}/code/docs-site`, title: 'Review the search plan', model: 'gemini-4-neon', lastUsedAt: ago(60 * 3), openElsewhere: false, branch: 'main' },
+      { accountId: 'acc-gemini', sessionId: 'ex-5', cwd: `${HOME}/code/ai-agent`, title: 'Review the eval rubric', model: 'gemini-4-neon', lastUsedAt: ago(60 * 3), openElsewhere: false, branch: 'main' },
     ],
   };
 

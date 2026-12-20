@@ -57,14 +57,14 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .nb{padding:7px 9px 0}.nb .t{display:flex;align-items:center;gap:7px}.nb strong{font-weight:600;font-size:13.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nb .d{color:var(--soft);font-size:12px;margin:1px 0 6px;display:flex;align-items:center;gap:6px;white-space:nowrap}.nb .d span{flex:1;overflow:hidden;text-overflow:ellipsis}.nb .d .mini{flex:none;height:18px;min-width:0;margin:-1px 0;padding:0 7px;font-size:11.5px;color:var(--soft)}.nb .d .mini:hover{color:var(--ink)}
 .ctx{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--soft);white-space:nowrap}.ctx u{flex:1;height:3px;border-radius:2px;background:var(--line)}.ctx u i{display:block;height:100%;border-radius:2px;background:var(--soft)}.ctx.full u i{background:var(--need)}
-.ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ask .mini{flex:none;white-space:nowrap}.ask .mini.trim{flex:0 1 auto;min-width:0;margin-right:auto;overflow:hidden;text-overflow:ellipsis}
 .ask .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
 .first{display:flex;align-items:center;gap:12px;height:106px;margin:17px 19px 0;padding:0 16px;width:252px;border:1px dashed var(--line2);border-radius:6px;color:var(--soft)}.first p{flex:1}
 .subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
 .sub .st,.al .st{width:6px;height:6px}
 /* the agents at work under a card: three lines in the room the layout keeps there (AGENTS_FOOT) */
-.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:13px;padding:0 6px;border:0;background:none}
-.al{display:flex;gap:6px;height:13px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:13px;color:var(--soft);white-space:nowrap}
+.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:15px;padding:0 6px;border:0;background:none;line-height:15px}
+.al{display:flex;gap:6px;height:15px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:15px;color:var(--soft);white-space:nowrap}
 .al button{flex:none}.al button:first-child{flex:0 1 auto;display:flex;align-items:center;gap:5px}.al b{flex:0 0 auto;max-width:60%;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}.al span{overflow:hidden;text-overflow:ellipsis}.al .more{margin-left:auto;color:var(--accent)}.al button:hover :is(b,span),.al .more:hover{text-decoration:underline}
 .port{position:absolute;width:252px;height:44px;border:1px dashed var(--line2);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;transition:transform .3s ease-out}.port:hover{border-color:var(--accent)}.port span{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.port small{color:var(--accent);font-size:12px}
 .pill{position:absolute;max-width:224px;height:21px;display:flex;align-items:center;gap:6px;padding:0 7px;border-radius:4px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;color:var(--soft);white-space:nowrap;translate:-50% -50%}
@@ -81,7 +81,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .toast{flex:none;max-width:100%;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;overflow-wrap:anywhere;pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
 
 .log{flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column;position:relative}.log.shut{height:32px}
-.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none;cursor:pointer}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none;cursor:pointer}.log header strong{font-weight:600}.log header span:not(.badge){color:var(--soft);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.log header .badge{flex:none}
 .log .rows{overflow:auto;flex:1;container-type:inline-size}.lr{display:grid;grid-template-columns:48px minmax(190px,300px) minmax(150px,1fr) 72px;gap:0 12px;align-items:baseline;width:100%;padding:6px 12px;border-top:1px solid var(--line);white-space:nowrap}
 .lr:first-child{border-top:0}.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--soft);font-size:12px}
 .lr .who,.xh h2{display:flex;gap:6px;align-items:baseline;overflow:hidden}.verb{color:var(--soft);font-weight:400;flex:none}
@@ -132,9 +132,9 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .node.bad{border-color:var(--bad)}.tr .n.unread{font-weight:600}
 .heat{flex:none}.heat.warm{color:var(--need)}
 .pill .rt{flex:none;font-variant-numeric:tabular-nums}
-.sugg{position:absolute;width:252px;border:1px dashed var(--accent);border-radius:6px;background:var(--bg);padding:8px 10px;display:flex;flex-direction:column;gap:3px;transition:transform .3s ease-out}
-.sugg small{color:var(--soft);font-size:11.5px}.sugg strong{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sugg p{color:var(--soft);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.sugg .f{display:flex;align-items:center;gap:8px;margin-top:auto}.sugg .f span{flex:1;color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sugg{position:absolute;width:300px;border:1px dashed var(--accent);border-radius:6px;background:var(--bg);padding:8px 10px;display:flex;flex-direction:column;gap:4px;transition:transform .3s ease-out}
+.sugg small{color:var(--soft);font-size:11.5px;line-height:15px;flex:none}.sugg strong{font-weight:600;line-height:18px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sugg p{color:var(--soft);font-size:12px;line-height:16px;max-height:32px;flex:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sugg .f{display:flex;align-items:center;gap:8px;margin-top:auto;flex:none}.sugg .f span{flex:1;color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tools .note{align-self:center;font-size:12px;background:var(--bg);padding:0 4px;border-radius:3px}
 .tools .note .lnk{margin-left:6px;border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer}.tools .note .lnk:hover{text-decoration:underline}
 .side header{gap:7px}.side header .mini{flex:none;padding:0 8px}
@@ -147,6 +147,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .permit code{display:block;font:11.5px var(--mono);margin-bottom:8px;overflow-wrap:anywhere}.permit div{display:flex;gap:6px}
 .row.tool{font:11.5px var(--mono);color:var(--soft);margin-bottom:6px}.row.err{color:var(--bad)}.row.think{color:var(--soft);font-style:italic}
 .ro .mini{float:right;margin:-2px 0 0 8px;color:var(--ink)}.ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
+.ro.lim-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ro.lim-bar .mini{float:none;margin:0}
 .status .lim{display:flex;gap:6px;align-items:center}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
 .st.offline{border-style:dashed;border-color:var(--gray)}
@@ -300,7 +301,10 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 
 /* Import dialog */
 dialog.import{width:min(580px,calc(100vw - 32px))}
-.imp-bar{display:flex;gap:8px;align-items:center}.imp-bar .seg{flex:none}.imp-find{flex:1;min-width:0}
+.imp-bar{display:flex;gap:8px;align-items:center}.imp-bar .seg{flex:none}
+.imp-find,.permit.ask .opts input{height:27px;padding:0 7px;border:1px solid var(--line2);border-radius:4px;background:var(--card);color:var(--ink);font-size:13px}
+.imp-find{flex:1;min-width:0}.permit.ask .opts input{width:100%}
+.imp-find:focus,.permit.ask .opts input:focus{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:-1px}
 .pills{display:flex;flex-wrap:wrap;gap:5px}.pills .mini{display:inline-flex;align-items:center;gap:4px}.pills .mini[aria-pressed=true]{border-color:var(--accent);background:var(--pick);color:var(--ink)}
 .pickl button.pickrow{display:flex;gap:8px;align-items:flex-start}.pickl button.pickrow input[type=checkbox]{flex:none;width:auto;height:auto;margin:3px 0 0}.pickl .pickbody{flex:1;min-width:0}
 .imp-sel{margin-right:auto;align-self:center}

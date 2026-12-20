@@ -76,7 +76,7 @@ export class DemoEngine implements Connection {
   private get app() {
     return this.state.app!;
   }
-  // The shop has no remote, so its branches merge here; the docs' are pushed; the billing task conflicts first.
+  // Web app merges locally; Docs pushes to origin; Cut token cost conflicts first.
   private merge(taskId: Id): MergeState {
     const t = this.app.tasks.find((k) => k.id === taskId);
     if (!t?.branch) throw new Error('No such task, or it has no branch.');
@@ -84,8 +84,8 @@ export class DemoEngine implements Connection {
     const first: MergeState =
       t.projectId === 'p-docs'
         ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }
-        : t.projectId === 'p-billing'
-          ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/retry.ts'] }
+        : t.id === 't-tokens'
+          ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/agent/prompt.ts'] }
           : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : 'ready', behind: !t.merged };
     return this.merges.get(taskId) ?? first;
   }
@@ -319,7 +319,7 @@ export class DemoEngine implements Connection {
           accountId: to.id,
           model,
           moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
-          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
+          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null, limitModel: null } : {}),
         });
         const pickedModel = to.models.find((m) => m.id === model);
         const nowOn = `Now on ${pickedModel?.label ?? model}${c.effort ? `, ${c.effort}` : ''}.`;
@@ -441,7 +441,7 @@ export class DemoEngine implements Connection {
         const own = projects.map((p): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: last(p), projectId: p.id, before: null }));
         const gone = this.removed.map(({ project: p, chats: c }): RepoEntry => ({ path: p.repoPath, name: p.repoPath.split('/').pop()!, lastUsedAt: c.flatMap((x) => x.lastTurnAt ?? []).sort().at(-1) ?? null, projectId: null, before: { name: p.name, baseBranch: p.baseBranch } }));
         const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
-        const others = ([['code/invoices', 2], ['Desktop/landing-page', 30], ['code/price-watch', 200], ['code/dotfiles', 0], ['code/weather-cli', 0], ['Desktop/recipes', 0]] as const)
+        const others = ([['code/api-server', 2], ['Desktop/landing-page', 30], ['code/eval-bench', 200], ['code/dotfiles', 0], ['code/weather-cli', 0], ['Desktop/notes-app', 0]] as const)
           .map(([dir, hours]): RepoEntry => ({ path: `/Users/demo/${dir}`, name: dir.split('/').pop()!, lastUsedAt: hours ? ago(hours) : null, projectId: null, before: null }))
           .filter((r) => !projects.some((p) => p.repoPath === r.path) && !gone.some((g) => g.path === r.path));
         return [...own, ...gone, ...others].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''));
@@ -449,7 +449,7 @@ export class DemoEngine implements Connection {
       case 'list_branches': {
         const { from } = body;
         const base = ('projectId' in from && this.app.projects.find((p) => p.id === from.projectId)?.baseBranch) || 'main';
-        const names = [base, 'main', 'staging', 'develop', 'release/2.4', 'fix/checkout-totals', 'feature/saved-carts', 'spike/new-search', ...(body.remote ? ['release/2.3'] : [])];
+        const names = [base, 'main', 'staging', 'develop', 'release/2.4', 'fix/login-flake', 'feature/dark-mode', 'spike/token-cache', ...(body.remote ? ['release/2.3'] : [])];
         const tasks = this.app.tasks.flatMap((t) => ('projectId' in from && t.projectId === from.projectId && t.branch) || []);
         return { branches: [...new Set([...names, ...tasks])], base, problem: null } satisfies BranchList;
       }

@@ -5,7 +5,7 @@ import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { accountProblem, type Account, type Id, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug } from '../../shared/slug';
-import { COLORS, Model, clock, isRunning, limitsText, shortPath, until } from '../model';
+import { COLORS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { onAuthScreen } from '../state/screens';
 import type { Run } from './chat';
@@ -143,7 +143,7 @@ export function AccountSetup({
         : null;
   const fullLimits = limits
     ? limits.parts.length
-      ? limits.parts.map((x) => `${x.label} ${x.left}% left`).join(' · ')
+      ? limits.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ')
       : limits.none
     : null;
   const missingHandover = handoverRulesMissing(model, a);
@@ -394,7 +394,7 @@ export function AccountStatus({ a, model }: { a: Account; model: Model }) {
             ? limits.parts.map((x, i) => (
                 <span key={x.label}>
                   {i > 0 && ' · '}
-                  <span title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}>
+                  <span title={x.resetsAt ? `Resets ${resetTime(x.resetsAt, model.now)} (in ${until(x.resetsAt, model.now)})` : undefined}>
                     {x.label} {x.left}% left
                   </span>
                 </span>

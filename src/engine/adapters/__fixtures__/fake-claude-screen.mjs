@@ -41,12 +41,40 @@ async function screen() {
   let limited = '';
   let running = []; // agents that outlive the turn
   let afterStop = null;
+  // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
+  let pendingForkLines = null;
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
-  const transcript = () => path.join(root, 'projects', 'p', `${session}.jsonl`);
-  const write = (l) => {
+  // Encode cwd under <root>/projects/ the same way Claude Code and prepareFork do.
+  const folder = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
+  const transcript = () => path.join(root, 'projects', folder, `${session}.jsonl`);
+  const flushFork = () => {
+    if (!pendingForkLines) return;
+    const lines = pendingForkLines;
+    pendingForkLines = null;
     fs.mkdirSync(path.dirname(transcript()), { recursive: true });
-    fs.appendFileSync(transcript(), JSON.stringify({ isSidechain: false, sessionId: session, ...l }) + '\n');
+    fs.appendFileSync(transcript(), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  };
+  const stageFork = (srcPath, srcId) => {
+    const copied = fs.existsSync(srcPath)
+      ? fs
+          .readFileSync(srcPath, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((raw) => ({ ...JSON.parse(raw), sessionId: session }))
+      : [];
+    pendingForkLines = [
+      { type: 'derived-from', sessionId: session, sourceSessionId: srcId },
+      { type: 'session-owner', sessionId: session },
+      { type: 'permission-mode', sessionId: session, permissionMode: 'default' },
+      ...copied,
+    ];
+  };
+  const write = (l) => {
+    flushFork();
+    fs.mkdirSync(path.dirname(transcript()), { recursive: true });
+    const entryLine = { isSidechain: false, uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: session, ...l };
+    fs.appendFileSync(transcript(), JSON.stringify(entryLine) + '\n');
   };
   const user = (content, extra = {}) => write({ type: 'user', message: { role: 'user', content }, ...extra });
   const says = (block) => write({ type: 'assistant', message: { id: `msg_${randomUUID()}`, model, content: [block], usage: { input_tokens: 10, output_tokens: 5 } } });
@@ -65,9 +93,15 @@ async function screen() {
     const answer = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json', ...h.headers }, body: payload, signal: body.signal });
     return answer.text();
   };
-  const statusLine = () =>
+  const statusLine = (rates) =>
     execFileSync('/bin/sh', ['-c', settings.statusLine.command], {
-      input: JSON.stringify({ session_id: session, model: { id: model, display_name: model }, cost: { total_cost_usd: cost }, context_window: { context_window_size: 200_000 } }),
+      input: JSON.stringify({
+        session_id: session,
+        model: { id: model, display_name: model },
+        cost: { total_cost_usd: cost },
+        context_window: { context_window_size: 200_000 },
+        ...(rates ? { rate_limits: rates } : {}),
+      }),
     });
 
   async function take(prompt) {
@@ -90,7 +124,12 @@ async function screen() {
     turn = null;
     dialog = null;
     if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
-    else if (how === 'error') {
+    else if (how === 'fable_limit') {
+      await hook('StopFailure', {
+        error: 'rate_limit',
+        last_assistant_message: "You've hit your Fable limit · resets Dec 23 at 4pm (Europe/Brussels). Switch to another model to continue.",
+      });
+    } else if (how === 'error') {
       await hook('StopFailure', { error: 'unknown', last_assistant_message: 'API Error: 400' });
       record({ kind: 'failed' });
     } else if (how === 'stopped') {
@@ -104,9 +143,14 @@ async function screen() {
       write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
-    status(how === 'limit' ? 'waiting' : 'idle');
-    if (how === 'limit') dialog = (key) => key === '\x1b' && close();
-    statusLine();
+    const isLimit = how === 'limit' || how === 'fable_limit';
+    status(isLimit ? 'waiting' : 'idle');
+    if (isLimit) dialog = (key) => key === '\x1b' && close();
+    statusLine(
+      how === 'fable_limit'
+        ? { five_hour: { used_percentage: 31, resets_at: 1797600000 }, seven_day: { used_percentage: 42, resets_at: 1798038008 } }
+        : undefined,
+    );
     draw();
     const next = waiting.splice(0);
     if (next.length) await run(next.join('\n'));
@@ -120,6 +164,7 @@ async function screen() {
     if (word === 'MUTE') return new Promise(() => {});
     turn.spoke = true;
     if (word === 'LIMIT' && !limited) return (limited = 'limit');
+    if (word === 'FABLE_LIMIT' && model === 'fable') return 'fable_limit';
     if (word === 'ERR') return 'error';
     if (word === 'HOLD' || word === 'RUN') {
       says({ type: 'text', text: 'working' });
@@ -314,9 +359,24 @@ async function screen() {
     draw();
     if (!text) return;
     const [command, rest] = text.split(' ');
-    if (command === '/exit') process.exit(0);
+    if (command === '/exit') {
+      flushFork();
+      process.exit(0);
+    }
     if (command === '/clear') return go(randomUUID(), 'clear');
     if (command === '/resume') return go(rest, 'resume');
+    if (command === '/branch') {
+      const prevPath = transcript();
+      const prevId = session;
+      const nextId = randomUUID();
+      return (async () => {
+        await hook('SessionEnd', { reason: 'branch' });
+        session = nextId;
+        stageFork(prevPath, prevId);
+        status('idle');
+        await hook('SessionStart', { source: 'branch' });
+      })();
+    }
     if (command === '/compact') {
       user('<command-name>/compact</command-name>');
       return hook('SessionStart', { source: 'compact' }).then(() => record({ kind: 'compacted' }));
@@ -356,9 +416,15 @@ async function screen() {
   }
   if (arg('--resume') && args.includes('--fork-session')) {
     const src = transcript();
+    const srcId = session;
     session = randomUUID();
-    fs.copyFileSync(src, transcript());
+    // Write the fork file late (on first turn or exit) with original uuids/timestamps, as Claude Code 2.1.353 does.
+    stageFork(src, srcId);
   }
+  process.on('SIGTERM', () => {
+    flushFork();
+    process.exit(0);
+  });
   process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
   let begin;

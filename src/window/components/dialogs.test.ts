@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { ChatAbout } from './chat';
-import { ImportDialog, NewTaskDialog } from './dialogs';
+import { ImportDialog, NewTaskDialog, initialImportScope } from './dialogs';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,4 +61,11 @@ it('Import shows project toggle and account pills, and DemoEngine imports multip
   expect(res.imported).toHaveLength(3);
   expect(res.imported[1]!.openElsewhere).toBe(false);
   expect(res.failed.map((f) => f.sessionId)).toEqual(['does-not-exist']);
+});
+
+it('Import opens on All folders when the current project has no outside chats and others exist', () => {
+  expect(initialImportScope('p1', [{ projectId: 'p2' }, { projectId: null }])).toBe('all');
+  expect(initialImportScope('p1', [{ projectId: 'p1' }, { projectId: 'p2' }])).toBe('project');
+  expect(initialImportScope('p1', [])).toBe('project');
+  expect(initialImportScope(null, [{ projectId: 'p2' }])).toBe('all');
 });
