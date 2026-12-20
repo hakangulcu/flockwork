@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
+import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
@@ -765,9 +766,7 @@ function ChatNode(props: {
             </div>
           )}
           <Wanted p={pending} of={info.open.length} pinned={askPin} onToggle={() => setAskPin((v) => !v)} />
-          <button className="mini" onClick={() => props.onAnswer(true)}>
-            Allow
-          </button>
+          <AllowButton requestKey={`${c.id}:${pending.requestId}`} className="mini" onAllow={() => props.onAnswer(true)} />
           <button className="mini" onClick={() => props.onAnswer(false)}>
             Deny
           </button>

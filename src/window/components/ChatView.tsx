@@ -99,7 +99,7 @@ export function ChatView(props: {
         return <ToolRow item={row} depth={0} open={open} toggle={toggle} run={run} />;
       case 'permission':
         return info.open.some((o) => o.requestId === row.requestId) ? (
-          <PermissionCard tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
+          <PermissionCard requestId={`${c.id}:${row.requestId}`} tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
         ) : (
           <div className="row tool">{askedTo(row.tool, row.input)}</div>
         );

@@ -203,3 +203,19 @@ export function filterPalette(items: readonly PaletteItem[], rawQuery: string): 
     })
     .map((x) => x.item);
 }
+
+// Resolve the highlighted palette row by stable item id; falls back to the first item when gone.
+export function resolvePaletteSelection(items: readonly Pick<PaletteItem, 'id'>[], selectedId: string | null): number {
+  if (!items.length) return -1;
+  if (selectedId) {
+    const idx = items.findIndex((x) => x.id === selectedId);
+    if (idx >= 0) return idx;
+  }
+  return 0;
+}
+
+export function stepPaletteSelection(items: readonly Pick<PaletteItem, 'id'>[], selectedId: string | null, delta: 1 | -1): string | null {
+  if (!items.length) return null;
+  const cur = resolvePaletteSelection(items, selectedId);
+  return items[(cur + delta + items.length) % items.length]!.id;
+}

@@ -7,6 +7,7 @@ import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, until, isWorking } from '../model';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail, needsRank, stableOrder } from '../triage';
+import { AllowButton } from './AllowButton';
 import { Icon, Own, accColor } from './icons';
 import { ToolInput } from './writePreview';
 
@@ -231,7 +232,7 @@ function NeedsPopover(props: {
         </button>
       </div>
       <div className="tri-list">
-        {chats.map((c) => {
+        {chats.map((c, rowIndex) => {
           const p = model.project(c.projectId);
           const t = model.task(c.taskId);
           const a = model.account(c.accountId);
@@ -271,13 +272,12 @@ function NeedsPopover(props: {
                     <ToolInput tool={d.pending.tool} input={d.pending.input} />
                   </div>
                   <div className="tri-acts">
-                    <button
-                      type="button"
+                    <AllowButton
+                      requestKey={`${c.id}:${d.pending.requestId}`}
+                      place={rowIndex}
                       className="mini go"
-                      onClick={() => props.onAnswer(c.id, d.pending!.requestId, true)}
-                    >
-                      Allow
-                    </button>
+                      onAllow={() => props.onAnswer(c.id, d.pending!.requestId, true)}
+                    />
                     <button
                       type="button"
                       className="mini"

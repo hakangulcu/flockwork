@@ -222,7 +222,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                 }
                 case 'permission_request':
                   return info.open.some((o) => o.requestId === item.requestId) ? (
-                    <PermissionCard key={seq} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
+                    <PermissionCard key={seq} requestId={`${c.id}:${item.requestId}`} tool={item.tool} input={item.input} onAnswer={(allow) => answer(item.requestId, allow)} />
                   ) : (
                     <div key={seq} className="row tool">
                       {askedTo(item.tool, item.input)}

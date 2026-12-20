@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { ALLOW_HOLD_MS, mayAllow } from '../allowGuard';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
-import { buildPaletteItems, filterPalette } from '../palette';
+import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail, stableOrder } from '../triage';
@@ -104,6 +105,31 @@ describe('panel sizes', () => {
     // Exact label match beats substring match and actions are findable.
     const rules = filterPalette(items, 'rules');
     expect(rules[0]).toMatchObject({ kind: 'action', label: 'Rules' });
+
+    // Selection is tracked by item id: stays on the same item when rows arrive/leave above it, falls back to first if gone.
+    const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    const picked = stepPaletteSelection(list, null, 1);
+    expect(picked).toBe('b');
+    expect(resolvePaletteSelection([{ id: 'new' }, ...list], picked)).toBe(2);
+    expect(resolvePaletteSelection([{ id: 'b' }, { id: 'c' }], picked)).toBe(0);
+    expect(resolvePaletteSelection([{ id: 'a' }, { id: 'c' }], picked)).toBe(0);
+    expect(resolvePaletteSelection([], picked)).toBe(-1);
+  });
+
+  it('Allow guard rejects newly shown/shifted requests, double clicks, held keys, and rapid follow-up approvals', () => {
+    const t0 = 10_000;
+    // Too soon after appearing at its place.
+    expect(mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 1 }, t0 + ALLOW_HOLD_MS - 1)).toBe(false);
+    // Allowed once it has been visible at that place long enough.
+    expect(mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 1 }, t0 + ALLOW_HOLD_MS)).toBe(true);
+    // Second click of a double click never allows, even after the hold time.
+    expect(mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 2 }, t0 + 5_000)).toBe(false);
+    // Held/repeated Enter or Space never allows.
+    expect(mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 0, repeat: true }, t0 + 5_000)).toBe(false);
+    // Another request right after an earlier approval must also wait before accepting a press.
+    const approvedAt = t0 + 2_000;
+    expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS - 1)).toBe(false);
+    expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS)).toBe(true);
   });
 
   it('triage queue keeps existing row order stable under the mouse as chats arrive and leave, and exposes full command text', () => {

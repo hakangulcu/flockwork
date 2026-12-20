@@ -11,6 +11,7 @@ import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
 import { Icon, Own, accColor } from './icons';
+import { AllowButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
@@ -512,15 +513,13 @@ export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell
 
 /* ---------- cards ---------- */
 
-export function PermissionCard({ tool, input, onAnswer }: { tool: string; input: unknown; onAnswer(allow: boolean): void }) {
+export function PermissionCard({ requestId, tool, input, onAnswer }: { requestId?: string; tool: string; input: unknown; onAnswer(allow: boolean): void }) {
   return (
     <div className="permit">
       <p>Wants to {wantsTo(tool)}</p>
       <ToolInput tool={tool} input={input} />
       <div>
-        <button className="btn main" onClick={() => onAnswer(true)}>
-          Allow
-        </button>
+        <AllowButton requestKey={requestId ?? `${tool}:${inputText(input)}`} className="btn main" onAllow={() => onAnswer(true)} />
         <button className="btn" onClick={() => onAnswer(false)}>
           Deny
         </button>

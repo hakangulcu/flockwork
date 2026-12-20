@@ -108,7 +108,7 @@ export function Terminal(props: {
         return row.tools.map((t) => <Tool key={t.key} t={t} run={run} />);
       case 'permission':
         return info.open.some((o) => o.requestId === row.requestId) ? (
-          <PermissionCard tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
+          <PermissionCard requestId={`${c.id}:${row.requestId}`} tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
         ) : (
           <Line sign="?" className="dim">
             {askedTo(row.tool, row.input)}
