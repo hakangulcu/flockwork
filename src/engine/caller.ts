@@ -1,0 +1,77 @@
+// Who is at the other end of the orch door? A chat of the app runs commands as the same user, so it could call too, and
+// what it typed would then count as the user's. This finds the calling process and refuses one that belongs to a chat.
+//
+// It stops a command a chat runs, whatever wrappers, shells and groups are in between, and one it left behind on the
+// terminal of a chat. It does not stop a process that a chat started on purpose so that nothing ties it to the app any
+// more (its parents gone, on a terminal it made itself), nor one that another app or launchd starts for it.
+
+import { execFile } from 'node:child_process';
+import type { Socket } from 'node:net';
+
+export interface Proc {
+  pid: number;
+  ppid: number;
+  tty: string | null;
+}
+
+const run = (command: string, args: string[]): Promise<string> =>
+  new Promise((resolve) => {
+    execFile(command, args, { timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { LC_ALL: 'C' } }, (_err, stdout) => resolve(stdout)); // lsof also fails when only a part could be read
+  });
+
+// The processes at the other end of a connection this process accepted: one, or more when it was handed on. Node does not
+// tell, but the other end's name is this end's address. One that has a name of its own is not found, and so refused.
+async function peersOf(socket: Socket): Promise<number[]> {
+  const fd = (socket as unknown as { _handle?: { fd?: number } })._handle?.fd;
+  if (typeof fd !== 'number' || fd < 0) return [];
+  const [mine, all] = await Promise.all([
+    run('/usr/sbin/lsof', ['-nPw', '-a', '-U', '-p', String(process.pid), '-d', String(fd), '-Fd']),
+    run('/usr/sbin/lsof', ['-nPw', '-a', '-U', '-u', String(process.getuid!()), '-Fn']),
+  ]);
+  const address = /^d(0x[0-9a-f]+)$/m.exec(mine)?.[1];
+  const peers = new Set<number>();
+  let pid = 0;
+  for (const line of all.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (address && line === `n->${address}`) peers.add(pid);
+  }
+  return [...peers];
+}
+
+async function processes(): Promise<Proc[]> {
+  const listing = await run('/bin/ps', ['-A', '-o', 'pid=,ppid=,tty=']);
+  return listing.split('\n').flatMap((line) => {
+    const [pid, ppid, tty] = line.trim().split(/\s+/);
+    return pid && ppid ? [{ pid: Number(pid), ppid: Number(ppid), tty: tty && !tty.startsWith('?') ? tty : null }] : [];
+  });
+}
+
+export const FROM_A_CHAT = 'orch does not run inside a chat of the app. Open a terminal window of your own.';
+const UNKNOWN = 'The app could not find out which process called it, so it opened nothing. Try again.';
+
+// Why this process may not open a chat, or null. engine: everything below it is the app's.
+export function refusalFor(caller: number, all: Proc[], engine: number): string | null {
+  const byPid = new Map(all.map((p) => [p.pid, p]));
+  const isBelow = (pid: number): boolean => {
+    const seen = new Set<number>();
+    for (let p = byPid.get(pid); p && !seen.has(p.pid); p = byPid.get(p.ppid)) {
+      if (p.pid === engine) return true;
+      seen.add(p.pid);
+    }
+    return false;
+  };
+  const me = byPid.get(caller);
+  if (!me || !byPid.has(engine)) return UNKNOWN;
+  if (isBelow(caller)) return FROM_A_CHAT;
+  if (!me.tty) return 'orch needs a terminal window.';
+  // The app itself may have been started from the user's own terminal.
+  const own = byPid.get(engine)!.tty;
+  return me.tty !== own && all.some((p) => p.tty === me.tty && isBelow(p.pid)) ? FROM_A_CHAT : null;
+}
+
+export async function callerRefusal(socket: Socket): Promise<string | null> {
+  const callers = await peersOf(socket);
+  if (!callers.length) return UNKNOWN;
+  const all = await processes();
+  return callers.map((pid) => refusalFor(pid, all, process.pid)).find((why) => why) ?? null;
+}

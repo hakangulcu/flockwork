@@ -17,13 +17,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
+import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
 import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, hasTranscript, num, writeMcpConfig, type Json } from './claude-common.js';
 import { expandHome, findCli, parseVersion, runCommand } from './common.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
-export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LANG', 'TMPDIR'] as const;
+export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LANG', 'TMPDIR', IN_CHAT] as const;
 export const OLLAMA_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
 export const MAX_REPO_CLAUDE_MD_WORDS = 2_000;
 const PROBE_TIMEOUT_MS = 2_500;

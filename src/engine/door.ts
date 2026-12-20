@@ -1,0 +1,334 @@
+// The door of the `orch` command: a Unix socket that only the user can open. A connection opens one new chat, as the
+// New chat dialog does, and then sees, types in and sizes that chat's screen. It gets nothing else: no list, no
+// transcript, no chat that was there before, no request card, no setting, and never the window's token.
+
+import { chmodSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { appError, oneLine } from '../shared/clean.js';
+import { LINE_MAX, ORCH_VERSION, doorDir, doorPath, lineReader, pathFits, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
+import type { Account, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
+import { startsOnScreen } from '../shared/screen.js';
+import { claudeConfigRoot } from './adapters/claude-common.js';
+import { expandHome, realPath } from './adapters/common.js';
+import { callerRefusal } from './caller.js';
+import type { Engine } from './engine.js';
+import { nameKey, plainName } from './letters.js';
+import { gitPlace, listBranches } from './repos.js';
+import type { Viewer } from './screens.js';
+import { repoProblem } from './worktrees.js';
+
+const MAX_OPEN = 32; // terminals at a time
+const START_MS = 10_000; // a caller says within this what it wants
+const ANSWER_MS = 10 * 60_000; // and answers a question within this
+const NO_CLI_MS = 2_000; // a CLI that is started again is back, or says so, within this
+const ERROR_MS = 50; // the error comes right after the state
+const MESSAGE_MAX = 200_000;
+const NAME_MAX = 40; // as in the New chat dialog
+
+export interface DoorOptions {
+  engine: Engine;
+  dataDir: string;
+  home?: string;
+  log?: (line: string) => void;
+  refusal?: (socket: net.Socket) => Promise<string | null>; // tests: who calls
+}
+
+export interface Door {
+  close(): Promise<void>;
+}
+
+const NOT_UNDERSTOOD = 'The app did not understand the orch command.';
+const text = (v: unknown, max = 4_000): string | null => {
+  if (v === null || (typeof v === 'string' && v.length <= max)) return v;
+  throw new Error(NOT_UNDERSTOOD); // never goes on without what was asked for
+};
+const isSize = (m: { cols: unknown; rows: unknown }): boolean => Number.isInteger(m.cols) && Number.isInteger(m.rows);
+const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
+
+// Null: not from the `orch` command.
+function readMessage(line: string): ToDoor | null {
+  let m: ToDoor;
+  try {
+    m = JSON.parse(line) as ToDoor;
+  } catch {
+    return null;
+  }
+  switch (m?.type) {
+    case 'start':
+      return m; // checked once its version is known
+    case 'add_project':
+    case 'focus':
+      return m;
+    case 'keys':
+      return typeof m.data === 'string' ? m : null;
+    case 'size':
+      return isSize(m) ? m : null;
+    default:
+      return null;
+  }
+}
+
+function checkedStart(m: OrchStart): OrchStart {
+  if (m.version !== ORCH_VERSION) throw new Error('The app and the orch command are not of the same version. Press Restart in the app\'s window, or quit the app and start it again.');
+  const cwd = text(m.cwd);
+  if (!['claude', 'agy'].includes(m.cli) || !cwd || !path.isAbsolute(cwd) || !isSize(m)) throw new Error(NOT_UNDERSTOOD);
+  if (typeof m.message === 'string' && m.message.length > MESSAGE_MAX) throw new Error(`The first message is longer than ${MESSAGE_MAX.toLocaleString('en-US')} characters.`);
+  return { ...m, cwd, configDir: text(m.configDir), account: text(m.account), model: text(m.model), effort: text(m.effort), message: text(m.message, MESSAGE_MAX) };
+}
+
+// The project and task a folder is in. `add`: the repository that would first have to become a project.
+async function placeOf(engine: Engine, cwd: string, home: string): Promise<{ project: Project; taskId: Id | null } | { add: string }> {
+  const dir = realPath(cwd);
+  const git = await gitPlace(dir, realPath(home));
+  if (!git) throw new Error((await repoProblem(dir)) ?? `${dir} cannot be a project. Go to the folder of one repository.`);
+  const { projects, tasks } = engine.snapshot();
+  if (git.worktreePath !== git.repoPath) {
+    const task = tasks.find((t) => t.worktreePath && realPath(t.worktreePath) === git.worktreePath);
+    const project = task && projects.find((p) => p.id === task.projectId);
+    if (!project) throw new Error(`${git.worktreePath} is a git worktree that no task of the app works in. Run orch in ${git.repoPath}, or in the worktree of a task.`);
+    return { project, taskId: task.id };
+  }
+  const [project] = projects
+    .filter((p) => inside(dir, realPath(p.repoPath)) && inside(realPath(p.repoPath), git.repoPath))
+    .sort((a, b) => b.repoPath.length - a.repoPath.length);
+  return project ? { project, taskId: null } : { add: git.repoPath };
+}
+
+async function addProject(engine: Engine, folder: string): Promise<Project> {
+  const before = engine.removedProjectAt(folder);
+  const branches = before ? null : await listBranches(folder, null, false);
+  if (branches?.problem) throw new Error(branches.problem);
+  return (await engine.handleCommand({
+    id: '',
+    type: 'create_project',
+    name: before?.name ?? (plainName(path.basename(folder)) || 'Project'),
+    repoPath: folder,
+    baseBranch: before?.baseBranch ?? branches!.base ?? branches!.branches[0]!,
+  })) as Project;
+}
+
+// note: what the user may not expect.
+function accountFor(accounts: Account[], start: OrchStart, home: string): { account: Account; note: string } {
+  const [provider, cli] = start.cli === 'claude' ? (['claude', 'Claude'] as const) : (['gemini', 'Gemini'] as const);
+  const mine = accounts.filter((a) => a.provider === provider);
+  if (start.account !== null) {
+    const account = mine.find((a) => nameKey(a.name) === nameKey(start.account!));
+    if (!account) throw new Error(`No ${cli} account of the app is called "${plainName(start.account)}". Setup shows their names.`);
+    return { account, note: '' };
+  }
+  const dir = provider === 'claude' && start.configDir ? realPath(path.resolve(start.cwd, expandHome(start.configDir, home))) : null;
+  const named = dir && mine.find((a) => realPath(claudeConfigRoot(a, home)) === dir);
+  if (named) return { account: named, note: '' };
+  const main = mine.find((a) => !a.configDir);
+  if (!main) throw new Error(`The app has no main ${cli} account. Name one with --account; Setup shows their names.`);
+  return { account: main, note: dir ? ' (CLAUDE_CONFIG_DIR is the folder of no account of the app)' : '' };
+}
+
+function modelFor(account: Account, start: OrchStart, defaults: { model: string | null; effort: Effort | null }): { model: string; effort: Effort | null } {
+  const { models } = account;
+  if (!models.length) throw new Error(`The models of ${account.name} are still being read. Try again in a moment.`);
+  const wanted = start.model && nameKey(start.model);
+  const model = wanted ? models.find((m) => nameKey(m.id) === wanted || nameKey(m.label) === wanted) : (models.find((m) => m.id === defaults.model) ?? models[0]!);
+  if (!model) throw new Error(`${account.name} has no model "${plainName(start.model!)}". It has: ${models.map((m) => m.id).join(', ')}.`);
+  const { efforts } = model;
+  if (start.effort && !efforts.includes(start.effort as Effort)) {
+    throw new Error(`${model.label} has no effort "${plainName(start.effort)}". It has: ${efforts.join(', ') || 'none to choose'}.`);
+  }
+  // As the New chat dialog offers it.
+  const effort = (start.effort as Effort | null) ?? [defaults.effort, 'high' as const].find((e) => e && efforts.includes(e)) ?? efforts.at(-1) ?? null;
+  return { model: model.id, effort };
+}
+
+function nameFor(chats: Chat[], message: string | null): string {
+  const about = plainName((message ?? '').slice(0, 200));
+  const name = (about ? `Terminal: ${about}` : 'Terminal').slice(0, NAME_MAX).trim().replace(/[\ud800-\udbff]$/, '');
+  const taken = new Set(chats.map((c) => nameKey(c.name)));
+  for (let i = 1; ; i++) {
+    const next = i === 1 ? name : `${name.slice(0, NAME_MAX - 4)} ${i}`;
+    if (!taken.has(nameKey(next))) return next;
+  }
+}
+
+async function openChat(engine: Engine, start: OrchStart, place: { project: Project; taskId: Id | null }, home: string): Promise<{ chat: Chat; text: string }> {
+  const { project, taskId } = place;
+  const { accounts, tasks, chats, ownScreen } = engine.snapshot();
+  const { account, note } = accountFor(accounts, start, home);
+  const cwd = tasks.find((t) => t.id === taskId)?.worktreePath ?? project.repoPath;
+  if (!startsOnScreen(ownScreen, account.provider, { cwd }, project)) {
+    throw new Error(
+      ownScreen[account.provider]
+        ? `Gemini chats in a task run without a screen. Run orch agy in ${project.repoPath}, or open the chat in the app.`
+        : `Setup has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
+    );
+  }
+  const chat = (await engine.handleCommand({
+    id: '',
+    type: 'open_chat',
+    projectId: project.id,
+    taskId,
+    parentId: null,
+    name: nameFor(chats, start.message),
+    accountId: account.id,
+    ...modelFor(account, start, engine.rulesFor(project.id, taskId).defaults),
+    permissionMode: 'manual', // it asks first, as both CLIs do by themselves; the user can change it on the screen
+    firstMessage: start.message?.trim() || null,
+  })) as Chat;
+  return { chat, text: `"${chat.name}" on ${account.name}${note}, in ${cwd}. It reads only, like every chat that does not write a task's code. Ctrl+\\ leaves it running in the app.` };
+}
+
+export async function openDoor(options: DoorOptions): Promise<Door | null> {
+  const { engine, dataDir } = options;
+  const home = options.home ?? os.homedir();
+  const log = options.log ?? (() => {});
+  const refusal = options.refusal ?? callerRefusal;
+  const socketPath = doorPath(dataDir);
+  if (!pathFits(socketPath)) {
+    log('the orch command cannot be used: the path of the data folder is too long for a socket');
+    return null;
+  }
+  const dir = doorDir(dataDir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid!()) throw new Error('The folder of the orch door is not the user\'s.');
+  chmodSync(dir, 0o700);
+  rmSync(socketPath, { force: true }); // of an engine that was killed: the data folder's lock is ours
+
+  const visits = new Set<(end: FromDoor) => void>();
+
+  const visit = (socket: net.Socket): void => {
+    let state: 'new' | 'busy' | 'asks' | 'open' | 'over' = 'new';
+    let start: OrchStart;
+    let chatId: Id | null = null;
+    let error = ''; // the chat's last one
+    let unsubscribe = (): void => {};
+    let timer: NodeJS.Timeout | undefined;
+    const within = (ms: number, then: () => void) => {
+      clearTimeout(timer);
+      timer = setTimeout(then, ms);
+      timer.unref();
+    };
+    const send = (m: FromDoor): void => {
+      if (socket.writable) socket.write(`${JSON.stringify(m)}\n`);
+    };
+    const viewer: Viewer = {
+      send: (e) => e.type === 'screen' && e.chatId === chatId && send({ type: 'screen', data: e.data, ...(e.start ? { start: e.start } : {}), ...(e.size ? { size: e.size } : {}) }),
+      waiting: () => socket.writableLength,
+    };
+    const leave = (): void => {
+      state = 'over';
+      clearTimeout(timer);
+      unsubscribe();
+      engine.screens.left(viewer);
+      visits.delete(finish);
+    };
+    const finish = (end: FromDoor): void => {
+      if (state === 'over') return;
+      leave();
+      send(end);
+      socket.end();
+      setTimeout(() => socket.destroy(), 2_000).unref();
+    };
+    const refuse = (why: string): void => finish({ type: 'end', ok: false, text: why });
+    visits.add(finish);
+
+    // Has the CLI ended? One that is started again has the state 'starting' until it runs.
+    const look = (chat: Chat): void => {
+      clearTimeout(timer);
+      const name = `"${chat.name}"`;
+      if (chat.removedAt) return finish({ type: 'end', ok: true, text: `${name} was removed in the app.` });
+      if (chat.runs || chat.state === 'starting') return;
+      if (chat.state === 'crashed') return within(ERROR_MS, () => refuse(`${name} ended with an error, and is in the app${error ? `: ${oneLine(error)}` : '.'}`));
+      const ended = () => finish({ type: 'end', ok: true, text: `${name} ended. It is in the app, where you can go on with it.` });
+      if (chat.state === 'stopped') ended();
+      else within(NO_CLI_MS, ended);
+    };
+    const onEvent = (e: EngineEvent): void => {
+      if (e.type === 'chat' && e.chat.id === chatId) look(e.chat);
+      else if (e.type === 'transcript' && e.event.chatId === chatId && e.event.item.type === 'error') error = e.event.item.text;
+      else if (e.type === 'snapshot' && !e.state.chats.some((c) => c.id === chatId)) finish({ type: 'end', ok: true, text: 'Its project was removed in the app.' });
+    };
+
+    const begin = async (add: string | null): Promise<void> => {
+      const project = add ? await addProject(engine, add) : null;
+      const place = project ? { project, taskId: null } : await placeOf(engine, start.cwd, home);
+      if (state === 'over') return;
+      if ('add' in place) {
+        const problem = (await repoProblem(place.add)) ?? (engine.removedProjectAt(place.add) ? null : (await listBranches(place.add, null, false)).problem);
+        if (problem) return refuse(problem);
+        folder = place.add;
+        state = 'asks';
+        within(ANSWER_MS, () => refuse('Nobody answered, so nothing was opened.'));
+        return send({ type: 'ask_project', folder });
+      }
+      const { chat, text: about } = await openChat(engine, start, place, home);
+      log(`a terminal opened chat ${chat.id.slice(0, 8)} with orch`);
+      if ((state as string) === 'over') return; // the chat goes on in the app
+      chatId = chat.id;
+      state = 'open';
+      send({ type: 'opened', text: about });
+      unsubscribe = engine.onEvent(onEvent);
+      engine.screens.open(chat.id, viewer, { cols: start.cols, rows: start.rows });
+      look(chat);
+    };
+    let folder: string | null = null;
+
+    const onLine = (line: string): void => {
+      if (state === 'over') return;
+      const m = readMessage(line);
+      if (state === 'open' && chatId && m) {
+        try {
+          if (m.type === 'keys') return engine.screens.type(chatId, m.data, viewer);
+          if (m.type === 'size') return engine.screens.resize(chatId, m.cols, m.rows, viewer);
+          if (m.type === 'focus') return engine.screens.focus(chatId, viewer);
+        } catch {
+          return; // its CLI does not run just now
+        }
+      }
+      let next: () => Promise<void>;
+      if (state === 'new' && m?.type === 'start') {
+        next = async () => {
+          const why = await refusal(socket);
+          if (why) {
+            log('the orch door refused a call: from a chat of the app, or from no terminal');
+            return refuse(why);
+          }
+          start = checkedStart(m);
+          return begin(null);
+        };
+      } else if (state === 'asks' && m?.type === 'add_project') next = () => begin(folder);
+      else return refuse(NOT_UNDERSTOOD);
+      state = 'busy';
+      clearTimeout(timer);
+      next().catch((err: unknown) => refuse(err instanceof Error ? oneLine(err.message) : 'It did not work.'));
+    };
+
+    const decoder = new StringDecoder('utf8');
+    const read = lineReader(onLine, LINE_MAX);
+    socket.on('data', (chunk) => {
+      if (state === 'over') return;
+      if (!read(decoder.write(chunk))) socket.destroy();
+    });
+    socket.on('error', () => {}); // 'close' follows
+    socket.on('close', () => state !== 'over' && leave());
+    within(START_MS, () => refuse('The orch command said nothing.'));
+    if (visits.size > MAX_OPEN) refuse(`The app shows its chats in ${MAX_OPEN} terminals at most.`);
+  };
+
+  const server = net.createServer(visit);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+  server.on('error', (err) => log(`the orch door failed: ${appError(err)}`));
+  chmodSync(socketPath, 0o600);
+  return {
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        for (const finish of [...visits]) finish({ type: 'end', ok: false, text: 'Orchestrator closed, and its chats stopped. You can go on with this one in the app.' });
+      }),
+  };
+}
