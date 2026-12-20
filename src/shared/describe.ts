@@ -38,6 +38,7 @@ function describe(name: string, input: unknown, line: (text: string) => string):
   if (name.endsWith('__open_chat')) return `Opening ${who(i.name, 'a chat')}`;
   if (name.endsWith('__interrupt')) return `Interrupting ${who(i.chat, 'another chat')}`;
   if (name.endsWith('__list_chats')) return 'Looking up the other chats';
+  if (name.endsWith('__need_user')) return typeof i.what === 'string' ? `Asking you: ${line(i.what)}` : 'Asking you';
   if (name.startsWith('mcp__')) return `Using ${name.split('__')[1] ?? name}`;
   return `Using ${name}`;
 }

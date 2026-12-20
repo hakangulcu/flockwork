@@ -144,6 +144,33 @@ async function hasLanded(repo: string, { head, base }: MergeCommits): Promise<bo
   return landedBefore.get(key)!;
 }
 
+// The last commit of the branch's own, by the branch's log; null when it has none: it was only made, reset, or moved along
+// with its base. (A branch that took the base's commits is in the base too, and no work of it was merged.)
+async function ownWork(t: TaskBranch, base: string): Promise<string | null> {
+  const log = (await git(t.repoPath, ['log', '-g', '--format=%H %gs', `refs/heads/${t.branch}`])).out.split('\n');
+  const bases = [t.baseBranch, base, `refs/heads/${t.baseBranch}`, `refs/remotes/${base}`];
+  const own = log.slice(0, -1).find((line) => {
+    const [, commit, how] = /^(\w+) ?(.*)$/.exec(line)!;
+    if (/^(reset|branch): /.test(how!)) return false;
+    const onto = /\(finish\).* onto (\w+)$/.exec(how!); // a rebase that left nothing of the branch's own
+    if (onto) return onto[1] !== commit;
+    const from = /^(?:merge|pull) ([^:]*):/.exec(how!);
+    return !from?.[1]!.split(' ').some((word) => bases.includes(word));
+  });
+  return own?.split(' ')[0] ?? null;
+}
+
+// Whether the base has the branch's own work, and up to which commit. What is uncommitted in the worktree says nothing
+// here. Reads only, and asks no remote.
+export async function mergedWork(t: TaskBranch): Promise<{ work: string | null; merged: boolean }> {
+  const { base, baseRef } = await baseOf(t);
+  const at = { head: await commitOf(t.repoPath, `refs/heads/${t.branch}`), base: await commitOf(t.repoPath, baseRef) };
+  const work = at.head && at.base ? await ownWork(t, base) : null;
+  // Also the work itself: a reset may have dropped it from the branch.
+  const merged = !!work && (await hasLanded(t.repoPath, at)) && (work === at.head || (await hasLanded(t.repoPath, { ...at, head: work })));
+  return { work, merged };
+}
+
 // The base as it counts here: with a remote it is the remote's, as last fetched.
 async function baseOf(t: TaskBranch): Promise<{ remote: string | null; base: string; baseRef: string }> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
@@ -194,10 +221,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const unsaved = [...files.changed, ...files.hidden];
   if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit');
 
-  if (await hasLanded(repo, at)) {
-    const first = (await git(repo, ['log', '-g', '--format=%H', `refs/heads/${t.branch}`])).out.split('\n').at(-1);
-    return { ...state, step: head === first ? 'empty' : 'landed' };
-  }
+  if (await hasLanded(repo, at)) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
   const merged = state.behind ? await foresee(repo, at.base, head, GIT_LIMITS.write) : null;
   state.conflicts = some(merged?.conflicts ?? []);
 

@@ -105,7 +105,7 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
         </Box>
       );
     case 'landed':
-      return <Box title={`${m.branch} is in ${m.base}`} text="Finish the task when you are done with it." />;
+      return <Box title={`${m.branch} is in ${m.base}`} text="Finish task, below, closes it when you are done with it." />;
     case 'ready':
     case 'pushed': {
       const push = m.way === 'push';

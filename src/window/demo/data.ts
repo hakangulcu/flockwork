@@ -135,7 +135,7 @@ export function makeDemo(now = Date.now()): DemoData {
     task('t-search', 'p-docs', 'Search page', 'search-page', 60, { coderChatId: 'c-ui', codeBranch: 'task/search-page-ui' }),
     task('t-links', 'p-docs', 'Check broken links', 'broken-links', 400, { status: 'done' }),
     task('t-totals', 'p-shop', 'Fix checkout totals', 'fix-checkout-totals', 50, { coderChatId: 'c-code' }),
-    task('t-schema', 'p-shop', 'New order schema', 'new-order-schema', 40, { coderChatId: 'c-scode' }),
+    task('t-schema', 'p-shop', 'New order schema', 'new-order-schema', 40, { coderChatId: 'c-scode', merged: { head: 'a1', at: ago(2) } }),
     task('t-refund', 'p-shop', 'Refund rounding', 'refund-rounding', 3, {
       status: 'suggested',
       worktreePath: null,
@@ -258,7 +258,9 @@ export function makeDemo(now = Date.now()): DemoData {
     }),
     chat('c-research', 'Research', 'acc-gemini', 'p-shop', 't-schema', 'c-schema', 'gemini-4-neon', 'high', 'idle', 38, 'old schema'),
     chat('c-scode', 'Coder', 'acc-personal', 'p-shop', 't-schema', 'c-schema', 'sonnet-5.5', 'high', 'idle', 9, 'schema files', { isCoder: true }),
-    chat('c-data', 'Payments data', 'acc-work', 'p-shop', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'payments tools, order fields'),
+    chat('c-data', 'Payments data', 'acc-work', 'p-shop', null, null, 'sonnet-5.5', 'medium', 'idle', 27, 'payments tools, order fields', {
+      needs: [{ id: 'need-1', what: 'Allow me to export the orders of last month', mergeOf: null, at: ago(4) }],
+    }),
     // Billing worker
     chat('c-blead', 'Billing lead', 'acc-work', 'p-billing', 't-retry', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'billing rules', {
       waitingFor: 'c-schema',

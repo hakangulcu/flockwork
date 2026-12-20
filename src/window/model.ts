@@ -64,6 +64,13 @@ export const STATE_DOT: Record<ChatState, string> = {
 export const isQuiet = (c: Chat) => c.quietSince !== null;
 // Its turn goes on only with the user's answer: a permission or a question.
 export const awaitsAnswer = (c: Chat) => c.state === 'needs_permission' || c.state === 'asked_you';
+// What it said it waits for the user to do: the newest, and how many more.
+export const needOf = (c: Chat): string | null => {
+  const n = c.needs?.length ?? 0;
+  return n ? `Needs you: ${c.needs![n - 1]!.what}${n > 1 ? ` · and ${n - 1} more` : ''}` : null;
+};
+// That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
+export const restsOnYou = (c: Chat) => !!c.needs?.length && (c.state === 'idle' || c.state === 'finished_unread' || c.state === 'waiting_for_chat');
 // At work now. One that waits for the user on its screen, such as at the question whether it may trust the folder, is not.
 export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
 // Chats that would stop if the app quit now.
@@ -411,15 +418,15 @@ export class Model {
   }
   // The dot and the words for a chat's state; while disconnected the state is not known.
   dot(c: Chat): string {
-    return this.offline ? 'offline' : isQuiet(c) || c.screenWaits ? 'waiting' : STATE_DOT[c.state];
+    return this.offline ? 'offline' : isQuiet(c) || c.screenWaits || restsOnYou(c) ? 'waiting' : STATE_DOT[c.state];
   }
   label(c: Chat): string {
-    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.screenWaits ? 'Needs you' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
+    return this.offline ? 'State not known while disconnected' : isQuiet(c) ? 'No sign' : c.screenWaits || restsOnYou(c) ? 'Needs you' : c.stopping && c.state === 'stopped' ? 'Stopping' : STATE_LABEL[c.state];
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
     if (this.offline) return false;
-    if (awaitsAnswer(c) || c.screenWaits) return true;
+    if (awaitsAnswer(c) || c.screenWaits || c.needs?.length) return true;
     const trouble = troubleOf(c);
     if (trouble) return !this.seen.includes(trouble);
     return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
@@ -505,7 +512,9 @@ export class Model {
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
     // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
     const waits = this.offline || isRunning(c) ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
-    const doing = this.doing(c, items, open[0] ?? null, asks[0] ?? null);
+    const need = this.offline ? null : needOf(c);
+    const does = need && restsOnYou(c) ? null : this.doing(c, items, open[0] ?? null, asks[0] ?? null);
+    const doing = [does, need].filter(Boolean).join(' · ');
     const info: ChatInfo = { doing: waits ? `${waits} message${waits > 1 ? 's wait' : ' waits'} · ${doing}` : doing, open, asks, jobs };
     this.info.set(c.id, info);
     return info;

@@ -115,6 +115,18 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
 }
 
 // Instead of an empty transcript: what the chat was given while its CLI still starts.
+// What the chat said it waits for. A message to it closes these too; Done closes one without a word to the chat.
+export function Needs({ c, run }: { c: Chat; run: Run }) {
+  return c.needs?.map((n) => (
+    <div key={n.id} className="ro" role="status">
+      <button className="mini" title="Takes this away. The chat gets no message: write to it when it should go on." onClick={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
+        Done
+      </button>
+      Needs you: {n.what}
+    </div>
+  ));
+}
+
 export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loading?: boolean }) {
   if (c.lastTurnAt) return <p className="note">{loading ? 'Loading the chat…' : 'No messages yet.'}</p>;
   const given = model.messages.filter((m) => m.to === c.id && (m.kind === 'user' || m.kind === 'ask' || m.kind === 'tell'));

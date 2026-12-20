@@ -174,6 +174,21 @@ describe('chats that need the user', () => {
   };
   const look = (s: ClientState, at: string | null, seen: readonly string[] = []) => seenNow(seen, s.app!.chats, at);
 
+  it('are those that said what they wait for: shown in place of a rest, and behind the work of one that works', () => {
+    const need = (what: string) => ({ id: what, what, mergeOf: null, at });
+    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-code')!;
+    const with_ = (state: ChatState, ...whats: string[]) => reduce(start(), { type: 'chat', chat: { ...coder(start()), state, needs: whats.map(need) } });
+    const shown = (s: ClientState) => {
+      const m = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
+      return [m.needsYou(coder(s)), m.dot(coder(s)), m.label(coder(s)), m.infoOf(coder(s)).doing];
+    };
+    for (const rest of ['idle', 'finished_unread', 'waiting_for_chat'] as const) expect(shown(with_(rest, 'Allow the deploy'))).toEqual([true, 'waiting', 'Needs you', 'Needs you: Allow the deploy']);
+    expect(shown(with_('idle', 'Sign in', 'Merge it', 'Allow the deploy'))[3]).toBe('Needs you: Allow the deploy · and 2 more');
+    const [counts, dot, label, doing] = shown(with_('working', 'Allow the deploy'));
+    expect([counts, dot, label]).toEqual([true, 'working', 'Working']);
+    expect(doing).toMatch(/^(?!Needs you).+ · Needs you: Allow the deploy$/);
+  });
+
   it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {
     expect(needs(setState(start(), 'needs_permission'))).toBe(true);
     const idle = setState(start(), 'idle');

@@ -168,6 +168,23 @@ export async function remoteBranches(repo: string, remote: string, timeoutMs = L
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
 }
 
+// Fetches the base branch when the remote's has moved; without a remote there is nothing to do. Throws when the remote does
+// not answer. Nothing it runs asks for a password, and it leaves no trace but the fetched branch.
+export async function refreshBase(repo: string, base: string, signal?: AbortSignal): Promise<void> {
+  const remote = await remoteOf(repo, base);
+  if (!remote) return;
+  const env = await quietSsh(repo);
+  const ref = `refs/heads/${base}`;
+  const tracking = `refs/remotes/${remote}/${base}`;
+  const r = await git(repo, ['ls-remote', '--end-of-options', remote, ref], { env, signal, limitMs: LS_REMOTE_TIMEOUT_MS });
+  if (!r.ok) throw new Error(r.err);
+  const tip = r.out.split('\n').find((l) => l.endsWith(`\t${ref}`))?.split('\t')[0];
+  if (!tip || tip === (await git(repo, ['rev-parse', '--verify', '--quiet', tracking])).out) return;
+  const quiet = ['--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules'];
+  const f = await git(repo, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', ...quiet, '--end-of-options', remote, `+${ref}:${tracking}`], { env, signal, limitMs: GIT_LIMITS.fetch });
+  if (!f.ok) throw new Error(f.err);
+}
+
 // Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: repoProblem says
 // so); otherwise why not, with the branches it has.
 export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {

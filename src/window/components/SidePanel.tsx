@@ -7,7 +7,7 @@ import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, clock, describeTool, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
-import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
+import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
 import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
@@ -153,6 +153,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         </p>
       </header>
       {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
+      <Needs c={c} run={run} />
       {agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={agentId} onAgent={props.agents.onAgent} />
       ) : term && hasScreen(model, c) ? (

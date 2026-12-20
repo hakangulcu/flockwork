@@ -145,7 +145,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .permit{margin:2px 0 12px;padding:8px 10px;background:var(--needbg);border-radius:6px}.permit p{color:var(--need);font-weight:600;font-size:12px;margin-bottom:4px}
 .permit code{display:block;font:11.5px var(--mono);margin-bottom:8px;overflow-wrap:anywhere}.permit div{display:flex;gap:6px}
 .row.tool{font:11.5px var(--mono);color:var(--soft);margin-bottom:6px}.row.err{color:var(--bad)}.row.think{color:var(--soft);font-style:italic}
-.ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
+.ro .mini{float:right;margin:-2px 0 0 8px;color:var(--ink)}.ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
 .status .lim{display:flex;gap:6px;align-items:center}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
 .st.offline{border-style:dashed;border-color:var(--gray)}
@@ -176,7 +176,7 @@ label small{display:block;font-size:12px;margin-top:3px}
 .sure p{line-height:1.5}.sure p+p{margin-top:8px}.sure code{font:11.5px var(--mono);word-break:break-all}.sure .end{margin-top:14px}
 .tag.ro2{border-color:var(--need);color:var(--need);font-family:var(--font)}
 .err{color:var(--bad);font-size:12px;grid-column:1/-1}
-.mini.go{background:var(--btn);border-color:var(--btn);color:#fff}.mini.go:hover{filter:brightness(1.12)}.mini:disabled,.btn:disabled{opacity:.5;cursor:default}
+.mini.merged{color:var(--ok);border-color:var(--ok)}.mini.go{background:var(--btn);border-color:var(--btn);color:#fff}.mini.go:hover{filter:brightness(1.12)}.mini:disabled,.btn:disabled{opacity:.5;cursor:default}
 @media (max-width:1080px){.side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;box-shadow:-6px 0 18px rgb(0 0 0/.2)}}
 @media (max-width:1240px){.status .jobs{display:none}}
 @media (max-width:1080px){.status .wk{display:none}.acts{gap:4px;padding:0 8px 0 16px}.acts .btn{padding:0 8px}}

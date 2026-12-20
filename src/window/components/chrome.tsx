@@ -176,6 +176,11 @@ export function Tree(props: {
                   <Icon name="branch" />
                   <span className="n">{t.name}</span>
                   {t.status === 'suggested' && <span className="q">Suggested</span>}
+                  {t.merged && (
+                    <span className="q" title={`Its work is in ${t.baseBranch}`}>
+                      Merged
+                    </span>
+                  )}
                 </button>
                 {roots.map((c) => leaf(c, 1))}
               </div>
