@@ -589,7 +589,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
           <>
             <label>
               Name
-              <input value={customName} placeholder={single.title} onChange={(e) => setCustomName(e.target.value)} />
+              <input value={customName} placeholder={single.name ?? single.title} onChange={(e) => setCustomName(e.target.value)} />
             </label>
             <label>
               What it knows

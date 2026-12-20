@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT, permissionLabel } from '../../shared/local';
-import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, accountBlocked, alternateModel, effectiveRules, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
@@ -163,6 +163,34 @@ export function Needs({ c, run }: { c: Chat; run: Run }) {
         Done
       </button>
       Needs you: {n.what}
+    </div>
+  ));
+}
+
+// Chats outside the app that this outside chat called.
+export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  return c.called?.map((x) => (
+    <div key={x.sessionId} className="ro live" role="status">
+      <button className="mini" title="Do not offer this chat again" onClick={() => void run({ type: 'ignore_called', chatId: c.id, sessionId: x.sessionId })}>
+        No
+      </button>
+      <button
+        className="mini"
+        title="Adds it to this project and follows it live"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void run({ type: 'import_chats', projectId: c.projectId, taskId: null, items: [{ accountId: x.accountId, sessionId: x.sessionId }] })
+            .then((r) => setFailed((r as ImportChatsResult | null)?.failed[0]?.error ?? ''))
+            .catch(() => {})
+            .finally(() => setBusy(false));
+        }}
+      >
+        Add
+      </button>
+      {model.account(x.accountId).provider === 'gemini' ? 'Gemini' : 'Claude'} chat “{x.title}” was called from here. {failed}
     </div>
   ));
 }

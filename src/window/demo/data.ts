@@ -284,6 +284,12 @@ export function makeDemo(now = Date.now()): DemoData {
     }),
     chat('c-style', 'Style guide', 'acc-personal', 'p-docs', null, null, 'opus-5.5', 'high', 'asked_you', 61, 'docs tone, wording rules'),
     // CLI
+    chat('c-out', 'Config migration', 'acc-work', 'p-cli', null, null, 'opus-5.5', 'high', 'working', 33, 'YAML config, migration script', {
+      openElsewhere: true,
+      warmUntil: null,
+      step: { text: 'Running npm test -- config', since: ago(0.4) },
+      called: [{ accountId: 'acc-gemini', sessionId: 'ex-5', title: 'Review the eval rubric' }],
+    }),
     chat('c-cli', 'CLI helper', 'acc-personal', 'p-cli', null, null, 'sonnet-5.5', 'medium', 'finished_unread', 18, 'config loader, flag parser', {
       unread: true,
       warmUntil: later(3),
@@ -584,6 +590,15 @@ export function makeDemo(now = Date.now()): DemoData {
   });
 
   // CLI transcripts
+  const todos = (done: number): TranscriptItem =>
+    tool(`o-t${done}`, 'TodoWrite', { todos: ['Read the loader', 'Accept YAML', 'Migrate old files'].map((content, i) => ({ content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })) });
+  say('c-out', 9, you('Move the config loader to YAML and migrate the old files.'), me('I will read the loader first, then change it and its tests.'), todos(0), done('o-t0', 'Todos have been modified'));
+  say('c-out', 8, tool('o-r', 'Read', { file_path: 'src/config.ts' }), done('o-r', Array.from({ length: 84 }, (_, i) => `line ${i + 1}`).join('\n')), tool('o-a', 'Task', { description: 'Find every config reader', prompt: 'Who reads the config?' }));
+  say('c-out', 7, tool('o-a1', 'Grep', { pattern: 'loadConfig', path: 'src' }, 'o-a'), done('o-a1', 'src/cli.ts\nsrc/run.ts'), done('o-a', 'Two files read it: src/cli.ts and src/run.ts.'));
+  say('c-out', 3, tool('o-e', 'Edit', { file_path: 'src/config.ts' }), done('o-e', 'updated', [
+    { path: 'src/config.ts', created: false, truncated: false, hunks: [{ oldStart: 8, newStart: 8, lines: [' export function loadConfig(file: string) {', '-  return JSON.parse(readFileSync(file, "utf8"));', '+  return parseYaml(readFileSync(file, "utf8"));', ' }'] }] },
+  ]), todos(2), done('o-t2', 'Todos have been modified'));
+  say('c-out', 0.4, me('The loader reads YAML now. I run its tests.'), tool('o-b', 'Bash', { command: 'npm test -- config' }));
   say('c-cli', 15, you('Why does the CLI skip empty config files?'));
   say('c-cli', 13, me('The loader stops at the first missing key, so empty files never reach the parser.'), end());
 

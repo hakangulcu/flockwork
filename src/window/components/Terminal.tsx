@@ -7,7 +7,7 @@ import { workingAgents } from '../agents';
 import { appWords, readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
-import { buildRows, duration, mainArg, onlyLooks, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
+import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
 import { sayIn, useBeside } from '../state/live';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
 import { accColor } from './icons';
@@ -174,7 +174,7 @@ export function Terminal(props: {
         box.current?.querySelector<HTMLElement>('.say textarea')?.focus({ preventScroll: true });
       }}
     >
-      <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} after={stops && <Working key={c.id} model={model} c={c} />} />
+      <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
       <Composer
         term
         model={model}
@@ -257,6 +257,7 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
   const [open, setOpen] = useUnfolded(`${t.key}:input`);
   const arg = shortPath(mainArg(t.name, t.input));
   const took = t.subagent || Date.parse(t.endAt ?? t.at) - Date.parse(t.at) >= 10_000 ? duration(t.at, t.endAt) : '';
+  const todos = todosOf(t.name, t.input);
   const lines = t.result ? t.result.trimEnd().split('\n').length : 0;
   // What a file holds or a search found is for the chat; the user sees how much it was.
   const quiet = t.status === 'ok' && (t.diffs.length > 0 || (onlyLooks(t.name) && lines > 2));
@@ -267,9 +268,25 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
       </span>
       <div>
         <button className="one" aria-expanded={open} title={open ? 'Less' : 'The whole input'} onClick={() => setOpen(!open)}>
-          <b>{t.subagent ? 'Agent' : toolName(t.name)}</b>({t.subagent?.description || arg})
+          {todos ? (
+            <b>Update Todos</b>
+          ) : (
+            <>
+              <b>{t.subagent ? 'Agent' : toolName(t.name)}</b>({t.subagent?.description || arg})
+            </>
+          )}
         </button>
         {open && <pre className="dim">{inputOf(t)}</pre>}
+        {todos && (
+          <Out>
+            {todos.map((d, i) => (
+              <div key={i} className={`todo ${d.status}`}>
+                <span>{d.status === 'completed' ? '☒' : '☐'}</span>
+                {d.text}
+              </div>
+            ))}
+          </Out>
+        )}
         {t.children.length > 0 && <Calls id={t.key} items={t.children} run={run} />}
         {t.diffs.map((d, i) => (
           <DiffView key={d.path + i} id={`${t.key}:d${i}`} diff={d} />
@@ -281,7 +298,7 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
             ))}
           </div>
         )}
-        {t.result && !(quiet && t.diffs.length > 0) && (
+        {t.result && !(quiet && t.diffs.length > 0) && !(todos && t.status === 'ok') && (
           <Out bad={t.status === 'failed'}>
             <Folded plus id={`${t.key}:out`} text={t.result.trimEnd()} lines={quiet ? 0 : OUT_LINES} />
           </Out>
@@ -313,7 +330,7 @@ function Calls({ id, items, run }: { id: string; items: ToolItem[]; run: Run }) 
   );
 }
 
-// "✻ Running npm test… 42 s · esc to stop", at the end while the chat is in a turn.
+// "✻ Running npm test… 42 s · esc to stop", at the end while the chat is in a turn; of an outside chat always.
 function Working({ model, c }: { model: Model; c: Chat }) {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -321,16 +338,25 @@ function Working({ model, c }: { model: Model; c: Chat }) {
     return () => clearInterval(t);
   }, []);
   const events = model.transcripts[c.id] ?? [];
-  const since = events[events.findLastIndex((e) => e.item.type === 'turn_end') + 1]?.at ?? c.step?.since;
+  // An outside CLI writes no line for what it does now: its step says what, and since when.
+  const since = c.openElsewhere ? c.step?.since : (events[events.findLastIndex((e) => e.item.type === 'turn_end') + 1]?.at ?? c.step?.since);
   const waits = c.waitingFor && model.chat(c.waitingFor);
   const what = c.quietSince ? model.longStep(c) : waits ? `Waiting for ${waits.name}` : (c.step?.text ?? 'Working');
   const shown = since && duration(since, new Date().toISOString()).replace(/\.\d/, '');
+  if (c.openElsewhere && c.state !== 'working') {
+    return (
+      <div className="ln1 dim" role="status">
+        <span className="sign">✻</span>
+        <div>At rest</div>
+      </div>
+    );
+  }
   return (
     <div className="ln1 busy" role="status">
       <span className="sign">✻</span>
       <div>
         {what}… {shown}
-        {!c.shell && ' · esc to stop'}
+        {!c.shell && !c.openElsewhere && ' · esc to stop'}
       </div>
     </div>
   );

@@ -13,6 +13,14 @@ import { PermissionCard, type Run } from './chat';
 export const hasScreen = (model: Model, c: Chat): boolean =>
   !c.openElsewhere && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
 
+// A Gemini chat that ran outside while it is on show here may be one of many background runs of a script: a CLI of the app
+// between two of them would hold its session. It starts when the user wants it, or opens the chat the next time.
+export function useFollowed(model: Model, c: Chat): boolean {
+  const followed = useRef<Id | null>(null);
+  if (c.openElsewhere) followed.current = c.id;
+  return followed.current === c.id && model.account(c.accountId).provider === 'gemini';
+}
+
 // Dark in both themes, as the CLI's colours are made for it.
 const THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
@@ -29,6 +37,7 @@ export function Screen(props: {
   model: Model;
   c: Chat;
   run: Run;
+  rests: boolean; // does not start by itself
   draft: string;
   onDrafted(): void;
   onAnswered(chatId: Id, requestId: string): void;
@@ -36,7 +45,7 @@ export function Screen(props: {
 }) {
   const { model, c, run } = props;
   const [failed, setFailed] = useState(false);
-  const starts = !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
+  const starts = !props.rests && !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
   const start = () => run({ type: 'restart_chat', chatId: c.id }).catch(() => setFailed(true));
   useEffect(() => {
     if (starts) void start();

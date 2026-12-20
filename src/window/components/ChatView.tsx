@@ -7,11 +7,11 @@ import { workingAgents } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
-import { ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
+import { Called, ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
 import { Agents } from './Agents';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
-import { Screen, hasScreen } from './Screen';
+import { Screen, hasScreen, useFollowed } from './Screen';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 import { Transcript } from './Transcript';
 
@@ -132,6 +132,7 @@ export function ChatView(props: {
     }
   };
 
+  const rests = useFollowed(model, c);
   const terminal = <Terminal model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
   return (
     <section className="cv" aria-label={`Chat ${c.name}, full size`}>
@@ -162,13 +163,14 @@ export function ChatView(props: {
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
-      {c.openElsewhere && <div className="ro">Open elsewhere. Followed live, read only until you close it there.</div>}
+      {c.openElsewhere && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {props.agents.agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />
       ) : props.term && hasScreen(model, c) ? (
-        <Screen model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
+        <Screen model={model} c={c} run={run} rests={rests} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>
       ) : props.term ? (

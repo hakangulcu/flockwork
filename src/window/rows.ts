@@ -225,6 +225,12 @@ export function toolName(name: string): string {
   return m ? `${m[2]} (${m[1]})` : name;
 }
 
+// The list that Claude's TodoWrite sets.
+export function todosOf(name: string, input: unknown): { text: string; status: string }[] | null {
+  const todos = name === 'TodoWrite' && (input as { todos?: unknown } | null)?.todos;
+  return Array.isArray(todos) ? todos.map((t) => ({ text: String(t?.content ?? ''), status: String(t?.status ?? 'pending') })) : null;
+}
+
 const KEYS = ['command', 'CommandLine', 'file_path', 'filePath', 'notebook_path', 'TargetFile', 'AbsolutePath', 'path', 'pattern', 'Pattern', 'Query', 'query', 'url', 'Url', 'description', 'prompt', 'to', 'name'];
 
 // The call's main argument: the command, the file, the pattern, the subagent's job.
