@@ -765,16 +765,33 @@ describe('claude adapter', () => {
         timestamp: '2026-12-02T10:00:07Z',
         message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Updated auth.ts.' }] },
       }),
+      // Compact summary must not appear as user text or enter userPrompts/title.
+      JSON.stringify({
+        type: 'user',
+        isCompactSummary: true,
+        cwd: '/work/app',
+        timestamp: '2026-12-02T10:00:08Z',
+        message: { role: 'user', content: 'This session is being continued from a previous conversation...' },
+      }),
+      // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
+      // while readClaudeTranscript's 2 MB tail still recovers it.
+      JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
     ];
     fs.writeFileSync(path.join(projects, 'main-1.jsonl'), bigLines.join('\n') + '\n');
+    // A staged copy in another project folder must not duplicate main-1 in listClaudeChats.
+    const stagedDir = path.join(home, '.claude', 'projects', '-work-wt');
+    fs.mkdirSync(stagedDir, { recursive: true });
+    fs.copyFileSync(path.join(projects, 'main-1.jsonl'), path.join(stagedDir, 'main-1.jsonl'));
 
     const acc = account('claude');
     const listed = await listClaudeChats(acc, home, new Set());
     expect(listed.map((c) => c.sessionId)).toEqual(['main-1']);
+    expect(listed[0]!.model).toBeNull();
 
     const tr = await readClaudeTranscript(acc, home, 'main-1');
     expect(tr).not.toBeNull();
     expect(tr!.truncated).toBe(true);
+    expect(tr!.model).toBe('claude-sonnet-5-5');
     expect(tr!.userPrompts).toEqual(['fix token refresh']);
     expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
     const result = tr!.entries[3]!.item;

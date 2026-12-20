@@ -224,8 +224,10 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **Import.** **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the
   current project's repository and worktrees. Sessions the app itself made (including removed chats) and subagent files
   are left out of the outside list. Pick one or several and put them in Shared or an open task: each joins the map with
-  its recent messages and a card built from its title, branch and recent prompts, and continues its session on the next
-  message. Nothing is written into the CLI's own session files.
+  its recent messages and a card built from its title, branch and recent prompts. A chat in Shared keeps its own folder;
+  a chat put into a task works in the task's worktree (Claude copies and forks the session there; Gemini starts fresh
+  with a summary of what was said). For a Claude chat still open in a terminal, you can copy it so you can write at once
+  or link it read-only until closed there. Original outside session files are never modified or deleted.
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
   its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**
@@ -248,9 +250,10 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.
 
-When a Claude chat moves to another Claude account, the app temporarily copies that one session's `.jsonl` file into
-the target config folder's `projects/` directory (without overwriting any existing file) and removes that copy once Claude
-has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
+When a Claude chat moves to another Claude account or is imported into a task's worktree, the app temporarily copies
+that one session's `.jsonl` file into the target folder under `projects/` (without overwriting any existing file) and
+removes that copy once Claude has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or
+agy's settings itself.
 
 ## Licence
 

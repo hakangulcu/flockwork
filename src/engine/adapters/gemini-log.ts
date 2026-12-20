@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
+import { capText, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
 import type { ImportedTranscript, ImportedTranscriptEntry } from './types.js';
@@ -86,36 +87,39 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
     const userPrompts: string[] = [];
     const pending: Call[] = [];
     let lastAt = mtime.toISOString();
+    let model: string | null = null;
 
     for (const line of lines) {
       const l = parseJson(line);
       if (!l) continue;
       if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
       const at = lastAt;
+      const seenModel = typeof l.model === 'string' ? l.model : typeof l.model_id === 'string' ? l.model_id : null;
+      if (seenModel) model = seenModel;
 
       if (l.type === 'USER_INPUT') {
         const raw = String(l.content ?? '');
         const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
         if (!words) continue;
         userPrompts.push(words);
-        entries.push({ at, item: { type: 'user_text', text: cap(words, TEXT_MAX), from: 'user' } });
+        entries.push({ at, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
       } else if (l.type === 'PLANNER_RESPONSE') {
         if (l.status === 'ERROR') continue;
         if (typeof l.thinking === 'string' && l.thinking.trim()) {
-          entries.push({ at, item: { type: 'thinking', text: cap(l.thinking, TEXT_MAX) } });
+          entries.push({ at, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
         }
         if (typeof l.content === 'string' && l.content.trim()) {
-          entries.push({ at, item: { type: 'assistant_text', text: cap(l.content, TEXT_MAX) } });
+          entries.push({ at, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
         }
         for (const call of callsIn(l, sessionId, server)) {
           pending.push(call);
-          entries.push({ at, item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args), subagentOf: null } });
+          entries.push({ at, item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null } });
         }
       } else if (l.type === 'GENERIC') {
         const call = pending.shift();
         if (!call) continue;
         const res = resultOf(call, l);
-        entries.push({ at, item: { ...res, text: cap(res.text, TOOL_TEXT_MAX) } });
+        entries.push({ at, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
       }
     }
 
@@ -123,7 +127,7 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
     }
-    return { entries, truncated, userPrompts };
+    return { entries, truncated, userPrompts, model };
   } finally {
     await handle.close();
   }
@@ -136,17 +140,4 @@ function parseJson(line: string): Json | null {
   } catch {
     return null;
   }
-}
-
-function cap(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
-}
-
-function sanitizeValue(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return value.length <= TOOL_TEXT_MAX ? value : `${value.slice(0, TOOL_TEXT_MAX)}…`;
-  if (depth >= 4 || value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeValue(v, depth + 1));
-  const out: Json = {};
-  for (const [k, v] of Object.entries(value as Json)) out[k] = sanitizeValue(v, depth + 1);
-  return out;
 }

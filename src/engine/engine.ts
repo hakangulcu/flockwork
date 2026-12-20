@@ -73,7 +73,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
-import { annotateExistingChats, defaultImportedCard, prepareImportTarget } from './import.js';
+import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget } from './import.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import {
@@ -4667,10 +4667,26 @@ export class Engine {
     return [...this.chats.values()].find((c) => c.accountId === accountId && c.sessionId === sessionId);
   }
 
-  // The removed project whose chat holds this session, if any: continuing it would make a second chat on one session.
+  // The removed project whose chat holds this session (directly or via importedFrom), if any.
   private outWithProject(accountId: Id, sessionId: string): Project | undefined {
-    const chat = [...this.removed.values()].find((c) => !c.removedAt && c.accountId === accountId && c.sessionId === sessionId);
+    const chat = [...this.removed.values()].find(
+      (c) =>
+        !c.removedAt &&
+        ((c.accountId === accountId && c.sessionId === sessionId) ||
+          (c.importedFrom?.accountId === accountId && c.importedFrom?.sessionId === sessionId)),
+    );
     return chat && this.removedProjects.get(chat.projectId);
+  }
+
+  // Active chat that already holds this session directly, via an imported copy, or a pending fork handoff.
+  private importHolder(accountId: Id, sessionId: string): Chat | undefined {
+    for (const c of this.chats.values()) {
+      if (c.accountId === accountId && c.sessionId === sessionId) return c;
+      if (c.importedFrom?.accountId === accountId && c.importedFrom?.sessionId === sessionId) return c;
+      const fork = !c.sessionId ? this.store.handoff(c.id)?.fork : undefined;
+      if (fork && fork.sourceAccountId === accountId && fork.sourceSessionId === sessionId) return c;
+    }
+    return undefined;
   }
 
   // A chat the user removed on its own that holds this session, if any.
@@ -5412,7 +5428,7 @@ export class Engine {
         this.assertRunnable(account);
         const out = this.outWithProject(account.id, cmd.sessionId);
         if (out) throw new Error(`That chat is in project "${out.name}", which was removed from the app: add its repository again to bring the chat back.`);
-        const holder = this.holder(account.id, cmd.sessionId);
+        const holder = this.importHolder(account.id, cmd.sessionId);
         if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
         const listed = await this.listExistingChats(cmd.accountId);
         return this.importOneChat(project, task, { accountId: cmd.accountId, sessionId: cmd.sessionId }, listed);
@@ -5496,7 +5512,7 @@ export class Engine {
       projects: [...this.projects.values()],
       openTasks: [...this.tasks.values()].filter((t) => t.status === 'open'),
       home: this.home,
-      inAppChat: (aid, sid) => this.holder(aid, sid)?.name ?? null,
+      inAppChat: (aid, sid) => this.importHolder(aid, sid)?.name ?? null,
       removedProject: (aid, sid) => this.outWithProject(aid, sid)?.name ?? null,
       removedChat: (aid, sid) => this.removedChat(aid, sid)?.name ?? null,
     });
@@ -5512,7 +5528,7 @@ export class Engine {
     this.assertRunnable(account);
     const out = this.outWithProject(account.id, item.sessionId);
     if (out) throw new Error(`That chat is in project "${out.name}", which was removed from the app: add its repository again to bring the chat back.`);
-    const holder = this.holder(account.id, item.sessionId);
+    const holder = this.importHolder(account.id, item.sessionId);
     if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
     if (item.coder) {
       if (!task) throw new Error('Only a chat inside a task can answer for the code.');
@@ -5521,81 +5537,114 @@ export class Engine {
     const existing = listed.find((e) => e.accountId === account.id && e.sessionId === item.sessionId);
     if (!existing) throw new Error(`No chat ${item.sessionId} on ${account.name}`);
 
-    const target = prepareImportTarget(account, existing, task, !!item.forkOpen);
-    if (!existsSync(target.cwd)) throw new Error(`Folder no longer exists: ${target.cwd}`);
+    const targetCwd = task?.worktreePath ?? existing.cwd;
+    if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
-    const taken = this.holder(account.id, item.sessionId);
+    const taken = this.importHolder(account.id, item.sessionId);
     if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
     if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
 
-    // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
-    const back = this.removedChat(account.id, item.sessionId);
-    const rawName = item.name?.trim() || back?.name || (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
-    const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && nameKey(c.name) === nameKey(n));
-    let name = rawName;
-    for (let n = 2; nameTaken(name); n++) name = `${rawName} (${n})`;
+    const target = prepareImportTarget(account, existing, task, !!item.forkOpen, this.home);
+    const detectedModel = existing.model ?? transcript?.model ?? null;
 
-    if (back) {
-      const chat = this.bringBack(back, { name, projectId: project.id, taskId, cwd: target.cwd, openElsewhere: target.openElsewhere });
-      if (item.knows?.trim()) {
-        chat.card = { ...chat.card, knows: item.knows.trim() };
+    try {
+      // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
+      const back = this.removedChat(account.id, item.sessionId);
+      const rawName = item.name?.trim() || back?.name || (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
+      const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && nameKey(c.name) === nameKey(n));
+      let name = rawName;
+      for (let n = 2; nameTaken(name); n++) name = `${rawName} (${n})`;
+
+      const finishHandoff = (chat: Chat) => {
+        if (target.fork) {
+          this.store.putHandoff(chat.id, { fork: target.fork });
+        } else if (target.needsBrief) {
+          const brief = buildImportBrief({
+            chat,
+            account,
+            project,
+            task,
+            existing,
+            transcript: this.store.lastTranscriptEvents(chat.id, 120),
+            historyPath: this.historyFileOf(account, existing.sessionId, existing.cwd),
+          });
+          this.store.putHandoff(chat.id, { brief });
+        } else {
+          this.store.dropHandoff(chat.id);
+        }
+      };
+
+      if (back) {
+        const chat = this.bringBack(back, { name, projectId: project.id, taskId, cwd: target.cwd, openElsewhere: target.openElsewhere });
+        if (target.isCopy) {
+          chat.sessionId = null;
+          chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
+        }
+        if (item.knows?.trim()) chat.card = { ...chat.card, knows: item.knows.trim() };
+        if (item.coder && task && !task.coderChatId) {
+          chat.isCoder = true;
+          task.coderChatId = chat.id;
+          this.saveTask(task);
+        }
+        this.saveChat(chat);
+        this.store.atomic(() => {
+          if (transcript?.entries.length) {
+            const lastAt = this.lastTranscriptAt(chat.id);
+            const fresh = transcript.entries.filter((e) => !lastAt || e.at > lastAt);
+            for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          }
+          finishHandoff(chat);
+          if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
+        });
+        return chat;
+      }
+
+      const isCoder = !!(item.coder && task && !task.coderChatId);
+      const chat = this.createChat({
+        name,
+        accountId: account.id,
+        projectId: project.id,
+        taskId,
+        parentId: null,
+        isCoder,
+        model: detectedModel ?? account.models[0]?.id ?? 'default',
+        effort: null,
+        // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
+        permissionMode: 'auto',
+        cwd: target.cwd,
+        sessionId: target.sessionId,
+        card: defaultImportedCard(existing, transcript, item.knows),
+        openReason: null,
+        openElsewhere: target.openElsewhere,
+      });
+      if (target.isCopy) {
+        chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);
       }
-      if (item.coder && task && !task.coderChatId) {
-        chat.isCoder = true;
+      if (isCoder && task) {
         task.coderChatId = chat.id;
-        this.saveChat(chat);
         this.saveTask(task);
       }
-      if (transcript?.entries.length) {
-        const lastAt = this.lastTranscriptAt(chat.id);
-        const fresh = transcript.entries.filter((e) => !lastAt || e.at > lastAt);
-        if (fresh.length) {
-          this.store.atomic(() => {
-            for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
-          });
+      this.store.atomic(() => {
+        if (transcript?.truncated) {
+          const at = transcript.entries[0]?.at ?? this.iso();
+          this.transcriptAt(chat.id, at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
         }
-      }
+        for (const e of transcript?.entries ?? []) this.transcriptAt(chat.id, e.at, e.item);
+        if (!detectedModel) {
+          this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
+        }
+        finishHandoff(chat);
+        if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
+      });
       return chat;
+    } catch (err) {
+      if (target.fork) removeStagedFork(target.fork.stagedPath, target.fork.sourcePath);
+      throw err;
     }
-
-    const isCoder = !!(item.coder && task && !task.coderChatId);
-    const chat = this.createChat({
-      name,
-      accountId: account.id,
-      projectId: project.id,
-      taskId,
-      parentId: null,
-      isCoder,
-      model: existing.model ?? account.models[0]?.id ?? 'default',
-      effort: null,
-      // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
-      permissionMode: 'auto',
-      cwd: target.cwd,
-      sessionId: target.sessionId,
-      card: defaultImportedCard(existing, transcript, item.knows),
-      openReason: null,
-      openElsewhere: target.openElsewhere,
-    });
-    if (isCoder && task) {
-      task.coderChatId = chat.id;
-      this.saveTask(task);
-    }
-    this.store.atomic(() => {
-      if (transcript?.truncated) {
-        const at = transcript.entries[0]?.at ?? this.iso();
-        this.transcriptAt(chat.id, at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
-      }
-      for (const e of transcript?.entries ?? []) this.transcriptAt(chat.id, e.at, e.item);
-      if (!existing.model) {
-        this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
-      }
-      if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
-    });
-    return chat;
   }
 }

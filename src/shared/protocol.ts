@@ -290,6 +290,8 @@ export interface Chat {
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
   moved?: ChatMoved | null;
+  // Set when imported as a fork or brief copy of an outside session, so the original counts as in the app.
+  importedFrom?: { accountId: Id; sessionId: string } | null;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.

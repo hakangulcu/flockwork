@@ -599,6 +599,7 @@ describe('gemini adapter', () => {
     const tr = await readGeminiTranscript(brain, 'parent-1');
     expect(tr).not.toBeNull();
     expect(tr!.truncated).toBe(true);
+    expect(tr!.model).toBeNull();
     expect(tr!.userPrompts).toEqual(['check retry backoff']);
     expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'assistant_text', 'tool_call', 'tool_result']);
     const result = tr!.entries[4]!.item;

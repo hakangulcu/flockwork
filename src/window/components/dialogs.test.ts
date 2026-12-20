@@ -54,9 +54,11 @@ it('Import shows project toggle and account pills, and DemoEngine imports multip
     items: [
       { accountId: 'acc-personal', sessionId: 'ex-3' },
       { accountId: 'acc-work', sessionId: 'does-not-exist' },
+      { accountId: 'acc-work', sessionId: 'ex-2', forkOpen: true },
       { accountId: 'acc-gemini', sessionId: 'ex-5' },
     ],
-  })) as { imported: { id: string }[]; failed: { sessionId: string }[] };
-  expect(res.imported).toHaveLength(2);
+  })) as { imported: { id: string; openElsewhere: boolean }[]; failed: { sessionId: string }[] };
+  expect(res.imported).toHaveLength(3);
+  expect(res.imported[1]!.openElsewhere).toBe(false);
   expect(res.failed.map((f) => f.sessionId)).toEqual(['does-not-exist']);
 });

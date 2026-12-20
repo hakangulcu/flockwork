@@ -711,6 +711,98 @@ describe('existing chats', () => {
       .map((e) => e.item.text);
     expect(texts).toEqual(['inside turn', 'added outside']);
   });
+
+  it('imports Claude into a task worktree via fork (recovering model from transcript), Gemini via brief, and handles openElsewhere, duplicates and undo', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    // Write a real Claude .jsonl in repo folder so prepareFork can stage it into task.worktreePath.
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'ext-c1.jsonl');
+    fs.writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'outside work' } }) + '\n');
+
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-c1', cwd: h.repo, title: 'Outside Claude', model: null, lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: true },
+    ];
+    h.claude.transcripts.set('ext-c1', {
+      entries: [{ at: '2026-12-18T00:00:00Z', item: { type: 'user_text', text: 'outside work', from: 'user' } }],
+      truncated: false,
+      userPrompts: ['outside work'],
+      model: 'haiku', // recovered from 2 MB tail when list had null
+    });
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'ext-g1', cwd: h.repo, title: 'Outside Gemini', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.transcripts.set('ext-g1', {
+      entries: [{ at: '2026-12-19T00:00:00Z', item: { type: 'user_text', text: 'gemini notes', from: 'user' } }],
+      truncated: false,
+      userPrompts: ['gemini notes'],
+      model: null,
+    });
+
+    // 1. Import Claude into task (relocates into worktreePath via prepareFork), then undo BEFORE turn 1.
+    const first = await h.cmd<{ imported: { id: string; cwd: string; model: string; openElsewhere: boolean; sessionId: string | null }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-c1', coder: true }],
+    });
+    expect(first.failed).toEqual([]);
+    const copy1 = first.imported[0]!;
+    expect(copy1).toMatchObject({ cwd: task.worktreePath, model: 'haiku', openElsewhere: false, sessionId: null });
+    const stagedPath = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(fs.realpathSync(task.worktreePath!)), 'ext-c1.jsonl');
+    expect(fs.existsSync(stagedPath)).toBe(true);
+    // Counts as in the app before its first turn, and importing again is refused.
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')!.inAppChat).toBe('Outside Claude');
+    const dup = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-c1' }],
+    });
+    expect(dup.failed[0]!.error).toContain('already in the app');
+
+    // Undo before turn 1 cleans up stagedPath, leaves source untouched, and lets the outside session be imported again.
+    await h.cmd({ type: 'remove_chat', chatId: copy1.id });
+    expect(fs.existsSync(stagedPath)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null; removedChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')).toMatchObject({ inAppChat: null, removedChat: null });
+
+    // 2. Re-import Claude (as coder) and Gemini into task, and run first turn on both.
+    const second = await h.cmd<{ imported: { id: string; cwd: string; isCoder: boolean }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [
+        { accountId: work, sessionId: 'ext-c1', coder: true },
+        { accountId: gem, sessionId: 'ext-g1' },
+      ],
+    });
+    expect(second.failed).toEqual([]);
+    const [cChat, gChat] = second.imported;
+    expect(cChat!.cwd).toBe(task.worktreePath);
+    expect(cChat!.isCoder).toBe(true);
+    expect(gChat!.cwd).toBe(task.worktreePath);
+
+    await h.cmd({ type: 'send', chatId: cChat!.id, text: 'continue' });
+    const forkedSid = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.id === cChat!.id)?.sessionId, 'forked session');
+    expect(forkedSid).not.toBe('ext-c1');
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: 'ext-c1', forkSession: true, readOnly: false });
+    expect(fs.existsSync(stagedPath)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    // Still counts original ext-c1 as in the app after turn 1.
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')!.inAppChat).toBe('Outside Claude');
+
+    // Gemini starts fresh in task.worktreePath with the brief prepended to its first prompt.
+    await h.cmd({ type: 'send', chatId: gChat!.id, text: 'go on' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Outside Gemini'), 'gemini first turn');
+    expect(h.gemini.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: null });
+    expect(h.turns.find((t) => t.chat === 'Outside Gemini')!.prompt).toContain('gemini notes');
+  });
 });
 
 describe('account models', () => {

@@ -1,12 +1,15 @@
 // Helpers for listing and importing outside chats: fast per-folder project/worktree/branch matching,
 // default card generation from title + branch + recent user prompts, and the fork plug-in seam.
 
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, ChatCard, ExistingChat, Id, Project, Task } from '../shared/protocol.js';
+import type { Account, Chat, ChatCard, ExistingChat, Id, Project, Task, TranscriptEvent } from '../shared/protocol.js';
+import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
 import type { ImportedTranscript } from './adapters/types.js';
+import { buildHandoverBrief } from './handover.js';
 import { plainName } from './letters.js';
 import { gitPlace, type GitPlace } from './repos.js';
+import type { ForkHandoff } from './store.js';
 
 const CARD_TOPIC_CHARS = 90;
 const CARD_KNOWS_MAX = 360;
@@ -114,23 +117,125 @@ export interface ImportTarget {
   cwd: string;
   openElsewhere: boolean;
   sessionId: string | null;
+  fork: ForkHandoff | null;
+  needsBrief: boolean;
+  isCopy: boolean;
   note: string | null;
 }
 
-// Plug-in point for job 3's prepareFork and chat_handoff:
-// When job 3 lands, importing into a task with a different worktree or copying an openElsewhere Claude session
-// will fork the session into targetCwd (or build a handover brief for Gemini) here.
-// Until then, keep the chat's original folder and openElsewhere flag.
+function realOrResolve(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+// Decides how an outside chat lands in its destination:
+// - Shared (no task) and not copying an openElsewhere Claude chat: resumes directly in existing.cwd.
+// - Task with a different worktree: Claude forks into the worktree via prepareFork (brief fallback if copy fails);
+//   Gemini starts fresh in the worktree with a brief.
+// - Claude openElsewhere with forkOpen=true: forks into a writable session via prepareFork (brief fallback if copy fails).
+// Never modifies or deletes the outside session.
 export function prepareImportTarget(
-  _account: Account,
+  account: Account,
   existing: ExistingChat,
-  _task: Task | null,
-  _forkOpen: boolean,
+  task: Task | null,
+  forkOpen: boolean,
+  home: string,
 ): ImportTarget {
+  const targetCwd = task?.worktreePath ?? existing.cwd;
+  const sameFolder = realOrResolve(existing.cwd) === realOrResolve(targetCwd);
+  const needsRelocate = !!task?.worktreePath && !sameFolder;
+  const wantsForkOpen = account.provider === 'claude' && existing.openElsewhere && forkOpen;
+
+  if (!needsRelocate && !wantsForkOpen) {
+    return {
+      cwd: targetCwd,
+      openElsewhere: existing.openElsewhere,
+      sessionId: existing.sessionId,
+      fork: null,
+      needsBrief: false,
+      isCopy: false,
+      note: null,
+    };
+  }
+
+  if (account.provider === 'claude') {
+    const configRoot = claudeConfigRoot(account, home);
+    const prepared = prepareFork({
+      srcConfigRoot: configRoot,
+      dstConfigRoot: configRoot,
+      sessionId: existing.sessionId,
+      srcCwd: existing.cwd,
+      dstCwd: realOrResolve(targetCwd),
+    });
+    if (prepared) {
+      return {
+        cwd: targetCwd,
+        openElsewhere: false,
+        sessionId: null,
+        fork: {
+          sourceAccountId: account.id,
+          sourceSessionId: prepared.sessionId,
+          sourcePath: prepared.sourcePath,
+          stagedPath: prepared.stagedPath,
+        },
+        needsBrief: false,
+        isCopy: true,
+        note: needsRelocate
+          ? `Copied session into ${task!.name}'s worktree.`
+          : 'Copied from the session open elsewhere so you can write here.',
+      };
+    }
+    return {
+      cwd: targetCwd,
+      openElsewhere: false,
+      sessionId: null,
+      fork: null,
+      needsBrief: true,
+      isCopy: true,
+      note: needsRelocate
+        ? `Could not copy the Claude session into ${task!.name}'s worktree, so this chat starts fresh with a summary of what was said.`
+        : 'Could not copy the Claude session, so this chat starts fresh with a summary of what was said.',
+    };
+  }
+
   return {
-    cwd: existing.cwd,
-    openElsewhere: existing.openElsewhere,
-    sessionId: existing.sessionId,
-    note: null,
+    cwd: targetCwd,
+    openElsewhere: false,
+    sessionId: null,
+    fork: null,
+    needsBrief: true,
+    isCopy: true,
+    note: `Started fresh in ${task!.name}'s worktree with a summary of the outside chat.`,
   };
+}
+
+// Reuses buildHandoverBrief for an imported chat starting fresh (Gemini in a task worktree, or Claude fork fallback).
+export function buildImportBrief(input: {
+  chat: Chat;
+  account: Account;
+  project: Project;
+  task: Task | null;
+  existing: ExistingChat;
+  transcript: TranscriptEvent[];
+  historyPath: string | null;
+}): string {
+  const brief = buildHandoverBrief({
+    chat: input.chat,
+    fromAccount: input.account,
+    toAccount: input.account,
+    project: input.project,
+    task: input.task ?? undefined,
+    children: [],
+    openAsks: [],
+    recentMessages: [],
+    transcript: input.transcript,
+    historyPath: input.historyPath,
+    why: 'user',
+  });
+  const where = input.task ? `into task "${input.task.name}" (${input.chat.cwd})` : `(${input.chat.cwd})`;
+  const intro = `Summary made by Orchestrator: this chat ("${input.chat.name}") was imported from an outside session in ${input.existing.cwd} ${where} and starts on a fresh session.`;
+  return brief.replace(/^[^\n]*/, intro);
 }

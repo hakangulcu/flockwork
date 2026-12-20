@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { git, makeRepo } from '../../test/engine/harness.js';
 import { findRepos, gitPlace, listBranches } from './repos.js';
-import { annotateExistingChats, defaultImportedCard } from './import.js';
+import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget } from './import.js';
+import { encodeClaudeFolder, removeStagedFork } from './adapters/claude-common.js';
 import { remoteBranches } from './worktrees.js';
 
 const made: string[] = [];
@@ -190,5 +191,60 @@ describe('outside chat annotation and card', () => {
       userPrompts: ['Fix token refresh', 'Check why refresh loops', 'Add unit test'],
     });
     expect(card.knows).toBe('An earlier chat: Fix token refresh (branch task/fix-auth). Recent: Check why refresh loops; Add unit test');
+  });
+
+  it('prepareImportTarget keeps folder in Shared, forks Claude into a task worktree or for openElsewhere, and uses brief for Gemini or copy failure', () => {
+    const home = realpathSync(dir());
+    const repo = path.join(home, 'code', 'shop');
+    const wt = path.join(home, '.orchestrator', 'worktrees', 'shop', 't1');
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    const srcDir = path.join(home, '.claude', 'projects', encodeClaudeFolder(repo));
+    mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'sid-1.jsonl');
+    writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: repo, message: { role: 'user', content: 'hi' } }) + '\n');
+
+    const claudeAcc = { id: 'ac', name: 'Claude', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const }, installed: true, signedIn: true, plan: null, models: [], cliVersion: null, testedVersion: null };
+    const gemAcc = { ...claudeAcc, id: 'ag', name: 'Gemini', provider: 'gemini' as const };
+    const task = { id: 't1', projectId: 'p1', name: 't1', status: 'open' as const, baseBranch: 'main', worktreePath: wt, branch: 'task/t1', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' };
+    const ex = { accountId: 'ac', sessionId: 'sid-1', cwd: repo, title: 'Auth', model: 'sonnet', lastUsedAt: '2026-12-01T00:00:00Z', openElsewhere: true };
+
+    // Shared without forkOpen keeps folder and openElsewhere.
+    expect(prepareImportTarget(claudeAcc, ex, null, false, home)).toMatchObject({ cwd: repo, sessionId: 'sid-1', openElsewhere: true, isCopy: false, fork: null });
+
+    // Shared openElsewhere with forkOpen=true forks in place without staging a new file.
+    const openCopy = prepareImportTarget(claudeAcc, ex, null, true, home);
+    expect(openCopy).toMatchObject({ cwd: repo, sessionId: null, openElsewhere: false, isCopy: true, needsBrief: false });
+    expect(openCopy.fork).toMatchObject({ sourceSessionId: 'sid-1', sourcePath: srcFile, stagedPath: null });
+
+    // Task with different worktree stages copy into worktree folder, leaving source untouched.
+    const moved = prepareImportTarget(claudeAcc, ex, task, false, home);
+    expect(moved).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, needsBrief: false });
+    expect(moved.fork?.stagedPath).toBe(path.join(home, '.claude', 'projects', encodeClaudeFolder(wt), 'sid-1.jsonl'));
+    expect(existsSync(moved.fork!.stagedPath!)).toBe(true);
+    expect(existsSync(srcFile)).toBe(true);
+    removeStagedFork(moved.fork!.stagedPath, moved.fork!.sourcePath);
+    expect(existsSync(srcFile)).toBe(true);
+
+    // Missing source .jsonl falls back to brief with note.
+    const fallback = prepareImportTarget(claudeAcc, { ...ex, sessionId: 'missing-sid' }, task, false, home);
+    expect(fallback).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
+    expect(fallback.note).toContain('Could not copy');
+
+    // Gemini into a different task worktree starts fresh with brief.
+    const gemMoved = prepareImportTarget(gemAcc, { ...ex, accountId: 'ag', openElsewhere: false }, task, false, home);
+    expect(gemMoved).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
+
+    const brief = buildImportBrief({
+      chat: { id: 'c1', name: 'Auth', accountId: 'ag', projectId: 'p1', taskId: 't1', parentId: null, isCoder: false, model: 'gemini-neon', effort: null, permissionMode: 'auto', cwd: wt, sessionId: null, state: 'idle', waitingFor: null, step: null, quietSince: null, card: { knows: 'Auth work', sendMe: '', asksUserFirst: '' }, contextTokens: null, contextWindow: null, lastTurnAt: null, warmUntil: null, openElsewhere: false, limitResetsAt: null, unread: false, openReason: null, commands: [], imageInput: null, createdAt: '2026-12-01T00:00:00Z', removedAt: null },
+      account: gemAcc,
+      project: { id: 'p1', name: 'Shop', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [] },
+      task,
+      existing: { ...ex, accountId: 'ag' },
+      transcript: [{ chatId: 'c1', seq: 1, at: '2026-12-01T00:00:00Z', item: { type: 'user_text', text: 'Check auth', from: 'user' } }],
+      historyPath: null,
+    });
+    expect(brief).toContain('imported from an outside session');
+    expect(brief).toContain('Check auth');
   });
 });

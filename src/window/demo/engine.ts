@@ -582,6 +582,9 @@ export class DemoEngine implements Connection {
     const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
     const task = taskId ? this.app.tasks.find((t) => t.id === taskId) : undefined;
     const isCoder = !!(item.coder && task && !task.coderChatId);
+    const targetCwd = task?.worktreePath ?? ex.cwd;
+    const relocated = !!task?.worktreePath && task.worktreePath !== ex.cwd;
+    const copied = relocated || (account?.provider === 'claude' && ex.openElsewhere && !!item.forkOpen);
     const chat: Chat = {
       id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: item.name?.trim() || (ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title),
@@ -593,8 +596,9 @@ export class DemoEngine implements Connection {
       model: model?.id ?? '',
       effort: model?.efforts.includes('high') ? 'high' : null,
       permissionMode: 'auto',
-      cwd: ex.cwd,
-      sessionId: ex.sessionId,
+      cwd: targetCwd,
+      sessionId: copied ? null : ex.sessionId,
+      ...(copied ? { importedFrom: { accountId: item.accountId, sessionId: ex.sessionId } } : {}),
       state: 'idle',
       waitingFor: null,
       step: null,
@@ -604,7 +608,7 @@ export class DemoEngine implements Connection {
       contextWindow: model?.contextWindow ?? null,
       lastTurnAt: ex.lastUsedAt,
       warmUntil: null,
-      openElsewhere: ex.openElsewhere,
+      openElsewhere: copied ? false : ex.openElsewhere,
       limitResetsAt: null,
       unread: false,
       openReason: null,

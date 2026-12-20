@@ -166,6 +166,7 @@ export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped
   truncated: boolean; // earlier part of the session was left out
   userPrompts: string[]; // real user prompts in order, for the default card
+  model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
 }
 
 export type LimitsRead = { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | 'unsupported' | null;

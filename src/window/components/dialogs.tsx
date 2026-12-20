@@ -272,6 +272,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const [customName, setCustomName] = useState('');
   const [customKnows, setCustomKnows] = useState('');
   const [coder, setCoder] = useState(false);
+  const [forkOpen, setForkOpen] = useState(true);
   const [error, setError] = useState('');
   const [failures, setFailures] = useState<{ imported: number; failed: ImportChatFailure[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -320,9 +321,19 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         });
 
   const selectedItems = eligible.filter((x) => selected.has(chatKey(x)));
+  const foundKeys = new Set((found ?? []).map(chatKey));
+  const hiddenSelected = selectedItems.filter((x) => !foundKeys.has(chatKey(x)));
   const single = selectedItems.length === 1 ? selectedItems[0]! : null;
-  const hasGemini = selectedItems.some((x) => model.account(x.accountId).provider === 'gemini');
-  const hasOpenElsewhere = selectedItems.some((x) => x.openElsewhere);
+  const willRelocate = (x: ExistingChat) =>
+    !!taskObj?.worktreePath && x.matchingTaskId !== taskObj.id && x.cwd !== taskObj.worktreePath && x.worktreePath !== taskObj.worktreePath;
+  const relocatedGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && willRelocate(x));
+  const inPlaceGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && !willRelocate(x));
+  const openElsewhereClaudeInPlace = selectedItems.filter(
+    (x) => model.account(x.accountId).provider === 'claude' && x.openElsewhere && !willRelocate(x),
+  );
+  const openElsewhereOther = selectedItems.filter(
+    (x) => model.account(x.accountId).provider !== 'claude' && x.openElsewhere && !willRelocate(x),
+  );
 
   const toggle = (x: ExistingChat) => {
     const key = chatKey(x);
@@ -353,6 +364,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
       ...(single && customName.trim() ? { name: customName.trim() } : {}),
       ...(single && customKnows.trim() ? { knows: customKnows.trim() } : {}),
       ...(single && canCode && coder ? { coder: true } : {}),
+      ...(model.account(x.accountId).provider === 'claude' && x.openElsewhere && forkOpen ? { forkOpen: true } : {}),
     }));
     try {
       const res = (await run({ type: 'import_chats', projectId: proj, taskId: task || null, items })) as ImportChatsResult;
@@ -463,6 +475,20 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             );
           })}
         </div>
+        {hiddenSelected.length > 0 && (
+          <div className="imp-hidden w" role="status">
+            <span>
+              Also selected (hidden by filter): {hiddenSelected.map((x) => x.title).join(', ')}
+            </span>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => setSelected((prev) => new Set([...prev].filter((k) => foundKeys.has(k))))}
+            >
+              Unselect hidden
+            </button>
+          </div>
+        )}
         {(removedCount > 0 || showRemoved) && (
           <label className="check w">
             <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
@@ -526,10 +552,36 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             )}
           </>
         )}
-        {hasOpenElsewhere && <p className="note w">Chats open elsewhere stay read only here until closed there.</p>}
-        {hasGemini && (
+        {openElsewhereClaudeInPlace.length > 0 && (
+          <fieldset className="imp-open w">
+            <legend>
+              {openElsewhereClaudeInPlace.length > 1
+                ? `${openElsewhereClaudeInPlace.length} selected Claude chats are open elsewhere`
+                : 'This Claude chat is open elsewhere'}
+            </legend>
+            <label className="check">
+              <input type="radio" name="imp-fork-open" checked={forkOpen} onChange={() => setForkOpen(true)} />
+              <span>Copy so I can write now</span>
+            </label>
+            <label className="check">
+              <input type="radio" name="imp-fork-open" checked={!forkOpen} onChange={() => setForkOpen(false)} />
+              <span>Link read-only until closed there</span>
+            </label>
+          </fieldset>
+        )}
+        {openElsewhereOther.length > 0 && <p className="note w">Chats open elsewhere stay read only here until closed there.</p>}
+        {relocatedGemini.length > 0 && taskObj && (
           <p className="note w">
-            {selectedItems.length > 1 ? 'Close Gemini chats in your terminal first so both do not write to them.' : 'Close this chat in your terminal first so both do not write to it.'}
+            {relocatedGemini.length > 1
+              ? `Gemini chats from another folder start fresh in ${taskObj.name}’s worktree with a summary of what was said.`
+              : `This Gemini chat is from another folder, so it starts fresh in ${taskObj.name}’s worktree with a summary of what was said.`}
+          </p>
+        )}
+        {inPlaceGemini.length > 0 && (
+          <p className="note w">
+            {inPlaceGemini.length > 1
+              ? 'Close Gemini chats in your terminal first so both do not write to them.'
+              : 'Close this chat in your terminal first so both do not write to it.'}
           </p>
         )}
         {failures && (
@@ -550,7 +602,11 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         )}
         {error && <p className="err">{error}</p>}
         <div className="end">
-          {selectedItems.length > 0 && <span className="note imp-sel">{selectedItems.length} selected</span>}
+          {selectedItems.length > 0 && (
+            <span className="note imp-sel">
+              {selectedItems.length} selected{hiddenSelected.length ? ` (${hiddenSelected.length} hidden)` : ''}
+            </span>
+          )}
           <button type="button" className="btn" onClick={() => ref.current?.close()}>
             Cancel
           </button>
@@ -562,8 +618,6 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
     </dialog>
   );
 }
-
-export { ImportDialog as ExistingDialog };
 
 // A task is one coding job with its own worktree: a branch task/<name> from the newest origin/<base>.
 export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {

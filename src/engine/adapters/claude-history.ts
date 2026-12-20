@@ -12,8 +12,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
-import { EDIT_TOOLS, toolResult } from './claude-common.js';
-import { expandHome, isPidAlive } from './common.js';
+import { EDIT_TOOLS, encodeClaudeFolder, toolResult } from './claude-common.js';
+import { capText, expandHome, isPidAlive, sanitizeValue } from './common.js';
 import type { ImportedTranscript, ImportedTranscriptEntry } from './types.js';
 
 const HEAD_BYTES = 64 * 1024;
@@ -33,17 +33,38 @@ export async function listClaudeChats(account: Account, home: string, ownPids: R
   const files = await sessionFiles(path.join(root, 'projects'));
   const running = await runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids);
 
-  const chats: ExistingChat[] = [];
+  // Deduplicate by sessionId so a staged fork copy in another folder never appears alongside the original.
+  const byId = new Map<string, { chat: ExistingChat; file: string }>();
   let next = 0;
   const worker = async () => {
     while (next < files.length) {
       const file = files[next++]!;
       const chat = await readChat(file).catch(() => null);
-      if (chat) chats.push({ accountId: account.id, ...chat, openElsewhere: running.has(chat.sessionId) });
+      if (!chat) continue;
+      const entry: ExistingChat = { accountId: account.id, ...chat, openElsewhere: running.has(chat.sessionId) };
+      const prev = byId.get(chat.sessionId);
+      if (!prev) {
+        byId.set(chat.sessionId, { chat: entry, file });
+        continue;
+      }
+      const isNative = (f: string, cwd: string) => {
+        const folder = path.basename(path.dirname(f));
+        if (folder === encodeClaudeFolder(cwd)) return true;
+        try {
+          return folder === encodeClaudeFolder(fs.realpathSync(cwd));
+        } catch {
+          return false;
+        }
+      };
+      const curNative = isNative(file, chat.cwd);
+      const prevNative = isNative(prev.file, prev.chat.cwd);
+      if ((curNative && !prevNative) || (curNative === prevNative && entry.lastUsedAt > prev.chat.lastUsedAt)) {
+        byId.set(chat.sessionId, { chat: entry, file });
+      }
     }
   };
   await Promise.all(Array.from({ length: PARALLEL_FILES }, worker));
-  return chats.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+  return [...byId.values()].map((v) => v.chat).sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
 }
 
 async function sessionFiles(projectsDir: string): Promise<string[]> {
@@ -183,9 +204,9 @@ function parse(line: string): Json | null {
   }
 }
 
-// The text of a real user message; command wrappers, tool results and meta lines do not count.
+// The text of a real user message; command wrappers, tool results, compact summaries and meta lines do not count.
 function userText(m: Json): string | null {
-  if (m.type !== 'user' || m.isMeta || m.isSidechain) return null;
+  if (m.type !== 'user' || m.isMeta || m.isSidechain || m.isCompactSummary) return null;
   const content = m.message?.content;
   let text: string | null = null;
   if (typeof content === 'string') text = content;
@@ -220,27 +241,29 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
     const userPrompts: string[] = [];
     const edits = new Map<string, { name: string; input: Json }>();
     let lastAt = mtime.toISOString();
+    let model: string | null = null;
 
     for (const line of lines) {
       const m = parse(line);
-      if (!m || m.isSidechain || m.isMeta) continue;
+      if (!m || m.isSidechain || m.isMeta || m.isCompactSummary) continue;
       if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
       const at = lastAt;
 
       if (m.type === 'assistant') {
         const msg = m.message;
         if (!msg || msg.model === '<synthetic>') continue;
+        if (typeof msg.model === 'string' && msg.model) model = msg.model;
         for (const block of Array.isArray(msg.content) ? msg.content : []) {
           if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-            entries.push({ at, item: { type: 'thinking', text: cap(block.thinking, TEXT_MAX) } });
+            entries.push({ at, item: { type: 'thinking', text: capText(block.thinking, TEXT_MAX) } });
           } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-            entries.push({ at, item: { type: 'assistant_text', text: cap(block.text, TEXT_MAX) } });
+            entries.push({ at, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
           } else if (block?.type === 'tool_use' && block.id && block.name) {
             const callId = String(block.id);
             const name = String(block.name);
             const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
             if (EDIT_TOOLS.includes(name)) edits.set(callId, { name, input: rawInput });
-            entries.push({ at, item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput), subagentOf: null } });
+            entries.push({ at, item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: null } });
           }
         }
       } else if (m.type === 'user') {
@@ -253,14 +276,14 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
             edits.delete(id);
             const stripped = stripBase64Images(block);
             const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
-            entries.push({ at, item: { ...res, text: cap(res.text, TOOL_TEXT_MAX) } });
+            entries.push({ at, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
           }
           continue;
         }
         const text = fullUserText(content);
         if (!text || text.startsWith('<') || text.startsWith('[Request interrupted by user')) continue;
         userPrompts.push(text);
-        entries.push({ at, item: { type: 'user_text', text: cap(text, TEXT_MAX), from: 'user' } });
+        entries.push({ at, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
       }
     }
 
@@ -268,7 +291,7 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
     }
-    return { entries, truncated, userPrompts };
+    return { entries, truncated, userPrompts, model };
   } finally {
     await handle.close();
   }
@@ -309,17 +332,4 @@ function stripBase64Images(block: Json): Json {
   });
   if (!hadImage) return block;
   return { ...block, content: kept.length ? kept : [{ type: 'text', text: '[image omitted]' }] };
-}
-
-function cap(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
-}
-
-function sanitizeValue(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return value.length <= TOOL_TEXT_MAX ? value : `${value.slice(0, TOOL_TEXT_MAX)}…`;
-  if (depth >= 4 || value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeValue(v, depth + 1));
-  const out: Json = {};
-  for (const [k, v] of Object.entries(value as Json)) out[k] = sanitizeValue(v, depth + 1);
-  return out;
 }
