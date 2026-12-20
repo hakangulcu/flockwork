@@ -19,7 +19,9 @@ The screenshot shows the demo data (`--demo`), not real chats.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
   Tested with agy 1.6.0 and 1.6.1.
 
-The app never installs, updates or signs in to a CLI for you, and never handles logins or billing.
+The app never installs or updates a CLI for you, never asks for, reads, stores or logs passwords, tokens or one-time
+codes, and never handles billing. **Sign in** and **Sign out** in Setup run your own `claude` or `agy` CLI directly in
+a terminal of its own.
 
 ## Start
 
@@ -50,13 +52,12 @@ An account is one CLI with one config folder. The app finds them on every start 
 
 - **Claude**: `~/.claude` (the CLI's default), when the folder exists or `claude` is on your PATH or in `~/.local/bin`.
 - **Claude <name>**: every `~/.claude-<name>` folder that holds a Claude Code config, e.g. `~/.claude-personal`.
-  The app runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder. To sign in to it, run
-  `CLAUDE_CONFIG_DIR=~/.claude-personal claude` and type `/login`.
+  The app runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder.
 - **Gemini**: `agy` on your PATH or in `~/.local/bin`. agy keeps its own sign-in.
 
 The accounts are listed in `accounts.json` in the data folder (Setup shows where). Accounts found later are added
-to it; nothing you wrote there is removed or renamed. Rename an account or change its colour and icon in Setup, or
-edit the file:
+to it (unless you removed them from Orchestrator); nothing you wrote there is removed or renamed. Rename an account
+or change its colour and icon in Setup, or edit the file:
 
 ```json
 [
@@ -69,8 +70,21 @@ edit the file:
 `configDir: null` means the CLI's default folder. To keep an account from being used, leave it in the file and
 leave it out of the allowed accounts in Rules.
 
-Setup shows, per account, whether its CLI is installed and signed in, its version and its folder. An account
-whose CLI is missing or signed out is never offered for a new chat, and the app refuses to start chats on it.
+Setup shows, per account, its sign-in state, mail address, plan and organisation (when the CLI reports them), limits
+left, open and running chats, CLI version, models and folder. An account whose CLI is missing or signed out is never
+offered for a new chat, and the app refuses to start chats on it.
+
+- **Sign in** runs your own CLI (`claude auth login` or `agy login`) so it opens your browser as usual, with a
+  collapsed **Show CLI** view if you need to copy its address or answer a prompt, and **Cancel** to stop it.
+  The app never logs or stores the CLI's output or one-time addresses.
+- **Sign out** asks first, names the account, its folder and any running chats that will be stopped, and runs
+  `claude auth logout` or `agy logout` — which signs out that CLI in every terminal on this Mac, not only in Orchestrator.
+- **Add Claude account** creates a new `~/.claude-<name>` folder (with optional links to your settings, skills, agents,
+  hooks and plugins in `~/.claude`, never overwriting existing files). If that folder already exists and holds a Claude
+  config, Orchestrator uses it without changing anything inside.
+- **Remove** unlists an account with no open chats from Orchestrator and remembers not to re-add it on Rescan; it
+  never deletes the folder or signs out. Removed accounts stay listed in Setup with **Add back**, which restores
+  them with their original folder and settings so older chats and rules still match.
 
 ## Where your data lives
 
@@ -265,8 +279,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 
 When a Claude chat moves to another Claude account or is imported into a task's worktree, the app temporarily copies
 that one session's `.jsonl` file into the target folder under `projects/` (without overwriting any existing file) and
-removes that copy once Claude has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or
-agy's settings itself.
+removes that copy once Claude has forked it. **Add Claude account** in Setup creates the new `~/.claude-<name>` folder
+(never overwriting existing files or changing an existing Claude folder). Otherwise the app writes nothing into
+`~/.claude*`, `~/.claude.json` or agy's settings itself.
 
 ## Licence
 

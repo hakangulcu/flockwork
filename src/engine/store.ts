@@ -358,6 +358,10 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO limits (account_id, data) VALUES (?, ?)').run(limits.accountId, JSON.stringify(limits));
   }
 
+  deleteLimits(accountId: Id): void {
+    this.db.prepare('DELETE FROM limits WHERE account_id = ?').run(accountId);
+  }
+
   /* rules */
 
   listRules(): RuleSet[] {

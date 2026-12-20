@@ -63,7 +63,31 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
 
   switch (action.type) {
     case 'account':
-      return { ...state, app: { ...app, accounts: upsert(app.accounts, action.account, (a, b) => a.id === b.id) } };
+      return {
+        ...state,
+        app: {
+          ...app,
+          accounts: upsert(app.accounts, action.account, (a, b) => a.id === b.id),
+          removedAccounts: (app.removedAccounts ?? []).filter((a) => a.id !== action.account.id),
+        },
+      };
+    case 'account_removed':
+      return {
+        ...state,
+        app: {
+          ...app,
+          accounts: app.accounts.filter((a) => a.id !== action.accountId),
+          removedAccounts: action.account
+            ? upsert(app.removedAccounts ?? [], action.account, (a, b) => a.id === b.id)
+            : (app.removedAccounts ?? []),
+          limits: app.limits.filter((l) => l.accountId !== action.accountId),
+        },
+      };
+    case 'account_auth_done':
+      if (action.kind === 'sign_out' && action.ok) {
+        return { ...state, app: { ...app, limits: app.limits.filter((l) => l.accountId !== action.accountId) } };
+      }
+      return state;
     case 'own_screen':
       return { ...state, app: { ...app, ownScreen: { ...app.ownScreen, [action.provider]: action.on } } };
     case 'loop_brake':
@@ -141,6 +165,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     }
     case 'live':
     case 'screen': // kept apart (live.ts)
+    case 'auth_screen':
     case 'notify':
     case 'reply':
       return state; // side effects only: handled by the connection and the window

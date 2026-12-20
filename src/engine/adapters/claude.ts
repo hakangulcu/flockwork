@@ -35,7 +35,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
+import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
@@ -73,6 +74,8 @@ export interface ClaudeAdapterOptions {
   home?: string; // default: the user's home folder
   configDir?: string; // a folder of this adapter's own for the chats' config files; emptied when the adapter is made
   stopGraceMs?: number; // stop(): how long the CLI may take to end by itself before it is killed (default 1 s)
+  authStatusTimeoutMs?: number; // how long `claude auth status` may take before giving up (default 5 s)
+  authStatusGraceMs?: number; // after `initializeOnly` answers, how long to wait for a slow `auth status` (default 500 ms)
 }
 
 export const CLAUDE_MISSING = 'claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.';
@@ -142,26 +145,116 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   return {
     provider: 'claude',
 
-    async probe(account) {
+    async probe(account, probeOpts) {
       const command = findCommand();
-      if (!command) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
+      if (!command) {
+        return { installed: false, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: false };
+      }
       const env = claudeEnv(account, home);
-      const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env })
+      const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env, signal: probeOpts?.signal })
         .then(parseVersion)
         .catch(() => null);
-      const init = await withEmptyDir((dir) => initializeOnly(command, commandArgs, env, dir)).catch(() => null);
-      const info = (init?.account ?? null) as Json | null;
-      // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
-      const signedIn =
-        info?.tokenSource === 'none' ? false : info && (info.email || info.subscriptionType || info.organization || info.tokenSource) ? true : null;
-      return {
-        installed: true,
-        signedIn,
-        plan: signedIn ? (info?.subscriptionType ?? null) : null,
-        models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
-        cliVersion,
-        testedVersion: cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion),
-      } satisfies AccountProbe;
+      const testedVersion = cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion);
+      return withEmptyDir(async (dir) => {
+        const statusAc = new AbortController();
+        const initAc = new AbortController();
+        const onOuterAbort = () => {
+          statusAc.abort();
+          initAc.abort();
+        };
+        if (probeOpts?.signal?.aborted) onOuterAbort();
+        else probeOpts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+        const statusTimeoutMs = options.authStatusTimeoutMs ?? 5_000;
+        const statusGraceMs = options.authStatusGraceMs ?? 500;
+        let statusSettled = false;
+        const statusP = readClaudeAuthStatus(command, commandArgs, env, dir, { signal: statusAc.signal, timeoutMs: statusTimeoutMs })
+          .catch(() => null)
+          .then((s) => {
+            statusSettled = true;
+            if (s && s.loggedIn === false) initAc.abort();
+            return s;
+          });
+        const initP = initializeOnly(command, commandArgs, env, dir, initAc.signal).catch(() => null);
+
+        try {
+          // Run `auth status` and `initializeOnly` side by side so a slow `auth status` never stalls probing.
+          const init = await initP;
+          let status: Json | null;
+          if (statusSettled) {
+            status = await statusP;
+          } else if (init) {
+            let graceTimer: NodeJS.Timeout | undefined;
+            status = await Promise.race([
+              statusP,
+              new Promise<null>((resolve) => {
+                graceTimer = setTimeout(() => {
+                  statusAc.abort();
+                  resolve(null);
+                }, statusGraceMs);
+                graceTimer.unref();
+              }),
+            ]);
+            clearTimeout(graceTimer);
+          } else {
+            status = await statusP;
+          }
+
+          if (status && status.loggedIn === false) {
+            return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
+          }
+          const info = (init?.account ?? null) as Json | null;
+          // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
+          const signedIn = status
+            ? true
+            : info?.tokenSource === 'none'
+              ? false
+              : info && (info.email || info.subscriptionType || info.organization || info.tokenSource)
+                ? true
+                : null;
+          const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+          return {
+            installed: true,
+            signedIn,
+            plan: signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null,
+            email: signedIn ? (str(status?.email) ?? str(info?.email)) : null,
+            orgName: signedIn ? (str(status?.orgName) ?? str(info?.organization)) : null,
+            loginExpiresAt: signedIn ? normalizeIsoTime(status?.loginExpiresAt) : null,
+            models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
+            cliVersion,
+            testedVersion,
+          } satisfies AccountProbe;
+        } finally {
+          statusAc.abort();
+          initAc.abort();
+          probeOpts?.signal?.removeEventListener('abort', onOuterAbort);
+          await Promise.all([statusP, initP]);
+        }
+      });
+    },
+
+    async signIn(account, opts) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
+      const args = [...commandArgs, 'auth', 'login', ...(opts?.method ? [`--${opts.method}`] : [])];
+      return startAuthPty(command, args, claudeEnv(account, home), opts?.screen);
+    },
+
+    async signOut(account, opts) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
+      const env = claudeEnv(account, home);
+      await withEmptyDir(async (dir) => {
+        const res = await runAuthCommand(command, [...commandArgs, 'auth', 'logout'], {
+          cwd: dir,
+          env,
+          timeoutMs: opts?.timeoutMs ?? 30_000,
+          signal: opts?.signal,
+        });
+        if (res.spawnError) throw res.spawnError;
+        if (res.timedOut) throw new Error('claude auth logout timed out.');
+        if (res.code !== 0) throw new Error(`claude auth logout failed (exit ${res.code ?? 'unknown'}).`);
+      });
     },
 
     // Reads the account's limits via `/usage` in an empty folder: no model call, no session file.
@@ -225,9 +318,41 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   };
 }
 
+// Reads `claude auth status` JSON (loggedIn, authMethod, email, orgId, orgName, loginExpiresAt, configDirectory).
+// May exit non-zero when logged out while still printing valid JSON on stdout. Returns null when not supported or unreadable.
+async function readClaudeAuthStatus(
+  command: string,
+  commandArgs: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<Json | null> {
+  const res = await runAuthCommand(command, [...commandArgs, 'auth', 'status'], {
+    cwd,
+    env,
+    timeoutMs: opts.timeoutMs ?? 5_000,
+    killGraceMs: 200,
+    signal: opts.signal,
+  });
+  const parsed = parseLine(res.stdout.trim());
+  return parsed && typeof parsed.loggedIn === 'boolean' ? parsed : null;
+}
+
+function normalizeIsoTime(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return new Date(value > 1e12 ? value : value * 1000).toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const t = Date.parse(value);
+    if (Number.isFinite(t)) return new Date(t).toISOString();
+  }
+  return null;
+}
+
 // Asks a short-lived CLI for its `initialize` answer: account, plan, models and commands. No model call;
 // --no-session-persistence keeps it out of the chat list.
-function initializeOnly(command: string, commandArgs: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Json> {
+function initializeOnly(command: string, commandArgs: string[], env: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<Json> {
+  if (signal?.aborted) return Promise.reject(new Error('aborted'));
   return new Promise((resolve, reject) => {
     const child = spawn(
       command,
@@ -238,11 +363,14 @@ function initializeOnly(command: string, commandArgs: string[], env: NodeJS.Proc
     child.stderr.on('data', (d) => stderr.push(d));
     const done = (error: Error | null, value?: Json) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       child.stdin.end();
-      child.kill();
+      child.kill(error ? 'SIGKILL' : 'SIGTERM');
       if (error) reject(error);
       else resolve(value ?? {});
     };
+    const onAbort = () => done(new Error('aborted'));
+    signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => done(new Error('claude did not answer initialize in time')), CONTROL_TIMEOUT_MS);
     child.once('error', (e) => done(e));
     child.once('exit', (code) => done(new Error(`claude exited (${code}) before answering initialize: ${stderr.value}`)));

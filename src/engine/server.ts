@@ -124,6 +124,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ws.on('close', () => {
           windows.delete(ws);
           engine.screens.left(viewer);
+          engine.auth.screens.left(viewer);
         });
         ws.on('error', (err) => log(`window connection error: ${appError(err)}`));
         ws.on('message', (data) => void onCommand(ws, viewer, String(data)));

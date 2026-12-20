@@ -204,7 +204,7 @@ describe('outside chat annotation and card', () => {
     const srcFile = path.join(srcDir, 'sid-1.jsonl');
     writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: repo, message: { role: 'user', content: 'hi' } }) + '\n');
 
-    const claudeAcc = { id: 'ac', name: 'Claude', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const }, installed: true, signedIn: true, plan: null, models: [], cliVersion: null, testedVersion: null };
+    const claudeAcc = { id: 'ac', name: 'Claude', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const }, installed: true, signedIn: true, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: null };
     const gemAcc = { ...claudeAcc, id: 'ag', name: 'Gemini', provider: 'gemini' as const };
     const task = { id: 't1', projectId: 'p1', name: 't1', status: 'open' as const, baseBranch: 'main', worktreePath: wt, branch: 'task/t1', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' };
     const ex = { accountId: 'ac', sessionId: 'sid-1', cwd: repo, title: 'Auth', model: 'sonnet', lastUsedAt: '2026-12-01T00:00:00Z', openElsewhere: true };
@@ -257,7 +257,7 @@ describe('outside chat annotation and card', () => {
   it('resolveImportedModel splits Gemini model+effort and falls back with a note for unoffered models on any provider', () => {
     const gemAcc = {
       id: 'ag', name: 'Gemini', provider: 'gemini' as const, configDir: null,
-      look: { color: 'green' as const, icon: 'star' as const }, installed: true, signedIn: true, plan: null,
+      look: { color: 'green' as const, icon: 'star' as const }, installed: true, signedIn: true, plan: null, email: null, orgName: null, loginExpiresAt: null,
       models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'high'] as ('low' | 'high')[], contextWindow: null }],
       cliVersion: null, testedVersion: null,
     };

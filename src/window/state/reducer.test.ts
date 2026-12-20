@@ -132,4 +132,27 @@ describe('reduce', () => {
     expect(reduce(again, { type: 'notify', chatId: 'c-fix', title: 't', body: 'b' })).toBe(again);
     expect(reduce(again, { type: 'reply', id: 'w1', ok: true, data: null })).toBe(again);
   });
+
+  it('removes account and cached limits on account_removed and clears limits after sign_out', () => {
+    const s0 = start();
+    const afterSignOut = reduce(s0, { type: 'account_auth_done', accountId: 'acc-work', kind: 'sign_out', ok: true, message: 'Signed out.' });
+    expect(app(afterSignOut).limits.some((l) => l.accountId === 'acc-work')).toBe(false);
+    expect(app(afterSignOut).accounts.some((a) => a.id === 'acc-work')).toBe(true);
+    const removed = {
+      id: 'acc-personal',
+      name: 'Claude Personal',
+      provider: 'claude' as const,
+      configDir: '~/.claude-personal',
+      look: { color: 'orange' as const, icon: 'person' as const },
+      removedAt: '2026-12-20T15:00:00Z',
+    };
+    const afterRemove = reduce(s0, { type: 'account_removed', accountId: 'acc-personal', account: removed });
+    expect(app(afterRemove).accounts.some((a) => a.id === 'acc-personal')).toBe(false);
+    expect(app(afterRemove).removedAccounts).toEqual([removed]);
+    expect(app(afterRemove).limits.some((l) => l.accountId === 'acc-personal')).toBe(false);
+    const restored = reduce(afterRemove, { type: 'account', account: app(s0).accounts.find((a) => a.id === 'acc-personal')! });
+    expect(app(restored).accounts.some((a) => a.id === 'acc-personal')).toBe(true);
+    expect(app(restored).removedAccounts).toEqual([]);
+    expect(reduce(s0, { type: 'auth_screen', accountId: 'acc-work', data: 'hi' })).toBe(s0);
+  });
 });

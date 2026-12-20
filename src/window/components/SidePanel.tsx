@@ -13,7 +13,7 @@ import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
 import { Agents } from './Agents';
-import { AccountSetup } from './accounts';
+import { SetupAccounts } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
@@ -605,9 +605,7 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
       </header>
       <div className="scroll">
         {model.accounts.length === 0 ? <NoAccounts /> : model.usableAccounts.length === 0 && <p className="note">No account can run a chat yet: see below.</p>}
-        {model.accounts.map((a) => (
-          <AccountSetup key={a.id + a.name + a.look.color + a.look.icon} a={a} run={run} />
-        ))}
+        <SetupAccounts model={model} run={run} />
         {model.app.apiKeySet && (
           <p className="note">
             <code>ANTHROPIC_API_KEY</code> is set where this app was started: Claude chats may bill that key and not your plan. To use the plan, quit the app

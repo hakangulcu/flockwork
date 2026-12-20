@@ -9,7 +9,7 @@ import { appError, oneLine } from '../shared/clean.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
-import { loadAccountEntries, updateAccountEntry } from './accounts.js';
+import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
 import { Engine } from './engine.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { parseOrigins, startServer } from './server.js';
@@ -32,7 +32,12 @@ async function main(): Promise<void> {
   }
   process.on('exit', () => lock.release());
   const store = new Store(dataDir);
-  const accounts = loadAccountEntries(dataDir, os.homedir(), process.env.PATH ?? '');
+  const home = os.homedir();
+  const initialHidden = new Set([
+    ...parseHiddenAccounts(store.setting('hiddenAccounts')),
+    ...parseRemovedAccounts(store.setting('removedAccounts')).map((r) => normalizedAccountKey(r, home)),
+  ]);
+  const accounts = loadAccountEntries(dataDir, home, process.env.PATH ?? '', initialHidden);
 
   let adapters: Partial<Adapters> = {};
   try {
@@ -48,7 +53,9 @@ async function main(): Promise<void> {
     log,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
-    rescanAccounts: () => loadAccountEntries(dataDir, os.homedir(), process.env.PATH ?? ''),
+    addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
+    removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
+    rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
   });
   const token = randomBytes(32).toString('hex');

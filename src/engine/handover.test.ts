@@ -11,7 +11,7 @@ const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Ac
   look: { color: 'blue', icon: 'briefcase' },
   installed: true,
   signedIn: true,
-  plan: null,
+  plan: null, email: null, orgName: null, loginExpiresAt: null,
   models,
   cliVersion: '1.0.0',
   testedVersion: true,

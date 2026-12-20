@@ -25,6 +25,40 @@ if (args[0] === '--version') {
   process.stdout.write('1.6.0\n');
   process.exit(0);
 }
+if (args[0] === 'login') {
+  if (args.includes('--status')) {
+    if (scenario.loginStatus !== undefined) {
+      if (scenario.loginStatus === null) {
+        process.stderr.write('Error: not signed in; run agy login\n');
+        process.exit(1);
+      }
+      process.stdout.write(String(scenario.loginStatus) + '\n');
+      process.exit(scenario.loginStatusExit ?? 0);
+    }
+    process.stderr.write('unknown option --status\n');
+    process.exit(1);
+  }
+  process.stdout.write('Opening your browser to sign in with Google...\nIf the browser didn\'t open, visit: https://accounts.example/oauth?code=SECRET_ONE_TIME_CODE\nWaiting for sign-in to complete...\n');
+  if (scenario.loginWaitMs) {
+    process.stdin.on('data', (d) => record({ kind: 'auth_stdin', text: d.toString() }));
+    setTimeout(() => process.exit(scenario.loginExit ?? 0), scenario.loginWaitMs);
+    process.on('SIGTERM', () => {
+      record({ kind: 'auth_sigterm' });
+      process.exit(143);
+    });
+    await new Promise(() => {});
+  } else {
+    process.exit(scenario.loginExit ?? 0);
+  }
+}
+if (args[0] === 'logout') {
+  if (scenario.logoutFail) {
+    process.stderr.write(scenario.logoutFail + '\n');
+    process.exit(1);
+  }
+  process.stdout.write('Signed out.\n');
+  process.exit(0);
+}
 if (args[0] === 'models') {
   if (scenario.modelsFail) {
     process.stderr.write(scenario.modelsFail + '\n');

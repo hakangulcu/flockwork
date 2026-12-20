@@ -616,6 +616,9 @@ describe('claude adapter', () => {
       installed: true,
       signedIn: true,
       plan: 'Claude Max',
+      email: 'someone@example.com',
+      orgName: null,
+      loginExpiresAt: null,
       models: [
         { id: 'haiku', label: 'Haiku', efforts: ['low', 'high'], contextWindow: null },
         { id: 'sonnet', label: 'Sonnet 5.5', efforts: [], contextWindow: null },
@@ -627,11 +630,88 @@ describe('claude adapter', () => {
     const start = signedIn.records().find((r) => r.kind === 'start' && r.args.includes('-p'));
     expect(start.args).toContain('--no-session-persistence');
 
+    // `claude auth status` JSON reports email, orgName, loginExpiresAt and signed-out state (even on exit 1).
+    const withStatus = setup({
+      authStatus: {
+        loggedIn: true,
+        authMethod: 'claude.ai',
+        email: 'alex@acme.example',
+        orgId: 'org-1',
+        orgName: 'Acme Corp',
+        loginExpiresAt: '2026-12-30T12:00:00Z',
+        configDirectory: '/Users/alex/.claude',
+      },
+      init: {
+        account: { subscriptionType: 'Claude Team' },
+        models: [{ value: 'sonnet', displayName: 'Sonnet' }],
+      },
+    });
+    expect(await withStatus.adapter.probe(account('claude'))).toMatchObject({
+      installed: true,
+      signedIn: true,
+      plan: 'Claude Team',
+      email: 'alex@acme.example',
+      orgName: 'Acme Corp',
+      loginExpiresAt: '2026-12-30T12:00:00.000Z',
+    });
+    const statusLoggedOut = setup({ authStatus: { loggedIn: false }, authStatusExit: 1 });
+    expect(await statusLoggedOut.adapter.probe(account('claude'))).toEqual({
+      installed: true,
+      signedIn: false,
+      plan: null,
+      email: null,
+      orgName: null,
+      loginExpiresAt: null,
+      models: [],
+      cliVersion: '2.1.352',
+      testedVersion: true,
+    });
+    // Logout runs `claude auth logout` and never leaks CLI stderr/URLs into thrown errors.
+    await withStatus.adapter.signOut!(account('claude'));
+    expect(withStatus.records().some((r) => r.kind === 'start' && r.args[0] === 'auth' && r.args[1] === 'logout')).toBe(true);
+    const logoutFails = setup({ logoutFail: 'secret_token=SUPER_SECRET_VALUE https://claude.example/?code=123' });
+    await expect(logoutFails.adapter.signOut!(account('claude'))).rejects.toThrow('claude auth logout failed (exit 1).');
+    await logoutFails.adapter.signOut!(account('claude')).catch((e: Error) => {
+      expect(e.message).not.toContain('SUPER_SECRET_VALUE');
+      expect(e.message).not.toContain('https://');
+    });
+
     const signedOut = setup({ init: { account: { tokenSource: 'none' }, models: [] }, version: '2.0.1' });
-    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: false, plan: null, testedVersion: false });
+    expect(await signedOut.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, testedVersion: false });
     // A CLI that fails before it says who is signed in leaves the question open: "could not check", not signed out.
     const failed = setup({ initFails: 'API Error: Connection error.' });
-    expect(await failed.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null, plan: null, cliVersion: '2.1.352' });
+    expect(await failed.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null, plan: null, email: null, orgName: null, loginExpiresAt: null, cliVersion: '2.1.352' });
+  });
+
+  it('closes stdin on auth status, does not wait for a slow auth status, kills a stubborn logout, and keeps CLAUDE_CONFIG_DIR unchanged', async () => {
+    // Keeps CLAUDE_CONFIG_DIR byte-for-byte as listed (e.g. trailing slash preserved for keychain hash).
+    const home = tempDir();
+    expect(claudeEnv(account('claude', '~/.claude-personal/'), home).CLAUDE_CONFIG_DIR).toBe(path.join(home, '.claude-personal/'));
+
+    // Fault 1a: a CLI that reads stdin on `auth status` gets EOF immediately and does not hang 15 s.
+    const readsStdin = setup({ authStatusReadsStdin: true, init: { account: { email: 'fast@example.com' }, models: [] } });
+    const t0 = Date.now();
+    const res1 = await readsStdin.adapter.probe(account('claude'));
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(res1).toMatchObject({ installed: true, signedIn: true, email: 'fast@example.com' });
+
+    // Fault 1b: a slow `auth status` does not make `initializeOnly` wait 15 s.
+    const slowStatus = setup({ authStatusDelayMs: 10_000, init: { account: { email: 'init@example.com' }, models: [] } });
+    const t1 = Date.now();
+    const res2 = await slowStatus.adapter.probe(account('claude'));
+    expect(Date.now() - t1).toBeLessThan(3_000);
+    expect(res2).toMatchObject({ installed: true, signedIn: true, email: 'init@example.com' });
+
+    // Fault 4a: a logout CLI that ignores SIGTERM is killed with SIGKILL (and its child) on timeout.
+    const stubborn = setup({ logoutStubborn: true });
+    const t2 = Date.now();
+    await expect(stubborn.adapter.signOut!(account('claude'), { timeoutMs: 150 })).rejects.toThrow('timed out');
+    expect(Date.now() - t2).toBeLessThan(3_000);
+    const childPid = stubborn.records().find((r) => r.kind === 'logout_child')?.pid as number | undefined;
+    expect(childPid).toBeTypeOf('number');
+    // Give OS a brief tick to reap the killed process group.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(isPidAlive(childPid!)).toBe(false);
   });
 
   it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {
@@ -640,7 +720,17 @@ describe('claude adapter', () => {
     process.env.PATH = home; // neither on PATH nor in <home>/.local/bin
     try {
       const missing = createClaudeAdapter({ home });
-      expect(await missing.probe(account('claude'))).toEqual({ installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false });
+      expect(await missing.probe(account('claude'))).toEqual({
+        installed: false,
+        signedIn: false,
+        plan: null,
+        email: null,
+        orgName: null,
+        loginExpiresAt: null,
+        models: [],
+        cliVersion: null,
+        testedVersion: false,
+      });
       await expect(
         missing.start({ account: account('claude'), cwd: home, model: 'haiku', effort: null, permissionMode: 'auto', readOnly: true, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null }),
       ).rejects.toThrow('claude (Claude Code) is not installed: not on PATH and not in ~/.local/bin.');

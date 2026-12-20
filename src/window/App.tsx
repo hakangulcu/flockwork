@@ -100,8 +100,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const off = conn.subscribe((e) => {
       takeLive(e);
       takeScreen(e);
-      if (e.type === 'live' || e.type === 'screen') return;
+      if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen') return;
       dispatch(e);
+      if (e.type === 'account_auth_done') say(e.message);
+      if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });
       }
@@ -114,7 +116,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       offStatus();
       offEngine?.();
     };
-  }, [conn, bridge]);
+  }, [conn, bridge, say]);
   useEffect(() => {
     if (status === 'open') setEngine((e) => (e?.state === 'stopping' ? e : null));
   }, [status]);

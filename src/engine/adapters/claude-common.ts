@@ -197,6 +197,7 @@ export function cliPermissionMode(mode: PermissionMode): string {
 
 export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
   const env = chatEnv();
+  // Keep CLAUDE_CONFIG_DIR byte-for-byte as expandHome produces it: macOS keychain hashes that exact string.
   if (account.configDir) env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
   else delete env.CLAUDE_CONFIG_DIR; // the account that runs on ~/.claude
   if (!(Number(env.MCP_TOOL_TIMEOUT) >= TOOL_TIMEOUT_MS)) env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);

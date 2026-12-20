@@ -33,6 +33,7 @@ import {
   type PermissionMode,
   type Project,
   type Provider,
+  type RemovedAccount,
   type RuleSet,
   type Task,
   type TaskLogEntry,
@@ -64,11 +65,12 @@ import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeSta
 import { readClaudeSessionCost } from './adapters/claude-history.js';
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, slashName } from './adapters/common.js';
+import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, earliestReset, isAccountFull, mapModelAndEffort, pickHandoverAccount } from './handover.js';
-import { appError, factsIn } from '../shared/clean.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
-import { accountKey, type AccountEntry } from './accounts.js';
+import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, sameAccount, type AccountEntry } from './accounts.js';
+import { AccountAuth } from './account-auth.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type ForkHandoff, type Store } from './store.js';
@@ -315,8 +317,11 @@ export interface EngineOptions {
   home?: string; // where repositories are looked for; default the user's home folder
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
+  addAccountEntry?: (entry: AccountEntry) => void; // writes a newly added account to accounts.json
+  removeAccountEntry?: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void; // removes an account from accounts.json
   // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
-  rescanAccounts?: () => AccountEntry[];
+  rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
+  authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
   // How often chats open elsewhere are checked again, so one closed outside the app becomes writable (default 10 s).
   openElsewhereCheckMs?: number;
@@ -385,7 +390,9 @@ export class Engine {
   private readonly accounts = new Map<Id, Account>();
   private readonly limits = new Map<Id, AccountLimits>();
   private readonly limitsPoll: typeof LIMITS_POLL;
-  private readonly limitReads = new Map<Id, Promise<void>>(); // one standalone readLimits in flight per account
+  private readonly limitReads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
+  private readonly limitGen = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
+  private readonly activeProbes = new Map<Id, { run: Promise<void>; stop: AbortController }>(); // non-forced probes aborted before sign-out
   private readonly limitTimers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
   private readonly limitRerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly limitsUnsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
@@ -422,11 +429,17 @@ export class Engine {
   private looking: { stop: AbortController; done: Promise<void> } | null = null; // one at a time, in all projects
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
-  private readonly rescan: (() => AccountEntry[]) | null;
+  private readonly addAccountFile: (entry: AccountEntry) => void;
+  private readonly removeAccountFile: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void;
+  private readonly rescan: ((hiddenKeys: ReadonlySet<string>) => AccountEntry[]) | null;
+  private readonly hiddenAccounts: Set<string>;
+  private readonly removedAccounts = new Map<Id, RemovedAccount>();
+  private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
   private readonly elsewhereTimer: NodeJS.Timeout;
   private checkingElsewhere = false;
   private readonly accountsFile: string | null;
   readonly screens = new Screens();
+  readonly auth: AccountAuth;
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private readonly loopMessages: number;
@@ -447,8 +460,84 @@ export class Engine {
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
+    this.addAccountFile = options.addAccountEntry ?? (() => {});
+    this.removeAccountFile = options.removeAccountEntry ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
+    this.hiddenAccounts = parseHiddenAccounts(this.store.setting('hiddenAccounts'));
+    for (const r of parseRemovedAccounts(this.store.setting('removedAccounts'))) this.removedAccounts.set(r.id, r);
     this.accountsFile = options.accountsFile ?? null;
+    this.auth = new AccountAuth(
+      {
+        home: this.home,
+        quittingSignal: this.quitting.signal,
+        closing: () => this.closing,
+        iso: () => this.iso(),
+        getAccount: (id) => this.accounts.get(id),
+        allAccounts: () => [...this.accounts.values()],
+        removedAccounts: () => [...this.removedAccounts.values()],
+        adapterOf: (p) => this.adapters[p],
+        probeAccount: (a, opts) => this.probeAccount(a, opts),
+        bumpProbeGen: (id) => {
+          this.probeGen.set(id, (this.probeGen.get(id) ?? 0) + 1);
+        },
+        runningChatsFor: (id) =>
+          [...this.chats.values()].filter((c) => {
+            if (c.accountId !== id) return false;
+            const r = this.runtimes.get(c.id);
+            return ['starting', 'working', 'needs_permission', 'waiting_for_chat'].includes(c.state) || !!r?.proc || !!r?.starting;
+          }),
+        liveChatsFor: (id) =>
+          [...this.chats.values()].filter((c) => c.accountId === id && (!c.taskId || this.tasks.get(c.taskId)?.status !== 'done')),
+        stopChat: (chat, why) => this.stopChat(chat, why),
+        abortAccountWork: (id) => this.abortAccountWork(id),
+        clearAccountLimits: (id) => this.clearAccountLimitsState(id),
+        onSignedIn: (a) => this.dropStaleIdleProcesses(a.id),
+        addManagedAccount: (entry) => {
+          const normKey = normalizedAccountKey(entry, this.home);
+          this.unhideAccount(normKey);
+          this.addAccountFile(entry);
+          const account = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
+          this.emit({ type: 'account', account });
+          return account;
+        },
+        restoreManagedAccount: (removed, overrides) => {
+          const entry: AccountEntry = {
+            name: overrides?.name ?? removed.name,
+            provider: removed.provider,
+            configDir: removed.configDir,
+            look: removed.look,
+          };
+          this.removedAccounts.delete(removed.id);
+          this.hiddenAccounts.delete(normalizedAccountKey(removed, this.home));
+          this.saveRemovedAccounts();
+          this.addAccountFile(entry);
+          const account = this.addAccount(entry, removed.id) ?? this.accounts.get(removed.id)!;
+          this.emit({ type: 'account', account });
+          return account;
+        },
+        removeManagedAccount: (account) => {
+          this.probeGen.set(account.id, (this.probeGen.get(account.id) ?? 0) + 1);
+          void this.abortAccountWork(account.id);
+          this.accounts.delete(account.id);
+          this.removeAccountFile({ provider: account.provider, configDir: account.configDir });
+          const removed: RemovedAccount = {
+            id: account.id,
+            name: account.name,
+            provider: account.provider,
+            configDir: account.configDir,
+            look: account.look,
+            removedAt: this.iso(),
+          };
+          this.removedAccounts.set(removed.id, removed);
+          this.hiddenAccounts.add(normalizedAccountKey(account, this.home));
+          this.saveRemovedAccounts();
+          this.emit({ type: 'account_removed', accountId: account.id, account: removed });
+        },
+        emit: (event) => this.emit(event),
+        log: (line) => this.log(line),
+      },
+      { authTimeoutMs: options.authTimeoutMs },
+    );
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.loopMessages = options.loopMessages ?? LOOP_MESSAGES;
@@ -466,7 +555,15 @@ export class Engine {
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
-    for (const entry of options.accounts) this.addAccount(entry);
+    for (const entry of options.accounts) {
+      const wasRemoved = [...this.removedAccounts.values()].find((r) => sameAccount(r, entry, this.home));
+      if (wasRemoved) {
+        this.removedAccounts.delete(wasRemoved.id);
+        this.hiddenAccounts.delete(normalizedAccountKey(wasRemoved, this.home));
+        this.saveRemovedAccounts();
+      }
+      this.addAccount(entry, wasRemoved?.id);
+    }
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -627,11 +724,33 @@ export class Engine {
     return !!old && sameToken(old, token);
   }
 
+  private saveRemovedAccounts(): void {
+    this.store.putSetting('removedAccounts', JSON.stringify([...this.removedAccounts.values()]));
+    this.store.putSetting('hiddenAccounts', JSON.stringify([...this.hiddenAccountKeys()]));
+  }
+
+  private hiddenAccountKeys(): Set<string> {
+    const keys = new Set(this.hiddenAccounts);
+    for (const r of this.removedAccounts.values()) keys.add(normalizedAccountKey(r, this.home));
+    return keys;
+  }
+
+  private unhideAccount(normKey: string): void {
+    let changed = this.hiddenAccounts.delete(normKey);
+    for (const [id, r] of [...this.removedAccounts]) {
+      if (normalizedAccountKey(r, this.home) === normKey) {
+        this.removedAccounts.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.saveRemovedAccounts();
+  }
+
   // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, name and look
   // from the entry. Returns it when it is new.
-  private addAccount(entry: AccountEntry): Account | null {
+  private addAccount(entry: AccountEntry, preferredId?: Id): Account | null {
     const key = accountKey(entry);
-    const id = this.store.accountIdForKey(key);
+    const id = preferredId ?? this.store.accountIdForKey(key);
     const known = id ? this.accounts.get(id) : undefined;
     if (known) {
       Object.assign(known, { name: entry.name, look: entry.look });
@@ -646,6 +765,10 @@ export class Engine {
       installed: null,
       signedIn: null,
       plan: null,
+      email: null,
+      orgName: null,
+      loginExpiresAt: null,
+      auth: null,
       models: [],
       cliVersion: null,
       testedVersion: null,
@@ -658,7 +781,7 @@ export class Engine {
   // Setup's Rescan: accounts found since the start join, and every account is checked again.
   async rescanAccounts(): Promise<Account[]> {
     if (this.rescan) {
-      for (const entry of this.rescan()) {
+      for (const entry of this.rescan(this.hiddenAccountKeys())) {
         const added = this.addAccount(entry);
         if (added) this.log(`found a new account: ${added.name}`);
       }
@@ -669,43 +792,140 @@ export class Engine {
   }
 
   async probeAccounts(): Promise<void> {
-    await Promise.all(
-      [...this.accounts.values()].map(async (account) => {
-        const adapter = this.adapters[account.provider];
-        if (!adapter) return;
-        try {
-          const probe = await adapter.probe(account);
-          Object.assign(account, {
-            installed: probe.installed,
-            signedIn: probe.signedIn,
-            plan: probe.plan,
-            models: probe.models,
-            cliVersion: probe.cliVersion,
-            testedVersion: probe.installed ? probe.testedVersion : null,
-          });
-          const problem = accountProblem(account);
-          const version = probe.cliVersion ? `CLI version ${probe.cliVersion} (${probe.testedVersion ? 'tested' : 'untested'})` : 'could not read the CLI version';
-          const cli = [version, ...(probe.models.length ? [] : ['it listed no models'])];
-          this.log(`${account.name}: ${[...(problem ? [problem.what] : []), ...(probe.installed ? cli : [])].join('; ')}`);
-        } catch (err) {
-          // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
-          // "not installed" without throwing, so a probe that throws found its CLI.
-          this.log(`${account.name}: probe failed: ${factsIn(String(err), 'kept nowhere')}`);
-          account.installed = account.installed ?? true;
-          account.signedIn = null;
+    await Promise.all([...this.accounts.values()].map((account) => this.probeAccount(account)));
+  }
+
+  async probeAccount(account: Account, opts?: { force?: boolean; signal?: AbortSignal }): Promise<void> {
+    if (!opts?.force && this.auth.stateOf(account.id) === 'signing_out') return;
+    const adapter = this.adapters[account.provider];
+    if (!adapter) return;
+    // Count probes per account so an older probe finishing after sign-out or a newer probe cannot overwrite newer state.
+    const gen = (this.probeGen.get(account.id) ?? 0) + 1;
+    this.probeGen.set(account.id, gen);
+    const wasSignedIn = account.signedIn;
+    const prevEmail = account.email;
+    const stop = new AbortController();
+    const onOuterAbort = () => stop.abort();
+    if (opts?.signal?.aborted) stop.abort();
+    else opts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+    const run = (async () => {
+      try {
+        const probe = await adapter.probe(account, { signal: stop.signal });
+        if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
+        Object.assign(account, {
+          installed: probe.installed,
+          signedIn: probe.signedIn,
+          plan: probe.plan,
+          email: probe.email ?? null,
+          orgName: probe.orgName ?? null,
+          loginExpiresAt: probe.loginExpiresAt ?? null,
+          models: probe.models,
+          cliVersion: probe.cliVersion,
+          testedVersion: probe.installed ? probe.testedVersion : null,
+        });
+        this.store.putAccount(accountKey(account), { ...account, auth: null });
+        const problem = accountProblem(account);
+        const version = probe.cliVersion ? `CLI version ${probe.cliVersion} (${probe.testedVersion ? 'tested' : 'untested'})` : 'could not read the CLI version';
+        const cli = [version, ...(probe.models.length ? [] : ['it listed no models'])];
+        this.log(`${account.name}: ${[...(problem ? [problem.what] : []), ...(probe.installed ? cli : [])].join('; ')}`);
+      } catch (err) {
+        if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
+        // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
+        // "not installed" without throwing, so a probe that throws found its CLI.
+        this.log(`${account.name}: probe failed: ${factsIn(String(err), 'kept nowhere')}`);
+        account.installed = account.installed ?? true;
+        account.signedIn = null;
+      } finally {
+        opts?.signal?.removeEventListener('abort', onOuterAbort);
+        if (this.activeProbes.get(account.id)?.stop === stop) this.activeProbes.delete(account.id);
+      }
+      if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
+      const emailChanged = !!(prevEmail && account.email && prevEmail.toLowerCase() !== account.email.toLowerCase());
+      if (wasSignedIn === false && account.signedIn === true) this.dropStaleIdleProcesses(account.id);
+      // Clear stale cached limits/blocks when signing in again or switching email before reading fresh limits.
+      if (account.signedIn === true && (wasSignedIn === false || emailChanged)) {
+        this.clearAccountLimitsState(account.id);
+      }
+      // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
+      const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
+      this.unifyModelLabels();
+      this.fillContextWindows(account);
+      for (const a of this.accounts.values()) {
+        if (a === account || before.get(a.id) !== a.models.map((m) => m.label).join('\n')) this.emit({ type: 'account', account: a });
+      }
+      this.limitsUnsupported.delete(account.id);
+      if (account.installed !== false && account.signedIn !== false) {
+        const limitsReady = this.refreshLimits(account);
+        if (account.signedIn === true && (wasSignedIn !== true || emailChanged)) {
+          void limitsReady.then(() => this.wakeWaitingForAccount(account));
         }
-        // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
-        const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
-        this.unifyModelLabels();
-        this.fillContextWindows(account);
-        for (const a of this.accounts.values()) {
-          if (a === account || before.get(a.id) !== a.models.map((m) => m.label).join('\n')) this.emit({ type: 'account', account: a });
-        }
-        this.limitsUnsupported.delete(account.id);
-        if (account.installed !== false && account.signedIn !== false) void this.refreshLimits(account);
-        else this.clearLimitsTimer(account.id);
-      }),
-    );
+      } else {
+        this.clearLimitsTimer(account.id);
+      }
+    })();
+
+    if (!opts?.force) this.activeProbes.set(account.id, { run, stop });
+    return run;
+  }
+
+  private clearAccountLimitsState(accountId: Id): void {
+    this.limitGen.set(accountId, (this.limitGen.get(accountId) ?? 0) + 1);
+    this.clearLimitsTimer(accountId);
+    this.limitRerun.delete(accountId);
+    this.limitsUnsupported.delete(accountId);
+    this.limits.delete(accountId);
+    this.store.deleteLimits(accountId);
+  }
+
+  // Aborts and awaits any in-flight /usage or background probe on an account before sign-out or on removal.
+  private async abortAccountWork(accountId: Id): Promise<void> {
+    this.clearAccountLimitsState(accountId);
+    const pending: Promise<void>[] = [];
+    const limitRead = this.limitReads.get(accountId);
+    if (limitRead) {
+      limitRead.stop.abort();
+      pending.push(limitRead.run);
+    }
+    const probe = this.activeProbes.get(accountId);
+    if (probe) {
+      probe.stop.abort();
+      pending.push(Promise.race([probe.run, new Promise<void>((r) => setTimeout(r, 1_000).unref())]));
+    }
+    if (pending.length) await Promise.all(pending);
+  }
+
+  // Wakes chats stuck at account_limit ("no allowed account has limit left") once a newly signed-in account has room.
+  private wakeWaitingForAccount(account: Account): void {
+    if (this.closing || this.accounts.get(account.id) !== account) return;
+    if (this.cannotRun(account) || isAccountFull(this.limits.get(account.id), this.now()).full) return;
+    for (const chat of this.chats.values()) {
+      if (chat.state !== 'account_limit' || this.doneText(chat) || this.heldByMerge(chat) || this.moving.has(chat.id)) continue;
+      const r = this.runtime(chat.id);
+      if (r.stopping || r.heldHandover || this.atWork(r) || r.interrupting) continue;
+      if (chat.accountId === account.id) {
+        this.clearLimit(chat, r);
+        continue;
+      }
+      const rules = this.rulesFor(chat.projectId, chat.taskId);
+      if (!rules.handover || rules.handover.mode === 'off' || !rules.handover.accounts.includes(account.id)) continue;
+      if (accountRefusal(rules, account)) continue;
+      r.triedAccounts.delete(account.id);
+      void this.lazyHandoverAndRun(chat);
+    }
+  }
+
+  // Ends idle CLI processes on an account that just signed in again so their next turn starts with fresh credentials.
+  private dropStaleIdleProcesses(accountId: Id): void {
+    for (const chat of this.chats.values()) {
+      if (chat.accountId !== accountId) continue;
+      const r = this.runtimes.get(chat.id);
+      if (!r?.proc || r.inTurn || this.atWork(r) || r.starting) continue;
+      const proc = r.proc;
+      this.letGo(chat, r);
+      r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+      this.saveChat(chat);
+    }
   }
 
   // One label per model id: CLIs of different accounts name the same model "Sonnet" or "Sonnet 5.5".
@@ -742,6 +962,7 @@ export class Engine {
     return {
       protocolVersion: PROTOCOL_VERSION,
       accounts: [...this.accounts.values()],
+      removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
@@ -776,7 +997,7 @@ export class Engine {
     for (const { timer } of this.limitTimers.values()) clearTimeout(timer);
     this.limitTimers.clear();
     this.limitRerun.clear();
-    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed')]); // side by side with the chats' stops: both fit the app's shutdown budget
+    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown()]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -1033,6 +1254,11 @@ export class Engine {
     return `The user removed "${chat.name}" from the app with its project.`;
   }
 
+  // Account config (provider + configDir) for either an active or a removed account whose folder stays on disk.
+  private accountConfig(id: Id): Pick<Account, 'id' | 'name' | 'provider' | 'configDir'> | undefined {
+    return this.accounts.get(id) ?? this.removedAccounts.get(id);
+  }
+
   private accountOf(chat: Chat): Account {
     const a = this.accounts.get(chat.accountId);
     if (!a) throw new Error(`The account of chat "${chat.name}" is not in accounts.json any more`);
@@ -1058,9 +1284,10 @@ export class Engine {
     ]);
   }
 
-  // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing or signed out.
+  // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
+    if (account.auth?.kind === 'signing_out') return `Chats on ${account.name} cannot run while it is signing out.`;
     const problem = accountProblem(account);
     return problem ? `Chats on ${account.name} cannot run: ${problem.what}. ${problem.fix}` : null;
   }
@@ -1132,6 +1359,8 @@ export class Engine {
     const runs = { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode };
     const started = Promise.all([setup, r.killed]).then(() => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
+      const blocked = this.cannotRun(account);
+      if (blocked) throw new Error(blocked);
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
       let fork = handoff?.fork;
@@ -1146,7 +1375,7 @@ export class Engine {
           this.store.putHandoff(chat.id, handoff);
         }
         if (fork.stagedPath && !existsSync(fork.stagedPath)) {
-          const srcAccount = this.accounts.get(fork.sourceAccountId);
+          const srcAccount = this.accountConfig(fork.sourceAccountId);
           const re = srcAccount
             ? prepareFork({
                 srcConfigRoot: claudeConfigRoot(srcAccount, this.home),
@@ -1254,6 +1483,7 @@ export class Engine {
         this.saveChat(chat);
         this.notify(chat, `${chat.name} could not start`, text);
         this.failPending(chat.id, `"${chat.name}" could not start.`);
+        if (isAuthError(String(err))) this.auth.onAuthError(chat);
       },
     )
       .catch((err: unknown) => this.log(`starting ${this.who(chat.id, chat)} failed: ${appError(err)}`));
@@ -1343,6 +1573,7 @@ export class Engine {
         } else if (event.item.type === 'error' && r.lastStep && event.item.text.startsWith(`Refused ${r.lastStep.name}`)) {
           r.lastStep.refused = true;
         }
+        if (event.item.type === 'error' && isAuthError(event.item.text)) this.auth.onAuthError(chat);
         if (event.item.type === 'permission_request') {
           r.permissionRequests.add(event.item.requestId);
           // The adapters report the state first, which shows it already: one notification, not two.
@@ -1514,6 +1745,7 @@ export class Engine {
         this.transcript(chatId, { type: 'error', text });
         this.notify(chat, `${chat.name} crashed`, text);
         this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
+        if (event.error && isAuthError(event.error)) this.auth.onAuthError(chat);
         return;
       }
     }
@@ -1664,6 +1896,7 @@ export class Engine {
       this.log(`${this.who(chat.id)}: its turn broke off: ${factsIn(error, 'in the chat')}`);
       r.cut = r.turn;
       r.failed = new Set([...(r.given ?? []), ...r.sentNow.map((d) => d.messageId)]);
+      if (isAuthError(error)) this.auth.onAuthError(chat);
     }
     if (error || r.interrupting) {
       r.given = null;
@@ -2358,19 +2591,35 @@ export class Engine {
   private refreshLimits(account: Account): Promise<void> {
     if (this.closing || this.limitsUnsupported.has(account.id)) return Promise.resolve();
     const adapter = this.adapters[account.provider];
-    if (!adapter?.readLimits || account.installed === false || account.signedIn === false) return Promise.resolve();
+    if (!adapter?.readLimits || account.installed === false || account.signedIn === false || account.auth?.kind === 'signing_out') return Promise.resolve();
     const running = this.limitReads.get(account.id);
-    if (running) return running;
+    if (running) return running.run;
     this.clearLimitsTimer(account.id);
     const startedAt = this.now();
+    const gen = (this.limitGen.get(account.id) ?? 0) + 1;
+    this.limitGen.set(account.id, gen);
+    const stop = new AbortController();
+    const onQuit = () => stop.abort();
+    if (this.quitting.signal.aborted) stop.abort();
+    else this.quitting.signal.addEventListener('abort', onQuit, { once: true });
+
     const run = (async () => {
       let result: LimitsRead;
       try {
-        result = await adapter.readLimits!(account, { signal: this.quitting.signal, timeoutMs: this.limitsPoll.timeoutMs });
+        result = await adapter.readLimits!(account, { signal: stop.signal, timeoutMs: this.limitsPoll.timeoutMs });
       } catch {
         return;
       }
-      if (this.closing || !this.accounts.has(account.id)) return;
+      if (
+        this.closing ||
+        stop.signal.aborted ||
+        this.limitGen.get(account.id) !== gen ||
+        !this.accounts.has(account.id) ||
+        account.auth?.kind === 'signing_out' ||
+        account.signedIn === false
+      ) {
+        return;
+      }
       if (result === 'unsupported') {
         this.limitsUnsupported.add(account.id);
         if (!this.limits.has(account.id)) {
@@ -2383,14 +2632,15 @@ export class Engine {
       if (!result || (!result.fiveHour && !result.weekly)) return;
       this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt);
     })().finally(() => {
-      this.limitReads.delete(account.id);
-      if (this.closing || this.limitsUnsupported.has(account.id)) return;
+      this.quitting.signal.removeEventListener('abort', onQuit);
+      if (this.limitReads.get(account.id)?.gen === gen) this.limitReads.delete(account.id);
+      if (this.closing || stop.signal.aborted || this.limitGen.get(account.id) !== gen || this.limitsUnsupported.has(account.id)) return;
       const current = this.accounts.get(account.id);
-      if (!current || current.installed === false || current.signedIn === false) return;
+      if (!current || current.installed === false || current.signedIn === false || current.auth?.kind === 'signing_out') return;
       if (this.limitRerun.delete(account.id)) this.armLimitsTimer(account.id, 'turn', this.limitsPoll.afterTurnMs);
       else this.armLimitsTimer(account.id, 'poll', this.limitsPoll.intervalMs);
     });
-    this.limitReads.set(account.id, run);
+    this.limitReads.set(account.id, { run, stop, gen });
     return run;
   }
 
@@ -2556,19 +2806,34 @@ export class Engine {
     };
     if (abortIfStopped()) return;
 
-    const target = await this.pickNextAccount(chat, r);
-    if (abortIfStopped()) return;
-    if (!target) {
-      const msg = this.stopAtNoLimit(chat, r, held.cut, held.resetsAt);
-      this.transcript(chat.id, { type: 'note', text: 'No allowed account has limit left; waiting for a limit to reset.' });
-      failHeld(msg);
-      return;
-    }
+    let target: Account | null = null;
+    for (;;) {
+      if (abortIfStopped()) return;
+      target = await this.pickNextAccount(chat, r);
+      if (abortIfStopped()) return;
+      if (!target) {
+        const msg = this.stopAtNoLimit(chat, r, held.cut, held.resetsAt);
+        this.transcript(chat.id, { type: 'note', text: 'No allowed account has limit left; waiting for a limit to reset.' });
+        failHeld(msg);
+        return;
+      }
 
-    try {
-      await this.moveChatAccount(chat, target, { why: 'limit', start: false });
-    } catch (err) {
-      if (r.heldHandover === held) {
+      try {
+        await this.moveChatAccount(chat, target, { why: 'limit', start: false });
+        // If the target began signing out right as moveChatAccount finished, try another eligible account instead of crashing on start.
+        const current = this.accounts.get(chat.accountId);
+        if (!current || this.cannotRun(current)) {
+          r.triedAccounts.add(target.id);
+          continue;
+        }
+        break;
+      } catch (err) {
+        if (r.heldHandover !== held) return;
+        const freshTarget = this.accounts.get(target.id);
+        if (!freshTarget || this.cannotRun(freshTarget)) {
+          r.triedAccounts.add(target.id);
+          continue;
+        }
         const why = err instanceof Error ? err.message : String(err);
         const reason = `"${chat.name}" could not move to ${target.name}: ${why}`;
         const live = this.chats.get(chat.id);
@@ -2577,8 +2842,8 @@ export class Engine {
           this.transcript(chat.id, { type: 'note', text: `Could not move to ${target.name}: ${why}` });
         }
         failHeld(reason);
+        return;
       }
-      return;
     }
     if (r.heldHandover !== held || this.closing || this.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping) return;
 
@@ -2662,15 +2927,27 @@ export class Engine {
     if (this.atWork(r) || r.interrupting || r.userQuestions.size > 0 || r.permissionRequests.size > r.pairs.size || r.heldHandover) return false;
     if (!this.accountBlocked(chat).blocked) return false;
     r.triedAccounts.add(chat.accountId);
-    const target = await this.pickNextAccount(chat, r);
-    if (!target) return false;
-    const live = this.chats.get(chat.id);
-    if (this.closing || live !== chat || live.state === 'stopped' || r.stopping || this.doneText(chat) || this.heldByMerge(chat)) return false;
-    try {
-      await this.moveChatAccount(chat, target, { why: 'limit', start: false });
-      return true;
-    } catch {
-      return false;
+    for (;;) {
+      const target = await this.pickNextAccount(chat, r);
+      if (!target) return false;
+      const live = this.chats.get(chat.id);
+      if (this.closing || live !== chat || live.state === 'stopped' || r.stopping || this.doneText(chat) || this.heldByMerge(chat)) return false;
+      try {
+        await this.moveChatAccount(chat, target, { why: 'limit', start: false });
+        const current = this.accounts.get(chat.accountId);
+        if (!current || this.cannotRun(current)) {
+          r.triedAccounts.add(target.id);
+          continue;
+        }
+        return true;
+      } catch {
+        const freshTarget = this.accounts.get(target.id);
+        if (!freshTarget || this.cannotRun(freshTarget)) {
+          r.triedAccounts.add(target.id);
+          continue;
+        }
+        return false;
+      }
     }
   }
 
@@ -2679,8 +2956,12 @@ export class Engine {
     const moved = await this.tryLazyHandover(chat);
     if (this.closing || this.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping || this.doneText(chat)) return;
     if (moved) {
-      if (r.proc) this.drain(chat.id);
-      else this.ensureProcess(chat);
+      const current = this.accounts.get(chat.accountId);
+      if (!current || this.cannotRun(current)) return;
+      if (r.queue.some((d) => !d.restored)) {
+        if (r.proc) this.drain(chat.id);
+        else this.ensureProcess(chat);
+      }
       return;
     }
     const blocked = this.accountBlocked(chat);
@@ -2750,7 +3031,7 @@ export class Engine {
       this.settleFork(chat);
       const prevHandoff = this.store.handoff(chat.id);
       const srcAccount = prevHandoff?.fork
-        ? (this.accounts.get(prevHandoff.fork.sourceAccountId) ?? fromAccount)
+        ? (this.accountConfig(prevHandoff.fork.sourceAccountId) ?? fromAccount)
         : fromAccount;
       const srcSessionId = prevHandoff?.fork ? prevHandoff.fork.sourceSessionId : chat.sessionId;
 
@@ -2918,7 +3199,7 @@ export class Engine {
   }
 
   // Where a previous session's full history lives on disk, only if the file actually exists.
-  private historyFileOf(account: Account, sessionId: string | null, cwd: string): string | null {
+  private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
     if (!sessionId) return null;
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
     const p = logOf(path.join(this.home, '.gemini', 'antigravity-cli', 'brain'), sessionId);
@@ -4486,7 +4767,8 @@ export class Engine {
       ...[...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)),
       this.within(Promise.all(this.worktreeQueues.values())),
       this.within(Promise.all([...this.landing.values()].map((l) => l.done))),
-      this.within(Promise.all(this.limitReads.values())),
+      this.within(Promise.all([...this.limitReads.values()].map((l) => l.run))),
+      this.within(Promise.all([...this.activeProbes.values()].map((p) => p.run))),
       this.within(this.endLook()),
     ]);
   }
@@ -5875,6 +6157,32 @@ export class Engine {
       }
       case 'rescan_accounts':
         return this.rescanAccounts();
+      case 'add_account':
+        return this.auth.addAccount(cmd);
+      case 'sign_in_account':
+        return this.auth.signIn(cmd.accountId, cmd.method);
+      case 'cancel_account_auth':
+        await this.auth.cancelAuth(cmd.accountId);
+        return null;
+      case 'sign_out_account':
+        return this.auth.signOut(cmd.accountId, cmd.stopRunning);
+      case 'remove_account':
+        this.auth.removeAccount(cmd.accountId);
+        return null;
+      case 'restore_account':
+        return this.auth.restoreAccount(cmd.accountId);
+      case 'open_auth_screen':
+        if (from) this.auth.screens.open(cmd.accountId, from);
+        return null;
+      case 'close_auth_screen':
+        if (from) this.auth.screens.close(cmd.accountId, from);
+        return null;
+      case 'type_auth_screen':
+        this.auth.screens.type(cmd.accountId, cmd.data);
+        return null;
+      case 'resize_auth_screen':
+        this.auth.screens.resize(cmd.accountId, cmd.cols, cmd.rows);
+        return null;
       case 'stop_chat':
         await this.stopChat(this.chat(cmd.chatId));
         return null;
@@ -5947,14 +6255,34 @@ export class Engine {
       case 'get_messages':
         return this.store.messagesBefore(cmd.beforeId, Math.max(1, Math.min(cmd.limit, 1000)));
       case 'set_rules': {
-        const rules = { ...cmd.rules, mayPublish: cmd.rules.mayPublish ?? null, handover: cmd.rules.handover ?? null };
+        const key = scopeKey(cmd.rules.scope);
+        const prev = this.rules.get(key);
+        let handover = cmd.rules.handover ?? null;
+        // Preserve removed account IDs in handover.accounts when the window saves Rules while those accounts are hidden,
+        // unless the user switched handover off or explicitly excluded them via allowedAccounts/allowedProviders.
+        if (prev?.handover && prev.handover.mode !== 'off' && handover && handover.mode !== 'off') {
+          const merged = [...handover.accounts];
+          for (let i = 0; i < prev.handover.accounts.length; i++) {
+            const id = prev.handover.accounts[i]!;
+            if (merged.includes(id)) continue;
+            const rem = this.removedAccounts.get(id);
+            if (!rem) continue;
+            if (cmd.rules.allowedAccounts && !cmd.rules.allowedAccounts.includes(rem.id)) continue;
+            if (cmd.rules.allowedProviders && !cmd.rules.allowedProviders.includes(rem.provider)) continue;
+            const nextActive = prev.handover.accounts.slice(i + 1).find((later) => merged.includes(later));
+            const at = nextActive ? merged.indexOf(nextActive) : merged.length;
+            merged.splice(at, 0, id);
+          }
+          handover = { ...handover, accounts: merged };
+        }
+        const rules = { ...cmd.rules, mayPublish: cmd.rules.mayPublish ?? null, handover };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
         if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
         const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
         const { scope } = rules;
         const inScope = (c: Chat) => scope.level === 'app' || (scope.level === 'project' ? c.projectId === scope.projectId : c.taskId === scope.taskId);
         const before = [...this.chats.values()].filter(inScope).map((chat) => ({ chat, most: effortFor(chat) }));
-        this.rules.set(scopeKey(rules.scope), rules);
+        this.rules.set(key, rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
         for (const { chat, most: was } of before) {
@@ -6090,6 +6418,10 @@ export class Engine {
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
+    const freshAccount = this.accounts.get(account.id);
+    if (!freshAccount) throw new Error(`No account ${account.id}`);
+    this.assertAllowed(project.id, taskId, freshAccount);
+    this.assertRunnable(freshAccount);
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
     const taken = this.importHolder(account.id, item.sessionId);
     if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
