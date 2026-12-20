@@ -114,6 +114,7 @@ export interface AccountAuthHost {
   runningChatsFor(accountId: Id): Chat[];
   liveChatsFor(accountId: Id): Chat[];
   stopChat(chat: Chat, why: string): Promise<void>;
+  abortAccountWork(accountId: Id): Promise<void>;
   clearAccountLimits(accountId: Id): void;
   onSignedIn(account: Account): void;
   addManagedAccount(entry: AccountEntry): Account;
@@ -412,9 +413,11 @@ export class AccountAuth {
     let message = '';
     try {
       const toStop = this.host.runningChatsFor(accountId);
-      if (toStop.length) {
-        await Promise.all(toStop.map((c) => this.host.stopChat(c, `Signed out of ${account.name}.`)));
-      }
+      // Stop running chats AND abort/await any in-flight /usage or probe CLIs before logout runs.
+      await Promise.all([
+        ...toStop.map((c) => this.host.stopChat(c, `Signed out of ${account.name}.`)),
+        this.host.abortAccountWork(accountId),
+      ]);
       let logoutErr: string | null = null;
       try {
         await adapter.signOut(account, { signal: this.host.quittingSignal, timeoutMs: this.signOutTimeoutMs });

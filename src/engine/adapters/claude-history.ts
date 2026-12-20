@@ -231,7 +231,7 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
-    if (size === 0) return { entries: [], truncated: false, userPrompts: [] };
+    if (size === 0) return { entries: [], truncated: false, userPrompts: [], model: null, costUsd: null };
     let truncated = size > TRANSCRIPT_MAX_BYTES;
     const raw = await readRange(handle, truncated ? size - TRANSCRIPT_MAX_BYTES : 0, Math.min(size, TRANSCRIPT_MAX_BYTES));
     const lines = raw.split('\n');
@@ -242,10 +242,17 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
     const edits = new Map<string, { name: string; input: Json }>();
     let lastAt = mtime.toISOString();
     let model: string | null = null;
+    let costUsd: number | null = null;
 
     for (const line of lines) {
       const m = parse(line);
-      if (!m || m.isSidechain || m.isMeta || m.isCompactSummary) continue;
+      if (!m || m.isSidechain) continue;
+      if (m.type === 'cost-state') {
+        const c = validCost(m.totalCostUSD);
+        if (c !== null) costUsd = c;
+        continue;
+      }
+      if (m.isMeta || m.isCompactSummary) continue;
       if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
       const at = lastAt;
 
@@ -291,9 +298,51 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
     }
-    return { entries, truncated, userPrompts, model };
+    return { entries, truncated, userPrompts, model, costUsd };
   } finally {
     await handle.close();
+  }
+}
+
+function validCost(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+// Reads the last valid cost-state totalCostUSD from the tail of a Claude .jsonl file (read only).
+// Checks the last 256 KB first, expanding to 2 MB when trailing lines push cost-state further back.
+export function readClaudeSessionCost(file: string): number | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size === 0) return null;
+    for (const windowBytes of [TAIL_BYTES, TRANSCRIPT_MAX_BYTES]) {
+      const len = Math.min(size, windowBytes);
+      const pos = size - len;
+      const buf = Buffer.alloc(len);
+      const bytesRead = fs.readSync(fd, buf, 0, len, pos);
+      const lines = buf.subarray(0, bytesRead).toString('utf8').split('\n');
+      if (pos > 0) lines.shift(); // first line may be cut mid-way
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]!;
+        if (!line.includes('"cost-state"')) continue;
+        const m = parse(line);
+        if (m?.type === 'cost-state') {
+          const c = validCost(m.totalCostUSD);
+          if (c !== null) return c;
+        }
+      }
+      if (pos === 0) break;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
