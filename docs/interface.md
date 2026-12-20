@@ -23,7 +23,7 @@ orch claude --account "Claude Personal" --model opus --effort high "look at the 
 - Without `--account` it takes the account whose folder `CLAUDE_CONFIG_DIR` names, else the main one. It takes no other flags of `claude` or `agy` and says so.
 - The chat asks before it runs commands, and reads only, like every chat that is not a task's coder.
 - `Ctrl+\` or closing the window leaves the chat running in the app. `/exit` ends it. Quitting the app ends `orch` too.
-- The app must be open: `orch` starts neither the app nor a plain `claude`. It does not run inside a chat of the app.
+- The app must be open: `orch` starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
 
 ## Live subagents
 

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
-import { LINE_MAX, ORCH_VERSION, doorDir, doorPath, lineReader, pathFits, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
+import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
 import type { Account, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
@@ -25,7 +25,7 @@ const START_MS = 10_000; // a caller says within this what it wants
 const ANSWER_MS = 10 * 60_000; // and answers a question within this
 const NO_CLI_MS = 2_000; // a CLI that is started again is back, or says so, within this
 const ERROR_MS = 50; // the error comes right after the state
-const MESSAGE_MAX = 200_000;
+const SIZE_MAX = 10_000; // of a terminal's columns or rows
 const NAME_MAX = 40; // as in the New chat dialog
 
 export interface DoorOptions {
@@ -45,7 +45,8 @@ const text = (v: unknown, max = 4_000): string | null => {
   if (v === null || (typeof v === 'string' && v.length <= max)) return v;
   throw new Error(NOT_UNDERSTOOD); // never goes on without what was asked for
 };
-const isSize = (m: { cols: unknown; rows: unknown }): boolean => Number.isInteger(m.cols) && Number.isInteger(m.rows);
+const isCount = (n: unknown): boolean => Number.isInteger(n) && (n as number) > 0 && (n as number) <= SIZE_MAX;
+const isSize = (m: { cols: unknown; rows: unknown }): boolean => isCount(m.cols) && isCount(m.rows); // the screen keeps it within what it takes
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
 
 // Null: not from the `orch` command.
@@ -306,7 +307,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     };
 
     const decoder = new StringDecoder('utf8');
-    const read = lineReader(onLine, LINE_MAX);
+    const read = lineReader(onLine, () => (state === 'new' ? START_MAX : LINE_MAX));
     socket.on('data', (chunk) => {
       if (state === 'over') return;
       if (!read(decoder.write(chunk))) socket.destroy();

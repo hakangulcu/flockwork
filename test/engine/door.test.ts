@@ -50,7 +50,7 @@ async function terminal(start: Partial<OrchStart> | null = {}) {
   let closed = false;
   const socket = net.connect(doorPath(h.dataDir));
   terminals.push(socket);
-  const read = lineReader((l) => got.push(JSON.parse(l)));
+  const read = lineReader((l) => got.push(JSON.parse(l)), () => Infinity);
   socket.on('data', (d) => read(String(d)));
   socket.on('error', () => {});
   socket.on('close', () => (closed = true));
@@ -182,11 +182,14 @@ it.each<[string, Partial<OrchStart>, string]>([
   ['another version of the command', { version: 99 }, 'not of the same version'],
   ['a value of the wrong kind', { account: { a: 1 } as never }, 'did not understand'],
   ['a relative folder', { cwd: 'x' }, 'did not understand'],
+  ['a size no terminal has', { cols: 1e9, rows: -7 }, 'did not understand'],
+  ['a size of nothing', { cols: 0, rows: 24 }, 'did not understand'],
 ])('refuses %s and opens nothing', async (_, start, why) => {
   await begin();
   await h.setup({});
   expect(await ended(start)).toContain(why);
   expect(chats()).toEqual([]);
+  expect(h.engine.screens.size).toEqual({ cols: 120, rows: 36 });
 });
 
 it('refuses a chat that calls, also before it reads what it wants, and everything before a start', async () => {
@@ -201,7 +204,9 @@ it('refuses a chat that calls, also before it reads what it wants, and everythin
     expect((await t.until('end')).ok).toBe(false);
   }
   const t = await terminal(null);
-  t.socket.write('x'.repeat(4_100_000));
+  const sent = Date.now();
+  t.socket.write('x'.repeat(300_000)); // more than a start with the longest first message
   await t.closed();
+  expect(Date.now() - sent).toBeLessThan(5_000); // at once, not when the time to start is over
   expect(chats()).toEqual([]);
 });

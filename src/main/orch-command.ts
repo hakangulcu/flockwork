@@ -65,11 +65,29 @@ function found(file: string): { ours: string | null } | null {
   return { ours: text.split('\n')[1]?.startsWith(MARK) ? text : null };
 }
 
+// The orch a shell with this PATH runs.
+function firstOnPath(pathEnv: string): string | null {
+  for (const dir of pathEnv.split(path.delimiter).filter((d) => path.isAbsolute(d))) {
+    const file = path.join(path.resolve(dir), 'orch');
+    try {
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return file;
+    } catch {
+      // not here
+    }
+  }
+  return null;
+}
+
 export function lookAtOrch(place: OrchPlace): OrchCommand {
   const dirs = folders(place);
   const files = dirs.map((dir) => ({ file: path.join(dir, 'orch'), there: found(path.join(dir, 'orch')) }));
   const ours = files.find((f) => f.there?.ours);
-  if (ours) return { file: ours.file, state: ours.there!.ours === fileText(place) ? 'installed' : 'outdated', problem: null };
+  if (ours) {
+    const first = firstOnPath(place.pathEnv);
+    const problem = first && first !== ours.file ? `Your shell runs ${first} first, not this one at ${ours.file}. Rename or remove the other one, or put ${path.dirname(ours.file)} earlier on your PATH.` : null;
+    return { file: ours.file, state: ours.there!.ours === fileText(place) ? 'installed' : 'outdated', problem };
+  }
   const taken = files.find((f) => f.there);
   if (taken) return { file: taken.file, state: 'none', problem: `Another orch is at ${taken.file}. The app leaves it alone: rename or remove it, then open Setup again.` };
   if (!files.length) {
@@ -84,7 +102,7 @@ export function lookAtOrch(place: OrchPlace): OrchCommand {
 
 export function installOrch(place: OrchPlace): OrchCommand {
   const { file, state, problem } = lookAtOrch(place);
-  if (!file || problem) throw new Error(problem ?? 'There is no folder for it.');
+  if (!file || (state === 'none' && problem)) throw new Error(problem ?? 'There is no folder for it.');
   mkdirSync(path.dirname(file), { recursive: true });
   if (state === 'none') writeFileSync(file, fileText(place), { flag: 'wx', mode: 0o755 }); // wx: whatever came meanwhile stays
   else {

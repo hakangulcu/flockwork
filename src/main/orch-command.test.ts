@@ -58,3 +58,13 @@ it('takes another folder of the user\'s on the PATH, never a tool\'s own, and el
   expect(lookAtOrch({ ...place, pathEnv: `${home}/.cargo/bin:${home}/scripts` }).file).toBe(path.join(home, 'scripts', 'orch'));
   expect(lookAtOrch({ ...place, pathEnv: `/usr/bin:${home}/.cargo/bin` })).toMatchObject({ file: null, problem: expect.stringContaining('.local/bin') });
 });
+
+it('says when the shell finds another orch first', () => {
+  installOrch(place);
+  const first = path.join(home, 'tools');
+  mkdirSync(first);
+  writeFileSync(path.join(first, 'orch'), '#!/bin/sh\n', { mode: 0o755 });
+  const shadowed = { ...place, pathEnv: `${first}:${place.pathEnv}` };
+  expect(lookAtOrch(shadowed)).toMatchObject({ file, state: 'installed', problem: expect.stringContaining(`Your shell runs ${path.join(first, 'orch')} first`) });
+  expect(lookAtOrch(place).problem).toBeNull();
+});

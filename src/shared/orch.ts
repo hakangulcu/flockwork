@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const ORCH_VERSION = 1; // raise it with every change here: the app may still run an older build than the command
-export const LINE_MAX = 4_000_000; // characters of one line
+// Characters of one line. A start holds at most a first message of MESSAGE_MAX; keys at most a paste of PASTE_MAX, which
+// JSON may make six times as long. What the engine keeps for each of its terminals stays small.
+export const MESSAGE_MAX = 200_000;
+export const PASTE_MAX = 250_000; // a longer paste goes in pieces
+export const START_MAX = MESSAGE_MAX + 50_000;
+export const LINE_MAX = PASTE_MAX * 6 + 1_000;
+export const SCREEN_LINE_MAX = 16_000_000; // from the engine: a whole picture
 export const IN_CHAT = 'ORCHESTRATOR_CHAT'; // set in the environment of everything the engine starts
 
 export type OrchCli = 'claude' | 'agy';
@@ -46,14 +52,14 @@ export const doorPath = (dataDir: string): string => path.join(doorDir(dataDir),
 export const pathFits = (socket: string): boolean => Buffer.byteLength(socket) < 104; // what macOS takes
 
 // Cuts what arrives into lines. False: one is too long, and nothing more is read.
-export function lineReader(onLine: (line: string) => void, max = LINE_MAX): (chunk: string) => boolean {
+export function lineReader(onLine: (line: string) => void, max: () => number): (chunk: string) => boolean {
   let parts: string[] = [];
   let size = 0;
   return (chunk) => {
     const lines = chunk.split('\n');
     for (const [i, part] of lines.entries()) {
       size += part.length;
-      if (size > max) return false;
+      if (size > max()) return false;
       parts.push(part);
       if (i === lines.length - 1) break;
       const line = parts.join('');

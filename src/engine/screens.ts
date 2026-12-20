@@ -36,6 +36,8 @@ const HALF = /\x1b(?:\[[<?>=]?[\d;$]*|[\]P_][^\x07\x1b]*\x1b?)?$/; // a sequence
 const HALF_MAX = 100;
 const FOCUS_OUT = '\x1b[O';
 const clamp = (n: unknown, min: number, max: number): number => Math.min(max, Math.max(min, Math.floor(Number(n)) || min));
+// What a view may ask for, whoever sends it.
+const fitted = (cols: unknown, rows: unknown): Size => ({ cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200) });
 
 export class Screens {
   size: Size = { cols: 120, rows: 36 }; // as a view that leads last set it: for the next chat that starts
@@ -67,7 +69,7 @@ export class Screens {
     const views = this.views.get(chatId) ?? new Map<Viewer, View>();
     this.views.set(chatId, views);
     const before = views.get(viewer);
-    const view: View = { viewer, state: 'live', size: size ?? before?.size ?? null, used: before?.used ?? 0, asked: before?.asked ?? new Asked() };
+    const view: View = { viewer, state: 'live', size: size ? fitted(size.cols, size.rows) : (before?.size ?? null), used: before?.used ?? 0, asked: before?.asked ?? new Asked() };
     views.set(viewer, view);
     this.fit(chatId);
     this.show(chatId, view);
@@ -97,7 +99,7 @@ export class Screens {
 
   // What a view has room for. focus: the user turned to it.
   resize(chatId: Id, cols: unknown, rows: unknown, viewer?: Viewer, focus = false): void {
-    const size = { cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200) };
+    const size = fitted(cols, rows);
     const view = viewer && this.views.get(chatId)?.get(viewer);
     if (!view) return this.setSize(chatId, size);
     view.size = size;
@@ -159,7 +161,9 @@ export class Screens {
         now.tail = HALF.exec(seen.slice(-HALF_MAX))?.[0] ?? '';
         const leader = this.leader(chatId)!;
         const answers = leader.state === 'live' ? leader : views.find((v) => v.state === 'live');
-        answers?.asked.add(questionsIn(seen.slice(0, seen.length - now.tail.length)));
+        const asked = questionsIn(seen.slice(0, seen.length - now.tail.length));
+        if (asked.length) for (const view of views) if (view === answers) view.asked.add(asked);
+          else if (view.state === 'live') view.asked.heard(asked); // one that is behind gets the picture without them
       }
       for (const view of views) {
         const { viewer, state } = view;

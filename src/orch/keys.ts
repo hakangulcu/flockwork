@@ -2,10 +2,10 @@
 // app follows what stands in the CLI's line by whole ones, so they are put together here.
 import { StringDecoder } from 'node:string_decoder';
 import { keysOf } from '../engine/adapters/screen-keys.js';
+import { PASTE_MAX } from '../shared/orch.js';
 
 const PASTE = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
-const PASTE_MAX = 500_000; // a longer one goes in pieces after all
 const HALF = /\x1b(?:\[(?:[<?>=]?[\d;:]*\$?|M[\s\S]{0,2})|O|[\]P_][^\x07\x1b]*\x1b?)?$/;
 const ESC_MS = 30; // a lone Esc is the Esc key when nothing follows within this
 const PASTE_MS = 2_000;

@@ -48,7 +48,7 @@ async function listen(): Promise<void> {
   mkdirSync(doorDir(dir));
   server = net.createServer((s) => {
     app = s;
-    const read = lineReader((l) => got.push(JSON.parse(l)));
+    const read = lineReader((l) => got.push(JSON.parse(l)), () => Infinity);
     s.on('data', (d) => read(String(d))).on('error', () => {});
   });
   await new Promise<void>((r) => server!.listen(doorPath(dir), r));

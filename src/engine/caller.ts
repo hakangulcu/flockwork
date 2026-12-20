@@ -1,9 +1,10 @@
 // Who is at the other end of the orch door? A chat of the app runs commands as the same user, so it could call too, and
 // what it typed would then count as the user's. This finds the calling process and refuses one that belongs to a chat.
 //
-// It stops a command a chat runs, whatever wrappers, shells and groups are in between, and one it left behind on the
-// terminal of a chat. It does not stop a process that a chat started on purpose so that nothing ties it to the app any
-// more (its parents gone, on a terminal it made itself), nor one that another app or launchd starts for it.
+// It stops a command a chat runs by the way, whatever wrappers, shells and groups are in between, and one it left behind
+// on the terminal of a chat. A chat that sets out to get around it can: a process whose parents are gone, on a terminal
+// it made itself (/usr/bin/script does that), or one that launchd or another app (osascript) starts for it. That adds
+// nothing it cannot already do as the user.
 
 import { execFile } from 'node:child_process';
 import type { Socket } from 'node:net';

@@ -4,7 +4,7 @@ import { writeSync } from 'node:fs';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
 import { StringDecoder } from 'node:string_decoder';
-import { IN_CHAT, LINE_MAX, ORCH_VERSION, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
+import { IN_CHAT, ORCH_VERSION, SCREEN_LINE_MAX, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
 import { USAGE, readArgs, type Args } from './args.js';
 import { Keys } from './keys.js';
 import { Picture, type Size } from './picture.js';
@@ -156,7 +156,7 @@ function run(args: Args): void {
         no();
       });
     }
-  }, LINE_MAX * 2);
+  }, () => SCREEN_LINE_MAX);
   socket.on('data', (chunk) => {
     if (!ended && !read(decoder.write(chunk))) end('The app sent something orch does not understand.', false);
   });

@@ -48,21 +48,31 @@ export const withoutQuestions = (drawn: string): string => drawn.replace(QUESTIO
 
 const WAIT_MS = 10_000; // a CLI has given up on an answer by then
 
-// What a CLI asked one view, and still waits for.
+// What a CLI asked one view, and still waits for; and what the view's terminal answers by itself though it was not asked.
 export class Asked {
   private open: { kind: Kind; at: number }[] = [];
+  private others: { kind: Kind; at: number }[] = [];
 
   add(kinds: Kind[]): void {
     for (const kind of kinds) this.open.push({ kind, at: Date.now() });
+  }
+
+  // Asked of another view: this one's terminal answers it all the same.
+  heard(kinds: Kind[]): void {
+    for (const kind of kinds) this.others.push({ kind, at: Date.now() });
   }
 
   // May this go to the CLI? Only an answer it waits for, once; what is no answer may always.
   passes(sent: string, leads: boolean): boolean {
     const kind = kindOf(ANSWERS, sent);
     if (!kind) return true;
-    this.open = this.open.filter((q) => Date.now() - q.at < WAIT_MS);
-    const i = this.open.findIndex((q) => q.kind === kind);
-    if (i >= 0) this.open.splice(i, 1);
-    return i >= 0 || F3.test(sent) || (leads && REPORT.test(sent));
+    const take = (from: { kind: Kind; at: number }[]): boolean => {
+      const i = from.findIndex((q) => q.kind === kind && Date.now() - q.at < WAIT_MS);
+      if (i >= 0) from.splice(0, i + 1); // older ones had their answers, or none come
+      return i >= 0;
+    };
+    if (take(this.open)) return true;
+    if (take(this.others)) return false;
+    return F3.test(sent) || (leads && REPORT.test(sent));
   }
 }

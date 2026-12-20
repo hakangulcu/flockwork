@@ -95,3 +95,22 @@ it('a CLI that is started again draws at the size of the view that led', () => {
   expect(cliSize()).toBe('100x40');
   expect(a.got.at(-1)!.start).toEqual({ cols: 100, rows: 40 });
 });
+
+it('keeps every size it is given within what a terminal can be', () => {
+  const v = view(1e9, -7);
+  expect(cli.size).toEqual({ cols: 500, rows: 5 });
+  expect(screens.size).toEqual({ cols: 500, rows: 5 });
+  v.size(Number.NaN, 1e9, true);
+  expect(cli.size).toEqual({ cols: 20, rows: 200 });
+});
+
+it('an answer at the top of the screen is not taken for a key with a modifier, but the key still counts', async () => {
+  const a = view(80, 24);
+  const b = view(80, 24);
+  cli.draw('\x1b[6n');
+  await drawn();
+  b.type('\x1b[1;5R'); // b's own terminal answers too: the cursor stands at the top
+  a.type('\x1b[1;5R');
+  b.type('\x1b[1;5R'); // Ctrl+F3
+  expect(cli.typed).toEqual(['\x1b[1;5R', '\x1b[1;5R']);
+});
