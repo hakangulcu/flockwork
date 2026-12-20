@@ -300,7 +300,10 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 
 /* Import dialog */
 dialog.import{width:min(580px,calc(100vw - 32px))}
-.imp-bar{display:flex;gap:8px;align-items:center}.imp-bar .seg{flex:none}.imp-find{flex:1;min-width:0}
+.imp-bar{display:flex;gap:8px;align-items:center}.imp-bar .seg{flex:none}
+.imp-find,.permit.ask .opts input{height:27px;padding:0 7px;border:1px solid var(--line2);border-radius:4px;background:var(--card);color:var(--ink);font-size:13px}
+.imp-find{flex:1;min-width:0}.permit.ask .opts input{width:100%}
+.imp-find:focus,.permit.ask .opts input:focus{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:-1px}
 .pills{display:flex;flex-wrap:wrap;gap:5px}.pills .mini{display:inline-flex;align-items:center;gap:4px}.pills .mini[aria-pressed=true]{border-color:var(--accent);background:var(--pick);color:var(--ink)}
 .pickl button.pickrow{display:flex;gap:8px;align-items:flex-start}.pickl button.pickrow input[type=checkbox]{flex:none;width:auto;height:auto;margin:3px 0 0}.pickl .pickbody{flex:1;min-width:0}
 .imp-sel{margin-right:auto;align-self:center}
