@@ -5,12 +5,12 @@ import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, inputText, knowsParts, shortPath, wantsTo } from '../model';
+import { Model, accountBlocked, effectiveRules, inputText, isWorking, knowsParts, shortPath, wantsTo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
-import { Icon, Own, accColor } from './icons';
+import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
@@ -27,6 +27,17 @@ export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands y
 
 function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
   const a = model.account(c.accountId);
+  const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
+  const allowed = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
+  const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
+  const busy = isWorking(c) || c.state === 'asked_you';
+  const accountTitle = c.openElsewhere
+    ? 'Read only while it is open elsewhere.'
+    : busy
+      ? 'Wait for its turn to end, or stop it first.'
+      : accounts.length <= 1
+        ? 'No other allowed account is available.'
+        : 'Moves this chat to another account.';
   // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
   const models = a.models.some((m) => m.id === c.model)
     ? a.models
@@ -36,10 +47,23 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
     <div className="set">
       <label>
         Account
-        <span className="fixed" title="The account is chosen when a chat opens and never changes">
-          <Own account={a} full />
-        </span>
+        <select
+          value={c.accountId}
+          disabled={c.openElsewhere || busy || accounts.length <= 1}
+          title={accountTitle}
+          onChange={(e) => {
+            const to = model.account(e.target.value);
+            void run({ type: 'move_chat_account', chatId: c.id, accountId: to.id }, `Moved ${c.name} to ${to.name}`);
+          }}
+        >
+          {accounts.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
       </label>
+      <p className="hintw">Moves this chat to another account.</p>
       <label>
         Model
         <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>

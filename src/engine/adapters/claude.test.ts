@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claudeEnv } from './claude-common.js';
+import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -723,5 +723,66 @@ describe('claude adapter', () => {
     } finally {
       process.env = keep;
     }
+  });
+
+  it('prepareFork stages a copy for another account or folder without overwriting, and removeStagedFork only deletes what it wrote', () => {
+    const home = tempDir();
+    const srcRoot = path.join(home, '.claude');
+    const dstRoot = path.join(home, '.claude-personal');
+    const cwdA = path.join(home, 'repo');
+    const cwdB = path.join(home, 'worktree');
+    const srcFolder = encodeClaudeFolder(cwdA);
+    const srcDir = path.join(srcRoot, 'projects', srcFolder);
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, `${SID}.jsonl`);
+    fs.writeFileSync(srcFile, '{"type":"user","message":{"role":"user","content":"hello"}}\n');
+
+    // Cross-account, same folder: copies into the exact source folder name.
+    const staged = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(staged).not.toBeNull();
+    expect(staged!.stagedPath).toBe(path.join(dstRoot, 'projects', srcFolder, `${SID}.jsonl`));
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe(fs.readFileSync(srcFile, 'utf8'));
+
+    // Never overwrites an existing file at the destination.
+    fs.writeFileSync(staged!.stagedPath!, 'existing content');
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe('existing content');
+
+    // Clean up only the staged file; source is untouched.
+    removeStagedFork(staged!.stagedPath, staged!.sourcePath);
+    expect(fs.existsSync(staged!.stagedPath!)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Cross-folder (same account): copies into encoded dstCwd folder (job 4 reuse).
+    const crossFolder = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdB });
+    expect(crossFolder!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(crossFolder!.stagedPath, crossFolder!.sourcePath);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
+    const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });
+    removeStagedFork(srcFile, srcFile);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Missing source returns null.
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'missing-id', srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+
+    // claudeArgs passes --fork-session only alongside --resume.
+    const baseOpts: StartOptions = {
+      account: account('claude'),
+      cwd: cwdA,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      readOnly: false,
+      resumeSessionId: SID,
+      forkSession: true,
+      instructions: '',
+      mcp: MCP,
+      saveImage: () => null,
+    };
+    expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
+    expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
   });
 });

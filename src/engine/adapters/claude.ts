@@ -35,7 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
@@ -90,7 +90,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.
   const commandLists = new Map<string, Promise<SlashCommand[]>>();
 
-  const configRootOf = (account: Account) => claudeEnv(account, home).CLAUDE_CONFIG_DIR ?? path.join(home, '.claude');
+  const configRootOf = (account: Account) => claudeConfigRoot(account, home);
 
   async function startOnScreen(command: string, o: StartOptions, sessionId: string, size: { cols: number; rows: number }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
@@ -113,10 +113,11 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         pty,
         sessionId,
         resumed: !!o.resumeSessionId,
+        forkSession: !!o.forkSession,
         configRoot,
         dir,
         permissionMode: o.permissionMode,
-        costSoFar: o.resumeSessionId ? (o.sessionCostUsd ?? 0) : 0,
+        costSoFar: o.forkSession ? null : o.resumeSessionId ? (o.sessionCostUsd ?? 0) : 0,
         stopGraceMs: options.stopGraceMs ?? 1_000,
         saveImage: o.saveImage,
         nudge: o.nudge,
@@ -167,7 +168,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const sessionId = wanted.resumeSessionId ?? randomUUID();
       // A session without a turn yet starts under its id. One that cost something, and lost its transcript, fails and says so.
       const resumes = !!wanted.sessionCostUsd || hasTranscript(configRootOf(wanted.account), sessionId);
-      const startOptions = { ...wanted, resumeSessionId: resumes ? wanted.resumeSessionId : null };
+      const resumeSessionId = resumes ? wanted.resumeSessionId : null;
+      const startOptions = { ...wanted, resumeSessionId, forkSession: !!resumeSessionId && !!wanted.forkSession };
       if (startOptions.screen) return startOnScreen(command, startOptions, sessionId, startOptions.screen);
       const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
       const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
@@ -185,8 +187,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
-      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 1_000, startOptions.saveImage, costSoFar);
+      const costSoFar = startOptions.forkSession ? 0 : startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
+      return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 1_000, startOptions.saveImage, costSoFar, startOptions.forkSession ? sessionId : null);
     },
 
     listExisting(account) {
@@ -307,9 +309,11 @@ class ClaudeChat implements ChatProcess {
     private readonly stopGraceMs: number,
     private readonly saveImage: (mimeType: string, base64: string) => ImageRef | null,
     private costSoFar: number, // the last total_cost_usd reported for this session
+    // When forking (--fork-session), wait for the CLI's new session_id instead of reporting the source id.
+    private readonly forkFrom: string | null = null,
   ) {
     if (child.pid) ownPids.add(child.pid);
-    this.reportSession(sessionId);
+    if (!this.forkFrom) this.reportSession(sessionId);
     child.stderr.on('data', (d) => this.stderr.push(d));
     child.on('error', (e) => this.stderr.push(`\n${e.message}`));
     child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
@@ -475,7 +479,7 @@ class ClaudeChat implements ChatProcess {
 
   private handle(m: Json): void {
     this.emit({ type: 'alive' });
-    if (typeof m.session_id === 'string') this.reportSession(m.session_id);
+    if (typeof m.session_id === 'string' && m.session_id !== this.forkFrom) this.reportSession(m.session_id);
     switch (m.type) {
       case 'control_response':
         return this.onControlResponse(m.response ?? {});

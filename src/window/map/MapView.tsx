@@ -3,7 +3,7 @@ import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
+import { Model, awaitsAnswer, clock, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
 import { mapRoom } from '../state/sizes';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
@@ -553,6 +553,11 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
+  const moved = c.moved && model.now - Date.parse(c.moved.at) < 24 * 60 * 60_000 ? c.moved : null;
+  const movedFrom = moved ? model.account(moved.fromAccountId).name : null;
+  const movedTitle = moved
+    ? `Moved from ${movedFrom} at ${clock(moved.at)} (${moved.why === 'limit' ? 'account limit' : 'moved by you'}, ${moved.mode === 'fork' ? 'session copied' : 'summary'})`
+    : undefined;
   const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) || restsOnYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
@@ -573,6 +578,11 @@ function ChatNode(props: {
       <div className="acc" style={{ '--c': accColor(a) } as React.CSSProperties}>
         <Icon name={a.look.icon} />
         {a.name}
+        {movedFrom && (
+          <span className="moved" title={movedTitle}>
+            from {movedFrom}
+          </span>
+        )}
         <span className="m">
           {model.modelLabel(c).replace('Gemini 4 ', '')}
           {c.effort ? ` · ${c.effort}` : ''}

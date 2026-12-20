@@ -85,7 +85,8 @@ export class FakeProcess implements ChatProcess {
     const no = ++this.turnNo;
     if (!this.sessionSent) {
       this.sessionSent = true;
-      this.emit({ type: 'session', sessionId: this.options.resumeSessionId ?? randomUUID() });
+      const sid = this.options.forkSession ? randomUUID() : (this.options.resumeSessionId ?? randomUUID());
+      this.emit({ type: 'session', sessionId: sid });
     }
     const turn: Turn = { chat: this.name, prompt: text, result: null, ...(images?.length ? { images } : {}) };
     this.fake.turns.push(turn);

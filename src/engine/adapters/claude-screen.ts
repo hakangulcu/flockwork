@@ -66,10 +66,11 @@ export interface ScreenChatOptions {
   pty: IPty;
   sessionId: string;
   resumed: boolean;
+  forkSession?: boolean; // --fork-session: wait for the CLI's new session_id and start Tail at end of copied transcript
   configRoot: string; // the account's ~/.claude
   dir: string; // the chat's own folder for files
   permissionMode: PermissionMode;
-  costSoFar: number; // the last total the CLI reported for this session
+  costSoFar: number | null; // the last total the CLI reported for this session; null = read from first status line
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
   nudge?: (title: string, prompt: string) => string | null; // see StartOptions
@@ -83,6 +84,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected readonly cli = 'claude';
   protected readonly line: InputLine;
   private sessionId: string;
+  private forked = false;
   private tail: Tail | null = null;
   private readonly lines: Json[] = []; // of the transcript, not handled yet
   private reading = false;
@@ -137,7 +139,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       () => this.screen.size.cols,
     );
     ownPids.add(this.pty.pid);
-    this.emit({ type: 'session', sessionId: this.sessionId });
+    if (!options.forkSession) this.emit({ type: 'session', sessionId: this.sessionId });
     this.after(START_MS, () => this.notStarted());
     this.lookTimer = setInterval(() => this.look(), 500);
     this.lookTimer.unref();
@@ -433,17 +435,19 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private follow(event: string, body: Json): void {
     if (event === 'SessionEnd') return;
     const file = typeof body.transcript_path === 'string' ? body.transcript_path : null;
+    const expectingFork = !!this.options.forkSession && !this.forked;
     if (file && file !== this.tail?.file) {
-      // Of a session that was there before, only what is new.
-      const before = body.source === 'resume' || (!this.tail && this.options.resumed);
+      // Of a session that was there before (resumed or forked), only what is new.
+      const before = body.source === 'resume' || body.source === 'fork' || (!this.tail && (this.options.resumed || !!this.options.forkSession)) || expectingFork;
       this.tail?.close();
       this.tail = new Tail(file, before ? sizeOf(file) : 0, () => this.readTranscript());
     }
     const id = String(body.session_id ?? this.sessionId);
     if (id === this.sessionId) return;
+    if (expectingFork) this.forked = true;
     this.sessionId = id;
     this.cost = null;
-    this.costSoFar = body.source === 'resume' ? null : 0;
+    this.costSoFar = body.source === 'resume' || body.source === 'fork' || expectingFork ? null : 0;
     this.contextTokens = null;
     this.line.ran();
     this.emit({ type: 'session', sessionId: id });
