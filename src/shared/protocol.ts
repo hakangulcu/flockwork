@@ -421,6 +421,7 @@ export interface Message {
   summary?: string | null;
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
+  about?: Id[]; // from 'app': the chats whose names or words the note holds; missing: what replyTo says
   at: IsoTime;
 }
 
@@ -813,11 +814,19 @@ export interface AccountSharingState {
   warning?: string | null; // non-fatal per-account inspection warning (e.g. unreadable folder)
 }
 
+// A folder that looks like an account's but is not taken as one, and why.
+export interface UnusableAccountFolder {
+  provider: 'claude' | 'gemini';
+  folder: string; // as shown, e.g. ~/.claude-work
+  reason: string;
+}
+
 export interface SetupState {
   completedAt: IsoTime | null;
   openedAt: IsoTime | null;
   chatsCrossAccount: boolean; // app-wide "Chats talking across accounts", default true
   accounts: Record<Id, AccountSharingState>;
+  unusableFolders?: UnusableAccountFolder[];
 }
 
 export type SharingPlanOp =

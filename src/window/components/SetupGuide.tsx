@@ -367,7 +367,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
             <p className="note sg-intro">
               Read-only check of the accounts and config folders found on this Mac. Nothing changes on disk until you press Apply and start.
             </p>
-            {model.accounts.length === 0 ? (
+            {model.accounts.length === 0 && !model.app.setup?.unusableFolders?.length ? (
               <p className="note">No Claude or Gemini accounts were found yet. You can install a CLI and rescan, or add one in the next step.</p>
             ) : (
               <div className="sg-list">
@@ -389,6 +389,19 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                     </div>
                   );
                 })}
+                {(model.app.setup?.unusableFolders ?? []).map((u) => (
+                  <div key={u.folder} className="sg-card">
+                    <div className="sg-card-head">
+                      <div>
+                        <strong>{u.provider === 'gemini' ? 'Gemini folder' : 'Claude folder'}</strong>{' '}
+                        <code>{u.folder}</code>
+                      </div>
+                    </div>
+                    <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
+                      <span>{u.reason}</span>
+                    </p>
+                  </div>
+                ))}
               </div>
             )}
             <div style={{ marginTop: 10 }}>

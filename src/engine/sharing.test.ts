@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SharingCapability } from '../shared/protocol.js';
+import { loadAccountEntries, unusableAccountFolders } from './accounts.js';
 import { syncSecondaryGeminiConfig, writeManagedManifest } from './adapters/gemini-common.js';
 import {
   APP_VERSION,
@@ -321,7 +322,7 @@ describe('sharing planner, writer, undo and recovery', () => {
     const badClaudePlan = planSharing(badClaudeAcc, { settings: true, tools: true, sessions: false, separate: false }, home);
     expect(badClaudePlan.ops).toEqual([]);
     expect(badClaudePlan.warnings.map((w) => w.reason)).toEqual(['unreadable_manifest']);
-    expect(applySharing(badClaudePlan, home).ok).toBe(true);
+    expect(applySharing(badClaudePlan, home)).toMatchObject({ ok: false, stale: false, error: expect.stringContaining('Cannot read') });
     expect(fs.readFileSync(path.join(badClaude, '.orchestrator-managed.json'), 'utf8')).toBe('{not json');
     expect(fs.existsSync(path.join(badClaude, 'CLAUDE.md'))).toBe(false);
 
@@ -335,7 +336,7 @@ describe('sharing planner, writer, undo and recovery', () => {
     const badGemPlan = planSharing(badGemAcc, { settings: true, tools: true, sessions: false, separate: false }, home);
     expect(badGemPlan.ops).toEqual([]);
     expect(badGemPlan.warnings.map((w) => w.reason)).toEqual(['unreadable_manifest']);
-    expect(applySharing(badGemPlan, home).ok).toBe(true);
+    expect(applySharing(badGemPlan, home).ok).toBe(false);
     expect(fs.readFileSync(path.join(badGem, '.gemini', 'config', '.orchestrator-managed.json'), 'utf8')).toBe('{corrupt');
 
     // 3. Crash recovery never overwrites files created by the owner when prevHash is null, and keeps them out of the manifest.
@@ -589,5 +590,84 @@ describe('sharing planner, writer, undo and recovery', () => {
     });
     syncSecondaryGeminiConfig({ configDir: gPend }, gHome);
     expect(fs.lstatSync(path.join(gPend, '.gemini', 'config', 'rules')).isSymbolicLink()).toBe(true);
+  });
+
+  it.each(['claude', 'gemini'] as const)('leaves no folder of a new %s account behind when its Apply fails', (provider) => {
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude', 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini', 'config', 'skills'), { recursive: true });
+    const before = snapshotTree(home);
+    const account = { id: null, name: 'New', provider, configDir: path.join(home, `.${provider}-new`) };
+    const plan = planSharing(account, { settings: true, tools: true, sessions: false, separate: false }, home, { isNew: true });
+    const link = vi.spyOn(fs, 'symlinkSync').mockImplementation(() => {
+      throw new Error('EPERM');
+    });
+    try {
+      expect(() => applySharing(plan, home)).toThrow('EPERM');
+    } finally {
+      link.mockRestore();
+    }
+    expect(snapshotTree(home)).toEqual(before);
+  });
+
+  it('does not take a half-made or unreadable folder as an account, says why, and a new Apply finishes the half-made one', () => {
+    const home = makeHome();
+    const dataDir = path.join(home, 'data');
+    fs.mkdirSync(dataDir);
+    fs.mkdirSync(path.join(home, '.claude', 'skills'), { recursive: true });
+    const half = path.join(home, '.claude-half');
+    const locked = path.join(home, '.claude-locked');
+    fs.mkdirSync(path.join(half, 'projects'), { recursive: true });
+    fs.mkdirSync(path.join(locked, 'projects'), { recursive: true });
+    fs.writeFileSync(
+      path.join(half, '.orchestrator-managed.json'),
+      JSON.stringify({
+        version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [],
+        pending: { version: 1, provider: 'claude', ops: [], deleteManifestWhenDone: false },
+      }),
+    );
+    const names = () => loadAccountEntries(dataDir, home, '').map((e) => e.name);
+    fs.chmodSync(locked, 0o000);
+    try {
+      expect(names()).toEqual(['Claude']);
+      expect(names()).toEqual(['Claude']); // nor at the next start
+      expect(unusableAccountFolders(home, new Set()).map((u) => [u.folder, u.reason])).toEqual([
+        ['~/.claude-half', expect.stringContaining('not set up completely')],
+        ['~/.claude-locked', expect.stringContaining('EACCES')],
+      ]);
+      expect(unusableAccountFolders(home, new Set([`claude:${fs.realpathSync(half)}`, `claude:${half}`])).map((u) => u.folder)).toEqual(['~/.claude-locked']);
+    } finally {
+      fs.chmodSync(locked, 0o700);
+    }
+    const again = planSharing({ id: null, name: 'Half', provider: 'claude', configDir: half }, { settings: false, tools: true, sessions: false, separate: false }, home);
+    expect(applySharing(again, home).ok).toBe(true);
+    expect(fs.lstatSync(path.join(half, 'skills')).isSymbolicLink()).toBe(true);
+    expect(names()).toContain('Claude Half');
+  });
+
+  it('still says that a link was there before, and still owns .zshenv, after an Apply that a chat start came between', () => {
+    const home = makeHome();
+    const rules = path.join(home, '.gemini', 'config', 'rules');
+    fs.mkdirSync(rules, { recursive: true });
+    const dir = path.join(home, '.gemini-work');
+    const link = path.join(dir, '.gemini', 'config', 'rules');
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(rules, link);
+    const account = { id: 'g', name: 'Work', provider: 'gemini' as const, configDir: dir };
+    const manifestFile = path.join(dir, '.gemini', 'config', '.orchestrator-managed.json');
+    const final = { shareSettings: true, shareRules: true, shareTools: false, hashes: {}, links: [] };
+    writeManagedManifest(dir, {
+      shareSettings: false, shareRules: false, shareTools: false, hashes: {},
+      pending: { version: 1, provider: 'gemini', ops: [], finalGeminiManifest: final, deleteManifestWhenDone: false },
+    });
+    syncSecondaryGeminiConfig(account, home);
+    expect(recoverPendingSharing(account, home)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(manifestFile, 'utf8')).hashes).toHaveProperty('.zshenv');
+    expect(syncSecondaryGeminiConfig(account, home).warnings).toEqual([]);
+
+    const choices = { settings: true, tools: false, sessions: false, separate: false };
+    expect(applySharing(planSharing(account, choices, home), home).ok).toBe(true);
+    const undo = planSharing(account, { ...choices, settings: false }, home);
+    expect(undo.ops).toContainEqual(expect.objectContaining({ kind: 'unlink', unclaimed: true, label: expect.stringContaining('(linked already)') }));
   });
 });

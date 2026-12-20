@@ -3,9 +3,9 @@
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
 // It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, LocalAccountConfig, Provider, RemovedAccount } from '../shared/protocol.js';
+import type { Account, LocalAccountConfig, Provider, RemovedAccount, UnusableAccountFolder } from '../shared/protocol.js';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, DEFAULT_OLLAMA_CONCURRENT, DEFAULT_SERVER_CONCURRENT, validateLocalBaseUrl } from '../shared/local.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { GEMINI_HOOK_DIRS, GEMINI_RULE_DIRS, GEMINI_TOOL_DIRS, readManagedManifestState, syncSecondaryGeminiConfig, writeAtomic0600, writeManagedManifest } from './adapters/gemini-common.js';
@@ -151,6 +151,44 @@ export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
     found.push({ name: `Gemini ${label}`, provider: 'gemini', configDir: dir });
   }
   return found.map((a) => ({ ...a, look: defaultLook(a.provider, a.configDir) }));
+}
+
+// A new account whose Apply was cut off before it was listed: the user never saw it succeed.
+function applyUnfinished(provider: Provider, dir: string): boolean {
+  try {
+    const file = path.join(dir, ...(provider === 'gemini' ? ['.gemini', 'config'] : []), '.orchestrator-managed.json');
+    return !!(JSON.parse(readFileSync(file, 'utf8')) as { pending?: unknown } | null)?.pending;
+  } catch {
+    return false;
+  }
+}
+
+// The folders named like an account's that detection leaves out although one may be in there. `known`: the keys of the
+// accounts the app has or the user removed.
+export function unusableAccountFolders(home: string, known: ReadonlySet<string>): UnusableAccountFolder[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(home).sort();
+  } catch {
+    return [];
+  }
+  return names.flatMap((name): UnusableAccountFolder[] => {
+    const m = /^\.(claude|gemini)-(.+)$/.exec(name);
+    const dir = path.join(home, name);
+    if (!m || !isDir(dir)) return [];
+    const provider = m[1] as 'claude' | 'gemini';
+    if (known.has(normalizedAccountKey({ provider, configDir: dir }, home))) return [];
+    const folder = `~/${name}`;
+    try {
+      accessSync(dir, constants.R_OK | constants.X_OK);
+      const inner = path.join(dir, '.gemini');
+      if (provider === 'gemini' && isDir(inner)) accessSync(inner, constants.R_OK | constants.X_OK);
+    } catch (err) {
+      return [{ provider, folder, reason: `${folder} looks like an account but cannot be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}).` }];
+    }
+    if (!applyUnfinished(provider, dir)) return [];
+    return [{ provider, folder, reason: `${folder} was not set up completely, so it is not an account yet. Add an account named "${m[2]}" to finish it.` }];
+  });
 }
 
 export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>): string {
@@ -433,7 +471,7 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
     return { name: a.name, provider: a.provider, configDir, look: a.look ?? defaultLook(a.provider, configDir) };
   });
   const added = detectAccounts(home, pathEnv).filter(
-    (d) => !entries.some((e) => sameAccount(e, d, home)) && !hiddenKeys.has(normalizedAccountKey(d, home)),
+    (d) => !entries.some((e) => sameAccount(e, d, home)) && !hiddenKeys.has(normalizedAccountKey(d, home)) && !(d.configDir && applyUnfinished(d.provider, d.configDir)),
   );
   // A found account whose name is taken gets a number: names stay unique.
   for (const entry of added) {

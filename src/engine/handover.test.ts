@@ -860,4 +860,190 @@ describe('Keep separate isolation wall', () => {
       store.close();
     }
   });
+
+  // A Work and a Personal account with a fake CLI. `tighten` turns the app-wide switch off: the wall goes up.
+  async function wallWorld() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-prompt-'));
+    tmpDirs.push(dir);
+    const home = path.join(dir, 'home');
+    const repoPath = path.join(dir, 'repo');
+    for (const d of [path.join(home, '.claude', 'projects'), path.join(home, '.claude-personal', 'projects'), repoPath]) fs.mkdirSync(d, { recursive: true });
+    const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
+    const store = new Store(path.join(dir, 'data'));
+    store.putProject({ id: 'p', name: 'App', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [] });
+    const engine = new Engine({
+      store,
+      home,
+      adapters: { claude: fakeAdapter('claude', claudeModels, started) },
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: path.join(home, '.claude-personal'), look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    await engine.probeAccounts();
+    const [work, personal] = engine.snapshot().accounts.map((a) => a.id) as [string, string];
+    const settle = () => new Promise((r) => setTimeout(r, 25));
+    const procs = (name: string) => started.filter((s) => s.opts.instructions.includes(`You are "${name}"`));
+    return {
+      engine,
+      store,
+      work,
+      personal,
+      settle,
+      open: (name: string, accountId: string, parentId: string | null = null) =>
+        engine.handleCommand({
+          id: `open-${name}`, type: 'open_chat', projectId: 'p', taskId: null, parentId, name, accountId,
+          model: 'sonnet', effort: 'high', permissionMode: 'auto', firstMessage: null,
+        }) as Promise<Chat>,
+      say: async (chat: Chat, text: string) => {
+        await engine.handleCommand({ id: `say-${text}`, type: 'send', chatId: chat.id, text });
+        await settle();
+      },
+      emit: (chat: Chat, e: ChatProcessEvent) => procs(chat.name).at(-1)!.emit(e),
+      end: async (chat: Chat, resultText = 'ok') => {
+        procs(chat.name).at(-1)!.emit({
+          type: 'turn_end',
+          resultText,
+          usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 200_000 },
+        });
+        await settle();
+      },
+      // An ask whose tool call ended before the answer: the answer comes as a message.
+      ticket: async (from: Chat, to: Chat, message: string) => {
+        const stop = new AbortController();
+        const call = engine.toolAsk(from.id, { chat: to.id, message, reason: 'r', summary: 's' }, stop.signal);
+        await settle();
+        stop.abort();
+        await call;
+      },
+      tighten: () => engine.handleCommand({ id: 'wall', type: 'apply_sharing', plans: [], chatsCrossAccount: false }),
+      prompts: (chat: Chat) => procs(chat.name).flatMap((s) => s.prompts).join('\n'),
+      close: async () => {
+        await engine.shutdown();
+        store.close();
+      },
+    };
+  }
+
+  it('keeps queued notes about a chat across the new wall out of the next prompt, and loses none from its own side', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const far = await w.open('Far', w.personal, lead.id);
+      const near = await w.open('Near', w.work, lead.id);
+      await w.say(far, 'FAR_WORDS');
+      await w.say(near, 'NEAR_WORDS');
+      await w.tighten();
+      await w.say(lead, 'hello');
+      expect(w.prompts(lead)).toContain('NEAR_WORDS');
+      expect(w.prompts(lead)).not.toContain('FAR_WORDS');
+      const [note] = w.store.messagesTo(lead.id, 'note', 'failed');
+      expect(note).toMatchObject({ text: expect.stringContaining('FAR_WORDS'), statusReason: expect.stringContaining('turned off') });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('keeps what the old master wrote of its other chats out of a new master walled off before it reads', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const heir = await w.open('Heir', w.personal, lead.id);
+      const kid = await w.open('Kid', w.work, lead.id);
+      await w.say(kid, 'KID_JOB');
+      await w.engine.handleCommand({ id: 'h', type: 'hand_over_master', fromChatId: lead.id, toChatId: heir.id });
+      await w.tighten();
+      await w.say(heir, 'hello');
+      await w.say(lead, 'hello');
+      expect(w.prompts(heir)).toContain('hello');
+      expect(w.prompts(heir)).not.toMatch(/KID_JOB|"Kid"|"Lead"/);
+      expect(w.prompts(lead)).not.toContain('"Heir"');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a chat that moves across the wall at its limit does not take along a message sent to it during the turn', async () => {
+    const w = await wallWorld();
+    try {
+      await w.engine.handleCommand({
+        id: 'r',
+        type: 'set_rules',
+        rules: { ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: [w.work, w.personal] } },
+      });
+      await w.tighten();
+      const sender = await w.open('Sender', w.work);
+      const mover = await w.open('Mover', w.work);
+      await w.say(mover, 'USER_JOB');
+      await w.engine.toolTell(sender.id, { chat: mover.id, message: 'SENT_MEANWHILE', reason: 'r' });
+      await w.say(mover, 'USER_MORE');
+      const before = w.prompts(mover).length;
+      w.emit(mover, { type: 'account_limit', resetsAt: new Date(Date.now() + 3600_000).toISOString() });
+      await w.end(mover, '');
+      await w.settle();
+      const after = w.prompts(mover).slice(before);
+      expect(w.engine.snapshot().chats.find((c) => c.id === mover.id)!.accountId).toBe(w.personal);
+      expect(after).toContain('USER_MORE');
+      expect(after).not.toContain('SENT_MEANWHILE');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('builds a stored summary again when the wall went up after it was made', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const kid = await w.open('Kid', w.personal, lead.id);
+      await w.say(kid, 'OWN_WORK');
+      await w.end(kid);
+      await w.engine.toolTell(lead.id, { chat: kid.id, message: 'LEAD_WORDS', reason: 'r' });
+      await w.settle();
+      await w.end(kid);
+      await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
+      expect(w.store.handoff(kid.id)!.brief).toContain('LEAD_WORDS');
+      const before = w.prompts(kid).length;
+      await w.tighten();
+      await w.say(kid, 'go on');
+      const after = w.prompts(kid).slice(before);
+      expect(after).toContain('OWN_WORK');
+      expect(after).not.toMatch(/LEAD_WORDS|"Lead"/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('drops a held tell when the wall ends the ask it was held for', async () => {
+    const w = await wallWorld();
+    try {
+      const asker = await w.open('Asker', w.work);
+      const target = await w.open('Target', w.personal);
+      await w.say(asker, 'work');
+      await w.ticket(asker, target, 'question');
+      await w.engine.toolTell(target.id, { chat: asker.id, message: 'HELD_WORDS', reason: 'r' });
+      await w.tighten();
+      for (let turn = 0; turn < 3; turn++) await w.end(asker);
+      expect(w.prompts(asker)).not.toContain('HELD_WORDS');
+      expect(w.prompts(asker)).toMatch(/Your ask, ticket \w+, failed.*had already received your question/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('puts the news that an ask ended in place of an answer that waits when the wall goes up', async () => {
+    const w = await wallWorld();
+    try {
+      const asker = await w.open('Asker', w.work);
+      const target = await w.open('Target', w.personal);
+      await w.say(asker, 'work');
+      await w.ticket(asker, target, 'question');
+      await w.end(target, 'ANSWER_WORDS');
+      await w.tighten();
+      await w.end(asker);
+      expect(w.prompts(asker)).not.toContain('ANSWER_WORDS');
+      expect(w.prompts(asker)).toMatch(/Your ask, ticket \w+, failed.*had already received your question/);
+    } finally {
+      await w.close();
+    }
+  });
 });

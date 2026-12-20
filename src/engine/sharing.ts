@@ -31,6 +31,7 @@ import {
   isCircularSharePath,
   isEmptyManagedContent,
   isSecondaryGemini,
+  ownsAllLinks,
   planSecondarySettingsJson,
   readManagedManifestState,
   resolvedGeminiSharing,
@@ -508,7 +509,7 @@ export function inspectAccountSharing(
     const manifest = mState.status === 'ok' ? mState.manifest : null;
     const resolved = resolvedGeminiSharing(manifest);
     const ownedLinks = new Set(manifest?.links ?? []);
-    const legacyShared = manifest !== null && manifest.links === undefined && manifest.shareSettings === true;
+    const legacyShared = manifest !== null && ownsAllLinks(manifest);
 
     const inspectGeminiGroup = (
       dirs: readonly string[],
@@ -1211,7 +1212,7 @@ function planGeminiInternal(
       : null;
 
   const ownedLinks = new Set(prevManifest.links ?? []);
-  const legacyShared = mState.status === 'ok' && prevManifest.links === undefined && prevManifest.shareSettings === true;
+  const legacyShared = mState.status === 'ok' && ownsAllLinks(prevManifest);
   const nextLinks = new Set(prevManifest.links ?? []);
   const effectivePrevHashes: Partial<Record<GeminiManagedKey, string>> = { ...prevManifest.hashes };
   const nextHashes: Partial<Record<GeminiManagedKey, string>> = { ...prevManifest.hashes };
@@ -1805,7 +1806,7 @@ function planGeminiInternal(
     hashes: nextHashes,
     ...(nextApplied ? { appliedSettings: nextApplied } : {}),
     ...(createdSettingsJson ? { createdSettingsJson: true } : {}),
-    ...(nextLinks.size > 0 ? { links: [...nextLinks].sort() } : {}),
+    links: [...nextLinks].sort(),
     ...(nextSetAside.length > 0 ? { setAside: nextSetAside } : {}),
   };
   const deleteManifestWhenDone =
@@ -2013,6 +2014,14 @@ function finalizeManifest(provider: Provider, manifestDir: string, pending: Pend
       hashes: { ...pending.finalGeminiManifest.hashes },
     };
     for (const key of outcome.skippedKeys) delete finalManifest.hashes[key];
+    // A chat that started meanwhile wrote the files every account gets, and recorded them: they stay the app's while they
+    // hold what it wrote.
+    const now = readManagedManifestState(manifestDir);
+    for (const key of ['.zshenv', '.gitconfig', 'hooks.json'] as const) {
+      const hash = now.status === 'ok' ? now.manifest.hashes[key] : undefined;
+      const target = key === 'hooks.json' ? path.join(manifestDir, '.gemini', 'config', key) : path.join(manifestDir, key);
+      if (hash && lstatOrNull(target)?.isFile() && sha256(fs.readFileSync(target)) === hash) finalManifest.hashes[key] = hash;
+    }
     if (outcome.skippedSettings) {
       if (pending.prevAppliedSettings) finalManifest.appliedSettings = pending.prevAppliedSettings;
       else delete finalManifest.appliedSettings;
@@ -2057,6 +2066,10 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
       error: 'Files on disk changed since the preview. Review the updated list and apply again.',
     };
   }
+  const blocking = fresh.plan.warnings.find((w) => w.reason === 'unreadable_manifest' || w.reason === 'missing_folder');
+  if (blocking) {
+    return { ok: false, stale: false, error: blocking.message };
+  }
   if (!fresh.pending || !fresh.manifestDir) {
     return { ok: true, plan: fresh.plan };
   }
@@ -2070,70 +2083,42 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
     return { ok: true, plan: fresh.plan };
   }
 
+  const createdDirs: string[] = [];
   const rollbackSteps: (() => void)[] = [];
-  let prevClaudeManifest: ClaudeManagedManifest | null = null;
-  let prevGeminiManifest: ManagedManifest | null = null;
-
-  // Ensure the account folder exists before writing the write-ahead manifest.
-  if (plan.provider === 'claude') {
-    if (!existsLstat(dir)) {
-      const created = [
-        ...mkdirTracking(dir),
-        ...mkdirTracking(path.join(dir, 'projects')),
-      ];
-      for (let i = created.length - 1; i >= 0; i--) {
-        const d = created[i]!;
-        rollbackSteps.push(() => fs.rmdirSync(d));
-      }
-    }
-    const prevState = readClaudeManifestState(dir);
-    prevClaudeManifest = prevState.status === 'ok' ? prevState.manifest : null;
-    const base: ClaudeManagedManifest =
-      prevClaudeManifest ?? { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] };
-    writeClaudeManifest(dir, { ...base, pending });
-  } else {
-    if (!existsLstat(dir)) {
-      const created = [
-        ...mkdirTracking(path.join(dir, '.gemini', 'antigravity-cli')),
-        ...mkdirTracking(path.join(dir, '.gemini', 'config')),
-      ];
-      for (let i = created.length - 1; i >= 0; i--) {
-        const d = created[i]!;
-        rollbackSteps.push(() => fs.rmdirSync(d));
-      }
-    }
-    const prevState = readManagedManifestState(dir);
-    prevGeminiManifest = prevState.status === 'ok' ? prevState.manifest : null;
-    const base: ManagedManifest =
-      prevGeminiManifest ?? { shareSettings: false, shareRules: false, shareTools: false, hashes: {} };
-    writeManagedManifest(dir, { ...base, pending });
-  }
-
-  // Execute the exact planned ops and finalize the manifest; on any throw, roll back newest-first.
+  let restoreManifest = () => {};
   try {
-    const execOutcome = executePendingOps(pending, rollbackSteps);
-    finalizeManifest(plan.provider, dir, pending, execOutcome);
+    // The account folder comes before the write-ahead manifest in it.
+    if (plan.provider === 'claude') {
+      if (!existsLstat(dir)) for (const d of [dir, path.join(dir, 'projects')]) createdDirs.push(...mkdirTracking(d));
+      const prevState = readClaudeManifestState(dir);
+      const prev = prevState.status === 'ok' ? prevState.manifest : null;
+      restoreManifest = () => (prev ? writeClaudeManifest(dir, prev) : fs.rmSync(path.join(dir, MANAGED_MANIFEST), { force: true }));
+      writeClaudeManifest(dir, { ...(prev ?? { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] }), pending });
+    } else {
+      if (!existsLstat(dir)) for (const sub of ['antigravity-cli', 'config']) createdDirs.push(...mkdirTracking(path.join(dir, '.gemini', sub)));
+      const prevState = readManagedManifestState(dir);
+      const prev = prevState.status === 'ok' ? prevState.manifest : null;
+      restoreManifest = () => (prev ? writeManagedManifest(dir, prev) : fs.rmSync(path.join(dir, '.gemini', 'config', MANAGED_MANIFEST), { force: true }));
+      writeManagedManifest(dir, { ...(prev ?? { shareSettings: false, shareRules: false, shareTools: false, hashes: {} }), pending });
+    }
+    finalizeManifest(plan.provider, dir, pending, executePendingOps(pending, rollbackSteps));
     return { ok: true, plan: fresh.plan };
   } catch (err) {
-    let rollbackFailed = false;
-    for (let i = rollbackSteps.length - 1; i >= 0; i--) {
+    let undone = true;
+    for (const step of rollbackSteps.reverse()) {
       try {
-        rollbackSteps[i]!();
+        step();
       } catch {
-        rollbackFailed = true;
+        undone = false; // `pending` stays, for the recovery
       }
     }
-    if (!rollbackFailed) {
+    if (undone) {
       try {
-        if (plan.provider === 'claude') {
-          if (prevClaudeManifest) writeClaudeManifest(dir, prevClaudeManifest);
-          else fs.rmSync(path.join(dir, MANAGED_MANIFEST), { force: true });
-        } else {
-          if (prevGeminiManifest) writeManagedManifest(dir, prevGeminiManifest);
-          else fs.rmSync(path.join(dir, '.gemini', 'config', MANAGED_MANIFEST), { force: true });
-        }
+        restoreManifest();
+        // A folder goes once it is empty: the manifest first, then the innermost.
+        for (const d of createdDirs.sort((x, y) => y.length - x.length)) fs.rmdirSync(d);
       } catch {
-        // If manifest cleanup fails, leave pending on disk for recovery.
+        // what cannot be removed stays
       }
     }
     throw err;

@@ -73,6 +73,10 @@ export interface ManagedManifest {
   pending?: unknown; // write-ahead sharing plan persisted before filesystem mutations for crash recovery
 }
 
+// A manifest from before links were recorded: every link to ~/.gemini in that folder is the app's.
+export const ownsAllLinks = (m: ManagedManifest): boolean =>
+  m.shareSettings && m.links === undefined && m.shareRules === undefined && m.shareTools === undefined;
+
 export function resolvedGeminiSharing(manifest: Pick<ManagedManifest, 'shareSettings' | 'shareRules' | 'shareTools'> | null | undefined): {
   settings: boolean;
   tools: boolean;
@@ -724,6 +728,21 @@ function linkMissingDirs(realHome: string, agyHome: string, dirs: readonly strin
   return created;
 }
 
+function isSharedLink(realHome: string, agyHome: string, rel: string): boolean {
+  const dst = path.join(agyHome, '.gemini', rel);
+  try {
+    if (!fs.lstatSync(dst).isSymbolicLink()) return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw new Error(`Cannot check ${shortLabel(dst, realHome)}.`);
+  }
+  try {
+    return realPath(path.resolve(path.dirname(dst), fs.readlinkSync(dst))) === realPath(path.join(realHome, '.gemini', rel));
+  } catch {
+    return false;
+  }
+}
+
 // Removes shared-folder symlinks in <agyHome>/.gemini owned by Orchestrator that still point to ~/.gemini
 // (never touches real dirs, hooks, hand-made links not recorded in the manifest, or symlinks elsewhere).
 function unlinkSharedDirs(
@@ -732,32 +751,12 @@ function unlinkSharedDirs(
   dirs: readonly string[],
   ownedLinks: ReadonlySet<string> | 'legacy',
 ): string[] {
-  const srcRoot = path.join(realHome, '.gemini');
-  const dstRoot = path.join(agyHome, '.gemini');
   const removed: string[] = [];
   for (const rel of dirs) {
     if (ownedLinks !== 'legacy' && !ownedLinks.has(rel)) continue;
-    const expectedSrc = path.join(srcRoot, rel);
-    const dst = path.join(dstRoot, rel);
-    let stat: fs.Stats;
-    try {
-      stat = fs.lstatSync(dst);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw new Error(`Cannot check ${shortLabel(dst, realHome)}.`);
-    }
-    if (!stat.isSymbolicLink()) continue;
-    let rawTarget: string;
-    try {
-      rawTarget = fs.readlinkSync(dst);
-    } catch {
-      continue;
-    }
-    const resolvedTarget = path.resolve(path.dirname(dst), rawTarget);
-    if (realPath(resolvedTarget) === realPath(expectedSrc)) {
-      fs.unlinkSync(dst);
-      removed.push(rel);
-    }
+    if (!isSharedLink(realHome, agyHome, rel)) continue;
+    fs.unlinkSync(path.join(agyHome, '.gemini', rel));
+    removed.push(rel);
   }
   return removed;
 }
@@ -833,6 +832,9 @@ export function syncSecondaryGeminiConfig(
           shareTools,
           hashes: { ...manifestState.manifest.hashes },
           ...(manifestState.manifest.appliedSettings ? { appliedSettings: manifestState.manifest.appliedSettings } : {}),
+          ...(ownsAllLinks(manifestState.manifest)
+            ? { links: [...GEMINI_RULE_DIRS, ...GEMINI_TOOL_DIRS].filter((rel) => isSharedLink(realHome, agyHome, rel)).sort() }
+            : {}),
         }
       : { shareSettings, shareRules, shareTools, hashes: {} };
 
@@ -1028,7 +1030,7 @@ export function syncSecondaryGeminiConfig(
         ? null
         : Array.isArray(manifestState.manifest.links)
           ? new Set(manifestState.manifest.links)
-          : manifestState.manifest.shareSettings === true
+          : ownsAllLinks(manifestState.manifest)
             ? 'legacy'
             : null;
     const linkSet = new Set(manifest.links ?? []);
