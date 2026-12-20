@@ -161,7 +161,13 @@ export class AccountAuth {
     return this.jobs.get(accountId)?.kind ?? null;
   }
 
-  async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean }): Promise<Account> {
+  async addAccount(cmd: {
+    provider: Provider;
+    name: string;
+    shareSettings: boolean;
+    sharing?: { settings: boolean; tools: boolean; sessions?: boolean };
+    signIn: boolean;
+  }): Promise<Account> {
     const name = cmd.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const badName = nameProblem(name);
@@ -218,9 +224,10 @@ export class AccountAuth {
       return account;
     }
 
+    const shareArg = cmd.sharing ?? cmd.shareSettings;
     const { created, configDir } = isGemini
-      ? createGeminiAccountFolder(dir, this.host.home, cmd.shareSettings)
-      : createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
+      ? createGeminiAccountFolder(dir, this.host.home, shareArg)
+      : createClaudeAccountFolder(dir, this.host.home, shareArg);
     const look = pickNewAccountLook(cmd.provider, configDir, this.host.allAccounts());
     const entry: AccountEntry = { name, provider: cmd.provider, configDir, look };
     const account = this.host.addManagedAccount(entry);

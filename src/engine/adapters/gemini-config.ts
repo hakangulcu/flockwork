@@ -99,7 +99,9 @@ function readEffectiveSettings(realHome: string, o: StartOptions, shareSettings:
 }
 
 // Returns the arguments for an interactive `agy` on a screen.
-export function writeChatFolder(dir: string, realHome: string, o: StartOptions, shareSettings = true): string[] {
+export function writeChatFolder(dir: string, realHome: string, o: StartOptions, share: boolean | { settings: boolean; tools: boolean } = true): string[] {
+  const shareRules = typeof share === 'boolean' ? share : share.settings;
+  const shareTools = typeof share === 'boolean' ? share : share.tools;
   const file = (name: string, text: string, mode = 0o600) => {
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true, mode: 0o700 });
     writeFileSync(path.join(dir, name), text, { mode, flag: 'wx' });
@@ -122,10 +124,10 @@ export function writeChatFolder(dir: string, realHome: string, o: StartOptions, 
 
   const secondary = isSecondaryGemini(o.account, realHome);
   const agyHome = geminiHome(o.account, realHome);
-  const eff = readEffectiveSettings(realHome, o, shareSettings, true);
+  const eff = readEffectiveSettings(realHome, o, shareRules, true);
   const mcpFiles = uniq([
     path.join(agyHome, '.gemini/config/mcp_config.json'),
-    ...(secondary && shareSettings ? [path.join(realHome, '.gemini/config/mcp_config.json')] : []),
+    ...(secondary && shareTools ? [path.join(realHome, '.gemini/config/mcp_config.json')] : []),
     path.join(o.cwd, '.agents/mcp_config.json'),
   ]);
   const servers = uniq(mcpFiles.flatMap((f) => Object.keys(readJson(f)?.mcpServers ?? {})));

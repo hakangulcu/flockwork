@@ -10,6 +10,7 @@ import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccou
 import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
 import type { Run } from './chat';
 import { Icon, Own } from './icons';
+import { AccountSharingEditor } from './SetupGuide';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
 const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle'];
@@ -96,35 +97,34 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
   );
 }
 
-export function AccountSetup({
+// Shared account status + sign-in row (used by Setup and the Guided setup steps 1–2).
+export function AccountSignInRow({
   a,
   model,
   run,
-  onAskSignOut,
-  onAskRemove,
+  allowSignIn = true,
+  showFolder = false,
+  displayName,
+  displayLook,
+  open,
+  bodyId,
+  onToggle,
 }: {
   a: Account;
   model: Model;
   run: Run;
-  onAskSignOut(): void;
-  onAskRemove(): void;
+  allowSignIn?: boolean;
+  showFolder?: boolean;
+  displayName?: string;
+  displayLook?: Account['look'];
+  open?: boolean;
+  bodyId?: string;
+  onToggle?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState(a.name);
-  const [look, setLook] = useState(a.look);
-  const isSecondaryGemini = a.provider === 'gemini' && a.configDir !== null;
-  const [shareSettings, setShareSettings] = useState(a.shareSettings === true);
   const [showCli, setShowCli] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(() => currentAuthUrl(a.id));
   const [copiedLink, setCopiedLink] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [handoverBusy, setHandoverBusy] = useState(false);
-
-  useEffect(() => {
-    setName(a.name);
-    setLook(a.look);
-    setShareSettings(a.shareSettings === true);
-  }, [a.name, a.look.color, a.look.icon, a.shareSettings]);
 
   const signingIn = a.auth?.kind === 'signing_in';
   const signingOut = a.auth?.kind === 'signing_out';
@@ -171,11 +171,6 @@ export function AccountSetup({
   const problem = accountProblem(a);
   const checking = a.installed === null && a.signedIn === null;
   const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
-  const changed =
-    name.trim() !== a.name ||
-    look.color !== a.look.color ||
-    look.icon !== a.look.icon ||
-    (isSecondaryGemini && shareSettings !== (a.shareSettings === true));
   const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
   const shortProblem = problem
@@ -184,20 +179,12 @@ export function AccountSetup({
         return s[0]!.toUpperCase() + s.slice(1);
       })()
     : null;
-  const statusLine = checking
-    ? `Checking ${cli}…`
-    : shortProblem
-      ? shortProblem
-      : expired
-        ? 'Sign-in expired'
-        : null;
+  const statusLine = checking ? `Checking ${cli}…` : shortProblem ? shortProblem : expired ? 'Sign-in expired' : null;
   const fullLimits = limits
     ? limits.parts.length
       ? limits.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ')
       : limits.none
     : null;
-  const missingHandover = handoverRulesMissing(model, a);
-  const bodyId = `acct-${a.id}`;
 
   const startSignIn = async () => {
     setBusy(true);
@@ -221,89 +208,74 @@ export function AccountSetup({
     }
   };
 
-  const includeInHandover = async () => {
-    if (!missingHandover.length) return;
-    setHandoverBusy(true);
-    try {
-      for (let i = 0; i < missingHandover.length; i++) {
-        const last = i === missingHandover.length - 1;
-        await run(
-          { type: 'set_rules', rules: withAccountInHandover(missingHandover[i]!, a.id) },
-          last ? `${a.name} can now take over when a limit is full` : false,
-        );
-      }
-    } catch {
-      // toast already shown by run()
-    } finally {
-      setHandoverBusy(false);
-    }
-  };
-
   const needsSignIn = a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired);
+  const shown = { ...a, name: displayName || a.name, look: displayLook ?? a.look };
+  const mainContent = (
+    <span className="acct-main">
+      <span className="acct-top">
+        <Own account={shown} full />
+        {a.plan && <span className="acct-plan">{a.plan}</span>}
+        {showFolder && <code style={{ fontSize: '0.85em' }}>{accountFolder(a)}</code>}
+      </span>
+      {statusLine ? (
+        <span className={'acct-meta' + (problem || expired ? ' bad' : '')} title={problem ? `${problem.what}. ${problem.fix}` : statusLine}>
+          <span className="acct-status">{statusLine}</span>
+        </span>
+      ) : (
+        <span className="acct-meta" title={[a.email, a.plan, fullLimits].filter(Boolean).join(' · ') || 'Signed in'}>
+          {a.email && <span className="acct-mail">{a.email}</span>}
+          {limits ? (
+            <span className="acct-lim">
+              {limits.parts.length
+                ? limits.parts.map((x, i) => (
+                    <span key={x.label}>
+                      {i > 0 && ' · '}
+                      <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''}>
+                        {x.label === 'week' ? 'wk' : x.label} {x.left}%
+                      </span>
+                    </span>
+                  ))
+                : limits.none}
+            </span>
+          ) : (
+            !a.email && <span className="acct-status">Signed in</span>
+          )}
+        </span>
+      )}
+    </span>
+  );
 
   return (
-    <section className="acct">
+    <>
       <div className="acct-row">
-        <button
-          type="button"
-          className="acct-toggle"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <Icon name="chevron" />
-          <span className="acct-main">
-            <span className="acct-top">
-              <Own account={{ ...a, name: name.trim() || a.name, look }} full />
-              {a.plan && <span className="acct-plan">{a.plan}</span>}
-            </span>
-            {statusLine ? (
-              <span
-                className={'acct-meta' + (problem || expired ? ' bad' : '')}
-                title={problem ? `${problem.what}. ${problem.fix}` : statusLine}
-              >
-                <span className="acct-status">{statusLine}</span>
-              </span>
-            ) : (
-              <span className="acct-meta" title={[a.email, a.plan, fullLimits].filter(Boolean).join(' · ') || 'Signed in'}>
-                {a.email && <span className="acct-mail">{a.email}</span>}
-                {limits ? (
-                  <span className="acct-lim">
-                    {limits.parts.length
-                      ? limits.parts.map((x, i) => (
-                          <span key={x.label}>
-                            {i > 0 && ' · '}
-                            <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''}>
-                              {x.label === 'week' ? 'wk' : x.label} {x.left}%
-                            </span>
-                          </span>
-                        ))
-                      : limits.none}
-                  </span>
-                ) : (
-                  !a.email && <span className="acct-status">Signed in</span>
-                )}
-              </span>
-            )}
-          </span>
-        </button>
-        {signingIn ? (
-          <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
-            Cancel
-          </button>
-        ) : signingOut ? (
-          <span className="note">Signing out…</span>
-        ) : needsSignIn ? (
-          <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-            Sign in
+        {onToggle ? (
+          <button type="button" className="acct-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+            <Icon name="chevron" />
+            {mainContent}
           </button>
         ) : (
-          <button type="button" className="mini" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
-            {open ? 'Done' : 'Edit'}
-          </button>
+          <div className="acct-toggle" style={{ cursor: 'default' }}>
+            {mainContent}
+          </div>
         )}
+        {allowSignIn &&
+          (signingIn ? (
+            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+              Cancel
+            </button>
+          ) : signingOut ? (
+            <span className="note">Signing out…</span>
+          ) : needsSignIn ? (
+            <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+              Sign in
+            </button>
+          ) : onToggle ? (
+            <button type="button" className="mini" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+              {open ? 'Done' : 'Edit'}
+            </button>
+          ) : null)}
       </div>
-      {signingIn && (
+      {allowSignIn && signingIn && (
         <div className="auth-box" role="status">
           <p>
             {a.provider === 'gemini'
@@ -331,14 +303,89 @@ export function AccountSetup({
           <span>
             Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
           </span>
-          <button type="button" className="mini" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-            Sign in with another account
-          </button>
+          {allowSignIn && (
+            <button type="button" className="mini" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+              Sign in with another account
+            </button>
+          )}
         </div>
       )}
+    </>
+  );
+}
+
+export function AccountSetup({
+  a,
+  model,
+  run,
+  onAskSignOut,
+  onAskRemove,
+}: {
+  a: Account;
+  model: Model;
+  run: Run;
+  onAskSignOut(): void;
+  onAskRemove(): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(a.name);
+  const [look, setLook] = useState(a.look);
+  const [handoverBusy, setHandoverBusy] = useState(false);
+
+  useEffect(() => {
+    setName(a.name);
+    setLook(a.look);
+  }, [a.name, a.look.color, a.look.icon]);
+
+  const signingIn = a.auth?.kind === 'signing_in';
+  const signingOut = a.auth?.kind === 'signing_out';
+  const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
+  const sharing = model.app.setup?.accounts[a.id];
+  const needsSharingReview = !!sharing && (sharing.needsReview || sharing.unansweredCapabilities.length > 0);
+  const missingHandover = sharing?.separate ? [] : handoverRulesMissing(model, a);
+  const bodyId = `acct-${a.id}`;
+
+  const includeInHandover = async () => {
+    if (!missingHandover.length) return;
+    setHandoverBusy(true);
+    try {
+      for (let i = 0; i < missingHandover.length; i++) {
+        const last = i === missingHandover.length - 1;
+        await run(
+          { type: 'set_rules', rules: withAccountInHandover(missingHandover[i]!, a.id) },
+          last ? `${a.name} can now take over when a limit is full` : false,
+        );
+      }
+    } catch {
+      // toast already shown by run()
+    } finally {
+      setHandoverBusy(false);
+    }
+  };
+
+  return (
+    <section className="acct">
+      <AccountSignInRow
+        a={a}
+        model={model}
+        run={run}
+        displayName={name.trim() || a.name}
+        displayLook={look}
+        open={open}
+        bodyId={bodyId}
+        onToggle={() => setOpen((o) => !o)}
+      />
       {a.securityWarning && (
         <div className="acct-warn" role="status">
           <span>{a.securityWarning}</span>
+        </div>
+      )}
+      {needsSharingReview && !open && (
+        <div className="acct-handover" role="status">
+          <span>{sharing.needsReview ? 'Sharing is off for this newly found folder.' : 'New sharing option available.'}</span>
+          <button type="button" className="mini" onClick={() => setOpen(true)}>
+            Review sharing
+          </button>
         </div>
       )}
       {missingHandover.length > 0 && (
@@ -358,10 +405,7 @@ export function AccountSetup({
             className="form acct-edit"
             onSubmit={(e) => {
               e.preventDefault();
-              void run(
-                { type: 'rename_account', accountId: a.id, name: name.trim(), look, ...(isSecondaryGemini ? { shareSettings } : {}) },
-                `Saved ${name.trim()}`,
-              );
+              void run({ type: 'rename_account', accountId: a.id, name: name.trim(), look }, `Saved ${name.trim()}`);
             }}
           >
             <label className="w">
@@ -386,19 +430,13 @@ export function AccountSetup({
                 </button>
               ))}
             </fieldset>
-            {isSecondaryGemini && (
-              <label className="w chk">
-                <input type="checkbox" checked={shareSettings} onChange={(e) => setShareSettings(e.target.checked)} />
-                Share settings with ~/.gemini
-              </label>
-            )}
             <div className="acct-foot w">
               {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
-                <button type="button" className="mini" disabled={busy || model.offline} onClick={onAskSignOut}>
+                <button type="button" className="mini" disabled={model.offline} onClick={onAskSignOut}>
                   Sign out
                 </button>
               )}
-              <button type="button" className="mini" disabled={busy || signingIn || signingOut || model.offline} onClick={onAskRemove}>
+              <button type="button" className="mini" disabled={signingIn || signingOut || model.offline} onClick={onAskRemove}>
                 Remove
               </button>
               <button className="btn main" style={{ marginLeft: 'auto' }} disabled={!changed || !name.trim()}>
@@ -406,6 +444,7 @@ export function AccountSetup({
               </button>
             </div>
           </form>
+          <AccountSharingEditor a={a} model={model} run={run} />
         </div>
       )}
     </section>
@@ -584,9 +623,23 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
   return <div className="auth-term" ref={box} />;
 }
 
-function AddAccountForm({ provider, model, run, onClose }: { provider: Provider; model: Model; run: Run; onClose(): void }) {
+export function AddAccountForm({
+  provider,
+  model,
+  run,
+  onQueue,
+  onClose,
+}: {
+  provider: Provider;
+  model: Model;
+  run: Run;
+  onQueue?: (draft: { provider: Provider; name: string }) => void;
+  onClose(): void;
+}) {
   const [name, setName] = useState('');
-  const [shareSettings, setShareSettings] = useState(true);
+  const [shareRules, setShareRules] = useState(true);
+  const [shareTools, setShareTools] = useState(true);
+  const [shareSessions, setShareSessions] = useState(false);
   const [signIn, setSignIn] = useState(true);
   const [takeOver, setTakeOver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -606,10 +659,18 @@ function AddAccountForm({ provider, model, run, onClose }: { provider: Provider;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!trimmed) return;
+    if (onQueue) {
+      onQueue({ provider, name: trimmed });
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      const created = (await run({ type: 'add_account', provider, name: trimmed, shareSettings, signIn }, `Added ${trimmed}`)) as Account | null;
+      const sharing = { settings: shareRules, tools: shareTools, sessions: !isGemini && shareSessions };
+      const created = (await run(
+        { type: 'add_account', provider, name: trimmed, shareSettings: shareRules || shareTools, sharing, signIn },
+        `Added ${trimmed}`,
+      )) as Account | null;
       if (takeOver && created?.id) {
         for (const r of handoverRules) {
           await run({ type: 'set_rules', rules: withAccountInHandover(r, created.id) }, false);
@@ -642,32 +703,44 @@ function AddAccountForm({ provider, model, run, onClose }: { provider: Provider;
       <p className="note w" style={{ margin: 0 }}>
         Folder: <code>{folder}</code>
       </p>
-      <label className="w chk">
-        <input type="checkbox" checked={shareSettings} onChange={(e) => setShareSettings(e.target.checked)} />
-        {isGemini
-          ? 'Share plugins, skills, rules, MCP servers, AGENTS.md and allow rules with ~/.gemini'
-          : 'Share settings, skills, agents, hooks and plugins with ~/.claude'}
-      </label>
-      <label className="w chk">
-        <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
-        Sign in right away
-      </label>
-      {handoverRules.length > 0 && (
-        <label className="w chk">
-          <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
-          <span>
-            Let it take over when another account hits its limit
-            <small className="note" style={{ display: 'block' }}>
-              Otherwise it takes no part in “When an account limit is full” ({handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}).
-            </small>
-          </span>
-        </label>
+      {!onQueue && (
+        <>
+          <label className="w chk">
+            <input type="checkbox" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)} />
+            Settings and rules ({isGemini ? 'allow rules, AGENTS.md and rules folders' : 'settings.json, hooks and CLAUDE.md'})
+          </label>
+          <label className="w chk">
+            <input type="checkbox" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)} />
+            Skills, plugins and tools ({isGemini ? 'mcp_config.json, plugins, skills and workflows' : 'skills, agents and plugins'})
+          </label>
+          {!isGemini && (
+            <label className="w chk">
+              <input type="checkbox" checked={shareSessions} onChange={(e) => setShareSessions(e.target.checked)} />
+              Terminal Claude sessions seeing each other (links sessions to ~/.claude/sessions)
+            </label>
+          )}
+          <label className="w chk">
+            <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
+            Sign in right away
+          </label>
+          {handoverRules.length > 0 && (
+            <label className="w chk">
+              <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
+              <span>
+                Move chats at a limit
+                <small className="note" style={{ display: 'block' }}>
+                  Include in “When an account limit is full” ({handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}).
+                </small>
+              </span>
+            </label>
+          )}
+          <p className="note w" style={{ margin: 0 }}>
+            {isGemini
+              ? 'Safety blocks, sandbox switches and hooks from ~/.gemini always stay on; sign-in, trust and chats stay separate.'
+              : 'Existing files are never overwritten. Existing Claude folders are used without changing anything inside.'}
+          </p>
+        </>
       )}
-      <p className="note w" style={{ margin: 0 }}>
-        {isGemini
-          ? 'Deny/ask rules, sandbox switches and hooks from ~/.gemini always apply; sign-in, trust and chats stay separate. Existing files are never overwritten.'
-          : 'Existing files are never overwritten. If that folder is already a Claude config folder, Orchestrator uses it without changing anything inside.'}
-      </p>
       {error && (
         <p className="err w" role="alert">
           {error}
@@ -678,7 +751,7 @@ function AddAccountForm({ provider, model, run, onClose }: { provider: Provider;
           Cancel
         </button>
         <button className="btn main" disabled={busy || !trimmed}>
-          {busy ? 'Adding…' : 'Add account'}
+          {onQueue ? 'Queue account' : busy ? 'Adding…' : 'Add account'}
         </button>
       </div>
     </form>

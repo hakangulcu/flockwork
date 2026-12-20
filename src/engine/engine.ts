@@ -14,7 +14,9 @@ import {
   accountProblem,
   type Account,
   type AccountLimits,
+  type AccountSharingChoices,
   type AppState,
+  type ApplySharingResult,
   type Chat,
   type ChatCard,
   type EngineEvent,
@@ -24,6 +26,7 @@ import {
   type ImportChatFailure,
   type ImportChatItem,
   type ImportChatsResult,
+  type IsoTime,
   type MergeCommits, MergeState,
   type Id,
   type ImageRef,
@@ -36,6 +39,9 @@ import {
   type Provider,
   type RemovedAccount,
   type RuleSet,
+  type SetupState,
+  type SharingPlan,
+  type SharingPlanTarget,
   type Task,
   type TaskLogEntry,
   type UserNeed,
@@ -85,9 +91,27 @@ import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, claudeModelKey, earliestReset, isAccountFull, isModelFull, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
-import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, sameAccount, type AccountEntry } from './accounts.js';
+import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
-import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
+import { claudeAccountSlug, geminiAccountSlug } from '../shared/slug.js';
+import {
+  APP_VERSION,
+  accountGroupOf,
+  accountsCanMove,
+  accountsCanTalk,
+  applySharing,
+  emptyConsentStore,
+  inspectAccountSharing,
+  parseSharingConsent,
+  planSharing,
+  recordAccountConsent,
+  recoverPendingSharing,
+  serializeSharingConsent,
+  type AccountConsentRecord,
+  type PlanSharingAccount,
+  type SharingConsentStore,
+} from './sharing.js';
+import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
@@ -463,6 +487,10 @@ export class Engine {
   // What two chats sent each other since the user's last word to either, or their last "go on"; no: the user said no. By
   // pairKey. Only in memory: a quit stops every chat, and after it none goes on before the user writes.
   private readonly loops = new Map<string, { sent: number; no: boolean }>();
+  private chatsCrossAccount = true;
+  private setupCompletedAt: IsoTime | null = null;
+  private setupOpenedAt: IsoTime | null = null;
+  private sharingConsent: SharingConsentStore = emptyConsentStore();
 
   constructor(options: EngineOptions) {
     this.store = options.store;
@@ -557,6 +585,10 @@ export class Engine {
     );
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
+    this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
+    this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
+    this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
+    this.sharingConsent = parseSharingConsent(this.store.setting('sharingConsent'));
     this.loopMessages = options.loopMessages ?? LOOP_MESSAGES;
     this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
     this.elsewhereTimer.unref();
@@ -580,6 +612,15 @@ export class Engine {
         this.saveRemovedAccounts();
       }
       this.addAccount(entry, wasRemoved?.id);
+    }
+    for (const acc of this.accounts.values()) {
+      try {
+        if (recoverPendingSharing(acc, this.home)) {
+          this.log(`recovered pending sharing for ${acc.id} (${acc.provider})`);
+        }
+      } catch (err) {
+        this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
     for (const t of this.store.listTasks()) {
@@ -815,7 +856,354 @@ export class Engine {
       for (const a of this.accounts.values()) this.emit({ type: 'account', account: a });
     }
     await this.probeAccounts();
+    this.emitSetup();
     return [...this.accounts.values()];
+  }
+
+  /* ---------- guided setup, account sharing and cross-account isolation ---------- */
+
+  private consentFor(account: Pick<Account, 'provider' | 'configDir'>): AccountConsentRecord | undefined {
+    return this.sharingConsent.accounts[normalizedAccountKey(account, this.home)];
+  }
+
+  private accountGroup(accountId: Id): string {
+    const account = this.accounts.get(accountId) ?? this.removedAccounts.get(accountId);
+    if (!account) return 'default';
+    return accountGroupOf(accountId, this.consentFor(account));
+  }
+
+  private isAccountSeparate(accountId: Id): boolean {
+    const account = this.accounts.get(accountId) ?? this.removedAccounts.get(accountId);
+    return !!account && this.consentFor(account)?.separate === true;
+  }
+
+  private canChatsTalk(aId: Id, bId: Id): boolean {
+    return accountsCanTalk(aId, bId, this.chatsCrossAccount, (id) => this.accountGroup(id));
+  }
+
+  private canAccountsMove(aId: Id, bId: Id): boolean {
+    return accountsCanMove(aId, bId, (id) => this.accountGroup(id));
+  }
+
+  private chatWallReason(fromAccountId: Id, toAccountId: Id): string | null {
+    if (this.canChatsTalk(fromAccountId, toAccountId)) return null;
+    if (this.isAccountSeparate(fromAccountId) || this.isAccountSeparate(toAccountId)) {
+      return 'one of the accounts is kept separate';
+    }
+    return 'chats talking across accounts is off';
+  }
+
+  private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
+    if (this.canAccountsMove(fromAccountId, toAccountId)) return null;
+    return 'Cannot move chats across a separate account.';
+  }
+
+  setupState(): SetupState {
+    const accounts: SetupState['accounts'] = {};
+    for (const acc of this.accounts.values()) {
+      accounts[acc.id] = inspectAccountSharing(acc, this.home, this.consentFor(acc), this.setupCompletedAt);
+    }
+    return {
+      completedAt: this.setupCompletedAt,
+      openedAt: this.setupOpenedAt,
+      chatsCrossAccount: this.chatsCrossAccount,
+      accounts,
+    };
+  }
+
+  private emitSetup(): void {
+    this.emit({ type: 'setup', setup: this.setupState() });
+  }
+
+  // Ends open questions, queued tells and pair requests across accounts that can no longer talk,
+  // notifying both sides with a plain note, as when a chat is removed.
+  private closeWalledAsks(why: string): void {
+    const ended = new Set<AskRec>();
+    const endRec = (rec: AskRec, asker: Chat, target: Chat) => {
+      if (rec.done || ended.has(rec)) return;
+      ended.add(rec);
+      const tr = this.runtimes.get(target.id);
+      if (tr) {
+        tr.turnWaiters = tr.turnWaiters.filter((a) => a !== rec);
+        tr.questions = tr.questions.filter((a) => a !== rec);
+        tr.during = tr.during.filter((x) => x.rec !== rec);
+        for (const j of tr.jobs) j.askers = j.askers.filter((a) => a !== rec);
+        tr.jobs = tr.jobs.filter((j) => j.askers.length > 0);
+        tr.queue = tr.queue.filter((d) => d.waiter !== rec);
+        if (tr.heldHandover) {
+          tr.heldHandover.turnWaiters = tr.heldHandover.turnWaiters.filter((a) => a !== rec);
+          tr.heldHandover.questions = tr.heldHandover.questions.filter((a) => a !== rec);
+          tr.heldHandover.during = tr.heldHandover.during.filter((x) => x.rec !== rec);
+          for (const j of tr.heldHandover.activeJobs) j.askers = j.askers.filter((a) => a !== rec);
+        }
+      }
+      this.failAsk(rec, why);
+      this.newMessage({
+        from: 'app',
+        to: target.id,
+        kind: 'note',
+        text: `The open question from "${asker.name}" ended: ${why}`,
+        status: 'queued',
+      });
+    };
+
+    for (const target of this.chats.values()) {
+      const tr = this.runtimes.get(target.id);
+      if (!tr) continue;
+      const recs: AskRec[] = [
+        ...tr.turnWaiters,
+        ...tr.questions,
+        ...tr.during.map((x) => x.rec),
+        ...tr.jobs.flatMap((j) => j.askers),
+        ...tr.queue.flatMap((d) => (d.waiter ? [d.waiter] : [])),
+        ...(tr.heldHandover
+          ? [
+              ...tr.heldHandover.turnWaiters,
+              ...tr.heldHandover.questions,
+              ...tr.heldHandover.during.map((x) => x.rec),
+              ...tr.heldHandover.activeJobs.flatMap((j) => j.askers),
+            ]
+          : []),
+      ];
+      for (const rec of recs) {
+        const asker = this.chats.get(rec.from);
+        if (asker && !this.canChatsTalk(asker.accountId, target.accountId)) endRec(rec, asker, target);
+      }
+      const keptQueue = [];
+      for (const d of tr.queue) {
+        if (d.from !== 'user') {
+          const sender = this.chats.get(d.from);
+          if (sender && !this.canChatsTalk(sender.accountId, target.accountId)) {
+            this.undelivered(target, d.messageId, why);
+            continue;
+          }
+        }
+        keptQueue.push(d);
+      }
+      tr.queue = keptQueue;
+      for (const [reqId, pair] of [...tr.pairs]) {
+        const peer = this.chats.get(pair.to);
+        if (peer && !this.canChatsTalk(target.accountId, peer.accountId)) {
+          this.closePair(tr, reqId, why);
+        }
+      }
+    }
+
+    for (const asker of this.chats.values()) {
+      const ar = this.runtimes.get(asker.id);
+      if (!ar) continue;
+      for (const rec of [...ar.outgoing, ...ar.left]) {
+        if (rec.done || ended.has(rec)) continue;
+        const target = this.chats.get(rec.to);
+        if (target && !this.canChatsTalk(asker.accountId, target.accountId)) endRec(rec, asker, target);
+      }
+    }
+  }
+
+  private resolvePlanTarget(target: SharingPlanTarget): { account: PlanSharingAccount; existing: Account | null; isNew: boolean } {
+    if (target.accountId) {
+      const existing = this.accounts.get(target.accountId);
+      if (!existing) throw new Error(`No account ${target.accountId}`);
+      return {
+        account: { id: existing.id, name: existing.name, provider: existing.provider, configDir: existing.configDir },
+        existing,
+        isNew: false,
+      };
+    }
+    if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
+    const name = target.newAccount.name.trim();
+    if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
+    const bad = nameProblem(name);
+    if (bad) throw new Error(bad);
+    const isGemini = target.newAccount.provider === 'gemini';
+    const slugName = isGemini ? geminiAccountSlug(name) : claudeAccountSlug(name);
+    const dir = path.join(this.home, `${isGemini ? '.gemini-' : '.claude-'}${slugName}`);
+    return {
+      account: { id: null, name, provider: target.newAccount.provider, configDir: dir },
+      existing: null,
+      isNew: !existsSync(dir),
+    };
+  }
+
+  private planSharingTargets(targets: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
+    const cross = chatsCrossAccount ?? this.chatsCrossAccount;
+    return targets.map((t) => {
+      const { account, isNew } = this.resolvePlanTarget(t);
+      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew });
+    });
+  }
+
+  private applyHandoverChoice(accountId: Id, include: boolean, separate: boolean): void {
+    const effective = separate ? false : include;
+    if (separate) {
+      for (const [key, rule] of this.rules) {
+        if (!rule.handover?.accounts.includes(accountId)) continue;
+        const nextAccounts = rule.handover.accounts.filter((id) => id !== accountId);
+        const nextRule: RuleSet = { ...rule, handover: { ...rule.handover, accounts: nextAccounts } };
+        this.rules.set(key, nextRule);
+        this.store.putRules(nextRule);
+        this.emit({ type: 'rules', rules: nextRule });
+      }
+      return;
+    }
+    const appRule = this.rules.get('app') ?? emptyRuleSet({ level: 'app' });
+    const prev = appRule.handover;
+    if (effective) {
+      const accounts = prev?.accounts ? (prev.accounts.includes(accountId) ? prev.accounts : [...prev.accounts, accountId]) : [accountId];
+      const mode = prev && prev.mode !== 'off' ? prev.mode : 'most_weekly';
+      const nextRule: RuleSet = { ...appRule, handover: { mode, accounts } };
+      this.rules.set('app', nextRule);
+      this.store.putRules(nextRule);
+      this.emit({ type: 'rules', rules: nextRule });
+    } else if (prev?.accounts.includes(accountId)) {
+      const accounts = prev.accounts.filter((id) => id !== accountId);
+      const nextRule: RuleSet = { ...appRule, handover: { ...prev, accounts } };
+      this.rules.set('app', nextRule);
+      this.store.putRules(nextRule);
+      this.emit({ type: 'rules', rules: nextRule });
+    }
+  }
+
+  private async applySharingTargets(
+    requests: { target: SharingPlanTarget; fingerprint: string }[],
+    chatsCrossAccount?: boolean,
+    completeSetup?: boolean,
+  ): Promise<ApplySharingResult> {
+    const cross = chatsCrossAccount ?? this.chatsCrossAccount;
+    const resolved = requests.map((req) => {
+      const info = this.resolvePlanTarget(req.target);
+      const fresh = planSharing(info.account, req.target.choices, this.home, { chatsCrossAccount: cross, isNew: info.isNew });
+      return { req, info, fresh };
+    });
+
+    // Validate every target (clashes, duplicate names/folders within the batch, and disk drift) BEFORE writing anything.
+    const seenNewNames = new Set<string>();
+    const seenNewKeys = new Set<string>();
+    for (const { info, fresh } of resolved) {
+      if (info.existing) continue;
+      const name = info.account.name;
+      const nk = nameKey(name);
+      const clash = [...this.accounts.values()].find((a) => nameKey(a.name) === nk);
+      if (clash) throw new Error(`Another account is already called "${clash.name}".`);
+      if (seenNewNames.has(nk)) throw new Error(`Two new accounts cannot share the name "${name}".`);
+      seenNewNames.add(nk);
+
+      const dir = info.account.configDir!;
+      const same = [...this.accounts.values()].find((a) => sameAccount(a, { provider: info.account.provider, configDir: dir }, this.home));
+      if (same) throw new Error(`Another account already uses ${fresh.folder}.`);
+      const fk = normalizedAccountKey({ provider: info.account.provider, configDir: dir }, this.home);
+      if (seenNewKeys.has(fk)) throw new Error(`Two new accounts cannot share the folder ${fresh.folder}.`);
+      seenNewKeys.add(fk);
+    }
+
+    if (resolved.some((r) => r.fresh.fingerprint !== r.req.fingerprint)) {
+      return {
+        ok: false,
+        stale: true,
+        plans: resolved.map((r) => r.fresh),
+        error: 'Files on disk changed since the preview. Review the updated list and apply again.',
+      };
+    }
+
+    const appliedPlans: SharingPlan[] = [];
+    const createdAccounts: Account[] = [];
+    let wallTightened = false;
+    let anyApplied = false;
+    let emitted = false;
+
+    try {
+      for (const { req, info, fresh } of resolved) {
+        if (info.existing) {
+          const wasSeparate = this.isAccountSeparate(info.existing.id);
+          const outcome = applySharing(fresh, this.home);
+          if (!outcome.ok) {
+            return {
+              ok: false,
+              stale: outcome.stale,
+              plans: outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh),
+              error: outcome.error,
+            };
+          }
+          appliedPlans.push(outcome.plan);
+          if (info.existing.provider === 'gemini' && isSecondaryGemini(info.existing, this.home)) {
+            const audit = inspectSecondaryGemini(info.existing, this.home);
+            info.existing.shareSettings = audit.shareSettings;
+            info.existing.securityWarning = audit.warning;
+            this.store.putAccount(accountKey(info.existing), { ...info.existing, auth: null });
+            this.emit({ type: 'account', account: info.existing });
+          }
+          this.sharingConsent = recordAccountConsent(this.sharingConsent, info.existing, this.home, req.target.choices, cross, this.iso(), APP_VERSION);
+          this.store.putSetting('sharingConsent', serializeSharingConsent(this.sharingConsent));
+          if (req.target.choices.separate || req.target.choices.handover !== undefined) {
+            this.applyHandoverChoice(info.existing.id, req.target.choices.handover === true, req.target.choices.separate === true);
+          }
+          if (!wasSeparate && req.target.choices.separate) wallTightened = true;
+          anyApplied = true;
+          this.log(`sharing applied for ${info.existing.id} (${info.existing.provider}): ${outcome.plan.ops.length} changes`);
+        } else {
+          const name = info.account.name;
+          const dir = info.account.configDir!;
+          const outcome = applySharing(fresh, this.home);
+          if (!outcome.ok) {
+            return {
+              ok: false,
+              stale: outcome.stale,
+              plans: outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh),
+              error: outcome.error,
+            };
+          }
+          appliedPlans.push(outcome.plan);
+          const look = pickNewAccountLook(info.account.provider, dir, [...this.accounts.values()]);
+          const entry: AccountEntry = { name, provider: info.account.provider, configDir: dir, look };
+          this.unhideAccount(normalizedAccountKey(entry, this.home));
+          this.addAccountFile(entry);
+          const created = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
+          this.emit({ type: 'account', account: created });
+          createdAccounts.push(created);
+          this.sharingConsent = recordAccountConsent(this.sharingConsent, created, this.home, req.target.choices, cross, this.iso(), APP_VERSION);
+          this.store.putSetting('sharingConsent', serializeSharingConsent(this.sharingConsent));
+          if (req.target.choices.separate || req.target.choices.handover !== undefined) {
+            this.applyHandoverChoice(created.id, req.target.choices.handover === true, req.target.choices.separate === true);
+          }
+          if (req.target.choices.separate) wallTightened = true;
+          anyApplied = true;
+          this.log(`sharing applied for new ${created.id} (${created.provider}): ${outcome.plan.ops.length} changes`);
+        }
+      }
+
+      if (chatsCrossAccount !== undefined && chatsCrossAccount !== this.chatsCrossAccount) {
+        if (this.chatsCrossAccount && !chatsCrossAccount) wallTightened = true;
+        this.chatsCrossAccount = chatsCrossAccount;
+        this.store.putSetting('chatsCrossAccount', chatsCrossAccount ? 'true' : 'false');
+      }
+      if (completeSetup) {
+        const nowIso = this.iso();
+        this.setupCompletedAt = nowIso;
+        this.setupOpenedAt ??= nowIso;
+        this.store.putSetting('setupCompletedAt', nowIso);
+        this.store.putSetting('setupOpenedAt', this.setupOpenedAt);
+      }
+      if (wallTightened) {
+        this.closeWalledAsks(
+          !this.chatsCrossAccount ? 'Chats talking across accounts was turned off.' : 'One of the accounts is now kept separate.',
+        );
+        wallTightened = false;
+      }
+      if (createdAccounts.length > 0 && !this.closing) {
+        await Promise.all(createdAccounts.map((a) => this.probeAccount(a).catch(() => {})));
+      }
+      const setup = this.setupState();
+      this.emit({ type: 'setup', setup });
+      emitted = true;
+      return { ok: true, plans: appliedPlans, accounts: [...this.accounts.values()], setup };
+    } finally {
+      if (wallTightened) {
+        this.closeWalledAsks(
+          !this.chatsCrossAccount ? 'Chats talking across accounts was turned off.' : 'One of the accounts is now kept separate.',
+        );
+      }
+      if (anyApplied && !emitted) this.emitSetup();
+    }
   }
 
   async probeAccounts(): Promise<void> {
@@ -1007,6 +1395,7 @@ export class Engine {
       ownScreen: this.ownScreen,
       loopBrake: this.loopBrake,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
+      setup: this.setupState(),
     };
   }
 
@@ -1337,14 +1726,18 @@ export class Engine {
 
   private instructionsFor(chat: Chat): string {
     const ruled = this.ruledFor(chat);
-    const coder = ruled.task?.coderChatId ? this.chats.get(ruled.task.coderChatId) : undefined;
+    const rawCoder = ruled.task?.coderChatId ? this.chats.get(ruled.task.coderChatId) : undefined;
+    const rawParent = chat.parentId ? this.chats.get(chat.parentId) : undefined;
+    const coder = rawCoder && this.canChatsTalk(chat.accountId, rawCoder.accountId) ? rawCoder : undefined;
+    const parent = rawParent && this.canChatsTalk(chat.accountId, rawParent.accountId) ? rawParent : undefined;
     return buildInstructions({
       ...ruled,
       account: this.accountOf(chat),
       project: this.projects.get(chat.projectId),
-      parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
+      parent,
       coder,
       realHome: this.home,
+      isolated: !this.chatsCrossAccount || this.isAccountSeparate(chat.accountId),
     });
   }
 
@@ -2493,6 +2886,8 @@ export class Engine {
     const { turn } = this.runtime(caller.id);
     const target = this.findChat(caller, args.chat);
     if (target.id === caller.id) throw new ToolError('That is you.');
+    const wall = this.chatWallReason(caller.accountId, target.accountId);
+    if (wall) throw new ToolError(`Refused: cannot interrupt that chat because ${wall}.`);
     const name = target.name;
     if (!this.manages(caller, target)) {
       const master = target.parentId ? this.chats.get(target.parentId) : undefined;
@@ -3024,12 +3419,14 @@ export class Engine {
     const rules = this.rulesFor(chat.projectId, chat.taskId);
     const handover = rules.handover;
     if (!handover || handover.mode === 'off' || handover.accounts.length === 0) return null;
+    if (this.isAccountSeparate(chat.accountId)) return null;
     const staleMs = 60_000;
     const fromAccount = this.accountOf(chat);
     const toRefresh = [...new Set(handover.accounts)]
       .map((id) => this.accounts.get(id))
       .filter((a): a is Account => {
         if (!a || a.id === chat.accountId || r.triedAccounts.has(a.id)) return false;
+        if (!this.canAccountsMove(chat.accountId, a.id)) return false;
         if (limitModel && a.provider !== fromAccount.provider) return false;
         if (!this.adapters[a.provider]?.readLimits || accountRefusal(rules, a) || this.cannotRun(a)) return false;
         const l = this.limits.get(a.id);
@@ -3046,6 +3443,7 @@ export class Engine {
       limits: this.limits,
       triedAccounts: r.triedAccounts,
       cannotRun: (a) => this.cannotRun(a),
+      isWalled: (fromId, toId) => !this.canAccountsMove(fromId, toId),
       now: this.now(),
       requiredModel: limitModel,
       currentModel: chat.model,
@@ -3287,6 +3685,8 @@ export class Engine {
     opts: { why: 'user' | 'limit'; start?: boolean; limitModel?: string | null } = { why: 'user' },
   ): Promise<Chat> {
     if (chat.accountId === toAccount.id) return { ...chat };
+    const moveWall = this.moveWallReason(chat.accountId, toAccount.id);
+    if (moveWall) throw new Error(moveWall);
     if (this.moving.has(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
@@ -3332,6 +3732,8 @@ export class Engine {
       const freshTo = this.accounts.get(toAccount.id);
       if (!freshTo) throw new Error(`No account ${toAccount.id}`);
       if (chat.accountId === freshTo.id) return { ...chat };
+      const moveWallAfter = this.moveWallReason(chat.accountId, freshTo.id);
+      if (moveWallAfter) throw new Error(moveWallAfter);
       this.assertAllowed(chat.projectId, chat.taskId, freshTo);
       this.assertRunnable(freshTo);
 
@@ -4211,13 +4613,18 @@ export class Engine {
   private findChat(caller: Chat, ref: string): Chat {
     const byId = this.chats.get(ref);
     if (byId) return byId;
-    const named = [...this.chats.values()].filter((c) => nameKey(c.name) === nameKey(ref));
+    const namedAll = [...this.chats.values()].filter((c) => nameKey(c.name) === nameKey(ref));
+    const named = namedAll.filter((c) => this.canChatsTalk(caller.accountId, c.accountId));
     const local = named.filter((c) => c.projectId === caller.projectId);
     const pick = local.length ? local : named;
     if (pick.length === 1) return pick[0]!;
     if (pick.length > 1) throw new ToolError(`More than one chat is named "${ref}": use its id (${pick.map((c) => c.id).join(', ')}).`);
+    if (namedAll.length > 0) {
+      const wall = this.chatWallReason(caller.accountId, namedAll[0]!.accountId);
+      throw new ToolError(`Refused: cannot reach "${ref}" because ${wall ?? 'accounts are kept separate'}.`);
+    }
     const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => nameKey(c.name) === nameKey(ref));
-    if (gone) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
+    if (gone && this.canChatsTalk(caller.accountId, gone.accountId)) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
 
@@ -4225,6 +4632,8 @@ export class Engine {
   private async reachable(caller: Chat, ref: string): Promise<Chat> {
     const target = this.findChat(caller, ref);
     if (target.id === caller.id) throw new ToolError('That is you.');
+    const wall = this.chatWallReason(caller.accountId, target.accountId);
+    if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
     const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
     // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
@@ -4367,10 +4776,11 @@ export class Engine {
     const rules = this.rulesFor(caller.projectId, caller.taskId);
     const now = this.now();
     const chats = [...this.chats.values()]
-      .filter((c) => c.id === caller.id || !this.hiddenReason(rules, c))
+      .filter((c) => c.id === caller.id || (this.canChatsTalk(caller.accountId, c.accountId) && !this.hiddenReason(rules, c)))
       .map((c) => {
         const account = this.accounts.get(c.accountId);
-        const master = c.parentId ? this.chats.get(c.parentId) : undefined;
+        const rawMaster = c.parentId ? this.chats.get(c.parentId) : undefined;
+        const master = rawMaster && this.canChatsTalk(caller.accountId, rawMaster.accountId) ? rawMaster : undefined;
         return {
           id: c.id,
           name: c.name,
@@ -4397,7 +4807,8 @@ export class Engine {
       });
     // Accounts chats can be opened on, with the limit left: "not known yet" until the account's CLI reports it,
     // "not reported" when it does not report that window. Accounts that cannot run are listed apart.
-    const usable = [...this.accounts.values()].filter((a) => !this.cannotRun(a));
+    const visibleAccounts = [...this.accounts.values()].filter((a) => this.canChatsTalk(caller.accountId, a.id));
+    const usable = visibleAccounts.filter((a) => !this.cannotRun(a));
     const limitsLeft = usable.map((a) => {
       const l = this.limits.get(a.id);
       const left = (w: AccountLimits['fiveHour'] | undefined) =>
@@ -4405,19 +4816,23 @@ export class Engine {
       const models = Object.fromEntries(a.models.map((m) => [m.id, m.efforts.join(', ') || 'no levels']));
       return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), models };
     });
-    const unusable = [...this.accounts.values()].filter((a) => !usable.includes(a));
+    const unusable = visibleAccounts.filter((a) => !usable.includes(a));
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
     // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        status: this.finishing.has(t.id) ? 'finishing' : t.status,
-        branch: t.branch,
-        ...(t.merged ? { merged: true } : {}),
-        coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
-      }));
+      .map((t) => {
+        const coderChat = t.coderChatId ? this.chats.get(t.coderChatId) : undefined;
+        const visibleCoder = coderChat && this.canChatsTalk(caller.accountId, coderChat.accountId) ? coderChat.name : null;
+        return {
+          id: t.id,
+          name: t.name,
+          status: this.finishing.has(t.id) ? 'finishing' : t.status,
+          branch: t.branch,
+          ...(t.merged ? { merged: true } : {}),
+          coder: visibleCoder,
+        };
+      });
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
   }
 
@@ -4483,6 +4898,7 @@ export class Engine {
 
   // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.
   private mayHelp(caller: Chat, chat: Chat, rules: MergedRules): boolean {
+    if (!this.canChatsTalk(caller.accountId, chat.accountId)) return false;
     const r = this.runtimes.get(chat.id);
     const limited = chat.state === 'account_limit' || (!!r?.limit && r.limit.until > this.now());
     if (chat.state === 'stopped' || chat.openElsewhere || chat.screenWaits || r?.needsPermission || r?.userQuestions.size || limited || this.doneText(chat)) return false;
@@ -4917,15 +5333,20 @@ export class Engine {
     const task = args.taskId ? this.taskOf(caller, args.taskId) : caller.taskId ? this.tasks.get(caller.taskId) : undefined;
     // The rules of the task the chat opens in hold for it.
     const rules = this.rulesFor(caller.projectId, task?.id ?? null);
-    const names = [...this.accounts.values()].map((a) => a.name).join(', ');
+    const visibleAccounts = [...this.accounts.values()].filter((a) => this.canChatsTalk(caller.accountId, a.id));
+    const names = visibleAccounts.map((a) => a.name).join(', ');
     let account: Account | undefined;
     if (args.account) {
       const wanted = nameKey(args.account);
       account = [...this.accounts.values()].find((a) => a.id === args.account || nameKey(a.name) === wanted);
       if (!account) throw new ToolError(`No account "${args.account}". Accounts: ${names}.`);
+      const wall = this.chatWallReason(caller.accountId, account.id);
+      if (wall) throw new ToolError(`Refused: cannot open a chat on that account because ${wall}.`);
     } else {
       account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
       if (!account) throw new ToolError(`Name an account: the rules set no default account. Accounts: ${names}.`);
+      const defaultWall = this.chatWallReason(caller.accountId, account.id);
+      if (defaultWall) throw new ToolError(`Refused: cannot open a chat on the default account because ${defaultWall}.`);
       // When the default account (or its default model) is full and handover is on, open the new chat on an eligible takeover account instead.
       const defaultModel = (rules.defaults.model && account.models.some((m) => m.id === rules.defaults.model) ? rules.defaults.model : account.models[0]?.id) ?? 'default';
       const defaultModelKey = account.provider === 'claude' ? claudeModelKey(defaultModel, account.models) : null;
@@ -4940,6 +5361,7 @@ export class Engine {
           limits: this.limits,
           triedAccounts: new Set(),
           cannotRun: (a) => this.cannotRun(a),
+          isWalled: (fromId, toId) => !this.canAccountsMove(fromId, toId) || !this.canChatsTalk(caller.accountId, toId),
           now: this.now(),
           ...(modFull ? { requiredModel: defaultModelKey, currentModel: defaultModel, currentEffort: rules.defaults.effort } : {}),
         });
@@ -6100,6 +6522,9 @@ export class Engine {
 
   private handOverMaster(from: Chat, to: Chat): void {
     if (from.id === to.id) throw new Error('A chat cannot hand over to itself.');
+    if (!this.canChatsTalk(from.accountId, to.accountId) || !this.canAccountsMove(from.accountId, to.accountId)) {
+      throw new Error('Cannot hand over across separate accounts.');
+    }
     // The heir works where the master works: in the same task, or shared for a shared master.
     if (to.projectId !== from.projectId || to.taskId !== from.taskId) {
       throw new Error(`"${to.name}" is not in the same place as "${from.name}": hand over to a chat ${from.taskId ? 'in the same task' : 'that is shared too'}.`);
@@ -6620,8 +7045,11 @@ export class Engine {
       }
       case 'rescan_accounts':
         return this.rescanAccounts();
-      case 'add_account':
-        return this.auth.addAccount(cmd);
+      case 'add_account': {
+        const added = await this.auth.addAccount(cmd);
+        this.emitSetup();
+        return added;
+      }
       case 'sign_in_account':
         return this.auth.signIn(cmd.accountId, cmd.method);
       case 'cancel_account_auth':
@@ -6631,9 +7059,13 @@ export class Engine {
         return this.auth.signOut(cmd.accountId, cmd.stopRunning);
       case 'remove_account':
         this.auth.removeAccount(cmd.accountId);
+        this.emitSetup();
         return null;
-      case 'restore_account':
-        return this.auth.restoreAccount(cmd.accountId);
+      case 'restore_account': {
+        const restored = await this.auth.restoreAccount(cmd.accountId);
+        this.emitSetup();
+        return restored;
+      }
       case 'open_auth_screen':
         if (from) this.auth.screens.open(cmd.accountId, from);
         return null;
@@ -6820,6 +7252,40 @@ export class Engine {
           }
         }
         return { imported, failed } satisfies ImportChatsResult;
+      }
+      case 'plan_sharing':
+        return this.planSharingTargets(cmd.targets, cmd.chatsCrossAccount);
+      case 'apply_sharing':
+        return this.applySharingTargets(cmd.plans, cmd.chatsCrossAccount, cmd.completeSetup);
+      case 'mark_setup_opened': {
+        if (!this.setupOpenedAt) {
+          this.setupOpenedAt = this.iso();
+          this.store.putSetting('setupOpenedAt', this.setupOpenedAt);
+        }
+        const setup = this.setupState();
+        this.emit({ type: 'setup', setup });
+        return setup;
+      }
+      case 'complete_setup': {
+        const nowIso = this.iso();
+        this.setupCompletedAt = nowIso;
+        this.setupOpenedAt ??= nowIso;
+        this.store.putSetting('setupCompletedAt', nowIso);
+        this.store.putSetting('setupOpenedAt', this.setupOpenedAt);
+        const setup = this.setupState();
+        this.emit({ type: 'setup', setup });
+        return setup;
+      }
+      case 'set_chats_cross_account': {
+        const wasOn = this.chatsCrossAccount;
+        this.chatsCrossAccount = cmd.on;
+        this.store.putSetting('chatsCrossAccount', cmd.on ? 'true' : 'false');
+        if (wasOn && !cmd.on) {
+          this.closeWalledAsks('Chats talking across accounts was turned off.');
+        }
+        const setup = this.setupState();
+        this.emit({ type: 'setup', setup });
+        return setup;
       }
       default: {
         const type = String((cmd as { type?: unknown }).type ?? '');

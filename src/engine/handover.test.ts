@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import type { Account, AccountLimits, Chat, Project, Task, TranscriptEvent } from '../shared/protocol.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Account, AccountLimits, ApplySharingResult, Chat, Project, SharingPlan, Task, TranscriptEvent } from '../shared/protocol.js';
+import type { Adapter, ChatProcess, ChatProcessEvent, StartOptions } from './adapters/types.js';
+import { Engine } from './engine.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
+import { Store } from './store.js';
 
 const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Account['models']): Account => ({
   id,
@@ -339,5 +345,320 @@ describe('pickHandoverAccount', () => {
     expect(
       pickHandoverAccount({ rules: claudeRules, currentAccountId: 'cl1', currentProvider: 'claude', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
     ).toBe('cl2');
+  });
+});
+
+describe('Keep separate isolation wall', () => {
+  const tmpDirs: string[] = [];
+  afterEach(() => {
+    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  function fakeAdapter(
+    provider: 'claude' | 'gemini',
+    models: Account['models'],
+    started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[],
+  ): Adapter {
+    return {
+      provider,
+      async probe() {
+        return { installed: true, signedIn: true, plan: 'Pro', email: null, orgName: null, loginExpiresAt: null, models, cliVersion: '1.0.0', testedVersion: true };
+      },
+      async start(opts) {
+        const listeners = new Set<(e: ChatProcessEvent) => void>();
+        const rec = {
+          opts,
+          prompts: [] as string[],
+          emit(e: ChatProcessEvent) {
+            for (const l of listeners) l(e);
+          },
+        };
+        started.push(rec);
+        const proc: ChatProcess = {
+          provider,
+          pid: null,
+          prompt(text) {
+            rec.prompts.push(text);
+          },
+          sendNow(text) {
+            rec.prompts.push(text);
+          },
+          answerPermission() {},
+          answerQuestion() {},
+          async setModel() {},
+          async setEffort() {},
+          async setPermissionMode() {},
+          async interrupt() {
+            return [];
+          },
+          async stop() {},
+          async kill() {},
+          on(l) {
+            listeners.add(l);
+            return () => listeners.delete(l);
+          },
+        };
+        return proc;
+      },
+      async listExisting() {
+        return [];
+      },
+    };
+  }
+
+  it('blocks list_chats, ask, ask_many, tell, interrupt, open_chat, manual move and handover in both directions, ends open questions with notes to both, and never blocks user messages', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-test-'));
+    tmpDirs.push(dir);
+    const home = path.join(dir, 'home');
+    const dataDir = path.join(dir, 'data');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.claude-personal', 'projects'), { recursive: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
+    const store = new Store(dataDir);
+    const proj: Project = { id: 'p-wall', name: 'App', repoPath: repoDir, baseBranch: 'main', setupCommand: null, copyFiles: [] };
+    store.putProject(proj);
+    const engine = new Engine({
+      store,
+      home,
+      adapters: { claude: fakeAdapter('claude', claudeModels, started) },
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: path.join(home, '.claude-personal'), look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    try {
+      await engine.probeAccounts();
+      const [workAcc, persAcc] = engine.snapshot().accounts;
+      expect(workAcc && persAcc).toBeTruthy();
+
+      // Enable handover across both accounts first
+      await engine.handleCommand({
+        id: 'r1',
+        type: 'set_rules',
+        rules: {
+          ...emptyRuleSet({ level: 'app' }),
+          handover: { mode: 'order', accounts: [workAcc!.id, persAcc!.id] },
+        },
+      });
+
+      // Open one chat on Work (lead) and one chat on Personal (before walling, so we can also test an open question across the wall)
+      const workChat = (await engine.handleCommand({
+        id: 'c1',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: null,
+        name: 'Work Lead',
+        accountId: workAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+      const persChat = (await engine.handleCommand({
+        id: 'c2',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: workChat.id,
+        name: 'Personal Helper',
+        accountId: persAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      })) as Chat;
+
+      // Start an open ask from Work Lead -> Personal Helper before turning on Keep separate
+      const openAskPromise = engine.toolAsk(workChat.id, {
+        chat: persChat.id,
+        message: 'Check this draft?',
+        reason: 'review',
+        summary: 'Review draft',
+      });
+      // Give the engine a microtask so the ask is queued/delivered on persChat
+      await new Promise((r) => setTimeout(r, 20));
+
+      // Apply Keep separate on Claude Personal via plan_sharing + apply_sharing
+      const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+      const plans = (await engine.handleCommand({
+        id: 'pl1',
+        type: 'plan_sharing',
+        targets: [{ accountId: persAcc!.id, choices }],
+      })) as SharingPlan[];
+      const applied = (await engine.handleCommand({
+        id: 'ap1',
+        type: 'apply_sharing',
+        plans: [{ target: { accountId: persAcc!.id, choices }, fingerprint: plans[0]!.fingerprint }],
+      })) as ApplySharingResult;
+      expect(applied.ok).toBe(true);
+
+      // The open ask across the wall must end with an error/note to the asker AND a plain note queued to the target!
+      const openAskRes = await openAskPromise;
+      expect(openAskRes.isError).toBe(true);
+      expect(openAskRes.text).toMatch(/kept separate/i);
+      const targetNotes = store.queuedTo(persChat.id);
+      expect(targetNotes.some((m) => m.kind === 'note' && /ended/i.test(m.text) && /kept separate/i.test(m.text))).toBe(true);
+
+      // 1. list_chats from both sides hides the other side's chats and accounts
+      const workList = JSON.parse(engine.toolListChats(workChat.id).text) as { chats: { id: string; name: string }[]; limitsLeft: { account: string }[] };
+      expect(workList.chats.map((c) => c.id)).toEqual([workChat.id]);
+      expect(workList.limitsLeft.map((a) => a.account)).toEqual(['Claude Work']);
+
+      const persList = JSON.parse(engine.toolListChats(persChat.id).text) as { chats: { id: string; name: string; master: string | null }[]; limitsLeft: { account: string }[] };
+      expect(persList.chats.map((c) => c.id)).toEqual([persChat.id]);
+      expect(persList.chats[0]!.master).toBeNull(); // parent across the wall is not named!
+      expect(persList.limitsLeft.map((a) => a.account)).toEqual(['Claude Personal']);
+
+      // 2. ask, ask_many, tell, interrupt blocked in BOTH directions, by name AND by chat ID
+      for (const [fromChat, toChat] of [
+        [workChat, persChat],
+        [persChat, workChat],
+      ] as const) {
+        for (const ref of [toChat.id, toChat.name]) {
+          await expect(engine.toolAsk(fromChat.id, { chat: ref, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
+          await expect(engine.toolTell(fromChat.id, { chat: ref, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
+          await expect(engine.toolInterrupt(fromChat.id, { chat: ref, reason: 'r' })).rejects.toThrow(/Refused:/);
+        }
+        const manyRes = await engine.toolAskMany(fromChat.id, {
+          asks: [{ chat: toChat.id, message: 'hi', reason: 'r', summary: 's' }],
+        });
+        expect(manyRes.text).toMatch(/Refused:/);
+      }
+
+      // 3. open_chat blocked in BOTH directions, by account ID AND by account name
+      for (const [caller, targetAcc] of [
+        [workChat, persAcc!],
+        [persChat, workAcc!],
+      ] as const) {
+        for (const accRef of [targetAcc.id, targetAcc.name]) {
+          expect(() =>
+            engine.toolOpenChat(caller.id, {
+              name: `Across-${Math.random().toString(36).slice(2, 6)}`,
+              purpose: 'test',
+              reason: 'r',
+              summary: 's',
+              account: accRef,
+            }),
+          ).toThrow(/Refused:/);
+        }
+      }
+
+      // 4. Manual move_chat_account blocked in BOTH directions
+      await expect(engine.handleCommand({ id: 'mv1', type: 'move_chat_account', chatId: workChat.id, accountId: persAcc!.id })).rejects.toThrow(/separate/i);
+      await expect(engine.handleCommand({ id: 'mv2', type: 'move_chat_account', chatId: persChat.id, accountId: workAcc!.id })).rejects.toThrow(/separate/i);
+
+      // 5. Automatic handover excludes the separate account as both source AND target
+      const appRules = engine.rulesFor(proj.id, null);
+      expect(appRules.handover?.accounts.includes(persAcc!.id)).toBe(false);
+      // Even if a rule still listed both accounts, pickHandoverAccount with isWalled blocks both directions
+      const accountsMap = new Map([workAcc!, persAcc!].map((a) => [a.id, a]));
+      const walledRules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: [workAcc!.id, persAcc!.id] } }]);
+      const isWalled = (fromId: string, toId: string) => fromId === persAcc!.id || toId === persAcc!.id;
+      expect(
+        pickHandoverAccount({ rules: walledRules, currentAccountId: workAcc!.id, currentProvider: 'claude', accounts: accountsMap, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, isWalled, now: Date.now() }),
+      ).toBeNull();
+      expect(
+        pickHandoverAccount({ rules: walledRules, currentAccountId: persAcc!.id, currentProvider: 'claude', accounts: accountsMap, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, isWalled, now: Date.now() }),
+      ).toBeNull();
+
+      // 6. Fresh chat started on Personal gets instructions that do NOT name Work Lead or other accounts
+      started.length = 0;
+      const persLead = (await engine.handleCommand({
+        id: 'c3',
+        type: 'open_chat',
+        projectId: proj.id,
+        taskId: null,
+        parentId: workChat.id,
+        name: 'Personal Lead',
+        accountId: persAcc!.id,
+        model: 'sonnet',
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: 'Hello from user',
+      })) as Chat;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(started.length).toBe(1);
+      expect(started[0]!.opts.instructions).not.toContain('Work Lead');
+      expect(started[0]!.opts.instructions).not.toContain('Claude Work');
+      expect(started[0]!.opts.instructions).toContain('Other chats on your account');
+
+      // 7. User's own messages to either chat are never blocked!
+      await expect(engine.handleCommand({ id: 'u1', type: 'send', chatId: workChat.id, text: 'User message to work' })).resolves.toBeNull();
+      await expect(engine.handleCommand({ id: 'u2', type: 'send', chatId: persLead.id, text: 'User message to personal' })).resolves.toBeNull();
+    } finally {
+      await engine.shutdown();
+      store.close();
+    }
+  });
+
+  it('validates all apply_sharing targets before writing anything and persists consent per account if a later target fails', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-apply-batch-'));
+    tmpDirs.push(dir);
+    const home = path.join(dir, 'home');
+    const dataDir = path.join(dir, 'data');
+    fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Main\n');
+    const secDir = path.join(home, '.claude-personal');
+    fs.mkdirSync(path.join(secDir, 'projects'), { recursive: true });
+
+    let failAddAccount = false;
+    const store = new Store(dataDir);
+    const engine = new Engine({
+      store,
+      home,
+      adapters: { claude: fakeAdapter('claude', claudeModels, []) },
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: secDir, look: { color: 'orange', icon: 'person' } },
+      ],
+      addAccountEntry() {
+        if (failAddAccount) throw new Error('disk full on accounts.json');
+      },
+    });
+    try {
+      const [, persAcc] = engine.snapshot().accounts;
+      const onChoices = { settings: true, tools: false, sessions: false, separate: false };
+
+      // 1. Second target clashes with existing account name -> must fail BEFORE touching first target or saving consent.
+      const clashTargets = [
+        { accountId: persAcc!.id, choices: onChoices },
+        { newAccount: { provider: 'claude' as const, name: 'Claude Work' }, choices: onChoices },
+      ];
+      const clashPlans = (await engine.handleCommand({ id: 'p-clash', type: 'plan_sharing', targets: clashTargets })) as SharingPlan[];
+      await expect(
+        engine.handleCommand({
+          id: 'a-clash',
+          type: 'apply_sharing',
+          plans: clashTargets.map((target, i) => ({ target, fingerprint: clashPlans[i]!.fingerprint })),
+        }),
+      ).rejects.toThrow(/already called/i);
+      expect(fs.existsSync(path.join(secDir, 'CLAUDE.md'))).toBe(false);
+      expect(store.setting('sharingConsent')).toBeUndefined();
+
+      // 2. Valid batch where target 1 succeeds and target 2 throws during write -> target 1's consent IS persisted!
+      failAddAccount = true;
+      const partialTargets = [
+        { accountId: persAcc!.id, choices: onChoices },
+        { newAccount: { provider: 'claude' as const, name: 'Claude Extra' }, choices: onChoices },
+      ];
+      const partialPlans = (await engine.handleCommand({ id: 'p-part', type: 'plan_sharing', targets: partialTargets })) as SharingPlan[];
+      await expect(
+        engine.handleCommand({
+          id: 'a-part',
+          type: 'apply_sharing',
+          plans: partialTargets.map((target, i) => ({ target, fingerprint: partialPlans[i]!.fingerprint })),
+        }),
+      ).rejects.toThrow(/disk full/i);
+      expect(fs.lstatSync(path.join(secDir, 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+      const savedConsent = JSON.parse(store.setting('sharingConsent') ?? '{}') as { accounts?: Record<string, { accountId: string }> };
+      expect(Object.values(savedConsent.accounts ?? {}).some((r) => r.accountId === persAcc!.id)).toBe(true);
+    } finally {
+      await engine.shutdown();
+      store.close();
+    }
   });
 });

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
@@ -1518,5 +1519,31 @@ describe('claude adapter', () => {
     } finally {
       for (const cb of exitCbs) cb({ exitCode: 0 });
     }
+  });
+
+  it('new Claude folder skips sessions unless explicitly ticked', () => {
+    const home = tempDir();
+    const primary = path.join(home, '.claude');
+    for (const dir of ['sessions', 'skills', 'agents', 'hooks', 'plugins']) {
+      fs.mkdirSync(path.join(primary, dir), { recursive: true });
+    }
+    fs.writeFileSync(path.join(primary, 'settings.json'), '{"theme":"dark"}\n');
+    fs.writeFileSync(path.join(primary, 'CLAUDE.md'), '# Main\n');
+
+    expect((CLAUDE_SHARED_ITEMS as readonly string[]).includes('sessions')).toBe(false);
+
+    // Default sharing on: links settings + tools, NEVER links sessions
+    const defaultDir = path.join(home, '.claude-personal');
+    createClaudeAccountFolder(defaultDir, home, true);
+    expect(fs.lstatSync(path.join(defaultDir, 'settings.json')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(defaultDir, 'skills')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(defaultDir, 'sessions'))).toBe(false);
+
+    // Explicitly ticking sessions links sessions too
+    const withSessionsDir = path.join(home, '.claude-linked');
+    createClaudeAccountFolder(withSessionsDir, home, { settings: true, tools: false, sessions: true });
+    expect(fs.lstatSync(path.join(withSessionsDir, 'settings.json')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(withSessionsDir, 'skills'))).toBe(false);
+    expect(fs.lstatSync(path.join(withSessionsDir, 'sessions')).isSymbolicLink()).toBe(true);
   });
 });

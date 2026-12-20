@@ -51,6 +51,7 @@ export interface PanelProps {
   rulesGuard: React.MutableRefObject<((proceed: () => void, what: string) => boolean) | null>;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
+  onOpenGuide?: () => void;
 }
 
 export function SidePanel(props: PanelProps) {
@@ -586,9 +587,11 @@ function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Pr
   );
 }
 
-function SetupPanel({ model, run, onClose }: PanelProps) {
+function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
   const [scanning, setScanning] = useState(false);
   const file = model.app.accountsFile;
+  const setup = model.app.setup;
+  const showReviewHint = !!setup && !setup.openedAt && !setup.completedAt;
   const rescan = async () => {
     setScanning(true);
     try {
@@ -607,6 +610,14 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
+        {onOpenGuide && (
+          <div className="sg-setup-bar">
+            <button type="button" className="btn" onClick={onOpenGuide}>
+              Guided setup
+            </button>
+            {showReviewHint && <span className="note">Review what your accounts share</span>}
+          </div>
+        )}
         {model.accounts.length === 0 ? <NoAccounts /> : model.usableAccounts.length === 0 && <p className="note">No account can run a chat yet: see below.</p>}
         <SetupAccounts model={model} run={run} />
         {model.app.apiKeySet && (
@@ -650,6 +661,26 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
             </div>
           );
         })}
+        <h3 style={{ marginTop: 18 }}>Chats talking across accounts</h3>
+        <div className="seg" role="group" aria-label="Chats talking across accounts">
+          <button
+            aria-pressed={setup?.chatsCrossAccount !== false}
+            onClick={() => void run({ type: 'set_chats_cross_account', on: true })}
+          >
+            On
+          </button>
+          <button
+            aria-pressed={setup?.chatsCrossAccount === false}
+            onClick={() => void run({ type: 'set_chats_cross_account', on: false })}
+          >
+            Off
+          </button>
+        </div>
+        <p className="note" style={{ margin: '6px 0' }}>
+          {setup?.chatsCrossAccount === false
+            ? 'Chats can only see and message chats on the same account.'
+            : 'Chats in the app can message across accounts. Work chat text can reach a personal account.'}
+        </p>
         <h3 style={{ marginTop: 18 }}>Chats that write to each other</h3>
         <div className="seg" role="group" aria-label="Chats that write to each other">
           <button aria-pressed={model.app.loopBrake} onClick={() => void run({ type: 'set_loop_brake', on: true })}>
