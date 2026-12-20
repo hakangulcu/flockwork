@@ -3,21 +3,21 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
-import { accountProblem, type Account, type Id, type RemovedAccount } from '../../shared/protocol';
-import { claudeAccountSlug } from '../../shared/slug';
+import { accountProblem, type Account, type Id, type Provider, type RemovedAccount } from '../../shared/protocol';
+import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
 import { COLORS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
-import { onAuthScreen } from '../state/screens';
+import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
 import type { Run } from './chat';
 import { Icon, Own } from './icons';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
-const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
+const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle'];
 const EXPIRY_WARN_MS = 24 * 60 * 60_000;
 const AUTH_THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
 function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
-  return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : '~/.gemini';
+  return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : shortPath(a.configDir ?? '~/.gemini');
 }
 
 function useModal(onClose: () => void) {
@@ -33,7 +33,7 @@ function useModal(onClose: () => void) {
 }
 
 export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<'' | Provider>('');
   const [restoring, setRestoring] = useState<Id | null>(null);
   const [signOutId, setSignOutId] = useState<Id | null>(null);
   const [removeId, setRemoveId] = useState<Id | null>(null);
@@ -60,11 +60,16 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
       ))}
       <div className="acct-add">
         {adding ? (
-          <AddAccountForm model={model} run={run} onClose={() => setAdding(false)} />
+          <AddAccountForm provider={adding} model={model} run={run} onClose={() => setAdding('')} />
         ) : (
-          <button type="button" className="btn" onClick={() => setAdding(true)}>
-            + Add Claude account
-          </button>
+          <div className="acct-acts">
+            <button type="button" className="btn" onClick={() => setAdding('claude')}>
+              + Add Claude account
+            </button>
+            <button type="button" className="btn" onClick={() => setAdding('gemini')}>
+              + Add Gemini account
+            </button>
+          </div>
         )}
       </div>
       {removed.length > 0 && (
@@ -107,25 +112,70 @@ export function AccountSetup({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(a.name);
   const [look, setLook] = useState(a.look);
+  const isSecondaryGemini = a.provider === 'gemini' && a.configDir !== null;
+  const [shareSettings, setShareSettings] = useState(a.shareSettings === true);
   const [showCli, setShowCli] = useState(false);
+  const [authUrl, setAuthUrl] = useState<string | null>(() => currentAuthUrl(a.id));
+  const [copiedLink, setCopiedLink] = useState(false);
   const [busy, setBusy] = useState(false);
   const [handoverBusy, setHandoverBusy] = useState(false);
 
   useEffect(() => {
     setName(a.name);
     setLook(a.look);
-  }, [a.name, a.look.color, a.look.icon]);
+    setShareSettings(a.shareSettings === true);
+  }, [a.name, a.look.color, a.look.icon, a.shareSettings]);
 
   const signingIn = a.auth?.kind === 'signing_in';
   const signingOut = a.auth?.kind === 'signing_out';
   useEffect(() => {
-    if (!signingIn) setShowCli(false);
+    if (!signingIn) {
+      setShowCli(false);
+      setCopiedLink(false);
+    }
   }, [signingIn]);
+  useEffect(() => {
+    setAuthUrl(currentAuthUrl(a.id));
+    return onAuthUrl(a.id, (url) => {
+      setAuthUrl(url);
+      if (!url) setCopiedLink(false);
+    });
+  }, [a.id]);
+
+  const copyAuthLink = async () => {
+    if (!authUrl) return;
+    try {
+      await navigator.clipboard.writeText(authUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2_000);
+    } catch {
+      // clipboard unavailable; user can still open Show CLI
+    }
+  };
+
+  const dupRank = (x: Account) => (x.configDir === null ? 0 : 1) * 1_000_000 + model.accounts.indexOf(x);
+  const sameEmail =
+    a.provider === 'gemini' && a.signedIn && a.email
+      ? model.accounts
+          .filter(
+            (other) =>
+              other.id !== a.id &&
+              other.provider === 'gemini' &&
+              other.signedIn &&
+              other.email?.toLowerCase() === a.email!.toLowerCase() &&
+              dupRank(other) < dupRank(a),
+          )
+          .map((other) => other.name)
+      : [];
 
   const problem = accountProblem(a);
   const checking = a.installed === null && a.signedIn === null;
   const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
-  const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
+  const changed =
+    name.trim() !== a.name ||
+    look.color !== a.look.color ||
+    look.icon !== a.look.icon ||
+    (isSecondaryGemini && shareSettings !== (a.shareSettings === true));
   const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
   const shortProblem = problem
@@ -255,8 +305,17 @@ export function AccountSetup({
       </div>
       {signingIn && (
         <div className="auth-box" role="status">
-          <p>Waiting for sign-in in your browser for {a.name}. Finish there, or open the CLI view if nothing opened.</p>
+          <p>
+            {a.provider === 'gemini'
+              ? `Waiting for sign-in in your browser for ${a.name}. To use another Google account, open this link and choose it there.`
+              : `Waiting for sign-in in your browser for ${a.name}. Finish there, or open the CLI view if nothing opened.`}
+          </p>
           <div className="acct-acts">
+            {(a.provider === 'gemini' || authUrl) && (
+              <button type="button" className="mini go" disabled={!authUrl} onClick={() => void copyAuthLink()}>
+                {copiedLink ? 'Copied' : 'Copy sign-in link'}
+              </button>
+            )}
             <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
               {showCli ? 'Hide CLI' : 'Show CLI'}
             </button>
@@ -265,6 +324,21 @@ export function AccountSetup({
             </button>
           </div>
           {showCli && <AuthScreen accountId={a.id} run={run} />}
+        </div>
+      )}
+      {sameEmail.length > 0 && !signingIn && !signingOut && (
+        <div className="acct-warn" role="status">
+          <span>
+            Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
+          </span>
+          <button type="button" className="mini" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+            Sign in with another account
+          </button>
+        </div>
+      )}
+      {a.securityWarning && (
+        <div className="acct-warn" role="status">
+          <span>{a.securityWarning}</span>
         </div>
       )}
       {missingHandover.length > 0 && (
@@ -284,7 +358,10 @@ export function AccountSetup({
             className="form acct-edit"
             onSubmit={(e) => {
               e.preventDefault();
-              void run({ type: 'rename_account', accountId: a.id, name: name.trim(), look }, `Saved as ${name.trim()}`);
+              void run(
+                { type: 'rename_account', accountId: a.id, name: name.trim(), look, ...(isSecondaryGemini ? { shareSettings } : {}) },
+                `Saved ${name.trim()}`,
+              );
             }}
           >
             <label className="w">
@@ -309,6 +386,12 @@ export function AccountSetup({
                 </button>
               ))}
             </fieldset>
+            {isSecondaryGemini && (
+              <label className="w chk">
+                <input type="checkbox" checked={shareSettings} onChange={(e) => setShareSettings(e.target.checked)} />
+                Share settings with ~/.gemini
+              </label>
+            )}
             <div className="acct-foot w">
               {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
                 <button type="button" className="mini" disabled={busy || model.offline} onClick={onAskSignOut}>
@@ -334,17 +417,30 @@ export function AccountSetup({
 export function AccountStatus({ a, model }: { a: Account; model: Model }) {
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
   const problem = accountProblem(a);
-  const folder = a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : 'agy keeps its own sign-in (~/.gemini)';
+  const folder =
+    a.provider === 'claude'
+      ? shortPath(a.configDir ?? '~/.claude')
+      : a.configDir
+        ? `${shortPath(a.configDir)} (agy HOME)`
+        : '~/.gemini';
   const checking = a.installed === null && a.signedIn === null;
 
   const expiresMs = a.signedIn && a.loginExpiresAt ? Date.parse(a.loginExpiresAt) - model.now : null;
   const expired = expiresMs !== null && Number.isFinite(expiresMs) && expiresMs <= 0;
   const expiringSoon = expiresMs !== null && Number.isFinite(expiresMs) && expiresMs > 0 && expiresMs <= EXPIRY_WARN_MS;
 
+  const dupRank = (x: Account) => (x.configDir === null ? 0 : 1) * 1_000_000 + model.accounts.indexOf(x);
   const sameEmail =
     a.signedIn && a.email
       ? model.accounts
-          .filter((other) => other.id !== a.id && other.provider === a.provider && other.signedIn && other.email?.toLowerCase() === a.email!.toLowerCase())
+          .filter(
+            (other) =>
+              other.id !== a.id &&
+              other.provider === a.provider &&
+              other.signedIn &&
+              other.email?.toLowerCase() === a.email!.toLowerCase() &&
+              dupRank(other) < dupRank(a),
+          )
           .map((other) => other.name)
       : [];
 
@@ -488,7 +584,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
   return <div className="auth-term" ref={box} />;
 }
 
-function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
+function AddAccountForm({ provider, model, run, onClose }: { provider: Provider; model: Model; run: Run; onClose(): void }) {
   const [name, setName] = useState('');
   const [shareSettings, setShareSettings] = useState(true);
   const [signIn, setSignIn] = useState(true);
@@ -496,9 +592,16 @@ function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const isGemini = provider === 'gemini';
   const trimmed = name.trim();
-  const folder = trimmed ? `~/.claude-${claudeAccountSlug(trimmed)}` : '~/.claude-<name>';
-  const handoverRules = handoverRulesForNewAccount(model, 'claude');
+  const folder = isGemini
+    ? trimmed
+      ? `~/.gemini-${geminiAccountSlug(trimmed)}`
+      : '~/.gemini-<name>'
+    : trimmed
+      ? `~/.claude-${claudeAccountSlug(trimmed)}`
+      : '~/.claude-<name>';
+  const handoverRules = handoverRulesForNewAccount(model, provider);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -506,7 +609,7 @@ function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClo
     setBusy(true);
     setError('');
     try {
-      const created = (await run({ type: 'add_account', provider: 'claude', name: trimmed, shareSettings, signIn }, `Added ${trimmed}`)) as Account | null;
+      const created = (await run({ type: 'add_account', provider, name: trimmed, shareSettings, signIn }, `Added ${trimmed}`)) as Account | null;
       if (takeOver && created?.id) {
         for (const r of handoverRules) {
           await run({ type: 'set_rules', rules: withAccountInHandover(r, created.id) }, false);
@@ -523,18 +626,27 @@ function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClo
   return (
     <form className="form auth-box" onSubmit={(e) => void submit(e)}>
       <h3 className="w" style={{ margin: 0 }}>
-        Add Claude account
+        {isGemini ? 'Add Gemini account' : 'Add Claude account'}
       </h3>
       <label className="w">
         Name
-        <input required autoFocus maxLength={40} placeholder="e.g. Claude Personal" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          required
+          autoFocus
+          maxLength={40}
+          placeholder={isGemini ? 'e.g. Gemini Personal' : 'e.g. Claude Personal'}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
       </label>
       <p className="note w" style={{ margin: 0 }}>
         Folder: <code>{folder}</code>
       </p>
       <label className="w chk">
         <input type="checkbox" checked={shareSettings} onChange={(e) => setShareSettings(e.target.checked)} />
-        Share settings, skills, agents, hooks and plugins with ~/.claude
+        {isGemini
+          ? 'Share plugins, skills, rules, MCP servers, AGENTS.md and allow rules with ~/.gemini'
+          : 'Share settings, skills, agents, hooks and plugins with ~/.claude'}
       </label>
       <label className="w chk">
         <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
@@ -552,7 +664,9 @@ function AddAccountForm({ model, run, onClose }: { model: Model; run: Run; onClo
         </label>
       )}
       <p className="note w" style={{ margin: 0 }}>
-        Existing files are never overwritten. If that folder is already a Claude config folder, Orchestrator uses it without changing anything inside.
+        {isGemini
+          ? 'Deny/ask rules, sandbox switches and hooks from ~/.gemini always apply; sign-in, trust and chats stay separate. Existing files are never overwritten.'
+          : 'Existing files are never overwritten. If that folder is already a Claude config folder, Orchestrator uses it without changing anything inside.'}
       </p>
       {error && (
         <p className="err w" role="alert">
@@ -578,6 +692,12 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
   const cli = a.provider === 'claude' ? 'claude auth' : 'agy';
   const folder = accountFolder(a);
   const stopping = model.chats.filter((c) => c.accountId === a.id && (isRunning(c) || !!c.runs));
+  const sharedGemini =
+    a.provider === 'gemini' && a.email
+      ? model.accounts
+          .filter((o) => o.id !== a.id && o.provider === 'gemini' && o.signedIn && o.email?.toLowerCase() === a.email!.toLowerCase())
+          .map((o) => o.name)
+      : [];
 
   const confirm = async () => {
     setBusy(true);
@@ -601,6 +721,12 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
         <p>
           This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator.
         </p>
+        {sharedGemini.length > 0 && (
+          <p className="err" role="status">
+            {sharedGemini.join(', ')} {sharedGemini.length === 1 ? 'is' : 'are'} signed in with the same Google account ({a.email}): signing out here may sign{' '}
+            {sharedGemini.length === 1 ? 'it' : 'them'} out too.
+          </p>
+        )}
         {stopping.length > 0 && <p>These running chats will be stopped first: {stopping.map((c) => c.name).join(', ')}.</p>}
         {error && (
           <p className="err" role="alert">

@@ -39,15 +39,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
+import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
+import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, readGeminiTranscript } from './gemini-log.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
-import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, LimitsRead, PromptImage, StartOptions, TurnUsage } from './types.js';
+import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
@@ -68,42 +70,63 @@ export interface GeminiAdapterOptions {
   // which git then runs and reads outside every sandbox.
   repoGitFolder?: boolean;
   home?: string; // default: the user's home folder
-  configDir?: string; // a folder of this adapter's own for the files of the chats on a screen; emptied when the adapter is made
+  configDir?: string; // a folder of this adapter's own for the files of the chats; emptied when the adapter is made
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
   stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
 }
 
 type Json = Record<string, any>;
 
-let lastPlan: string | null = null; // the subscription tier agy reported on the last session/new
-
 export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter {
   const commandArgs = options.commandArgs ?? [];
-  const command = () => findCli(options.command ?? 'agy'); // looked up on every use: an install is found without a restart
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopGraceMs = options.stopGraceMs ?? 1_000;
   const home = options.home ?? os.homedir();
-  let models: ModelInfo[] = []; // as `agy models` last listed them
-  const listModels = async (agy: string, cwd: string, signal?: AbortSignal) =>
-    (models = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: chatEnv(), timeoutMs: 60_000, signal })));
+  const command = () => findCli(options.command ?? 'agy', home); // looked up on every use: an install is found without a restart
+  const lastPlan = new Map<string, string | null>(); // subscription tier per account id
+  const modelsByAccount = new Map<string, ModelInfo[]>(); // as `agy models` last listed them, per account id
+  const envFor = (account: Pick<Account, 'configDir'>, forChat = false): NodeJS.ProcessEnv =>
+    geminiEnv(account, home, { forChat });
+  const missingSecondary = (account: Pick<Account, 'configDir'>): boolean =>
+    isSecondaryGemini(account, home) && !fs.existsSync(geminiHome(account, home));
+  const newChatDir = () => {
+    if (options.configDir) fs.mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
+    return fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-'));
+  };
+  const listModels = async (agy: string, account: Pick<Account, 'id' | 'configDir'>, cwd: string, signal?: AbortSignal) => {
+    const listed = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: envFor(account), timeoutMs: 60_000, signal }));
+    modelsByAccount.set(account.id, listed);
+    return listed;
+  };
   // What an engine that was killed left behind.
   if (options.configDir) fs.rmSync(options.configDir, { recursive: true, force: true });
 
-  async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }): Promise<ChatProcess> {
+  // Prepares managed config files and enforces the security floor before starting any secondary Gemini chat.
+  // Throws one plain sentence if any protection cannot be applied, so the chat never starts weaker than ~/.gemini.
+  function prepareSecondaryStart(o: StartOptions): boolean {
+    if (!isSecondaryGemini(o.account, home)) return true;
+    const sync = syncSecondaryGeminiConfig(o.account, home);
+    if (sync.hooksWeaker && o.permissionMode === 'auto') {
+      throw new Error(`Cannot start in Auto mode on ${o.account.name}: its hooks.json is weaker than ~/.gemini's.`);
+    }
+    return sync.shareSettings;
+  }
+
+  async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, shareSettings: boolean): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
-    if (!models.length) await listModels(agy, home).catch(() => {}); // it starts with what it was told, then
-    if (options.configDir) fs.mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
-    const dir = fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-')); // only the user can read it
+    let models = modelsByAccount.get(o.account.id) ?? [];
+    if (!models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
+    const dir = newChatDir();
     const onExit = () => fs.rmSync(dir, { recursive: true, force: true });
     try {
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
       const model = modelName(models, o.model, o.effort);
-      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
+      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o, shareSettings), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
       if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
-      const env = { ...chatEnv(), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
+      const env = { ...envFor(o.account, true), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
       const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
-      const brain = path.join(home, '.gemini/antigravity-cli/brain');
+      const brain = geminiBrainDir(o.account, home);
       return new GeminiScreen({
         pty,
         sessionId: o.resumeSessionId,
@@ -126,66 +149,100 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     provider: 'gemini',
 
     // `agy --version`, `agy login --status` and `agy models`, in an empty folder: no session, no tokens.
-    async probe(_account, probeOpts) {
+    async probe(account, probeOpts) {
       const agy = command();
       if (!agy) {
         return { installed: false, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: false };
       }
+      const audit = inspectSecondaryGemini(account, home);
+      const secMeta = {
+        ...(isSecondaryGemini(account, home) ? { shareSettings: audit.shareSettings } : {}),
+        ...(audit.warning ? { securityWarning: audit.warning } : {}),
+      };
       return withEmptyDir(async (dir) => {
+        // Binary version does not depend on account HOME and must not create a missing configDir.
         const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv(), signal: probeOpts?.signal })
           .then(parseVersion)
           .catch(() => null);
         const testedVersion = cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion);
+        if (missingSecondary(account)) {
+          lastPlan.delete(account.id);
+          return {
+            installed: true,
+            signedIn: false,
+            plan: null,
+            email: null,
+            orgName: null,
+            loginExpiresAt: null,
+            models: [],
+            cliVersion,
+            testedVersion,
+            ...secMeta,
+          } satisfies AccountProbe;
+        }
+        const env = envFor(account);
         const statusRes = await runAuthCommand(agy, [...commandArgs, 'login', '--status'], {
           cwd: dir,
-          env: chatEnv(),
+          env,
           timeoutMs: 15_000,
           signal: probeOpts?.signal,
         });
         const status = parseAgyLoginStatus(statusRes.stdout, statusRes.stderr, statusRes.code);
         if (status?.signedIn === false) {
-          lastPlan = null;
-          return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
+          lastPlan.delete(account.id);
+          return {
+            installed: true,
+            signedIn: false,
+            plan: null,
+            email: null,
+            orgName: null,
+            loginExpiresAt: null,
+            models: [],
+            cliVersion,
+            testedVersion,
+            ...secMeta,
+          } satisfies AccountProbe;
         }
         let signedOut = false;
-        const listed = await listModels(agy, dir, probeOpts?.signal).catch((error: Error) => {
+        const listed = await listModels(agy, account, dir, probeOpts?.signal).catch((error: Error) => {
           signedOut = SIGNED_OUT.test(error.message);
           return null;
         });
         // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
         const signedIn = signedOut ? false : listed?.length ? true : (status?.signedIn ?? null);
-        if (signedIn === false) lastPlan = null;
+        if (signedIn === false) lastPlan.delete(account.id);
         return {
           installed: true,
           signedIn,
-          plan: signedIn ? lastPlan : null,
+          plan: signedIn ? (lastPlan.get(account.id) ?? null) : null,
           email: signedIn ? (status?.email ?? null) : null,
           orgName: null,
           loginExpiresAt: null,
           models: listed ?? [],
           cliVersion,
           testedVersion,
+          ...secMeta,
         } satisfies AccountProbe;
       });
     },
 
-    async signIn(_account, opts) {
+    async signIn(account, opts) {
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
-      return startAuthPty(agy, [...commandArgs, 'login'], chatEnv(), opts?.screen);
+      return startAuthPty(agy, [...commandArgs, 'login'], envFor(account), opts?.screen);
     },
 
-    async signOut(_account, opts) {
+    async signOut(account, opts) {
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
       await withEmptyDir(async (dir) => {
         const res = await runAuthCommand(agy, [...commandArgs, 'logout'], {
           cwd: dir,
-          env: chatEnv(),
+          env: envFor(account),
           timeoutMs: opts?.timeoutMs ?? 30_000,
           signal: opts?.signal,
         });
-        lastPlan = null;
+        lastPlan.delete(account.id);
         if (res.spawnError) throw res.spawnError;
         if (res.timedOut) throw new Error('agy logout timed out.');
         if (res.code !== 0) throw new Error(`agy logout failed (exit ${res.code ?? 'unknown'}).`);
@@ -193,14 +250,14 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     },
 
     // `agy usage --json`, in an empty folder: no session, no tokens.
-    async readLimits(_account, opts): Promise<LimitsRead> {
+    async readLimits(account, opts): Promise<LimitsRead> {
       const agy = command();
-      if (!agy) return null;
+      if (!agy || missingSecondary(account)) return null;
       return withEmptyDir(async (dir) => {
         try {
           const out = await runCommand(agy, [...commandArgs, 'usage', '--json'], {
             cwd: dir,
-            env: chatEnv(),
+            env: envFor(account),
             timeoutMs: opts?.timeoutMs ?? 15_000,
             signal: opts?.signal,
           });
@@ -216,16 +273,30 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     async start(startOptions) {
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
-      if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen);
-      const child = await spawnAcp(agy, commandArgs, startOptions.cwd);
-      const chat = new GeminiChat(child, startOptions, stopGraceMs, options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null);
+      const shareSettings = prepareSecondaryStart(startOptions);
+      if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen, shareSettings);
+      const env = envFor(startOptions.account, true);
+      const child = await spawnAcp(agy, commandArgs, startOptions.cwd, env);
+      const chat = new GeminiChat(
+        child,
+        startOptions,
+        stopGraceMs,
+        options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
+        home,
+        (tier) => lastPlan.set(startOptions.account.id, tier),
+      );
       try {
         await withTimeout(chat.open(), timeoutMs, 'agy');
       } catch (error) {
         const why = await chat.failureDetail();
+        const killed = chat.killedBySignal;
         await chat.stop();
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(why ? `agy could not open the chat: ${why} (${message})` : `agy could not open the chat: ${message}`);
+        const text = why ? `agy could not open the chat: ${why} (${message})` : `agy could not open the chat: ${message}`;
+        if (error instanceof SessionLoadError && !killed && !isAuthError(text)) {
+          throw new SessionLoadError(text);
+        }
+        throw new Error(text);
       }
       return chat;
     },
@@ -233,13 +304,13 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     // ACP session/list in an empty folder: no session is created. No agy: no chats.
     async listExisting(account) {
       const agy = command();
-      if (!agy) return [];
-      const brain = path.join(home, '.gemini/antigravity-cli/brain');
+      if (!agy || missingSecondary(account)) return [];
+      const brain = geminiBrainDir(account, home);
       const [chats, subagents] = await Promise.all([
         withEmptyDir(async (dir) => {
           let child: ChildProcessWithoutNullStreams;
           try {
-            child = await spawnAcp(agy, commandArgs, dir);
+            child = await spawnAcp(agy, commandArgs, dir, envFor(account));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
             throw error;
@@ -257,8 +328,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return chats.filter((c) => !subagents.has(c.sessionId));
     },
 
-    readTranscript(_account, sessionId) {
-      return readGeminiTranscript(path.join(home, '.gemini/antigravity-cli/brain'), sessionId);
+    readTranscript(account, sessionId) {
+      return readGeminiTranscript(geminiBrainDir(account, home), sessionId);
     },
   };
 }
@@ -286,8 +357,13 @@ async function listSessions(connection: acp.ClientConnection, accountId: string)
 }
 
 // Starts `agy acp` as its own process group (stop() ends what it started too). Rejects if it cannot start.
-async function spawnAcp(agy: string, commandArgs: string[], cwd: string): Promise<ChildProcessWithoutNullStreams> {
-  const child = spawn(agy, [...commandArgs, 'acp'], { cwd, env: chatEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+async function spawnAcp(
+  agy: string,
+  commandArgs: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<ChildProcessWithoutNullStreams> {
+  const child = spawn(agy, [...commandArgs, 'acp'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
@@ -439,6 +515,7 @@ interface Queued {
 
 class GeminiChat implements ChatProcess {
   readonly provider = 'gemini' as const;
+  readonly sessionOpened = true; // start() resolves only after initialize + session/new or session/load succeeded
   private readonly hub = new EventHub();
   private readonly stderr = new StderrTail();
   private readonly connection: acp.ClientConnection;
@@ -477,12 +554,19 @@ class GeminiChat implements ChatProcess {
   private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
   private stopping = false;
   private exited = false;
+  private exitSignal: NodeJS.Signals | null = null;
+
+  get killedBySignal(): boolean {
+    return this.exitSignal !== null;
+  }
 
   constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly options: StartOptions,
     private readonly stopGraceMs: number,
     private readonly gitFolder: string | null, // outside the chat's folder, for agy to let in
+    private readonly realHome: string,
+    private readonly onTier: (tier: string) => void,
   ) {
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
@@ -516,11 +600,14 @@ class GeminiChat implements ChatProcess {
     const more = this.gitFolder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.gitFolder] } : {};
     let opened: { configOptions?: acp.SessionConfigOption[] | null; _meta?: Json | null };
     if (this.options.resumeSessionId) {
-      if (!init.agentCapabilities?.loadSession) throw new Error('This agy cannot continue a session (no session/load).');
+      if (!init.agentCapabilities?.loadSession) throw new SessionLoadError('This agy cannot continue a session (no session/load).');
       this.sessionId = this.options.resumeSessionId;
       this.replaying = true;
       try {
         opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new SessionLoadError(msg);
       } finally {
         this.replaying = false;
       }
@@ -530,7 +617,7 @@ class GeminiChat implements ChatProcess {
       opened = created;
     }
     const tier = (opened._meta as Json | undefined)?.antigravity?.tier?.name;
-    if (typeof tier === 'string') lastPlan = tier;
+    if (typeof tier === 'string') this.onTier(tier);
     this.configOptions = opened.configOptions ?? [];
     this.hub.emit({ type: 'session', sessionId: this.sessionId });
     this.hub.emit({ type: 'image_input', supported: this.imageInput });
@@ -618,6 +705,11 @@ class GeminiChat implements ChatProcess {
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
+    if (mode === 'auto' && isSecondaryGemini(this.options.account, this.realHome)) {
+      if (inspectSecondaryGemini(this.options.account, this.realHome).hooksWeaker) {
+        throw new Error(`Cannot switch to Auto mode on ${this.options.account.name}: its hooks.json is weaker than ~/.gemini's.`);
+      }
+    }
     this.permissionMode = mode;
     await this.setOption('mode', this.agyMode());
     if (mode === 'auto') {
@@ -929,6 +1021,7 @@ class GeminiChat implements ChatProcess {
   private onExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.exited) return;
     this.exited = true;
+    this.exitSignal = signal;
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissions.clear();
     this.connection.close();

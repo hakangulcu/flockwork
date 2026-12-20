@@ -617,9 +617,9 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         )}
         <p className="note" style={{ margin: '10px 0', overflowWrap: 'anywhere' }}>
           The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
-          Antigravity CLI (<code>agy</code>) on your PATH or in <code>~/.local/bin</code>. Accounts are listed in{' '}
-          <code>{file ? shortPath(file) : 'accounts.json in the data folder'}</code>: add one there with a name, <code>"provider": "claude"</code> and its{' '}
-          <code>"configDir"</code>. The log, for finding a fault, is{' '}
+          Antigravity CLI (<code>agy</code>) in <code>~/.gemini</code> and in every <code>~/.gemini-&lt;name&gt;</code> folder with a config. Accounts are listed in{' '}
+          <code>{file ? shortPath(file) : 'accounts.json in the data folder'}</code>: add one there with a name, <code>"provider": "claude"</code> or{' '}
+          <code>"gemini"</code> and its <code>"configDir"</code>. The log, for finding a fault, is{' '}
           <code>{file ? shortPath(file).replace(/accounts\.json$/, 'logs/orchestrator.log') : 'logs/orchestrator.log in the data folder'}</code>. Installed or signed in
           since? Rescan; your projects, chats and messages stay.
         </p>
@@ -1076,7 +1076,7 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 {handoverError}
               </p>
             )}
-            <p className="note w">Claude to Claude takes the whole session; to or from Gemini a summary.</p>
+            <p className="note w">Moving between accounts of the same provider copies the session; switching between Claude and Gemini starts with a summary.</p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select

@@ -35,7 +35,17 @@ const settings = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
 const plugin = path.join(arg('--add-dir'), '.agents/plugins/orchestrator');
 const server = JSON.parse(fs.readFileSync(path.join(plugin, 'mcp_config.json'), 'utf8')).mcpServers.orchestrator;
 const rules = fs.readdirSync(path.join(plugin, 'rules')).map((f) => fs.readFileSync(path.join(plugin, 'rules', f), 'utf8'));
-record({ kind: 'start', args, pid: process.pid, settings, rules, secret: (JSON.stringify(process.env) + JSON.stringify(server) + args).includes('Bearer') });
+record({
+  kind: 'start',
+  args,
+  pid: process.pid,
+  home: process.env.HOME ?? null,
+  zdotdir: process.env.ZDOTDIR ?? null,
+  realHome: process.env.ORCHESTRATOR_REAL_HOME ?? null,
+  settings,
+  rules,
+  secret: (JSON.stringify(process.env) + JSON.stringify(server) + args).includes('Bearer'),
+});
 
 let session = arg('--conversation') ?? '';
 let level = /-(\w+)$/.exec(arg('--model'))[1];
@@ -76,7 +86,8 @@ const say = (state, kind, msg) => {
   title();
 };
 const log = (entry, of = session) => {
-  const dir = path.join(scenario.home, '.gemini/antigravity-cli/brain', of, '.system_generated/logs');
+  const baseHome = scenario.useEnvHome || !scenario.home ? process.env.HOME : scenario.home;
+  const dir = path.join(baseHome, '.gemini/antigravity-cli/brain', of, '.system_generated/logs');
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString().replace(/\.\d+/, ''), ...entry }) + '\n');
 };

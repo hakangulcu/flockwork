@@ -3,9 +3,11 @@
 // Never reads, stores or logs credentials, tokens, codes or PTY output.
 
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type Provider, type RemovedAccount } from '../shared/protocol.js';
-import { claudeAccountSlug } from '../shared/slug.js';
-import { createClaudeAccountFolder, defaultLook, sameAccount, type AccountEntry } from './accounts.js';
+import { claudeAccountSlug, geminiAccountSlug } from '../shared/slug.js';
+import { createClaudeAccountFolder, createGeminiAccountFolder, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
+import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
 import { nameKey, nameProblem } from './letters.js';
 import type { Viewer } from './screens.js';
@@ -132,6 +134,12 @@ interface AuthJob {
   finished: Promise<void>;
 }
 
+// On Google OAuth links, ask Google to show the account picker so a second sign-in does not silently reuse the active browser session.
+export function formatSignInUrl(url: string): string {
+  if (!url.startsWith('https://accounts.google.com/')) return url;
+  return url.replace(/(^|[?&])prompt=consent(?=&|$)/, '$1prompt=select_account%20consent');
+}
+
 const SIGN_IN_METHODS: readonly SignInMethod[] = ['claudeai', 'console', 'sso'];
 
 export class AccountAuth {
@@ -162,23 +170,16 @@ export class AccountAuth {
     if (clash) throw new Error(`Another account is already called "${clash.name}".`);
 
     const removed = this.host.removedAccounts();
-    if (cmd.provider === 'gemini') {
-      const removedGemini = removed.find((r) => r.provider === 'gemini');
-      if (!removedGemini) throw new Error('Adding a second Gemini account is not supported yet.');
-      const activeGemini = this.host.allAccounts().find((a) => a.provider === 'gemini');
-      if (activeGemini) throw new Error('Adding a second Gemini account is not supported yet.');
-      const account = this.host.restoreManagedAccount(removedGemini, { name });
-      this.host.log(`restored account ${account.name}`);
-      await this.host.probeAccount(account);
-      if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
-        await this.signIn(account.id);
-      }
-      return account;
-    }
+    const isGemini = cmd.provider === 'gemini';
 
-    // If the user removed the default ~/.claude account and adds "Claude" (or its old name), bring it back as itself.
+    // If the user removed the default account (~/.claude or default Gemini) and adds it back by its default or old name,
+    // restore it with configDir: null and its original id instead of creating ~/.claude-claude or ~/.gemini-gemini.
+    const defaultWord = isGemini ? 'gemini' : 'claude';
     const removedDefault = removed.find(
-      (r) => r.provider === 'claude' && r.configDir === null && (nameKey(name) === 'claude' || nameKey(r.name) === nameKey(name)),
+      (r) =>
+        r.provider === cmd.provider &&
+        r.configDir === null &&
+        (nameKey(name) === defaultWord || nameKey(r.name) === nameKey(name)),
     );
     if (removedDefault && !this.host.allAccounts().some((a) => sameAccount(a, removedDefault, this.host.home))) {
       const account = this.host.restoreManagedAccount(removedDefault, { name });
@@ -190,14 +191,24 @@ export class AccountAuth {
       return account;
     }
 
-    const folderSlug = claudeAccountSlug(name);
-    const dir = path.join(this.host.home, `.claude-${folderSlug}`);
-    const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: 'claude', configDir: dir }, this.host.home));
-    if (same) throw new Error(`Another account ("${same.name}") already uses ~/.claude-${folderSlug}.`);
+    const folderSlug = isGemini ? geminiAccountSlug(name) : claudeAccountSlug(name);
+    const prefix = isGemini ? '.gemini-' : '.claude-';
+    const dir = path.join(this.host.home, `${prefix}${folderSlug}`);
+    const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: cmd.provider, configDir: dir }, this.host.home));
+    if (same) throw new Error(`Another account ("${same.name}") already uses ~/${prefix}${folderSlug}.`);
 
-    // If a removed account used this same folder (including "~/.claude-personal" or case variants), reuse its id and original configDir.
-    const removedSame = removed.find((r) => sameAccount(r, { provider: 'claude', configDir: dir }, this.host.home));
+    // If a removed account used this same folder (including "~/" or case variants), reuse its id and original configDir.
+    const removedSame = removed.find((r) => sameAccount(r, { provider: cmd.provider, configDir: dir }, this.host.home));
     if (removedSame) {
+      if (isGemini && removedSame.configDir) {
+        const realDir = geminiHome(removedSame, this.host.home);
+        const existingManifest = readManagedManifestState(realDir);
+        if (existingManifest.status === 'missing') {
+          writeManagedManifest(realDir, { shareSettings: cmd.shareSettings, hashes: {} });
+        } else if (existingManifest.status === 'ok' && existingManifest.manifest.shareSettings !== cmd.shareSettings) {
+          writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings: cmd.shareSettings });
+        }
+      }
       const account = this.host.restoreManagedAccount(removedSame, { name });
       this.host.log(`restored account ${account.name}`);
       await this.host.probeAccount(account);
@@ -207,10 +218,13 @@ export class AccountAuth {
       return account;
     }
 
-    const { created, configDir } = createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
-    const entry: AccountEntry = { name, provider: 'claude', configDir, look: defaultLook('claude', configDir) };
+    const { created, configDir } = isGemini
+      ? createGeminiAccountFolder(dir, this.host.home, cmd.shareSettings)
+      : createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
+    const look = pickNewAccountLook(cmd.provider, configDir, this.host.allAccounts());
+    const entry: AccountEntry = { name, provider: cmd.provider, configDir, look };
     const account = this.host.addManagedAccount(entry);
-    this.host.log(`added account ${account.name} (${created ? 'new folder' : 'existing Claude folder'})`);
+    this.host.log(`added account ${account.name} (${created ? 'new folder' : `existing ${isGemini ? 'Gemini' : 'Claude'} folder`})`);
 
     await this.host.probeAccount(account);
     if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
@@ -298,6 +312,40 @@ export class AccountAuth {
     this.host.log(`${account.name}: sign-in started`);
     this.screens.started(accountId, proc.screen);
 
+    // Watch PTY output in memory for the sign-in URL so Setup can offer "Copy sign-in link".
+    // Never logged, never stored, wiped when the process ends.
+    let urlBuf = '';
+    let emittedUrl = '';
+    let urlTimer: NodeJS.Timeout | undefined;
+    const emitUrl = (raw: string) => {
+      const cleaned = formatSignInUrl(raw.replace(/[.,;:]+$/, ''));
+      if (!cleaned || cleaned === emittedUrl || job.cancelled || this.host.closing()) return;
+      emittedUrl = cleaned;
+      this.host.emit({ type: 'auth_url', accountId, url: cleaned });
+    };
+    const pickAuthUrl = (urls: string[]): string =>
+      urls.findLast((u) => /accounts\.google\.|oauth|authorize|\/auth\b|login/i.test(u)) ?? urls.at(-1) ?? '';
+    const scanUrl = (chunk: string) => {
+      if (!chunk || job.cancelled || this.host.closing()) return;
+      urlBuf = (urlBuf + stripVTControlCharacters(chunk)).slice(-16_384);
+      const completed = [...urlBuf.matchAll(/(https:\/\/[^\s"'<>)\]]+)(?=[\s\r\n])/g)].map((m) => m[1]!);
+      if (completed.length) {
+        clearTimeout(urlTimer);
+        urlTimer = undefined;
+        emitUrl(pickAuthUrl(completed));
+        return;
+      }
+      const trailing = /(https:\/\/[^\s"'<>)\]]+)$/.exec(urlBuf);
+      if (trailing?.[1]) {
+        clearTimeout(urlTimer);
+        const candidate = trailing[1];
+        urlTimer = setTimeout(() => emitUrl(candidate), 120);
+        urlTimer.unref();
+      }
+    };
+    proc.screen.onData(scanUrl);
+    if (proc.screen.text) scanUrl(proc.screen.text);
+
     const timer = setTimeout(() => {
       if (this.jobs.get(accountId) !== job) return;
       job.timedOut = true;
@@ -309,6 +357,9 @@ export class AccountAuth {
       .catch(() => ({ code: null as number | null }))
       .then(async ({ code }) => {
         clearTimeout(timer);
+        clearTimeout(urlTimer);
+        urlBuf = '';
+        emittedUrl = '';
         this.screens.ended(accountId);
         let ok = false;
         let message = '';
@@ -342,7 +393,23 @@ export class AccountAuth {
             message = 'Sign-in timed out after 5 minutes.';
           } else if (account.signedIn === true) {
             ok = true;
-            message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
+            const dupes = account.email
+              ? this.host
+                  .allAccounts()
+                  .filter(
+                    (o) =>
+                      o.id !== account.id &&
+                      o.provider === account.provider &&
+                      o.signedIn === true &&
+                      o.email?.toLowerCase() === account.email!.toLowerCase(),
+                  )
+              : [];
+            if (dupes.length > 0) {
+              const kind = account.provider === 'gemini' ? 'Google account' : 'account';
+              message = `${account.name} is signed in as ${account.email}, the same ${kind} as ${dupes.map((d) => d.name).join(', ')}. Use Sign in with another account in Setup.`;
+            } else {
+              message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
+            }
           } else if (account.signedIn === false) {
             ok = false;
             message = `Sign-in did not finish for ${account.name}.`;
@@ -393,6 +460,14 @@ export class AccountAuth {
       throw new Error(`Cannot sign out of ${account.name} while chats are running: ${running.map((c) => c.name).join(', ')}.`);
     }
 
+    // Remember any sibling Gemini account sharing this email so we can re-probe it after `agy logout`.
+    const sharedEmailSiblings =
+      account.provider === 'gemini' && account.email
+        ? this.host
+            .allAccounts()
+            .filter((o) => o.id !== account.id && o.provider === 'gemini' && o.signedIn === true && o.email?.toLowerCase() === account.email!.toLowerCase())
+        : [];
+
     // Mark signing_out and invalidate any older in-flight probe synchronously before any await.
     this.host.bumpProbeGen(accountId);
     account.auth = { kind: 'signing_out', startedAt: this.host.iso() };
@@ -439,6 +514,9 @@ export class AccountAuth {
           await Promise.race([this.host.probeAccount(account, { force: true, signal: probeAc.signal }), probeTimeout]);
         } finally {
           clearTimeout(probeTimer);
+        }
+        if (sharedEmailSiblings.length > 0 && !this.host.closing()) {
+          void Promise.all(sharedEmailSiblings.map((s) => this.host.probeAccount(s, { force: true }).catch(() => {})));
         }
         if (account.signedIn === false) {
           ok = true;

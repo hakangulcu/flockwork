@@ -166,6 +166,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     case 'live':
     case 'screen': // kept apart (live.ts)
     case 'auth_screen':
+    case 'auth_url':
     case 'notify':
     case 'reply':
       return state; // side effects only: handled by the connection and the window

@@ -313,4 +313,31 @@ describe('pickHandoverAccount', () => {
       pickHandoverAccount({ rules: restricted, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now }),
     ).toBeNull();
   });
+
+  it('skips a Gemini sibling signed in with the same email during automatic handover, but NOT Claude accounts with the same email', () => {
+    const gem1: Account = { ...gem, id: 'gem1', name: 'Gemini', email: 'same@example.com' };
+    const gemDup: Account = { ...gem, id: 'gem-dup', name: 'Gemini Dup', configDir: '/home/u/.gemini-dup', email: 'SAME@example.com' };
+    const gemOther: Account = { ...gem, id: 'gem2', name: 'Gemini 2', configDir: '/home/u/.gemini-2', email: 'other@example.com' };
+    const claude1: Account = { ...work, id: 'cl1', email: 'same@example.com', orgName: 'Company' };
+    const claude2: Account = { ...personal, id: 'cl2', configDir: '/home/u/.claude-personal', email: 'same@example.com', orgName: null };
+    const all = new Map([gem1, gemDup, gemOther, claude1, claude2].map((a) => [a.id, a]));
+    const rules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['gem-dup', 'gem2', 'cl1'] } }]);
+
+    // Skips gemDup (Gemini + same email, case-insensitive) and picks gemOther.
+    expect(
+      pickHandoverAccount({ rules, currentAccountId: 'gem1', currentProvider: 'gemini', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('gem2');
+
+    // A different provider with the same email is NOT skipped (separate quota pool).
+    const crossRules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['gem-dup', 'cl1'] } }]);
+    expect(
+      pickHandoverAccount({ rules: crossRules, currentAccountId: 'gem1', currentProvider: 'gemini', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('cl1');
+
+    // Two Claude accounts with the same email (e.g. company org + personal plan) are NOT skipped.
+    const claudeRules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['cl2'] } }]);
+    expect(
+      pickHandoverAccount({ rules: claudeRules, currentAccountId: 'cl1', currentProvider: 'claude', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('cl2');
+  });
 });

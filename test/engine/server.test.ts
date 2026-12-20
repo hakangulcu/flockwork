@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
-import { createClaudeAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
+import { createClaudeAccountFolder, createGeminiAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
@@ -798,8 +798,6 @@ describe('accounts', () => {
       rescanAccounts: (hidden) => loadAccountEntries(h.dataDir, home, '', hidden),
     });
 
-    // PR 1 refuses adding a second Gemini account.
-    await expect(h.cmd({ type: 'add_account', provider: 'gemini', name: 'Gemini 2', shareSettings: true, signIn: false })).rejects.toThrow('not supported yet');
     // Refuses non-Claude directory and regular file without modifying them.
     await expect(h.cmd({ type: 'add_account', provider: 'claude', name: 'Taken', shareSettings: true, signIn: false })).rejects.toThrow('not a Claude config folder');
     expect(readFileSync(path.join(home, '.claude-taken', 'notes.txt'), 'utf8')).toBe('keep');
@@ -1385,6 +1383,158 @@ describe('accounts', () => {
     await h.cmd({ type: 'restore_account', accountId: work.id });
     const listed = await h.cmd<{ sessionId: string; removedChat?: string | null }[]>({ type: 'list_existing_chats', accountId: work.id });
     expect(listed.find((e) => e.sessionId === sid)?.removedChat).toBeTruthy();
+  });
+
+  it('adds, discovers, removes and restores Gemini accounts safely, rolls back partial creation, and rejects ~/.gemini configDir', async () => {
+    const home = fakeHome();
+    mkdirSync(path.join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    mkdirSync(path.join(home, '.gemini', 'config', 'hooks'), { recursive: true });
+    mkdirSync(path.join(home, '.gemini', 'config', 'plugins'), { recursive: true });
+    writeFileSync(path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({ permissions: { deny: ['Bash(rm *)'] }, trustedWorkspaces: ['/repo'] }));
+    writeFileSync(path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'), 'DO_NOT_COPY');
+    writeFileSync(path.join(home, '.gemini', 'config', 'hooks.json'), JSON.stringify({ PreToolUse: [{ hooks: [{ type: 'command', command: 'echo ok' }] }] }));
+    writeFileSync(path.join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { tool: { command: 'node', args: ['a.js'] } } }));
+    writeFileSync(path.join(home, '.gemini', 'config', 'AGENTS.md'), '# rules\n');
+
+    // Auto-discovery picks up ~/.gemini-existing (has .gemini/antigravity-cli) and ignores unrelated ~/.gemini-notes.
+    mkdirSync(path.join(home, '.gemini-existing', '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(path.join(home, '.gemini-existing', '.gemini', 'antigravity-cli', 'settings.json'), '{"own":true}');
+    mkdirSync(path.join(home, '.gemini-notes'));
+    writeFileSync(path.join(home, '.gemini-notes', 'notes.txt'), 'keep');
+    writeFileSync(path.join(home, '.gemini-file'), 'keep');
+
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-gem-'));
+    // Rejects configDir pointing to ~/.gemini in accounts.json.
+    writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify([{ name: 'Bad', provider: 'gemini', configDir: '~/.gemini' }]));
+    expect(() => loadAccountEntries(dataDir, home, '')).toThrow(/configDir to ~\/\.gemini/);
+
+    // Auto-discovers ~/.gemini-existing beside default Gemini.
+    writeFileSync(path.join(dataDir, 'accounts.json'), '[]');
+    const discovered = loadAccountEntries(dataDir, home, '');
+    expect(discovered.filter((a) => a.provider === 'gemini').map((a) => [a.name, a.configDir])).toEqual([
+      ['Gemini', null],
+      ['Gemini Existing', path.join(home, '.gemini-existing')],
+    ]);
+
+    // Rollback on partial creation: cleans up created directory so retry succeeds.
+    const partialDir = path.join(home, '.gemini-partial');
+    expect(() =>
+      createGeminiAccountFolder(partialDir, home, true, {
+        symlink: () => {
+          throw new Error('boom link');
+        },
+      }),
+    ).toThrow('boom link');
+    expect(existsSync(partialDir)).toBe(false);
+
+    h = await startHarness({
+      home,
+      accounts: [{ name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } }],
+      rescanAccounts: (hidden) => loadAccountEntries(h.dataDir, home, '', hidden),
+    });
+
+    // Refuses non-Gemini folder and regular file without modifying them.
+    await expect(h.cmd({ type: 'add_account', provider: 'gemini', name: 'Notes', shareSettings: true, signIn: false })).rejects.toThrow('not a Gemini config folder');
+    expect(readFileSync(path.join(home, '.gemini-notes', 'notes.txt'), 'utf8')).toBe('keep');
+    await expect(h.cmd({ type: 'add_account', provider: 'gemini', name: 'File', shareSettings: true, signIn: false })).rejects.toThrow('not a folder');
+    expect(readFileSync(path.join(home, '.gemini-file'), 'utf8')).toBe('keep');
+
+    // Adds a brand-new Gemini account with distinct look, managed files (0600), protections in settings.json (never trustedWorkspaces or token), linked dirs.
+    const added = await h.cmd<Account>({ type: 'add_account', provider: 'gemini', name: 'Gemini Personal', shareSettings: true, signIn: false });
+    const dir = path.join(home, '.gemini-personal');
+    expect(added.configDir).toBe(dir);
+    expect(added.look).toEqual({ color: 'teal', icon: 'diamond' });
+    const secSettings = JSON.parse(readFileSync(path.join(dir, '.gemini', 'antigravity-cli', 'settings.json'), 'utf8'));
+    expect(lstatSync(path.join(dir, '.gemini', 'antigravity-cli', 'settings.json')).isSymbolicLink()).toBe(false);
+    expect(secSettings.permissions.deny).toEqual(['Bash(rm *)']);
+    expect(secSettings.trustedWorkspaces).toBeUndefined();
+    expect(existsSync(path.join(dir, '.zshenv'))).toBe(true);
+    expect(existsSync(path.join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'))).toBe(false);
+    expect(lstatSync(path.join(dir, '.gemini', 'config', 'hooks')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(dir, '.gemini', 'config', 'plugins')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(dir, '.gemini', 'config', 'mcp_config.json')).isSymbolicLink()).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(dir, '.gemini', 'config', 'mcp_config.json'), 'utf8')).mcpServers.tool.env.HOME).toBe(home);
+    expect(readFileSync(path.join(dir, '.gemini', 'config', 'AGENTS.md'), 'utf8')).toBe('# rules\n');
+
+    // Unknown command to the engine is refused with its name (never ok: true / null).
+    await expect(h.engine.handleCommand({ id: 'bad-1', type: 'send_message' } as never)).rejects.toThrow('Unknown command "send_message".');
+
+    // Reuses existing valid ~/.gemini-existing without touching owner files, and records shareSettings in the manifest.
+    const reused = await h.cmd<Account>({ type: 'add_account', provider: 'gemini', name: 'Existing', shareSettings: false, signIn: false });
+    expect(reused.configDir).toBe(realpathSync.native(path.join(home, '.gemini-existing')));
+    expect(readFileSync(path.join(home, '.gemini-existing', '.gemini', 'antigravity-cli', 'settings.json'), 'utf8')).toBe('{"own":true}');
+    expect(existsSync(path.join(home, '.gemini-existing', '.gemini', 'config', 'AGENTS.md'))).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(home, '.gemini-existing', '.gemini', 'config', '.orchestrator-managed.json'), 'utf8')).shareSettings).toBe(false);
+
+    // Toggling sharing in Edit (rename_account) turns sharing ON and back OFF, cleaning up managed files & links.
+    const toggledOn = await h.cmd<Account>({ type: 'rename_account', accountId: reused.id, name: 'Existing', look: reused.look, shareSettings: true });
+    expect(toggledOn.shareSettings).toBe(true);
+    expect(existsSync(path.join(home, '.gemini-existing', '.gemini', 'config', 'AGENTS.md'))).toBe(true);
+    const toggledOff = await h.cmd<Account>({ type: 'rename_account', accountId: reused.id, name: 'Existing', look: reused.look, shareSettings: false });
+    expect(toggledOff.shareSettings).toBe(false);
+    expect(existsSync(path.join(home, '.gemini-existing', '.gemini', 'config', 'AGENTS.md'))).toBe(false);
+
+    // Duplicate folder is refused; remove hides without deleting; re-adding restores original id and configDir.
+    await expect(h.cmd({ type: 'add_account', provider: 'gemini', name: 'Gemini Existing', shareSettings: false, signIn: false })).rejects.toThrow('already uses');
+    await h.cmd({ type: 'remove_account', accountId: added.id });
+    expect(existsSync(dir)).toBe(true);
+    const back = await h.cmd<Account>({ type: 'add_account', provider: 'gemini', name: 'Gemini Personal', shareSettings: false, signIn: false });
+    expect(back.id).toBe(added.id);
+    expect(back.configDir).toBe(dir);
+  });
+
+  it('emits ephemeral auth_url without logging it, warns on duplicate Google email after sign-in, and re-probes siblings on sign-out', async () => {
+    const logs: string[] = [];
+    const home = fakeHome();
+    const secondDir = path.join(home, '.gemini-two');
+    mkdirSync(path.join(secondDir, '.gemini', 'antigravity-cli'), { recursive: true });
+    h = await startHarness({
+      home,
+      log: (l) => logs.push(l),
+      accounts: [
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+        { name: 'Gemini 2', provider: 'gemini', configDir: secondDir, look: { color: 'teal', icon: 'diamond' } },
+      ],
+    });
+    h.gemini.probeAs['Gemini'] = { signedIn: true, email: 'same@example.com' };
+    h.gemini.probeAs['Gemini 2'] = { signedIn: false, email: null, plan: null, models: [] };
+    await h.cmd({ type: 'rescan_accounts' });
+
+    const gem2 = h.account('Gemini 2');
+    const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?prompt=consent&state=EPHEMERAL_SECRET_TOKEN';
+    let fakeProc: ReturnType<typeof fakeAuthProcess> | null = null;
+    h.gemini.onSignIn = async () => {
+      fakeProc = fakeAuthProcess(`Opening browser...\r\n${authUrl}\r\n`);
+      return fakeProc.proc;
+    };
+
+    await h.cmd({ type: 'sign_in_account', accountId: gem2.id });
+    await h.waitFor(() => h.events.some((e) => e.type === 'auth_url' && e.accountId === gem2.id), 'auth_url emitted');
+    expect(h.events.find((e) => e.type === 'auth_url' && e.accountId === gem2.id)).toEqual({
+      type: 'auth_url',
+      accountId: gem2.id,
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?prompt=select_account%20consent&state=EPHEMERAL_SECRET_TOKEN',
+    });
+    expect(logs.join('\n')).not.toContain('EPHEMERAL_SECRET_TOKEN');
+    expect(logs.join('\n')).not.toContain('accounts.google.com');
+
+    // Finish sign-in with the SAME Google email as Gemini: app warns plainly and never calls signOut automatically.
+    h.gemini.probeAs['Gemini 2'] = { signedIn: true, email: 'same@example.com' };
+    fakeProc!.finish(0);
+    await h.waitFor(() => h.events.some((e) => e.type === 'account_auth_done' && e.accountId === gem2.id), 'sign-in done');
+    const done = h.events.find((e) => e.type === 'account_auth_done' && e.accountId === gem2.id);
+    expect(done).toMatchObject({ kind: 'sign_in', ok: true });
+    expect(done && done.type === 'account_auth_done' ? done.message : '').toContain('same Google account as Gemini');
+    expect(h.gemini.signOutCalls).toEqual([]);
+
+    // Sign out Gemini 2 while Gemini shares the same email: Google revokes both, and engine re-probes Gemini automatically.
+    h.gemini.onSignOut = async () => {
+      h.gemini.probeAs['Gemini 2'] = { signedIn: false, email: null, plan: null, models: [] };
+      h.gemini.probeAs['Gemini'] = { signedIn: false, email: null, plan: null, models: [] };
+    };
+    await h.cmd({ type: 'sign_out_account', accountId: gem2.id, stopRunning: true });
+    expect(h.account('Gemini 2').signedIn).toBe(false);
+    expect(h.account('Gemini').signedIn).toBe(false);
   });
 });
 

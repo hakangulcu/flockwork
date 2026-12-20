@@ -2,7 +2,7 @@
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
-import { claudeAccountSlug } from '../../shared/slug';
+import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
@@ -192,7 +192,7 @@ export class DemoEngine implements Connection {
       installed: true,
       signedIn: true,
       plan: r.provider === 'gemini' ? 'Antigravity' : 'Pro plan',
-      email: `${claudeAccountSlug(name)}@demo.example`,
+      email: `${(r.provider === 'gemini' ? geminiAccountSlug(name) : claudeAccountSlug(name))}@demo.example`,
       orgName: null,
       loginExpiresAt: null,
       auth: null,
@@ -208,11 +208,17 @@ export class DemoEngine implements Connection {
   private startDemoSignIn(account: Account, models: Account['models']): Account {
     const signing: Account = { ...account, auth: { kind: 'signing_in', startedAt: new Date().toISOString() } };
     this.emit({ type: 'account', account: signing });
+    if (account.provider === 'gemini') {
+      queueMicrotask(() =>
+        this.emit({ type: 'auth_url', accountId: account.id, url: 'https://accounts.google.com/o/oauth2/v2/auth?demo=1' }),
+      );
+    }
     const timer = setTimeout(() => {
       this.authTimers.delete(account.id);
       const cur = this.app.accounts.find((x) => x.id === account.id);
       if (!cur || cur.auth?.kind !== 'signing_in') return;
-      const email = cur.email ?? `${claudeAccountSlug(cur.name)}@demo.example`;
+      const slug = cur.provider === 'gemini' ? geminiAccountSlug(cur.name) : claudeAccountSlug(cur.name);
+      const email = cur.email ?? `${slug}@demo.example`;
       const done: Account = {
         ...cur,
         installed: true,
@@ -314,7 +320,7 @@ export class DemoEngine implements Connection {
         const from = this.app.accounts.find((a) => a.id === c.accountId);
         const sameProvider = from?.provider === to.provider;
         const model = to.models.find((m) => m.id === c.model)?.id ?? to.models[0]?.id ?? c.model;
-        const mode = sameProvider && to.provider === 'claude' ? 'fork' : 'brief';
+        const mode = sameProvider ? 'fork' : 'brief';
         this.updateChat(c.id, {
           accountId: to.id,
           model,
@@ -545,7 +551,12 @@ export class DemoEngine implements Connection {
       case 'rename_account': {
         const a = this.app.accounts.find((x) => x.id === body.accountId);
         if (!a) throw new Error(`No account ${body.accountId}`);
-        const account = { ...a, name: body.name.trim(), look: body.look };
+        const account = {
+          ...a,
+          name: body.name.trim(),
+          look: body.look,
+          ...(a.provider === 'gemini' && a.configDir && typeof body.shareSettings === 'boolean' ? { shareSettings: body.shareSettings } : {}),
+        };
         this.emit({ type: 'account', account });
         return account;
       }
@@ -556,33 +567,34 @@ export class DemoEngine implements Connection {
           throw new Error(`Another account is already called "${name}".`);
         }
         const removed = this.app.removedAccounts ?? [];
-        if (body.provider === 'gemini') {
-          const r = removed.find((x) => x.provider === 'gemini');
-          if (!r || this.app.accounts.some((a) => a.provider === 'gemini')) {
-            throw new Error('Adding a second Gemini account is not supported yet.');
-          }
-          return this.restoreDemoAccount(r, name, body.signIn);
-        }
+        const isGemini = body.provider === 'gemini';
+        const defaultWord = isGemini ? 'gemini' : 'claude';
         const removedDefault = removed.find(
-          (r) => r.provider === 'claude' && r.configDir === null && (name.toLowerCase() === 'claude' || r.name.toLowerCase() === name.toLowerCase()),
+          (r) => r.provider === body.provider && r.configDir === null && (name.toLowerCase() === defaultWord || r.name.toLowerCase() === name.toLowerCase()),
         );
         if (removedDefault) return this.restoreDemoAccount(removedDefault, name, body.signIn);
-        const folderSlug = claudeAccountSlug(name);
-        const dir = `/Users/demo/.claude-${folderSlug}`;
-        if (this.app.accounts.some((a) => a.provider === 'claude' && a.configDir === dir)) {
-          throw new Error(`Another account already uses ~/.claude-${folderSlug}.`);
+        const folderSlug = isGemini ? geminiAccountSlug(name) : claudeAccountSlug(name);
+        const prefix = isGemini ? '.gemini-' : '.claude-';
+        const dir = `/Users/demo/${prefix}${folderSlug}`;
+        if (this.app.accounts.some((a) => a.provider === body.provider && a.configDir === dir)) {
+          throw new Error(`Another account already uses ~/${prefix}${folderSlug}.`);
         }
         const removedSame = removed.find(
-          (r) => r.provider === 'claude' && r.configDir?.replace(/^~(?=\/)/, '/Users/demo').toLowerCase() === dir.toLowerCase(),
+          (r) => r.provider === body.provider && r.configDir?.replace(/^~(?=\/)/, '/Users/demo').toLowerCase() === dir.toLowerCase(),
         );
         if (removedSame) return this.restoreDemoAccount(removedSame, name, body.signIn);
-        const claudeModels = this.app.accounts.find((a) => a.provider === 'claude')?.models ?? [];
+        const templateModels = this.app.accounts.find((a) => a.provider === body.provider)?.models ?? [];
+        const usedColors = new Set(this.app.accounts.map((a) => a.look.color));
+        const palette: Account['look']['color'][] = isGemini
+          ? ['teal', 'purple', 'orange', 'blue', 'green', 'gray']
+          : ['purple', 'teal', 'orange', 'blue', 'green', 'gray'];
+        const color = palette.find((c) => !usedColors.has(c)) ?? (isGemini ? 'teal' : 'purple');
         const account: Account = {
           id: `acc-${Date.now()}`,
           name,
-          provider: 'claude',
+          provider: body.provider,
           configDir: dir,
-          look: { color: 'purple', icon: 'circle' },
+          look: { color, icon: isGemini ? 'diamond' : 'circle' },
           installed: true,
           signedIn: false,
           plan: null,
@@ -590,12 +602,13 @@ export class DemoEngine implements Connection {
           orgName: null,
           loginExpiresAt: null,
           auth: null,
+          ...(isGemini ? { shareSettings: body.shareSettings } : {}),
           models: [],
-          cliVersion: '2.1.353',
+          cliVersion: isGemini ? '1.6.1' : '2.1.353',
           testedVersion: true,
         };
         this.emit({ type: 'account', account });
-        if (body.signIn) return this.startDemoSignIn(account, claudeModels);
+        if (body.signIn) return this.startDemoSignIn(account, templateModels);
         return account;
       }
       case 'restore_account': {
@@ -740,6 +753,10 @@ export class DemoEngine implements Connection {
         };
         this.emit({ type: 'project', project });
         return project;
+      }
+      default: {
+        const type = String((body as { type?: unknown }).type ?? '');
+        throw new Error(`Unknown command "${type}".`);
       }
     }
   }

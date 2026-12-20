@@ -53,6 +53,7 @@ export class FakeProcess implements ChatProcess {
   stopCalls = 0;
   killCalls = 0;
   interruptCalls = 0;
+  sessionOpened = false;
   readonly efforts: Effort[] = []; // set while it ran
 
   constructor(
@@ -63,6 +64,11 @@ export class FakeProcess implements ChatProcess {
   ) {}
 
   emit(e: ChatProcessEvent): void {
+    if (e.type === 'works') this.sessionOpened = true;
+    if (e.type === 'exit') {
+      this.turnNo++;
+      this.inTurn = false;
+    }
     if (e.type === 'account_limit' || (e.type === 'item' && e.item.type === 'error')) this.works = false;
     if (e.type === 'item' && e.item.type === 'error' && !e.item.text.startsWith('Refused ')) this.error = e.item.text;
     for (const l of this.listeners) l(e);

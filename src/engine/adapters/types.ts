@@ -44,6 +44,21 @@ export interface AccountProbe {
   models: ModelInfo[];
   cliVersion: string | null;
   testedVersion: boolean; // false: the app warns that this CLI version is untested
+  shareSettings?: boolean; // Gemini secondary account: current sharing choice with ~/.gemini
+  securityWarning?: string | null; // Gemini secondary account: plain warning when managed files diverged or hooks are weaker
+}
+
+// Positive error thrown by an adapter when the CLI itself rejected loading/opening a resumed conversation (e.g. session/load).
+export class SessionLoadError extends Error {
+  readonly code = 'SESSION_LOAD_FAILED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'SessionLoadError';
+  }
+}
+
+export function isSessionLoadError(err: unknown): err is SessionLoadError {
+  return err instanceof SessionLoadError || (!!err && typeof err === 'object' && (err as { code?: unknown }).code === 'SESSION_LOAD_FAILED');
 }
 
 export type SignInMethod = 'claudeai' | 'console' | 'sso';
@@ -149,6 +164,8 @@ export interface ChatProcess {
   readonly provider: Provider;
   readonly pid: number | null;
   readonly screen?: ChatScreen;
+  // False while a screen CLI is still starting and has not yet opened its session; true once loaded/opened.
+  readonly sessionOpened?: boolean;
   // Start a turn. The core calls it only when the chat is not in a turn.
   prompt(text: string, images?: PromptImage[]): void;
   // A message while a turn runs, from the user or another chat: part of that turn, read at the CLI's next step (Claude:

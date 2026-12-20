@@ -74,6 +74,9 @@ export interface GeminiScreenOptions {
 
 export class GeminiScreen extends CliScreen implements ChatProcess {
   readonly provider = 'gemini' as const;
+  get sessionOpened(): boolean {
+    return this.ready;
+  }
   protected readonly cli = 'agy';
   protected readonly line: AgyLine;
   private readonly lookTimer: NodeJS.Timeout;

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chat, RuleSet } from '../../src/shared/protocol.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { SessionLoadError } from '../../src/engine/adapters/types.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness, type Script, type ToolReply } from './harness.js';
@@ -1848,5 +1849,365 @@ describe('moving a chat to another account', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Fable3').id, text: 'go after reset' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable3' && t.result === 'after reset ok'), 'Fable3 ran on Work after reset');
     expect(h.chat('Fable3').accountId).toBe(workId);
+  });
+
+  it('moves a Gemini chat to another Gemini account by copying its conversation (WAL included), falls back to summary if agy cannot open it, and skips duplicate-email siblings on 5h-limit handover', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-move-'));
+    const dupDir = path.join(home, '.gemini-dup');
+    const twoDir = path.join(home, '.gemini-two');
+    const threeDir = path.join(home, '.gemini-three');
+    for (const d of [home, dupDir, twoDir, threeDir]) {
+      fs.mkdirSync(path.join(d, '.gemini', 'antigravity-cli', 'conversations'), { recursive: true });
+      fs.mkdirSync(path.join(d, '.gemini', 'antigravity-cli', 'brain'), { recursive: true });
+    }
+    const accounts = [
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+      { name: 'Gemini Dup', provider: 'gemini' as const, configDir: dupDir, look: { color: 'purple' as const, icon: 'circle' as const } },
+      { name: 'Gemini 2', provider: 'gemini' as const, configDir: twoDir, look: { color: 'teal' as const, icon: 'diamond' as const } },
+      { name: 'Gemini 3', provider: 'gemini' as const, configDir: threeDir, look: { color: 'orange' as const, icon: 'person' as const } },
+    ];
+    h = await startHarness({ home, accounts });
+    h.gemini.probeAs['Gemini'] = { email: 'one@example.com' };
+    h.gemini.probeAs['Gemini Dup'] = { email: 'ONE@example.com' };
+    h.gemini.probeAs['Gemini 2'] = { email: 'two@example.com' };
+    h.gemini.probeAs['Gemini 3'] = { email: 'three@example.com' };
+    await h.cmd({ type: 'rescan_accounts' });
+
+    await h.setup({ Gem: 'Gemini' });
+    const gem1Id = h.account('Gemini').id;
+    const gemDupId = h.account('Gemini Dup').id;
+    const gem2Id = h.account('Gemini 2').id;
+    const gem3Id = h.account('Gemini 3').id;
+
+    // Run one turn on Gemini so it has a real sessionId, then populate its SQLite DB (in WAL mode) + brain log.
+    h.scripts.set('Gem', (p) => `ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'start here' });
+    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'first turn');
+    const sid = h.chat('Gem').sessionId!;
+    expect(sid).toBeTruthy();
+
+    const srcDbPath = path.join(home, '.gemini', 'antigravity-cli', 'conversations', `${sid}.db`);
+    const srcDb = new DatabaseSync(srcDbPath);
+    srcDb.exec("PRAGMA journal_mode = WAL; CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('wal-row');");
+    const srcBrainLog = path.join(home, '.gemini', 'antigravity-cli', 'brain', sid, '.system_generated', 'logs', 'transcript_full.jsonl');
+    fs.mkdirSync(path.dirname(srcBrainLog), { recursive: true });
+    fs.writeFileSync(srcBrainLog, '{"type":"USER_INPUT","content":"start here"}\n');
+
+    // 1. Automatic 5h-limit handover on Gemini: skips Gemini Dup (same email) and copies conversation to Gemini 2!
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [gemDupId, gem2Id] } }) });
+    h.gemini.silent = true;
+    h.scripts.set('Gem', (p, ctx) => {
+      if (h.chat('Gem').accountId === gem1Id) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      return `continued on gem2: ${p}`;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'after 5h limit' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'continued on gem2: after 5h limit'), 'moved to Gemini 2');
+    srcDb.close();
+
+    expect(h.chat('Gem').accountId).toBe(gem2Id);
+    expect(h.chat('Gem').sessionId).toBe(sid);
+    // Copied DB on Gemini 2 has the uncheckpointed WAL row and source stayed untouched.
+    const dstDbPath = path.join(twoDir, '.gemini', 'antigravity-cli', 'conversations', `${sid}.db`);
+    const verify = new DatabaseSync(dstDbPath, { readOnly: true });
+    expect(verify.prepare('SELECT v FROM notes').all()).toEqual([{ v: 'wal-row' }]);
+    verify.close();
+    expect(fs.existsSync(srcDbPath)).toBe(true);
+    expect(fs.readFileSync(path.join(twoDir, '.gemini', 'antigravity-cli', 'brain', sid, '.system_generated', 'logs', 'transcript_full.jsonl'), 'utf8')).toContain('start here');
+
+    // 2. Manual move from Gemini 2 to Gemini 3:
+    // (a) A non-session-load error (e.g. typo in mcp_config.json or timeout) does NOT delete the copy: chat crashes and keeps the copy for retry!
+    // (b) A typed SessionLoadError from session/load DOES clean up the copy and fall back to Orchestrator summary!
+    h.gemini.silent = false;
+    const origStart = h.gemini.start.bind(h.gemini);
+    let startAttempt = 0;
+    h.gemini.start = async (opts) => {
+      if (opts.account.id === gem3Id && opts.resumeSessionId === sid) {
+        startAttempt++;
+        if (startAttempt === 1) throw new Error('Cannot read ~/.gemini/config/mcp_config.json: it is not valid JSON.');
+        if (startAttempt === 2) throw new SessionLoadError('agy could not open the chat: conversation not found');
+      }
+      return origStart(opts);
+    };
+    const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: gem3Id });
+    expect(moved.accountId).toBe(gem3Id);
+    expect(moved.moved).toMatchObject({ mode: 'fork', why: 'user' });
+    const dst3Db = path.join(threeDir, '.gemini', 'antigravity-cli', 'conversations', `${sid}.db`);
+    expect(fs.existsSync(dst3Db)).toBe(true);
+
+    let receivedPrompt = '';
+    h.scripts.set('Gem', (p) => {
+      receivedPrompt = p;
+      return 'answered from summary';
+    });
+    // Attempt 1 (non-SessionLoadError): crashes, KEEPS copy on disk, keeps sessionId!
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'first try' });
+    await h.waitFor(() => h.chat('Gem').state === 'crashed', 'crashed on mcp typo');
+    expect(fs.existsSync(dst3Db)).toBe(true);
+    expect(h.chat('Gem').sessionId).toBe(sid);
+
+    // Attempt 2 (SessionLoadError): deletes copy and falls back to Orchestrator summary!
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'keep going' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'answered from summary'), 'fallback completed');
+    expect(startAttempt).toBe(2);
+    expect(fs.existsSync(dst3Db)).toBe(false); // cleaned up failed copy
+    expect(receivedPrompt).toContain('Summary made by Orchestrator');
+    expect(receivedPrompt).toContain(path.join(twoDir, '.gemini', 'antigravity-cli', 'brain', sid));
+    expect(receivedPrompt).toContain('keep going');
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('returning a Gemini chat A -> B -> A carries forward work done on B, restores A on open failure, handles first-turn exit, crash-safe plans, removal and manual edits', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-aba-'));
+    const bDir = path.join(home, '.gemini-b');
+    const cDir = path.join(home, '.gemini-c');
+    for (const d of [home, bDir, cDir]) {
+      fs.mkdirSync(path.join(d, '.gemini', 'antigravity-cli', 'conversations'), { recursive: true });
+      fs.mkdirSync(path.join(d, '.gemini', 'antigravity-cli', 'brain'), { recursive: true });
+    }
+    const accounts = [
+      { name: 'Gemini A', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+      { name: 'Gemini B', provider: 'gemini' as const, configDir: bDir, look: { color: 'teal' as const, icon: 'diamond' as const } },
+      { name: 'Gemini C', provider: 'gemini' as const, configDir: cDir, look: { color: 'orange' as const, icon: 'person' as const } },
+    ];
+    h = await startHarness({ home, accounts });
+    h.gemini.probeAs['Gemini A'] = { email: 'a@example.com' };
+    h.gemini.probeAs['Gemini B'] = { email: 'b@example.com' };
+    h.gemini.probeAs['Gemini C'] = { email: 'c@example.com' };
+    await h.cmd({ type: 'rescan_accounts' });
+
+    await h.setup({ Gem: 'Gemini A', Manual: 'Gemini A', ExitFirst: 'Gemini A' });
+    const aId = h.account('Gemini A').id;
+    const bId = h.account('Gemini B').id;
+    const cId = h.account('Gemini C').id;
+
+    const dbPathOf = (dir: string, sid: string) => path.join(dir, '.gemini', 'antigravity-cli', 'conversations', `${sid}.db`);
+    const brainLogOf = (dir: string, sid: string) => path.join(dir, '.gemini', 'antigravity-cli', 'brain', sid, '.system_generated', 'logs', 'transcript_full.jsonl');
+    const readNotes = (file: string) => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        return (db.prepare('SELECT v FROM notes ORDER BY rowid').all() as { v: string }[]).map((r) => r.v);
+      } finally {
+        db.close();
+      }
+    };
+    const asideFilesIn = (dir: string) => [
+      ...fs.readdirSync(path.join(dir, '.gemini', 'antigravity-cli', 'conversations')).filter((f) => f.includes('.orchestrator-aside-')),
+      ...fs.readdirSync(path.join(dir, '.gemini', 'antigravity-cli', 'brain')).filter((f) => f.includes('.orchestrator-aside-')),
+    ];
+
+    // 1. Work on A: creates session sid and writes "said-on-a".
+    h.scripts.set('Gem', (p) => `ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hello on A' });
+    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on A');
+    const sid = h.chat('Gem').sessionId!;
+    {
+      const db = new DatabaseSync(dbPathOf(home, sid));
+      db.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('said-on-a');");
+      db.close();
+    }
+    fs.mkdirSync(path.dirname(brainLogOf(home, sid)), { recursive: true });
+    fs.writeFileSync(brainLogOf(home, sid), '{"type":"USER_INPUT","content":"said-on-a"}\n');
+
+    // Move A -> B, work on B so B's copy advances with "said-on-b".
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'work on B' });
+    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on B');
+    {
+      const db = new DatabaseSync(dbPathOf(bDir, sid));
+      db.exec("PRAGMA journal_mode = WAL; INSERT INTO notes VALUES ('said-on-b');");
+      db.close();
+    }
+    fs.appendFileSync(brainLogOf(bDir, sid), '{"type":"USER_INPUT","content":"said-on-b"}\n');
+
+    // Move B -> A: A's untouched older copy is set aside in the same folder, B's newer copy replaces it.
+    const backToA = await h.cmd<Chat>({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: aId });
+    expect(backToA.moved).toMatchObject({ mode: 'fork' });
+    expect(backToA.sessionId).toBe(sid);
+    expect(asideFilesIn(home).length).toBeGreaterThanOrEqual(2);
+    expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
+    expect(fs.readFileSync(brainLogOf(home, sid), 'utf8')).toContain('said-on-b');
+
+    // Once the chat takes up work back on A, the set-aside files are deleted and A knows what was said on B.
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'back on A' });
+    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn back on A');
+    expect(asideFilesIn(home)).toEqual([]);
+    expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
+
+    // 2. Move A -> B -> A again, where agy on A rejects session/load (SessionLoadError) -> old copy on A is put back intact, falls back to summary.
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'more on B' });
+    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'second turn on B');
+    {
+      const db = new DatabaseSync(dbPathOf(bDir, sid));
+      db.exec("INSERT INTO notes VALUES ('said-on-b-round-2');");
+      db.close();
+    }
+    const origStart = h.gemini.start.bind(h.gemini);
+    let rejectOnce = true;
+    h.gemini.start = async (opts) => {
+      if (opts.account.id === aId && opts.resumeSessionId === sid && rejectOnce) {
+        rejectOnce = false;
+        throw new SessionLoadError('agy could not open the chat: incompatible session');
+      }
+      return origStart(opts);
+    };
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: aId });
+    let fallbackPrompt = '';
+    h.scripts.set('Gem', (p) => {
+      fallbackPrompt = p;
+      return 'recovered on A';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'continue after reject' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'recovered on A'), 'fallback on A');
+    expect(asideFilesIn(home)).toEqual([]);
+    expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
+    expect(fallbackPrompt).toContain('Summary made by Orchestrator');
+    h.gemini.start = origStart;
+
+    // 3. Exit inside the first turn on a copied session before sessionOpened (Fault #1 & #2):
+    // First test a killed process (SIGKILL) keeps the copy; then a non-zero exit before opening clears r.given, falls back, and delivers the user's message with the summary!
+    h.scripts.set('ExitFirst', (p) => `ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'seed exit test' });
+    await h.waitFor(() => h.chat('ExitFirst').state === 'finished_unread', 'seed turn');
+    const sidExit = h.chat('ExitFirst').sessionId!;
+    {
+      const db = new DatabaseSync(dbPathOf(home, sidExit));
+      db.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('seed');");
+      db.close();
+    }
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('ExitFirst').id, accountId: bId });
+    // Killed process (SIGKILL) must NOT delete copy or fall back.
+    h.gemini.silent = true;
+    let firstPromptOnExit = true;
+    let exitFallbackPrompt = '';
+    h.scripts.set('ExitFirst', (p, ctx) => {
+      if (firstPromptOnExit) {
+        firstPromptOnExit = false;
+        ctx.emit({ type: 'exit', code: null, signal: 'SIGKILL', error: 'killed' });
+        return '';
+      }
+      if (h.chat('ExitFirst').sessionId === sidExit) {
+        ctx.emit({ type: 'exit', code: 1, error: 'conversation not found' });
+        return '';
+      }
+      exitFallbackPrompt = p;
+      return 'delivered after exit fallback';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'killed try' });
+    await h.waitFor(() => h.chat('ExitFirst').state === 'crashed', 'crashed on SIGKILL');
+    expect(fs.existsSync(dbPathOf(bDir, sidExit))).toBe(true); // copy kept!
+
+    // Non-zero exit before session opened inside first turn -> clears r.given, restores owner's message, sends it with the summary!
+    h.gemini.silent = false;
+    await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'must arrive with summary' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'ExitFirst' && t.result === 'delivered after exit fallback'), 'message arrived with summary');
+    expect(fs.existsSync(dbPathOf(bDir, sidExit))).toBe(false);
+    expect(exitFallbackPrompt).toContain('Summary made by Orchestrator');
+    expect(exitFallbackPrompt).toContain('must arrive with summary');
+
+    // 4. Separate chat on A -> B -> second move B -> C before first turn deletes B's copy only after C commits,
+    //    AND removing a chat after A -> B -> A before its first turn keeps B's newer copy on A and removes set-aside files;
+    //    AND manual edit on A while chat is on B leaves A untouched and uses summary;
+    //    AND an unfinished write-ahead geminiPlan in SQLite is undone on engine restart.
+    h.scripts.set('Manual', (p) => `ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'start manual' });
+    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on A');
+    const sid2 = h.chat('Manual').sessionId!;
+    {
+      const db = new DatabaseSync(dbPathOf(home, sid2));
+      db.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('before-leave');");
+      db.close();
+    }
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Manual').id, accountId: bId });
+    expect(fs.existsSync(dbPathOf(bDir, sid2))).toBe(true);
+    // Second move B -> C before first turn on B: C gets copy from A, B's unstarted copy is removed after commit.
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Manual').id, accountId: cId });
+    expect(fs.existsSync(dbPathOf(cDir, sid2))).toBe(true);
+    expect(fs.existsSync(dbPathOf(bDir, sid2))).toBe(false);
+    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'work on C' });
+    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on C');
+    {
+      const db = new DatabaseSync(dbPathOf(cDir, sid2));
+      db.exec("INSERT INTO notes VALUES ('from-c');");
+      db.close();
+    }
+    // Simulate a crash mid-move back to A: write a pending geminiPlan with an already-set-aside file + partial copy into SQLite, restart engine -> undone cleanly!
+    const dataDir = h.dataDir;
+    const manualChatId = h.chat('Manual').id;
+    const asideDb = path.join(home, '.gemini', 'antigravity-cli', 'conversations', `.orchestrator-aside-${sid2}-crash.db`);
+    fs.renameSync(dbPathOf(home, sid2), asideDb);
+    fs.writeFileSync(dbPathOf(home, sid2), 'partial-copy');
+    await h.close(true);
+    {
+      const st = new Store(dataDir);
+      const prev = st.handoff(manualChatId) ?? {};
+      st.putHandoff(manualChatId, {
+        ...prev,
+        geminiPlan: {
+          sourceAccountId: cId,
+          sourceSessionId: sid2,
+          sourceDbPath: dbPathOf(cDir, sid2),
+          copiedDbPath: dbPathOf(home, sid2),
+          copiedBrainPath: null,
+          aside: [{ origPath: dbPathOf(home, sid2), asidePath: asideDb }],
+        },
+      });
+      st.close();
+    }
+    h = await startHarness({ home, accounts, dataDir });
+    // Startup undid the unfinished plan: partial copy gone, A's untouched original restored!
+    expect(asideFilesIn(home)).toEqual([]);
+    expect(readNotes(dbPathOf(home, sid2))).toEqual(['before-leave']);
+
+    // Now move C -> A for real (sets A aside, puts C's newer copy on A) and REMOVE the chat before its first turn on A:
+    // A MUST keep C's newer copy ('from-c') and delete the obsolete set-aside file (Fault #4)!
+    await h.cmd({ type: 'move_chat_account', chatId: manualChatId, accountId: aId });
+    expect(asideFilesIn(home).length).toBeGreaterThanOrEqual(1);
+    await h.cmd({ type: 'remove_chat', chatId: manualChatId });
+    expect(asideFilesIn(home)).toEqual([]);
+    expect(readNotes(dbPathOf(home, sid2))).toEqual(['before-leave', 'from-c']);
+
+    // Owner edits A's copy by hand while a fresh chat is on B -> returning B -> A leaves A untouched and uses summary.
+    const projectId = h.engine.snapshot().projects[0]!.id;
+    const editedChat = await h.cmd<Chat>({
+      type: 'open_chat',
+      projectId,
+      taskId: null,
+      parentId: null,
+      name: 'Edited',
+      accountId: aId,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    h.scripts.set('Edited', (p) => `ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'start edited' });
+    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on A');
+    const sid3 = h.chat('Edited').sessionId!;
+    {
+      const db = new DatabaseSync(dbPathOf(home, sid3));
+      db.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('before-leave');");
+      db.close();
+    }
+    await h.cmd({ type: 'move_chat_account', chatId: editedChat.id, accountId: bId });
+    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'work on B' });
+    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on B');
+    {
+      const db = new DatabaseSync(dbPathOf(home, sid3));
+      db.exec("INSERT INTO notes VALUES ('owner-manual-edit');");
+      db.close();
+    }
+    const backManual = await h.cmd<Chat>({ type: 'move_chat_account', chatId: editedChat.id, accountId: aId });
+    expect(backManual.moved).toMatchObject({ mode: 'brief' });
+    expect(asideFilesIn(home)).toEqual([]);
+    expect(readNotes(dbPathOf(home, sid3))).toEqual(['before-leave', 'owner-manual-edit']);
+
+    fs.rmSync(home, { recursive: true, force: true });
   });
 });

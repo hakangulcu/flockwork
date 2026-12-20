@@ -34,6 +34,7 @@ export const COLORS: Record<Account['look']['color'], string> = {
   blue: 'var(--work)',
   orange: 'var(--personal)',
   green: 'var(--gemini)',
+  teal: 'var(--teal)',
   purple: 'var(--purple)',
   gray: 'var(--gray)',
 };
@@ -252,6 +253,15 @@ export function freeMoveAccount(model: Model, c: Chat): Account | null {
   const wantedKey = c.limitModel ? (claudeModelKey(c.model, current.models) ?? c.limitModel) : null;
   const free = model.usableAccounts.filter((a) => {
     if (a.id === c.accountId || accountBlocked(rules, a)) return false;
+    if (
+      current.provider === 'gemini' &&
+      a.provider === 'gemini' &&
+      current.email &&
+      a.email &&
+      a.email.toLowerCase() === current.email.toLowerCase()
+    ) {
+      return false;
+    }
     const lim = model.limits(a.id);
     if (accountIsFull(lim, model.now)) return false;
     if (c.limitModel) {
