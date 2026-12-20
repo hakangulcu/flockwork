@@ -1180,7 +1180,8 @@ export class Engine {
   }
 
   private newMessage(m: Omit<Message, 'id' | 'at' | 'replyTo' | 'reason'> & Partial<Pick<Message, 'replyTo' | 'reason'>>): Message {
-    return this.saveMessage({ replyTo: null, reason: null, ...m, id: randomUUID(), at: this.iso() });
+    const local = m.from !== 'user' && m.from !== 'app' && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from));
+    return this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), id: randomUUID(), at: this.iso() });
   }
 
   // `why` it has this status; a failure without one says that its cause is not known.
@@ -1325,9 +1326,17 @@ export class Engine {
     return `The user removed "${chat.name}" from the app with its project.`;
   }
 
-  // A chat on a local model: it gives no work and manages no chat (shared/ranks.ts).
+  // A chat on a local model: it gives no work and manages no chat (shared/ranks.ts). One on an account the app does not
+  // know any more counts as local too.
   private onlyAnswers(chat: Pick<Chat, 'accountId'> | undefined): boolean {
-    return !!chat && onlyAnswers(this.accountConfig(chat.accountId));
+    if (!chat) return false;
+    const account = this.accountConfig(chat.accountId);
+    return !account || onlyAnswers(account);
+  }
+
+  // Was it on a local model at some time? Moves before version 28 left only the last account it came from.
+  private ranLocal(chat: Chat): boolean {
+    return this.onlyAnswers(chat) || !!chat.ranLocal || (!!chat.moved && this.onlyAnswers({ accountId: chat.moved.fromAccountId }));
   }
 
   // Why this chat may call none of the app's tools, or null.
@@ -1360,8 +1369,10 @@ export class Engine {
   // version of the app stored them.
   private dropOrders(r: Runtime): void {
     const dropped = r.queue.filter((d) => {
-      const kind = this.onlyAnswers(this.chats.get(d.from) ?? this.removed.get(d.from)) && d.messageId ? this.store.getMessage(d.messageId)?.kind : null;
-      return kind === 'ask' || kind === 'tell';
+      const m = d.messageId ? this.store.getMessage(d.messageId) : null;
+      // An ask the user handed over with a master role is the heir's now.
+      const from = d.waiter?.from ?? m?.from;
+      return (m?.kind === 'ask' || m?.kind === 'tell') && this.onlyAnswers(this.chats.get(from!) ?? this.removed.get(from!));
     });
     if (!dropped.length) return;
     r.queue = r.queue.filter((d) => !dropped.includes(d));
@@ -1371,9 +1382,9 @@ export class Engine {
     }
   }
 
-  // Did a local model write what this chat said then? It may have moved to another account since.
-  private wroteLocally(by: Chat, at: string): boolean {
-    return by.moved && at <= by.moved.at ? onlyAnswers(this.accountConfig(by.moved.fromAccountId)) : this.onlyAnswers(by);
+  // Did a local model write it? Messages from before version 28 have no mark: then by the account it came from.
+  private wroteLocally(m: Message, by: Chat): boolean {
+    return m.byLocal ?? (by.moved && m.at <= by.moved.at ? this.onlyAnswers({ accountId: by.moved.fromAccountId }) : this.onlyAnswers(by));
   }
 
   // What a chat does, for other chats: of a local model no words of its own, as a command it runs is.
@@ -3533,6 +3544,7 @@ export class Engine {
           kind: m.kind,
           text: m.text,
           at: m.at,
+          byLocal: m.byLocal,
         }));
         const brief = buildHandoverBrief(
           {
@@ -3545,6 +3557,7 @@ export class Engine {
             children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
             openAsks,
             recentMessages,
+            ranLocal: this.ranLocal(chat),
             transcript,
             historyPath,
             why: opts.why,
@@ -3670,6 +3683,7 @@ export class Engine {
       this.releaseLocalSlot(chat.id, fromAccount.id);
       this.store.atomic(() => {
         this.saveHandoff(chat.id, { ...(nextHandoff ?? {}), ...(nextLeft.length ? { geminiLeft: nextLeft } : {}) });
+        if (this.onlyAnswers(chat)) chat.ranLocal = true;
         chat.accountId = freshTo.id;
         chat.sessionId = nextSessionId;
         chat.model = mapped.model;
@@ -3801,6 +3815,7 @@ export class Engine {
         kind: m.kind,
         text: m.text,
         at: m.at,
+        byLocal: m.byLocal,
       }));
       const brief = hasHistory
         ? buildHandoverBrief(
@@ -3814,6 +3829,7 @@ export class Engine {
               children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
               openAsks,
               recentMessages,
+              ranLocal: this.ranLocal(chat),
               transcript,
               historyPath: this.historyFileOf(account, chat.sessionId, chat.cwd),
               why: 'user',
@@ -4096,7 +4112,7 @@ export class Engine {
       const from = this.chats.get(m.from) ?? this.removed.get(m.from);
       if (m.from !== 'user' && !from) return [];
       const text =
-        m.kind === 'answer' ? this.answerLetter(from!, m.replyTo ?? m.id, this.wroteLocally(from!, m.at) ? asMaterial(from!.name, m.text) : m.text)
+        m.kind === 'answer' ? this.answerLetter(from!, m.replyTo ?? m.id, this.wroteLocally(m, from!) ? asMaterial(from!.name, m.text) : m.text)
         : m.kind === 'ask' || m.kind === 'tell' ? this.letter(from!, m.text, m.summary)
         : m.byApp ? `[From the app] ${m.text}`
         : m.text;
@@ -6776,7 +6792,7 @@ export class Engine {
     const formed = teamSince ? asked.map((m) => m.at <= teamSince).lastIndexOf(true) : -1;
     const sinceTeam = teamSince ? asked.slice(Math.max(formed, 0)) : [];
     const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
-    const report = this.onlyAnswers(from) ? null : this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
+    const report = this.ranLocal(from) ? null : this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
     if (team.length || job.length || others.length || merges.length) {
       this.newMessage({
         from: 'app',
