@@ -1,6 +1,6 @@
 // Small helpers shared by the Claude and Gemini adapters.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,22 +76,107 @@ export function findCli(command: string, home: string = os.homedir(), pathEnv: s
 }
 
 // Runs a short CLI command and returns its stdout. Rejects on a non-zero exit, abort or timeout.
+// Uses a detached process group and waits for the child to exit on abort/timeout so no CLI lingers after rejection.
 export function runCommand(
   command: string,
   args: string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; input?: string } = {},
 ): Promise<string> {
+  if (options.signal?.aborted) {
+    return Promise.reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: aborted`));
+  }
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const maxBuffer = 4 * 1024 * 1024;
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      command,
-      args,
-      { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 4 * 1024 * 1024, signal: options.signal },
-      (error, stdout, stderr) => {
-        if (error) reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || stdout || error.message}`));
-        else resolve(stdout);
-      },
-    );
-    if (options.input !== undefined) child.stdin?.end(options.input);
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let stopping = false;
+    let failReason: string | null = null;
+
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+    if (options.input !== undefined) {
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(options.input);
+    }
+
+    const done = (error: Error | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+      if (error) reject(error);
+      else resolve(stdout);
+    };
+
+    const stop = (reason: string) => {
+      if (stopping || settled) return;
+      stopping = true;
+      failReason = reason;
+      const pid = child.pid;
+      const kill = async () => {
+        if (!pid) return;
+        try {
+          await killTree({ pid }, 500);
+          return;
+        } catch {
+          // Fallback when `ps` is unavailable (e.g. sandbox): signal the detached group directly.
+        }
+        const sig = (s: NodeJS.Signals) => {
+          try {
+            process.kill(-pid, s);
+          } catch {
+            try {
+              process.kill(pid, s);
+            } catch {
+              // already gone
+            }
+          }
+        };
+        sig('SIGTERM');
+        for (const until = Date.now() + 500; Date.now() < until && isPidAlive(pid); ) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        sig('SIGKILL');
+        for (const until = Date.now() + 500; Date.now() < until && isPidAlive(pid); ) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      };
+      void kill().finally(() => {
+        try {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        } catch {
+          // ignore
+        }
+        done(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || stdout || reason}`));
+      });
+    };
+
+    const onAbort = () => stop('aborted');
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => stop('timed out'), timeoutMs);
+    timer.unref();
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < maxBuffer) stdout += chunk.toString('utf8', 0, maxBuffer - stdout.length);
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < maxBuffer) stderr += chunk.toString('utf8', 0, maxBuffer - stderr.length);
+    });
+    child.once('error', (error) => done(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || stdout || error.message}`)));
+    child.once('close', (code) => {
+      if (failReason || code !== 0) {
+        done(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || stdout || failReason || `exit ${code ?? 'unknown'}`}`));
+      } else {
+        done(null);
+      }
+    });
   });
 }
 

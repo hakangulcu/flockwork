@@ -239,6 +239,7 @@ export class FakeAdapter implements Adapter {
   // Optional hooks for auth tests.
   onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
   onSignOut?: (account: Account) => Promise<void>;
+  onReadTranscript?: (account: Account, sessionId: string) => Promise<ImportedTranscript | null>;
   readonly signOutCalls: Account[] = [];
 
   async probe(account: Account): Promise<AccountProbe> {
@@ -282,7 +283,8 @@ export class FakeAdapter implements Adapter {
     return this.existing.filter((e) => e.accountId === account.id);
   }
 
-  async readTranscript(_account: Account, sessionId: string) {
+  async readTranscript(account: Account, sessionId: string) {
+    if (this.onReadTranscript) return this.onReadTranscript(account, sessionId);
     return this.transcripts.get(sessionId) ?? null;
   }
 }
@@ -401,7 +403,7 @@ export async function startHarness(
   const scripts = new Map<string, Script>();
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
-  claude.home = dataDir;
+  claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({

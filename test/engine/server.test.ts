@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { createClaudeAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
@@ -1112,6 +1113,278 @@ describe('accounts', () => {
     await staleRescan;
     expect(h.account('Claude').signedIn).toBe(false);
     expect(h.account('Claude').email).toBeNull();
+  });
+
+  it('keeps staged forks working when source account is removed before the first turn', async () => {
+    const home = fakeHome();
+    mkdirSync(path.join(home, '.claude-extra'));
+    writeFileSync(path.join(home, '.claude-extra', 'settings.json'), '{}');
+    h = await startHarness({
+      home,
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: path.join(home, '.claude-personal'), look: { color: 'orange', icon: 'person' } },
+        { name: 'Claude Extra', provider: 'claude', configDir: path.join(home, '.claude-extra'), look: { color: 'purple', icon: 'circle' } },
+      ],
+    });
+    await h.setup({ Chat1: 'Claude Work' });
+    // Give Chat1 one turn on Claude Work and write its .jsonl transcript on disk as real Claude does.
+    await h.cmd({ type: 'send', chatId: h.chat('Chat1').id, text: 'hello' });
+    await h.waitFor(() => h.chat('Chat1').state === 'finished_unread', 'turn 1');
+    const work = h.account('Claude Work');
+    const personal = h.account('Claude Personal');
+    const extra = h.account('Claude Extra');
+    const srcDir = path.join(claudeConfigRoot(work, home), 'projects', encodeClaudeFolder(h.chat('Chat1').cwd));
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(path.join(srcDir, `${h.chat('Chat1').sessionId!}.jsonl`), '{"type":"user","message":{"role":"user","content":"hello"}}\n');
+
+    // Move Chat1 to Claude Personal (stages a fork, no turn on Personal yet), then remove the source account Claude Work.
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Chat1').id, accountId: personal.id });
+    expect(h.chat('Chat1').moved?.mode).toBe('fork');
+    await h.cmd({ type: 'remove_account', accountId: work.id });
+
+    // Move Chat1 again to Claude Extra before any turn ran on Personal: must still fork from Work's untouched folder on disk!
+    await h.cmd({ type: 'move_chat_account', chatId: h.chat('Chat1').id, accountId: extra.id });
+    expect(h.chat('Chat1').moved?.mode).toBe('fork');
+    expect(h.chat('Chat1').accountId).toBe(extra.id);
+  });
+
+  it('retries the next handover account when a picked target starts signing out during the move', async () => {
+    h = await startHarness();
+    await h.setup({ Bot: 'Claude Work' });
+    const work = h.account('Claude Work');
+    const personal = h.account('Claude Personal');
+    const gem = h.account('Gemini');
+    await h.cmd({
+      type: 'set_rules',
+      rules: {
+        scope: { level: 'app' },
+        allowedAccounts: null,
+        allowedProviders: null,
+        defaults: { accountId: work.id, model: null, effort: null },
+        mayPublish: null,
+        maxChatAgeMinutes: null,
+        handover: { mode: 'order', accounts: [personal.id, gem.id] },
+        text: '',
+      },
+    });
+
+    // Hold Personal's stop/sign-out while Bot hits limit on Work and moveChatAccount awaits Work's exit.
+    const stopGate = gate();
+    const origStop = h.proc('Bot').stop.bind(h.proc('Bot'));
+    h.proc('Bot').stop = async () => {
+      // Trigger sign-out on Personal right after handover picked Personal and began stopping Work's CLI!
+      const holdSignOut = gate();
+      h.claude.onSignOut = async () => {
+        await holdSignOut.promise;
+        h.claude.probeAs['Claude Personal'] = { signedIn: false, email: null, plan: null, models: [] };
+      };
+      void h.cmd({ type: 'sign_out_account', accountId: personal.id, stopRunning: true }).catch(() => {});
+      await h.waitFor(() => h.account('Claude Personal').auth?.kind === 'signing_out', 'Personal signing out');
+      stopGate.open();
+      await origStop();
+      holdSignOut.open();
+    };
+
+    h.claude.silent = true;
+    h.scripts.set('Bot', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    h.gemini.silent = false;
+    h.scripts.set('Bot', (p, ctx) => {
+      if (ctx.cwd && h.chat('Bot').accountId === work.id) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      return `answered on gemini: ${p}`;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Bot').id, text: 'do work' });
+    await h.waitFor(
+      () => h.turns.some((t) => t.chat === 'Bot' && t.result?.startsWith('answered on gemini:') && t.result.includes('do work')),
+      'Bot moved to Gemini after Personal started signing out',
+    );
+    expect(h.chat('Bot').accountId).toBe(gem.id);
+  });
+
+  it('aborts and awaits /usage before sign-out starts, drops stale readings, and clears limits on remove', async () => {
+    h = await startHarness();
+    const work = h.account('Claude Work');
+    let usageAborted = false;
+    let usageExited = false;
+    const usageStarted = gate();
+    const usageFinish = gate();
+    h.claude.readLimits = async (_acc, opts) => {
+      usageStarted.open();
+      await new Promise<void>((resolve) => {
+        opts?.signal?.addEventListener('abort', () => {
+          usageAborted = true;
+          // Simulate brief CLI cleanup before exit.
+          setTimeout(() => {
+            usageExited = true;
+            resolve();
+          }, 30);
+        });
+        void usageFinish.promise.then(resolve);
+      });
+      return { fiveHour: { usedPct: 25, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+
+    let exitedBeforeSignOut = false;
+    h.claude.onSignOut = async () => {
+      exitedBeforeSignOut = usageExited;
+      h.claude.probeAs['Claude Work'] = { signedIn: false, email: null, plan: null, models: [] };
+    };
+
+    // Trigger /usage via rescan, wait until it is in flight, then sign out.
+    void h.cmd({ type: 'rescan_accounts' });
+    await usageStarted.promise;
+    await h.cmd({ type: 'sign_out_account', accountId: work.id, stopRunning: true });
+    expect(usageAborted).toBe(true);
+    expect(exitedBeforeSignOut).toBe(true);
+    expect(h.engine.snapshot().limits.some((l) => l.accountId === work.id)).toBe(false);
+  });
+
+  it('reads limits after sign-in and wakes chats stuck at "no allowed account has limit left"', async () => {
+    h = await startHarness();
+    const work = h.account('Claude Work');
+    const personal = h.account('Claude Personal');
+    // Personal starts signed out; handover allows [Work, Personal].
+    h.claude.probeAs['Claude Personal'] = { signedIn: false, email: null, plan: null, models: [] };
+    await h.cmd({ type: 'rescan_accounts' });
+    await h.setup({ Stuck: 'Claude Work' });
+    await h.cmd({
+      type: 'set_rules',
+      rules: {
+        scope: { level: 'app' },
+        allowedAccounts: null,
+        allowedProviders: null,
+        defaults: { accountId: work.id, model: null, effort: null },
+        mayPublish: null,
+        maxChatAgeMinutes: null,
+        handover: { mode: 'order', accounts: [personal.id] },
+        text: '',
+      },
+    });
+
+    // Work hits its limit while Personal is signed out -> Stuck stands at "No allowed account has limit left".
+    h.claude.silent = true;
+    h.scripts.set('Stuck', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Stuck').id, text: 'blocked' });
+    await h.waitFor(() => h.chat('Stuck').state === 'account_limit', 'Stuck at limit');
+    expect(h.chat('Stuck').accountId).toBe(work.id);
+
+    // Now sign in to Personal: its limits are read and Stuck automatically moves off Work onto Personal without needing a new message.
+    let readPersonalLimits = 0;
+    h.claude.readLimits = async (acc) => {
+      if (acc.id === personal.id) readPersonalLimits++;
+      return { fiveHour: { usedPct: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    h.claude.onSignIn = async () => {
+      const f = fakeAuthProcess();
+      h.claude.probeAs['Claude Personal'] = { signedIn: true, email: 'personal@example.com', plan: 'max' };
+      queueMicrotask(() => f.finish(0));
+      return f.proc;
+    };
+    await h.cmd({ type: 'sign_in_account', accountId: personal.id });
+    await h.waitFor(() => h.chat('Stuck').accountId === personal.id, 'Stuck moved to Personal after sign-in');
+    expect(readPersonalLimits).toBeGreaterThanOrEqual(1);
+    expect(h.chat('Stuck').state).not.toBe('account_limit');
+  });
+
+  it('preserves removed accounts in saved handover rules so Add back restores them cleanly', async () => {
+    h = await startHarness();
+    const work = h.account('Claude Work');
+    const personal = h.account('Claude Personal');
+    const gem = h.account('Gemini');
+    await h.cmd({
+      type: 'set_rules',
+      rules: {
+        scope: { level: 'app' },
+        allowedAccounts: [work.id, personal.id, gem.id],
+        allowedProviders: null,
+        defaults: { accountId: work.id, model: null, effort: null },
+        mayPublish: null,
+        maxChatAgeMinutes: null,
+        handover: { mode: 'order', accounts: [work.id, personal.id, gem.id] },
+        text: 'v1',
+      },
+    });
+
+    // Remove Personal, then simulate the window saving Rules (which strips removed accounts from handover.accounts).
+    await h.cmd({ type: 'remove_account', accountId: personal.id });
+    const saved = await h.cmd<{ handover: { accounts: string[] } | null }>({
+      type: 'set_rules',
+      rules: {
+        scope: { level: 'app' },
+        allowedAccounts: [work.id, personal.id, gem.id],
+        allowedProviders: null,
+        defaults: { accountId: work.id, model: null, effort: null },
+        mayPublish: null,
+        maxChatAgeMinutes: null,
+        handover: { mode: 'order', accounts: [work.id, gem.id] },
+        text: 'v2',
+      },
+    });
+    expect(saved.handover?.accounts).toEqual([work.id, personal.id, gem.id]);
+
+    // Add Personal back: handover picks Personal again in its original slot.
+    await h.cmd({ type: 'restore_account', accountId: personal.id });
+    const rulesNow = h.engine.snapshot().rules.find((r) => r.scope.level === 'app')!;
+    expect(rulesNow.handover?.accounts).toEqual([work.id, personal.id, gem.id]);
+    expect(rulesNow.allowedAccounts).toEqual([work.id, personal.id, gem.id]);
+  });
+
+  it('refuses completing an import if its account is removed mid-import, and keeps imported chats linked after remove + Add back', async () => {
+    const home = fakeHome();
+    h = await startHarness({ home });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work');
+    const sid = 'ext-session-1234';
+    h.claude.existing.push({
+      accountId: work.id,
+      sessionId: sid,
+      cwd: h.repo,
+      title: 'Outside chat',
+      model: 'sonnet',
+      lastUsedAt: '2026-12-20T10:00:00Z',
+      openElsewhere: false,
+    });
+
+    // Mid-import race: account is removed while readTranscript is awaiting -> import must fail, not attach a chat to a removed account.
+    const hold = gate();
+    const reading = gate();
+    h.claude.onReadTranscript = async () => {
+      reading.open();
+      await hold.promise;
+      return { entries: [], userPrompts: [], model: 'sonnet', truncated: false };
+    };
+    const importing = h.cmd({ type: 'continue_chat', accountId: work.id, sessionId: sid, projectId, taskId: null });
+    await reading.promise;
+    await h.cmd({ type: 'remove_account', accountId: work.id });
+    hold.open();
+    await expect(importing).rejects.toThrow(`No account ${work.id}`);
+    expect(h.engine.snapshot().chats).toEqual([]);
+
+    // Restore account, import chat, remove chat + account, Add back -> same account id still links the removed imported chat.
+    h.claude.onReadTranscript = undefined;
+    await h.cmd({ type: 'restore_account', accountId: work.id });
+    const imported = await h.cmd<{ id: string; accountId: string; sessionId: string | null }>({
+      type: 'continue_chat',
+      accountId: work.id,
+      sessionId: sid,
+      projectId,
+      taskId: null,
+    });
+    expect(imported.accountId).toBe(work.id);
+    await h.cmd({ type: 'remove_chat', chatId: imported.id });
+    await h.cmd({ type: 'remove_account', accountId: work.id });
+    await h.cmd({ type: 'restore_account', accountId: work.id });
+    const listed = await h.cmd<{ sessionId: string; removedChat?: string | null }[]>({ type: 'list_existing_chats', accountId: work.id });
+    expect(listed.find((e) => e.sessionId === sid)?.removedChat).toBeTruthy();
   });
 });
 
