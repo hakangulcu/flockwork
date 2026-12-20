@@ -567,6 +567,17 @@ export function makeDemo(now = Date.now()): DemoData {
 
   const live: EngineEvent[][] = [
     [
+      m('c-review', 'c-code', 'answer', 'Looks good. Disabled buttons pass contrast now.', null, { replyTo: 'ask-recheck' }),
+      as('c-review', 'idle'),
+      t('c-review', me('Looks good. Disabled buttons pass contrast now.')),
+    ],
+    [
+      m('c-code', 'c-lead', 'tell', 'Reviewer signed off. Dark mode is ready to merge.', 'Lead manages this task.'),
+      as('c-code', 'idle'),
+      as('c-lead', 'idle'),
+      t('c-code', me('Reviewer signed off. Dark mode is ready to merge.')),
+    ],
+    [
       m('c-elead', 'c-traces', 'ask', 'Do tool timeouts happen more on large files?', 'It reads the eval logs.', { id: 'live-timeout' }),
       as('c-traces', 'working'),
       t('c-traces', tool('live-q', 'Grep', { pattern: 'timeout', path: 'evals/traces' })),
@@ -575,10 +586,6 @@ export function makeDemo(now = Date.now()): DemoData {
       m('c-traces', 'c-elead', 'answer', 'Mostly on web fetches over 10 seconds, not file reads.', null, { replyTo: 'live-timeout' }),
       as('c-traces', 'idle'),
       t('c-traces', me('Mostly on web fetches over 10 seconds, not file reads.')),
-    ],
-    [
-      m('c-review', 'c-code', 'answer', 'Looks good. Disabled buttons pass contrast now.', null, { replyTo: 'ask-recheck' }),
-      t('c-review', me('Looks good. Disabled buttons pass contrast now.')),
     ],
     [m('c-tres', 'c-tcode', 'answer', 'search_code is the largest at 1,800 tokens. Trim its examples first.', null, { replyTo: 'ask-schema' })],
     [
