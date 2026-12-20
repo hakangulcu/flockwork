@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
+import { makeDemo } from '../demo/data';
+import { Model } from '../model';
+import { matchShortcut } from '../shortcuts';
+import { taskSummary } from '../taskFold';
+import { initialState, reduce } from './reducer';
+import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, parseFolded, pruneFolded, sideLimits } from './sizes';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -20,5 +25,67 @@ describe('panel sizes', () => {
     }
     expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map
     expect(clampSize(10, SIDE_WIDTH, sideLimits(1440))).toBeGreaterThanOrEqual(280);
+  });
+
+  it('parses folded task ids safely and prunes finished, removed, suggested, or removed-project tasks', () => {
+    expect(parseFolded(['t1', 't1', 42, '', null, 't2'])).toEqual(['t1', 't2']);
+    expect(parseFolded('broken')).toEqual([]);
+    const live = new Set(['t-open']);
+    // t-done (finished), t-gone (removed), t-proj-gone (removed project), t-sugg (suggested) are all dropped.
+    expect(pruneFolded(['t-open', 't-done', 't-gone', 't-proj-gone', 't-sugg'], live)).toEqual(['t-open']);
+    const unchanged = ['t-open'];
+    expect(pruneFolded(unchanged, live)).toBe(unchanged);
+  });
+
+  it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {
+    const key = (key: string, extra: Partial<Parameters<typeof matchShortcut>[0]> = {}) => ({
+      key,
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      target: null,
+      ...extra,
+    });
+    expect(matchShortcut(key('1'), false)).toEqual({ kind: 'tab', index: 0 });
+    expect(matchShortcut(key('9'), false)).toEqual({ kind: 'tab', index: 8 });
+    expect(matchShortcut(key('j'), false)).toEqual({ kind: 'needs' });
+    expect(matchShortcut(key('f'), false)).toEqual({ kind: 'find' });
+    expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
+    expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
+    expect(matchShortcut(key('='), false)).toEqual({ kind: 'zoom', dir: 'in' });
+    expect(matchShortcut(key('+', { shiftKey: true }), false)).toEqual({ kind: 'zoom', dir: 'in' });
+    expect(matchShortcut(key('-'), false)).toEqual({ kind: 'zoom', dir: 'out' });
+    // macOS Option+[ / Option+] produce typographic quotes in e.key, matched via e.code.
+    expect(matchShortcut(key('“', { altKey: true, code: 'BracketLeft' }), false)).toEqual({ kind: 'fold_all', fold: true });
+    expect(matchShortcut(key('‘', { altKey: true, code: 'BracketRight' }), false)).toEqual({ kind: 'fold_all', fold: false });
+    // Never fires when a dialog is open or focus is in an input, textarea, xterm screen, or dialog.
+    expect(matchShortcut(key('n'), true)).toBeNull();
+    const targetMatching = (hit: string) => ({ closest: (sel: string) => (sel.includes(hit) ? {} : null) }) as unknown as EventTarget;
+    expect(matchShortcut(key('f', { target: targetMatching('textarea') }), false)).toBeNull();
+    expect(matchShortcut(key('j', { target: targetMatching('.screen') }), false)).toBeNull();
+    expect(matchShortcut(key('1', { target: targetMatching('.xterm') }), false)).toBeNull();
+    expect(matchShortcut(key('n', { target: targetMatching('dialog') }), false)).toBeNull();
+  });
+
+  it('folded task summary never hides waiting, crashed, or account-limit chats', () => {
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const state = makeDemo(now).events.reduce(reduce, initialState);
+    const m = new Model(state.app!, state.transcripts, new Set(), now);
+    // t-totals has Coder (needs_permission) and Reviewer (account_limit): both show in alerts, waiting first.
+    const totals = taskSummary(m, m.chats.filter((c) => c.taskId === 't-totals'));
+    expect(totals.dot).toBe('waiting');
+    expect(totals.border).toBe('waiting');
+    expect(totals.alerts.map((c) => c.id)).toEqual(['c-code', 'c-review']);
+    // Even if only an account_limit chat or an already-seen crashed chat remains, bad border/dot and alert still show.
+    const onlyLimit = taskSummary(m, [m.chat('c-review')!]);
+    expect(onlyLimit.dot).toBe('limit');
+    expect(onlyLimit.border).toBe('bad');
+    expect(onlyLimit.alerts.map((c) => c.id)).toEqual(['c-review']);
+    const seenCrash = new Model(state.app!, state.transcripts, new Set(), now, {}, false, ['c-deploy crashed']);
+    const onlyCrash = taskSummary(seenCrash, [seenCrash.chat('c-deploy')!]);
+    expect(onlyCrash.dot).toBe('crashed');
+    expect(onlyCrash.border).toBe('bad');
+    expect(onlyCrash.alerts.map((c) => c.id)).toEqual(['c-deploy']);
   });
 });

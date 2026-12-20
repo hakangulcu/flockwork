@@ -85,17 +85,23 @@ export function Log(props: {
     return a === view || b === view;
   });
   const list = all.slice(0, n);
+  const waiting = all.filter((e) => e.state === 'waiting').length;
   const hidden = model.app.messagesHidden;
   return (
     <section className={'log' + (shut ? ' shut' : '')} style={shut ? undefined : { height: props.height }} aria-label="Messages">
       {!shut && <Splitter edge="top" label="Height of the Messages panel" size={props.height} limits={props.limits} onSize={props.onHeight} />}
-      <header onClick={props.onToggle}>
+      <header onClick={props.onToggle} title={shut ? 'Show messages' : 'Hide messages'}>
         <strong>Messages</strong>
+        {shut && waiting > 0 && (
+          <span className="badge" title="Questions waiting for an answer">
+            {waiting} waiting
+          </span>
+        )}
         <span>
           {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
           {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
         </span>
-        <button className="x" aria-label={`${shut ? 'Show' : 'Hide'} messages`}>
+        <button className="x" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} messages`}>
           {shut ? '▴' : '▾'}
         </button>
       </header>
