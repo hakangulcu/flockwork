@@ -67,7 +67,7 @@ export interface AccountLimits {
   fiveHour: LimitWindow | null;
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
-  reported?: boolean; // false: this account's CLI reports no limits at all (agy)
+  reported?: boolean; // false: this account's CLI cannot report limits at all
 }
 
 /* ---------- projects and tasks ---------- */

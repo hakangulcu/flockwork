@@ -302,15 +302,23 @@ describe('the window', () => {
     expect(new Model(app, {}, new Set(), NOW).handedOut()).toEqual({ same: 2, fresh: 2 });
   });
 
-  it('shows how old a limit reading is, and that Gemini does not report one', () => {
+  it('shows how old a limit reading is, and "not known yet" until an account reports one or says it cannot', () => {
     const work = s.app!.accounts.find((a) => a.id === 'acc-work')!;
     const gemini = s.app!.accounts.find((a) => a.provider === 'gemini')!;
     const l = { accountId: work.id, fiveHour: null, weekly: { usedPct: 30, resetsAt: null }, updatedAt: new Date(NOW - 3 * 3_600_000).toISOString() };
     expect(limitsText(work, l, NOW)).toMatchObject({ parts: [{ label: 'week', left: 70 }], asOf: l.updatedAt, none: null });
     expect(limitsText(work, { ...l, updatedAt: at }, NOW).asOf).toBeNull();
+    expect(limitsText(gemini, { accountId: gemini.id, fiveHour: { usedPct: 0, resetsAt: null }, weekly: { usedPct: 27, resetsAt: null }, updatedAt: l.updatedAt }, NOW)).toMatchObject({
+      parts: [
+        { label: '5h', left: 100 },
+        { label: 'week', left: 73 },
+      ],
+      asOf: l.updatedAt,
+      none: null,
+    });
     expect(limitsText(gemini, { ...l, accountId: gemini.id, weekly: null, reported: false }, NOW)).toMatchObject({ parts: [], none: 'limits not reported' });
-    expect(limitsText(gemini, undefined, NOW).none).toBe('limits not reported');
-    // Claude reports its limits with a turn: none yet is "not known yet"; a reading without a window, "not reported".
+    // Before the first reading, both Claude and Gemini say "not known yet"; a reading without windows says "not reported".
+    expect(limitsText(gemini, undefined, NOW).none).toBe('limit not known yet');
     expect(limitsText(work, undefined, NOW).none).toBe('limit not known yet');
     expect(limitsText(work, { ...l, weekly: null, updatedAt: at }, NOW).none).toBe('limits not reported');
   });
