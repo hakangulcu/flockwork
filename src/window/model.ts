@@ -185,6 +185,7 @@ export interface Effective {
   accountId: Id | null;
   model: string | null;
   effort: Effort | null;
+  localFirst: boolean;
   maxChatAgeMinutes: number | null;
   handover: LimitHandoverRule | null;
 }
@@ -195,7 +196,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null, handover: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -204,6 +205,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.accountId = r.defaults.accountId ?? out.accountId;
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
+    if (r.localFirst != null) out.localFirst = r.localFirst;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
     if (r.handover != null) out.handover = r.handover;
   }
@@ -252,7 +254,7 @@ export function freeMoveAccount(model: Model, c: Chat): Account | null {
   const current = model.account(c.accountId);
   const wantedKey = c.limitModel ? (claudeModelKey(c.model, current.models) ?? c.limitModel) : null;
   const free = model.usableAccounts.filter((a) => {
-    if (a.id === c.accountId || accountBlocked(rules, a)) return false;
+    if (a.id === c.accountId || a.provider === 'local' || accountBlocked(rules, a)) return false;
     if (
       current.provider === 'gemini' &&
       a.provider === 'gemini' &&
@@ -293,7 +295,7 @@ const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in thi
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
   if (rules.providers && !rules.providers.ids.includes(account.provider)) {
-    const name = account.provider === 'gemini' ? 'Gemini' : 'Claude';
+    const name = account.provider === 'gemini' ? 'Gemini' : account.provider === 'local' ? 'Local' : 'Claude';
     return `${name} is not allowed ${WHERE[rules.providers.level]}`;
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
@@ -559,6 +561,7 @@ export class Model {
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
     if (this.offline) return null;
+    if (c.step?.text.startsWith('Waiting for ')) return c.step.text;
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
@@ -595,7 +598,7 @@ export class Model {
   }
   // warm: the prompt cache still holds, so the next message is cheap.
   heat(c: Chat): 'warm' | 'cold' | null {
-    if (!c.warmUntil) return null;
+    if (!c.warmUntil || this.account(c.accountId).provider !== 'claude') return null;
     return Date.parse(c.warmUntil) > this.now ? 'warm' : 'cold';
   }
   limitReset(c: Chat): string | null {

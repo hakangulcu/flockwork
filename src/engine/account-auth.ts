@@ -4,9 +4,9 @@
 
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type Provider, type RemovedAccount } from '../shared/protocol.js';
-import { claudeAccountSlug, geminiAccountSlug } from '../shared/slug.js';
-import { createClaudeAccountFolder, createGeminiAccountFolder, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
+import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type LocalAccountConfig, type Provider, type RemovedAccount } from '../shared/protocol.js';
+import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../shared/slug.js';
+import { createClaudeAccountFolder, createGeminiAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
 import { nameKey, nameProblem } from './letters.js';
@@ -120,7 +120,7 @@ export interface AccountAuthHost {
   clearAccountLimits(accountId: Id): void;
   onSignedIn(account: Account): void;
   addManagedAccount(entry: AccountEntry): Account;
-  restoreManagedAccount(removed: RemovedAccount, overrides?: { name?: string }): Account;
+  restoreManagedAccount(removed: RemovedAccount, overrides?: { name?: string; local?: LocalAccountConfig }): Account;
   removeManagedAccount(account: Account): void;
   emit(event: EngineEvent): void;
   log(line: string): void;
@@ -161,7 +161,7 @@ export class AccountAuth {
     return this.jobs.get(accountId)?.kind ?? null;
   }
 
-  async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean }): Promise<Account> {
+  async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean; local?: LocalAccountConfig }): Promise<Account> {
     const name = cmd.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const badName = nameProblem(name);
@@ -170,6 +170,30 @@ export class AccountAuth {
     if (clash) throw new Error(`Another account is already called "${clash.name}".`);
 
     const removed = this.host.removedAccounts();
+    if (cmd.provider === 'local') {
+      const local = normalizeLocalConfig(cmd.local);
+      const folderSlug = localAccountSlug(name);
+      const dir = path.join(this.host.home, `.claude-local-${folderSlug}`);
+      const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: 'local', configDir: dir }, this.host.home));
+      if (same) throw new Error(`Another account ("${same.name}") already uses ~/.claude-local-${folderSlug}.`);
+
+      const removedSame = removed.find((r) => sameAccount(r, { provider: 'local', configDir: dir }, this.host.home));
+      if (removedSame) {
+        const account = this.host.restoreManagedAccount(removedSame, { name, local });
+        this.host.log(`restored local account ${account.name} (${local.kind})`);
+        await this.host.probeAccount(account);
+        return account;
+      }
+
+      const { created, configDir } = createLocalAccountFolder(dir, this.host.home);
+      const look = pickNewAccountLook('local', configDir, this.host.allAccounts());
+      const entry: AccountEntry = { name, provider: 'local', configDir, look, local };
+      const account = this.host.addManagedAccount(entry);
+      this.host.log(`added local account ${account.name} (${local.kind}, ${created ? 'new folder' : 'existing folder'})`);
+      await this.host.probeAccount(account);
+      return account;
+    }
+
     const isGemini = cmd.provider === 'gemini';
 
     // If the user removed the default account (~/.claude or default Gemini) and adds it back by its default or old name,

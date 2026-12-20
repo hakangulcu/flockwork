@@ -34,7 +34,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeRunningSessions, listClaudeChats, readClaudeTranscript } from './claude-history.js';
@@ -57,7 +57,7 @@ import {
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353'];
 
 // How the app talks to a CLI without a screen.
-const STREAM_ARGS = [
+export const STREAM_ARGS = [
   '-p',
   '--input-format', 'stream-json',
   '--output-format', 'stream-json',
@@ -440,8 +440,19 @@ interface PendingControl {
   timer: NodeJS.Timeout;
 }
 
-class ClaudeChat implements ChatProcess {
-  readonly provider = 'claude' as const;
+export interface ClaudeChatOptions {
+  provider?: Provider;
+  noCost?: boolean;
+  noLimits?: boolean;
+  noEffort?: boolean;
+  forbidAuto?: boolean;
+  restartOnModelChange?: boolean;
+  resolveContextWindow?: (model: string | null) => number | null;
+  onWorks?: () => void;
+}
+
+export class ClaudeChat implements ChatProcess {
+  readonly provider: Provider;
   private readonly hub = new EventHub();
   private readonly stderr = new StderrTail();
   private readonly controls = new Map<string, PendingControl>();
@@ -480,7 +491,9 @@ class ClaudeChat implements ChatProcess {
     private costSoFar: number, // the last total_cost_usd reported for this session
     // When forking (--fork-session), wait for the CLI's new session_id instead of reporting the source id.
     private readonly forkFrom: string | null = null,
+    private readonly chatOptions: ClaudeChatOptions = {},
   ) {
+    this.provider = chatOptions.provider ?? 'claude';
     if (child.pid) ownPids.add(child.pid);
     if (!this.forkFrom) this.reportSession(sessionId);
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -550,15 +563,18 @@ class ClaudeChat implements ChatProcess {
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState(this.turnOpen || this.ownTurn ? 'working' : 'idle'); // of an agent that works on after the turn
   }
 
-  async setModel(model: string): Promise<void> {
+  async setModel(model: string): Promise<void | 'restart'> {
+    if (this.chatOptions.restartOnModelChange) return 'restart';
     await this.control({ subtype: 'set_model', model });
   }
 
   async setEffort(effort: Effort): Promise<void> {
+    if (this.chatOptions.noEffort) throw new Error('This account does not offer effort levels.');
     await this.control({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } });
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
+    if (this.chatOptions.forbidAuto && mode === 'auto') throw new Error('Local accounts do not support Auto mode.');
     await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
   }
 
@@ -718,6 +734,7 @@ class ClaudeChat implements ChatProcess {
       if (!message.id || message.id !== this.lastReply) {
         this.lastReply = message.id ?? null;
         this.unseen = [];
+        this.chatOptions.onWorks?.();
         this.emit({ type: 'works' });
       }
     }
@@ -810,6 +827,7 @@ class ClaudeChat implements ChatProcess {
   }
 
   private onRateLimit(info: Json): void {
+    if (this.chatOptions.noLimits) return;
     const windows = info.unifiedWindows ?? {};
     let fiveHour = toWindow(windows.five_hour);
     let weekly = toWindow(windows.seven_day);
@@ -842,21 +860,32 @@ class ClaudeChat implements ChatProcess {
     this.turn.cacheRead = add(this.turn.cacheRead, u.cache_read_input_tokens);
     // total_cost_usd is a running total, not this result's cost: the session's, also across a --resume.
     // A total below the last one means the CLI counted from zero again: then all of it is this turn's.
-    const total = num(m.total_cost_usd);
-    if (total !== null) {
-      this.turn.cost = (this.turn.cost ?? 0) + (total >= this.costSoFar ? total - this.costSoFar : total);
-      this.costSoFar = total;
+    if (!this.chatOptions.noCost) {
+      const total = num(m.total_cost_usd);
+      if (total !== null) {
+        this.turn.cost = (this.turn.cost ?? 0) + (total >= this.costSoFar ? total - this.costSoFar : total);
+        this.costSoFar = total;
+      }
     }
-    if (m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
+    if (!this.chatOptions.noLimits && m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const text = typeof m.result === 'string' ? m.result : '';
-    const resultText = m.is_error ? '' : text; // an error comes as the result's text too
-    if (m.is_error) {
+    const autoModeOnly =
+      this.chatOptions.forbidAuto &&
+      m.is_error &&
+      text.length > 0 &&
+      Array.isArray(m.permission_denials) &&
+      m.permission_denials.length > 0 &&
+      m.permission_denials.every((d: unknown) => !!d && typeof d === 'object' && /auto_mode_unchecked/.test(JSON.stringify(d)));
+    const isError = m.is_error && !autoModeOnly;
+    const resultText = isError ? '' : text; // an error comes as the result's text too
+    if (isError) {
       this.syntheticTexts = [];
     } else {
       for (const s of this.syntheticTexts.splice(0)) this.item({ type: 'assistant_text', text: s });
+      if (autoModeOnly) this.item({ type: 'note', text: 'Auto mode is not supported on local models; kept the reply.' });
     }
     let error: string | undefined;
-    if (m.is_error && !this.interrupted) {
+    if (isError && !this.interrupted) {
       error = text || (Array.isArray(m.errors) ? m.errors.join('\n') : '') || `The turn ended with ${m.subtype ?? 'an error'}.`;
       this.item({ type: 'error', text: error });
     }
@@ -876,18 +905,21 @@ class ClaudeChat implements ChatProcess {
     }
     const models: Json = m.modelUsage ?? {};
     const mainModel = (this.lastModel && models[this.lastModel]) || Object.values(models)[0];
+    const resolvedWindow = this.chatOptions.resolveContextWindow
+      ? this.chatOptions.resolveContextWindow(this.lastModel)
+      : num(mainModel?.contextWindow);
     const usage: TurnUsage = {
       inputTokens: this.turn.input,
       outputTokens: this.turn.output,
       cacheReadTokens: this.turn.cacheRead,
-      costUsd: this.turn.cost,
-      sessionCostUsd: this.costSoFar,
+      costUsd: this.chatOptions.noCost ? null : this.turn.cost,
+      sessionCostUsd: this.chatOptions.noCost ? null : this.costSoFar,
       contextTokens: this.lastContextTokens,
-      contextWindow: num(mainModel?.contextWindow),
+      contextWindow: resolvedWindow,
     };
     this.turnOpen = false;
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
-    if (this.limitResetsAt !== undefined || this.turn.rejected429) {
+    if (!this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429)) {
       const parsed = parseClaudeLimit(this.limitType, text);
       const resetsAt = this.limitResetsAt ?? parsed.resetsAt;
       this.emit({ type: 'account_limit', resetsAt, ...(parsed.model ? { model: parsed.model } : {}) });

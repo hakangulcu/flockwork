@@ -1519,4 +1519,63 @@ describe('claude adapter', () => {
       for (const cb of exitCbs) cb({ exitCode: 0 });
     }
   });
+
+  it('ScreenChat preserves accept_edits, blocks unasked escalation, and allows user Shift+Tab cycling (#8)', () => {
+    const dir = tempDir();
+    const transcript = path.join(dir, 't.jsonl');
+    const exitCbs: ((e: { exitCode: number }) => void)[] = [];
+    const fakePty = {
+      pid: 999998,
+      write: () => {},
+      resize: () => {},
+      onData: () => ({ dispose: () => {} }),
+      onExit: (cb: (e: { exitCode: number }) => void) => {
+        exitCbs.push(cb);
+        return { dispose: () => {} };
+      },
+    };
+    const chat = new ScreenChat({
+      pty: fakePty as never,
+      sessionId: SID,
+      resumed: false,
+      configRoot: dir,
+      dir,
+      permissionMode: 'accept_edits',
+      costSoFar: 0,
+      stopGraceMs: 200,
+      saveImage: () => null,
+      commands: async () => [],
+      onExit: () => {},
+    });
+    const events: any[] = [];
+    chat.on((e) => events.push(e));
+    const hook = (permission_mode: string) =>
+      chat.onHook({ event: 'UserPromptSubmit', body: { session_id: SID, transcript_path: transcript, permission_mode, prompt: 'hi' }, reply: () => {}, onDropped: () => {} });
+    try {
+      // Starting in accept_edits and receiving acceptEdits must NOT flip to manual.
+      hook('acceptEdits');
+      expect(events.some((e) => e.type === 'settings')).toBe(false);
+
+      // Unasked escalation to auto (no user keypress) must be ignored.
+      hook('auto');
+      expect(events.some((e) => e.type === 'settings')).toBe(false);
+
+      // User presses Shift+Tab -> switching to auto is accepted.
+      const before = Date.now();
+      while (Date.now() === before); // a key counts only when it comes after the CLI's last word
+      chat.screen.type('\x1b[Z');
+      hook('auto');
+      expect(events.find((e) => e.type === 'settings')).toEqual({ type: 'settings', permissionMode: 'auto' });
+
+      // Downgrade to plan (manual) and back to acceptEdits via user key works cleanly.
+      events.length = 0;
+      hook('plan');
+      expect(events.find((e) => e.type === 'settings')).toEqual({ type: 'settings', permissionMode: 'manual' });
+      events.length = 0;
+      hook('acceptEdits');
+      expect(events.find((e) => e.type === 'settings')).toEqual({ type: 'settings', permissionMode: 'accept_edits' });
+    } finally {
+      for (const cb of exitCbs) cb({ exitCode: 0 });
+    }
+  });
 });

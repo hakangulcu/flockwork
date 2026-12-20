@@ -1,6 +1,7 @@
 // A chat as its terminal: what it wrote, ran and changed, line by line and as it happens, with a prompt to steer it. Drawn
 // from the same transcript and rows as the full-size chat; the side panel and the full size show this one component.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { permissionLabel } from '../../shared/local';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
 import { appWords, readIncoming } from '../exchanges';
@@ -186,7 +187,7 @@ export function Terminal(props: {
         placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info.asks.length) : 'Message, / for commands, ! to run one in the shell'}
         footer={
           <p>
-            {[c.permissionMode === 'auto' ? 'Auto' : 'Ask first', [model.modelLabel(c), c.effort].filter(Boolean).join(' '), pct !== null && `${pct}% context`, up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
+            {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), pct !== null && `${pct}% context`, up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
           </p>
         }
       />

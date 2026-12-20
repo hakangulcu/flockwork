@@ -626,7 +626,7 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
-        {PROVIDERS.filter((p) => model.accounts.some((a) => a.provider === p.id)).map((p) => {
+        {PROVIDERS.filter((p) => p.id !== 'local' && model.accounts.some((a) => a.provider === p.id)).map((p) => {
           const on = model.app.ownScreen[p.id];
           const cli = p.id === 'claude' ? 'Claude Code' : 'Antigravity (agy)';
           return (
@@ -688,6 +688,7 @@ export function NoAccounts() {
 const PROVIDERS: { id: Provider; name: string }[] = [
   { id: 'claude', name: 'Claude' },
   { id: 'gemini', name: 'Gemini' },
+  { id: 'local', name: 'Local' },
 ];
 
 const blank = (scope: RuleScope): RuleSet => ({
@@ -696,6 +697,7 @@ const blank = (scope: RuleScope): RuleSet => ({
   allowedProviders: null,
   defaults: { accountId: null, model: null, effort: null },
   mayPublish: null,
+  localFirst: null,
   maxChatAgeMinutes: null,
   handover: null,
   text: '',
@@ -763,6 +765,7 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
       )
     : null;
   const allowedIds = eff ? model.accounts.filter((a) => !accountBlocked(eff, a)).map((a) => a.id) : [];
+  const defaultHandoverIds = eff ? model.accounts.filter((a) => a.provider !== 'local' && !accountBlocked(eff, a)).map((a) => a.id) : [];
   const pickedAllowed = d?.handover && d.handover.mode !== 'off' ? d.handover.accounts.filter((id) => allowedIds.includes(id)) : [];
   const set = (patch: Partial<RuleSet>) => {
     if (!d) return;
@@ -1002,7 +1005,8 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 value={d.handover?.mode ?? ''}
                 onChange={(e) => {
                   const v = e.target.value as '' | LimitHandoverMode;
-                  set({ handover: handoverForMode(d.handover, v, allowedIds) });
+                  const wasOn = !!d.handover && d.handover.mode !== 'off';
+                  set({ handover: handoverForMode(d.handover, v, wasOn ? allowedIds : defaultHandoverIds) });
                 }}
               >
                 <option value="">Not set here</option>
@@ -1076,7 +1080,21 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 {handoverError}
               </p>
             )}
-            <p className="note w">Moving between accounts of the same provider copies the session; switching between Claude and Gemini starts with a summary.</p>
+            <p className="note w">Moving between accounts of the same provider copies the session; switching providers or to a local account starts with a summary. Local accounts are only used if ticked above.</p>
+            <label className="w">
+              Small jobs: try a local model first
+              <select
+                value={d.localFirst == null ? '' : d.localFirst ? 'yes' : 'no'}
+                onChange={(e) => set({ localFirst: e.target.value ? e.target.value === 'yes' : null })}
+              >
+                <option value="">Not set here</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+            <p className="note w">
+              Off by default. When on, chats try a local model first for small jobs (one to three files with a check or line quote) and go back to a frontier model after two failed checks.
+            </p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select

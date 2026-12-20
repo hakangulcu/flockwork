@@ -738,6 +738,39 @@ export function StatusBar({
       )}
       <span className="r" />
       {model.accounts.map((a) => {
+        if (a.provider === 'local') {
+          const st = a.localStatus;
+          const max = a.local?.maxConcurrent ?? 1;
+          const active = st?.activeTurns ?? 0;
+          const queued = st?.queuedTurns ?? 0;
+          const offline = a.installed === false || (st != null && !st.reachable);
+          const statusText =
+            a.installed === false
+              ? 'not installed'
+              : !st
+                ? 'checking…'
+                : !st.reachable
+                  ? 'offline'
+                  : active > 0 || queued > 0
+                    ? `${active}/${max}${queued > 0 ? ` +${queued} q` : ''}`
+                    : a.models.length === 0 && !a.local?.defaultModel
+                      ? 'no models'
+                      : 'ready';
+          const loaded = st?.loadedModels?.map((m) => `${m.name}${m.contextLength ? ` (${Math.round(m.contextLength / 1000)}k)` : ''}`).join(', ');
+          const tipLines = [
+            `${a.name}: ${statusText}`,
+            a.local?.baseUrl ? `Address: ${a.local.baseUrl}` : '',
+            loaded ? `Loaded: ${loaded}` : '',
+            a.local?.contextWindow ? `Context: ${Math.round(a.local.contextWindow / 1000)}k · max ${max} at a time` : '',
+            st?.error ? `Error: ${st.error}` : '',
+          ].filter(Boolean);
+          return (
+            <button key={a.id} type="button" className="lim" title={tipLines.join('\n')} onClick={onSetup}>
+              <Own account={a} all={model.accounts} />
+              <span className={offline ? 'lim-v out' : active > 0 ? 'lim-v' : 'lim-none'}>{statusText}</span>
+            </button>
+          );
+        }
         const problem =
           a.auth?.kind === 'signing_in'
             ? 'signing in…'

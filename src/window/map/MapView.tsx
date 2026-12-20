@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
 import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { AllowButton } from '../components/AllowButton';
@@ -112,8 +113,16 @@ export function mapMessages(model: Model): MM[] {
 export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number }) {
   const pct = model.ctxPct(c);
   const heat = model.heat(c);
+  const isLocal = model.account(c.accountId).provider === 'local';
+  const warn = pct != null && (isLocal ? pct >= LOCAL_CONTEXT_WARN_PCT : pct > 80);
+  const ctxTitle =
+    isLocal && pct != null && pct >= LOCAL_CONTEXT_BLOCK_PCT
+      ? `Context is at ${pct}%: other chats will not send new work here. You can keep writing, or start fresh with a summary.`
+      : isLocal && pct != null && pct >= LOCAL_CONTEXT_WARN_PCT
+        ? `Context is at ${pct}%: consider starting fresh with a summary soon.`
+        : undefined;
   return (
-    <div className={'ctx' + (pct != null && pct > 80 ? ' full' : '')}>
+    <div className={'ctx' + (warn ? ' full' : '')} title={ctxTitle}>
       <span>Context</span>
       <u>
         <i style={{ width: `${pct ?? 0}%` }} />

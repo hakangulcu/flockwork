@@ -19,6 +19,14 @@ const PATHS: Record<IconName, React.ReactNode> = {
   star: <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z" />,
   diamond: <path d="M8 1.8 14.2 8 8 14.2 1.8 8Z" />,
   circle: <circle cx="8" cy="8" r="5.5" />,
+  server: (
+    <>
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1.2" />
+      <circle cx="5" cy="4.75" r="0.7" />
+      <circle cx="5" cy="11.25" r="0.7" />
+    </>
+  ),
   branch: (
     <>
       <circle cx="4.5" cy="3.5" r="1.5" />
