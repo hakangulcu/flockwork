@@ -481,92 +481,324 @@
   }
 
   /* =========================================================
-     Picture 3: many-at-once (1280 x 780)
+     Picture 3: many-at-once (1600 x 1260)
      ========================================================= */
   .s3 {
-    width: 1280px;
-    height: 780px;
+    width: 1600px;
+    height: 1260px;
+    display: flex;
+    flex-direction: column;
   }
 
-  .s3-canvas {
+  .s3-topbar {
+    height: 46px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    background: #181818;
+    border-bottom: 1px solid #3c3c3c;
+  }
+
+  .s3-lights {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 18px;
+    flex: none;
+  }
+
+  .s3-lights i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #46464a;
+    display: block;
+  }
+
+  .s3-tabs {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+  }
+
+  .s3-tab {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 18px;
+    font-size: 18px;
+    color: #9d9d9d;
+    border-right: 1px solid #303032;
+    border-top: 2px solid transparent;
+    white-space: nowrap;
+  }
+
+  .s3-tab.active {
+    background: #1e1e1e;
+    color: #ececec;
+    font-weight: 500;
+    border-top-color: #3794ff;
+    margin-bottom: -1px;
+  }
+
+  .s3-tab .st {
+    width: 8px;
+    height: 8px;
+  }
+
+  .s3-need-btn {
+    margin-left: auto;
+    margin-right: 16px;
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 5px;
+    background: #39321b;
+    border: 1px solid #e7c14b;
+    color: #e7c14b;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .s3-map {
     position: relative;
-    width: 1278px;
-    height: 778px;
+    width: 1598px;
+    height: 1172px;
+    flex: none;
+    background: #1e1e1e;
+  }
+
+  .s3-botbar {
+    height: 40px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    background: #181818;
+    border-top: 1px solid #3c3c3c;
+    font-size: 18px;
+    color: #a8a8ac;
+    white-space: nowrap;
+  }
+
+  .s3-bot-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: #c8c8cc;
+  }
+
+  .s3-bot-left .st {
+    width: 9px;
+    height: 9px;
+  }
+
+  .s3-limits {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s3-lim {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .s3-lim .ic {
+    width: 16px;
+    height: 16px;
+  }
+
+  .s3-lim b {
+    font-weight: 600;
   }
 
   .s3-lines {
     position: absolute;
     inset: 0;
-    width: 1278px;
-    height: 778px;
+    width: 1598px;
+    height: 1172px;
     z-index: 2;
     pointer-events: none;
   }
 
+  .s3-boss {
+    fill: none;
+    stroke: #4c4c50;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+  }
+
+  .s3-mline {
+    fill: none;
+    stroke-width: 1.75;
+    stroke-dasharray: 5 5;
+    stroke-linejoin: round;
+  }
+
+  .s3-mline.work { stroke: #6cb2ff; stroke-opacity: 0.85; }
+  .s3-mline.personal { stroke: #f0954f; stroke-opacity: 0.88; }
+  .s3-mline.gemini { stroke: #4fc08d; stroke-opacity: 0.85; }
+  .s3-mline.quiet { stroke-opacity: 0.68; }
+
+  /* Task frames: 22 + 764 + 26 + 764 + 22 = 1598 inner */
   .s3-task {
     position: absolute;
-    top: 35px;
-    width: 388px;
+    width: 764px;
     background: #19191a;
     border: 1px solid #3c3c3c;
     border-radius: 8px;
     z-index: 1;
   }
 
-  .s3-task.t1 { left: 33px; height: 404px; }
-  .s3-task.t2 { left: 445px; height: 320px; }
-  .s3-task.t3 { left: 857px; height: 404px; }
+  .s3-task.t1 { left: 22px; top: 20px; height: 402px; }
+  .s3-task.t2 { left: 812px; top: 20px; height: 402px; }
+  .s3-task.t3 { left: 22px; top: 806px; height: 346px; }
+  .s3-task.t4 { left: 812px; top: 806px; height: 346px; }
 
   .s3-rhead {
-    padding: 13px 18px 13px;
-    border-bottom: 1px solid #3c3c3c;
+    height: 44px;
+    padding: 0 14px;
+    border-bottom: 1px solid #333336;
     display: flex;
-    flex-direction: column;
-    gap: 5px;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
   }
 
   .s3-tname {
-    font-size: 22px;
+    font-size: 20px;
     font-weight: 600;
-    line-height: 1.18;
+    line-height: 1;
     color: #ececec;
     letter-spacing: -0.01em;
-    white-space: nowrap;
   }
 
   .s3-branch {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    font-size: 20px;
-    line-height: 1.15;
-    color: #9d9d9d;
-    white-space: nowrap;
+    gap: 6px;
+    font-size: 18px;
+    line-height: 1;
+    color: #96969a;
   }
 
   .s3-branch .ic {
-    color: #828286;
+    width: 16px;
+    height: 16px;
+    color: #808086;
   }
 
+  .s3-merge {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 5px;
+    background: #0078d4;
+    border: 1px solid #0078d4;
+    color: #ffffff;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  /* Central Shared chats band — the heart of the diagram */
+  .s3-shared-band {
+    position: absolute;
+    left: 22px;
+    top: 534px;
+    width: 1554px;
+    height: 180px;
+    background: #252830;
+    border: 1px solid #5c606b;
+    border-radius: 8px;
+    z-index: 1;
+  }
+
+  .s3-band-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 13px 22px 0;
+  }
+
+  .s3-band-title {
+    font-size: 23px;
+    font-weight: 600;
+    line-height: 1.1;
+    color: #f4f4f6;
+    letter-spacing: -0.01em;
+  }
+
+  .s3-band-sub {
+    font-size: 18px;
+    line-height: 1.1;
+    color: #b2b5c0;
+  }
+
+  /* Equal 242px cards everywhere in Picture 3 */
   .s3-card {
     position: absolute;
-    width: 350px;
+    width: 242px;
     z-index: 3;
   }
 
+  .s3-card.has-subs {
+    border-radius: 6px 6px 0 0;
+  }
+
   .s3-card .card-head {
-    height: 36px;
-    padding: 0 14px;
+    height: 32px;
+    padding: 0 11px;
+    gap: 7px;
+    font-size: 18px;
+  }
+
+  .s3-card .card-head .ic {
+    width: 16px;
+    height: 16px;
   }
 
   .s3-card .card-body {
-    height: 50px;
-    padding: 0 15px;
-    gap: 10px;
+    height: auto;
+    padding: 9px 11px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .s3-card-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .s3-card .card-title {
-    font-size: 24px;
+    font-size: 22px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .s3-card .st {
+    width: 9px;
+    height: 9px;
+  }
+
+  .s3-desc {
+    font-size: 18px;
+    line-height: 1.24;
+    color: #a4a4a8;
   }
 
   .s3-card.waiting {
@@ -586,18 +818,17 @@
   .s3-ask {
     display: flex;
     align-items: center;
-    gap: 7px;
-    height: 42px;
-    padding: 0 12px 0 15px;
+    gap: 5px;
+    height: 36px;
+    padding: 0 8px 0 10px;
     background: #39321b;
     border-top: 1px solid #524826;
   }
 
-  .s3-ask-label {
-    font-size: 20px;
-    font-weight: 600;
+  .s3-ask-cmd {
+    font-size: 18px;
     line-height: 1;
-    color: #e7c14b;
+    color: #f0d77d;
     margin-right: auto;
     white-space: nowrap;
   }
@@ -606,13 +837,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 30px;
-    padding: 0 11px;
-    border-radius: 5px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 4px;
     border: 1px solid #5a5a5e;
     background: #252526;
     color: #ececec;
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
@@ -623,12 +854,12 @@
     z-index: 3;
     display: inline-flex;
     align-items: center;
-    height: 32px;
-    padding: 0 11px;
+    height: 29px;
+    padding: 0 10px;
     background: #252526;
     border: 1px solid #3c3c3c;
     border-radius: 6px;
-    font-size: 20px;
+    font-size: 18px;
     line-height: 1;
     color: #a8a8ac;
     white-space: nowrap;
@@ -636,23 +867,23 @@
 
   .s3-subs {
     position: absolute;
-    width: 330px;
+    width: 242px;
     z-index: 3;
     background: #222224;
     border: 1px solid #3c3c3c;
     border-top: 0;
     border-radius: 0 0 6px 6px;
-    padding: 9px 14px 10px;
+    padding: 7px 8px 8px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
   }
 
   .s3-sub-role {
-    font-size: 20px;
-    line-height: 1.2;
+    font-size: 18px;
+    line-height: 1.15;
     color: #9d9d9d;
-    padding-bottom: 7px;
+    padding-bottom: 5px;
     margin-bottom: 1px;
     border-bottom: 1px solid #303032;
     white-space: nowrap;
@@ -661,65 +892,100 @@
   .s3-sub-line {
     display: flex;
     align-items: center;
-    gap: 9px;
-    font-size: 20px;
-    line-height: 1.25;
-    color: #e2e2e4;
+    gap: 6px;
+    font-size: 18px;
+    line-height: 1.22;
+    color: #e4e4e6;
     white-space: nowrap;
   }
 
-  .s3-sub-line .st {
-    width: 8px;
-    height: 8px;
+  .s3-sub-line.nested {
+    padding-left: 15px;
+    color: #c8c8cc;
   }
 
+  .s3-sub-line .st {
+    width: 7px;
+    height: 7px;
+  }
+
+  /* Message pills/lines on dashed connectors */
   .s3-msg {
     position: absolute;
-    width: 350px;
-    z-index: 3;
-    background: #1b1b1c;
-    border: 1px solid #3c3c3c;
+    z-index: 4;
+    background: #1a1a1c;
+    border: 1px solid #44444a;
     border-radius: 6px;
+  }
+
+  .s3-msg.lead-pair {
+    border-color: #4b5d73;
   }
 
   .s3-msg-line {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 12px 15px;
-    font-size: 20px;
-    line-height: 1.25;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 18px;
+    line-height: 1.2;
     color: #ececec;
     white-space: nowrap;
   }
 
-  .s3-msg-line.ans {
-    padding-top: 11px;
-    padding-bottom: 12px;
-    border-top: 1px solid #303032;
-    color: #a8a8ac;
+  .s3-msg-line .ic {
+    width: 16px;
+    height: 16px;
   }
 
-  /* Positions on 1278 x 778 inner canvas (33px side rails, 35px top/bottom rails, 24px col gaps):
-     Col 1 (x=33..421, center=227): cards x=52..402 (350px)
-     Col 2 (x=445..833, center=639): cards x=464..814 (350px)
-     Col 3 (x=857..1245, center=1051): cards x=876..1226 (350px) */
-  .s3-c1a { left: 52px; top: 135px; }
-  .s3-c1-chip { left: 52px; top: 273px; }
-  .s3-c1b { left: 52px; top: 333px; }
+  .s3-msg-line .ic-elbow {
+    width: 14px;
+    height: 14px;
+  }
 
-  .s3-c2a { left: 464px; top: 135px; }
-  .s3-c2-subs { left: 474px; top: 223px; }
+  .s3-msg-line.ans {
+    padding-top: 7px;
+    padding-bottom: 8px;
+    border-top: 1px solid #303034;
+    color: #b2b2b8;
+  }
 
-  .s3-c3a { left: 876px; top: 135px; }
-  .s3-c3b { left: 876px; top: 249px; }
-  .s3-c3-subs { left: 886px; top: 337px; }
+  /* Exact grid coordinates on 1598 x 1172 .s3-map (242px cards everywhere):
+     Task 1 & 3 (x=22..786):  Col1 x=32..274 (c=153), Col2 x=283..525 (c=404), Col3 x=534..776 (c=655)
+     Task 2 & 4 (x=812..1576): Col1 x=822..1064 (c=943), Col2 x=1073..1315 (c=1194), Col3 x=1324..1566 (c=1445) */
+  .p-t1-lead { left: 283px; top: 78px; }
+  .p-t1-res  { left: 32px;  top: 198px; }
+  .p-t1-skep { left: 283px; top: 198px; }
+  .p-t1-cod  { left: 534px; top: 198px; }
+  .p-t1-subs { left: 534px; top: 276px; }
 
-  .s3-m1 { left: 52px; top: 485px; }
-  .s3-m2 { left: 464px; top: 485px; }
-  .s3-m3 { left: 876px; top: 485px; }
+  .p-t2-lead { left: 1073px; top: 78px; }
+  .p-t2-rev  { left: 822px;  top: 198px; }
+  .p-t2-cod  { left: 1073px; top: 198px; }
+  .p-t2-subs { left: 1073px; top: 276px; }
+  .p-t2-ana  { left: 1324px; top: 198px; }
 
-  .s3-shared { left: 464px; top: 655px; }
+  .p-sh-style { left: 162px;  top: 590px; }
+  .p-sh-code  { left: 678px;  top: 590px; }
+  .p-sh-trace { left: 1194px; top: 590px; }
+
+  .p-t3-lead { left: 283px; top: 864px; }
+  .p-t3-des  { left: 32px;  top: 984px; }
+  .p-t3-test { left: 283px; top: 984px; }
+  .p-t3-subs { left: 283px; top: 1062px; }
+  .p-t3-cod  { left: 534px; top: 984px; }
+  .p-t3-chip { left: 534px; top: 1104px; }
+
+  .p-t4-lead { left: 1073px; top: 864px; }
+  .p-t4-cod  { left: 894px;  top: 984px; }
+  .p-t4-chip { left: 894px;  top: 1068px; }
+  .p-t4-sec  { left: 1254px; top: 984px; }
+
+  .p-m-leads { left: 635px;  top: 78px; }
+  .p-m-t1    { left: 500px;  top: 436px; }
+  .p-m-t2    { left: 1264px; top: 458px; }
+  .p-m-t3    { left: 534px;  top: 740px; }
+  .p-m-t4    { left: 830px;  top: 740px; }
 </style>
 </head>
 <body>
@@ -947,14 +1213,27 @@
   </section>
 
   <!-- =========================================================
-       Picture 3: many-at-once (1280 x 780)
+       Picture 3: many-at-once (1600 x 1260)
        ========================================================= -->
-  <section id="many-at-once" class="stage s3" data-scene="many-at-once" aria-label="Several tasks at once with a shared chat">
-    <div class="s3-canvas">
-      <!-- Task 1 frame: Add dark mode -->
+  <section id="many-at-once" class="stage s3" data-scene="many-at-once" aria-label="Four teams and a shared chats band running together">
+    <!-- App top bar -->
+    <header class="s3-topbar">
+      <div class="s3-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="s3-tabs">
+        <div class="s3-tab">All projects</div>
+        <div class="s3-tab active"><i class="st working"></i>AI agent</div>
+        <div class="s3-tab"><i class="st working"></i>Web app</div>
+        <div class="s3-tab"><i class="st"></i>Docs</div>
+      </div>
+      <div class="s3-need-btn">1 needs you</div>
+    </header>
+
+    <!-- Map area -->
+    <div class="s3-map">
+      <!-- Task 1 frame -->
       <div class="s3-task t1">
         <div class="s3-rhead">
-          <div class="s3-tname">Add dark mode</div>
+          <div class="s3-tname">Cut token cost</div>
           <div class="s3-branch mono">
             <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="4.5" cy="3.5" r="1.5"/>
@@ -962,29 +1241,13 @@
               <circle cx="11.5" cy="5.5" r="1.5"/>
               <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4"/>
             </svg>
-            dark-mode
+            task/cut-token-cost
           </div>
         </div>
       </div>
 
-      <!-- Task 2 frame: Fix flaky login test -->
+      <!-- Task 2 frame -->
       <div class="s3-task t2">
-        <div class="s3-rhead">
-          <div class="s3-tname">Fix flaky login test</div>
-          <div class="s3-branch mono">
-            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="4.5" cy="3.5" r="1.5"/>
-              <circle cx="4.5" cy="12.5" r="1.5"/>
-              <circle cx="11.5" cy="5.5" r="1.5"/>
-              <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4"/>
-            </svg>
-            fix-login
-          </div>
-        </div>
-      </div>
-
-      <!-- Task 3 frame: Add evals for tool calls -->
-      <div class="s3-task t3">
         <div class="s3-rhead">
           <div class="s3-tname">Add evals for tool calls</div>
           <div class="s3-branch mono">
@@ -994,31 +1257,141 @@
               <circle cx="11.5" cy="5.5" r="1.5"/>
               <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4"/>
             </svg>
-            tool-evals
+            task/tool-evals
           </div>
         </div>
       </div>
 
-      <!-- Connectors: solid hierarchy inside Task 3, dashed message lines to Codebase guide -->
-      <svg class="s3-lines" viewBox="0 0 1278 778" aria-hidden="true">
-        <!-- Task 3 hierarchy: Lead manages Coder -->
-        <path class="line-boss" d="M 1051 223 V 249"/>
+      <!-- Central Shared chats band -->
+      <div class="s3-shared-band">
+        <div class="s3-band-head">
+          <span class="s3-band-title">Shared chats</span>
+          <span class="s3-band-sub">every task can ask them</span>
+        </div>
+      </div>
 
-        <!-- Task 1 Reviewer to Codebase guide -->
-        <path class="line-msg" d="M 227 421 V 485"/>
-        <path class="line-msg" d="M 227 585 V 691 Q 227 699 235 699 H 464"/>
+      <!-- Task 3 frame -->
+      <div class="s3-task t3">
+        <div class="s3-rhead">
+          <div class="s3-tname">Stream tool output</div>
+          <div class="s3-branch mono">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="4.5" cy="3.5" r="1.5"/>
+              <circle cx="4.5" cy="12.5" r="1.5"/>
+              <circle cx="11.5" cy="5.5" r="1.5"/>
+              <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4"/>
+            </svg>
+            task/stream-output
+          </div>
+        </div>
+      </div>
 
-        <!-- Task 2 Debugger to Codebase guide -->
-        <path class="line-msg" d="M 639 337 V 485"/>
-        <path class="line-msg" d="M 639 536 V 655"/>
+      <!-- Task 4 frame -->
+      <div class="s3-task t4">
+        <div class="s3-rhead">
+          <div class="s3-tname">Fix flaky login test</div>
+          <div class="s3-branch mono">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="4.5" cy="3.5" r="1.5"/>
+              <circle cx="4.5" cy="12.5" r="1.5"/>
+              <circle cx="11.5" cy="5.5" r="1.5"/>
+              <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4"/>
+            </svg>
+            task/fix-login
+          </div>
+          <div class="s3-merge">Merge into main</div>
+        </div>
+      </div>
 
-        <!-- Task 3 Coder to Codebase guide -->
-        <path class="line-msg" d="M 1051 420 V 485"/>
-        <path class="line-msg" d="M 1051 536 V 691 Q 1051 699 1043 699 H 814"/>
+      <!-- Solid tree lines + coloured dashed message lines -->
+      <svg class="s3-lines" viewBox="0 0 1598 1172" aria-hidden="true">
+        <!-- Task 1 tree: Lead -> Researcher, Skeptic, Coder -->
+        <path class="s3-boss" d="M 404 155 V 198"/>
+        <path class="s3-boss" d="M 404 169 Q 404 176 397 176 H 160 Q 153 176 153 183 V 198"/>
+        <path class="s3-boss" d="M 404 169 Q 404 176 411 176 H 648 Q 655 176 655 183 V 198"/>
+
+        <!-- Task 2 tree: Lead -> Reviewer, Coder, Analyst -->
+        <path class="s3-boss" d="M 1194 155 V 198"/>
+        <path class="s3-boss" d="M 1194 169 Q 1194 176 1187 176 H 950 Q 943 176 943 183 V 198"/>
+        <path class="s3-boss" d="M 1194 169 Q 1194 176 1201 176 H 1438 Q 1445 176 1445 183 V 198"/>
+
+        <!-- Task 3 tree: Lead -> Designer, Tester, Coder (Coder entry at x=614, left of orange message line at x=718) -->
+        <path class="s3-boss" d="M 404 941 V 984"/>
+        <path class="s3-boss" d="M 404 955 Q 404 962 397 962 H 160 Q 153 962 153 969 V 984"/>
+        <path class="s3-boss" d="M 404 955 Q 404 962 411 962 H 607 Q 614 962 614 969 V 984"/>
+
+        <!-- Task 4 tree: Lead -> Coder, Second opinion (Second opinion entry at x=1304, left of green message line at x=1358) -->
+        <path class="s3-boss" d="M 1194 941 V 955 Q 1194 962 1187 962 H 1022 Q 1015 962 1015 969 V 984"/>
+        <path class="s3-boss" d="M 1194 955 Q 1194 962 1201 962 H 1297 Q 1304 962 1304 969 V 984"/>
+
+        <!-- Between tasks: Lead (1) [Work] -> Lead (2) (continuous behind p-m-leads) -->
+        <path class="s3-mline work" d="M 524 117 H 1074"/>
+
+        <!-- Task 1 Skeptic [Gemini] -> Style guide (routes clear of Shared chats heading into Style guide right edge) -->
+        <path class="s3-mline gemini quiet" d="M 436 325 V 636 Q 436 643 429 643 H 403"/>
+
+        <!-- Task 1 Coder [Personal] -> Codebase guide -->
+        <path class="s3-mline personal" d="M 655 400 V 518 Q 655 524 661 524 H 736 Q 742 524 742 530 V 591"/>
+
+        <!-- Task 2 Analyst [Gemini] -> Trace guide -->
+        <path class="s3-mline gemini" d="M 1378 303 V 591"/>
+
+        <!-- Task 3 Designer [Gemini] -> Style guide (routes via left margin) -->
+        <path class="s3-mline gemini quiet" d="M 33 1036 H 18 Q 11 1036 11 1029 V 767 Q 11 760 18 760 H 276 Q 283 760 283 753 V 695"/>
+
+        <!-- Task 3 Coder [Personal] -> Codebase guide -->
+        <path class="s3-mline personal" d="M 718 985 V 695"/>
+
+        <!-- Task 4 Coder [Work] -> Codebase guide (routes via center gap) -->
+        <path class="s3-mline work" d="M 895 1023 H 806 Q 799 1023 799 1016 V 767 Q 799 760 806 760 H 831"/>
+        <path class="s3-mline work" d="M 880 741 V 695"/>
+
+        <!-- Task 4 Second opinion [Gemini] -> Trace guide (through empty Task 4 header middle) -->
+        <path class="s3-mline gemini quiet" d="M 1358 985 V 695"/>
       </svg>
 
-      <!-- Task 1 cards: Coder (waiting on you) + Reviewer -->
-      <div class="card s3-card waiting s3-c1a">
+      <!-- ===== Task 1 cards ===== -->
+      <div class="card s3-card p-t1-lead">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Lead</span></div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-t1-res">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Researcher</span></div>
+          <div class="s3-desc">Tool schemas take 41%</div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-t1-skep">
+        <div class="card-head gemini">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          Gemini
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Skeptic</span></div>
+          <div class="s3-desc">Reordering tools breaks the cache</div>
+        </div>
+      </div>
+
+      <div class="card s3-card has-subs p-t1-cod">
         <div class="card-head personal">
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="5.2" r="2.6"/>
@@ -1027,32 +1400,193 @@
           Claude Personal
         </div>
         <div class="card-body">
-          <i class="st waiting"></i>
-          <span class="card-title">Coder</span>
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Coder</span></div>
+        </div>
+      </div>
+      <div class="s3-subs p-t1-subs">
+        <div class="s3-sub-role mono">writes the code</div>
+        <div class="s3-sub-line"><i class="st working"></i><span>Cache the system prompt</span></div>
+        <div class="s3-sub-line nested"><i class="st working"></i><span>Measure cache hits</span></div>
+        <div class="s3-sub-line"><i class="st working"></i><span>Trim tool schemas</span></div>
+      </div>
+
+      <!-- ===== Task 2 cards ===== -->
+      <div class="card s3-card p-t2-lead">
+        <div class="card-head personal">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          Claude Personal
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Lead</span></div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-t2-rev">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Reviewer</span></div>
+          <div class="s3-desc">Two cases overlap</div>
+        </div>
+      </div>
+
+      <div class="card s3-card has-subs p-t2-cod">
+        <div class="card-head gemini">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          Gemini
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Coder</span></div>
+        </div>
+      </div>
+      <div class="s3-subs p-t2-subs">
+        <div class="s3-sub-role mono">writes the code</div>
+        <div class="s3-sub-line"><i class="st working"></i><span>Collect failing traces</span></div>
+        <div class="s3-sub-line"><i class="st working"></i><span>Write the graders</span></div>
+      </div>
+
+      <div class="card s3-card p-t2-ana">
+        <div class="card-head gemini">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          Gemini
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Analyst</span></div>
+          <div class="s3-desc">grep fails most</div>
+        </div>
+      </div>
+
+      <!-- ===== Shared band cards ===== -->
+      <div class="card s3-card p-sh-style">
+        <div class="card-head personal">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          Claude Personal
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Style guide</span></div>
+          <div class="s3-desc">knows our conventions</div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-sh-code">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Codebase guide</span></div>
+          <div class="s3-desc">knows every module</div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-sh-trace">
+        <div class="card-head gemini">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          Gemini
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Trace guide</span></div>
+          <div class="s3-desc">reads the run logs</div>
+        </div>
+      </div>
+
+      <!-- ===== Task 3 cards ===== -->
+      <div class="card s3-card p-t3-lead">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Lead</span></div>
+        </div>
+      </div>
+
+      <div class="card s3-card p-t3-des">
+        <div class="card-head gemini">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          Gemini
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Designer</span></div>
+          <div class="s3-desc">Keep the scroll still</div>
+        </div>
+      </div>
+
+      <div class="card s3-card has-subs p-t3-test">
+        <div class="card-head work">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
+          </svg>
+          Claude Work
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st working"></i><span class="card-title">Tester</span></div>
+        </div>
+      </div>
+      <div class="s3-subs p-t3-subs">
+        <div class="s3-sub-line"><i class="st working"></i><span>Replay 20 sessions</span></div>
+      </div>
+
+      <div class="card s3-card waiting p-t3-cod">
+        <div class="card-head personal">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          Claude Personal
+        </div>
+        <div class="card-body">
+          <div class="s3-card-top"><i class="st waiting"></i><span class="card-title">Coder</span></div>
         </div>
         <div class="s3-ask">
-          <span class="s3-ask-label">Needs you</span>
+          <span class="s3-ask-cmd mono">npm test</span>
           <span class="s3-mini">Allow</span>
           <span class="s3-mini">Deny</span>
         </div>
       </div>
-      <div class="s3-chip mono s3-c1-chip">writes the code</div>
+      <div class="s3-chip mono p-t3-chip">writes the code</div>
 
-      <div class="card s3-card s3-c1b">
-        <div class="card-head gemini">
+      <!-- ===== Task 4 cards ===== -->
+      <div class="card s3-card p-t4-lead">
+        <div class="card-head personal">
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
           </svg>
-          Gemini
+          Claude Personal
         </div>
         <div class="card-body">
-          <i class="st"></i>
-          <span class="card-title">Reviewer</span>
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Lead</span></div>
         </div>
       </div>
 
-      <!-- Task 2 card: Debugger + live subagents -->
-      <div class="card s3-card s3-c2a">
+      <div class="card s3-card p-t4-cod">
         <div class="card-head work">
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
@@ -1061,32 +1595,12 @@
           Claude Work
         </div>
         <div class="card-body">
-          <i class="st working"></i>
-          <span class="card-title">Debugger</span>
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Coder</span></div>
         </div>
       </div>
-      <div class="s3-subs s3-c2-subs">
-        <div class="s3-sub-role mono">writes the code</div>
-        <div class="s3-sub-line"><i class="st working"></i><span>Run it 50 times</span></div>
-        <div class="s3-sub-line"><i class="st working"></i><span>Read the login flow</span></div>
-      </div>
+      <div class="s3-chip mono p-t4-chip">writes the code</div>
 
-      <!-- Task 3 cards: Lead -> Coder + live subagent -->
-      <div class="card s3-card s3-c3a">
-        <div class="card-head work">
-          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
-            <path d="M6 5V3.2h4V5M2 9h12"/>
-          </svg>
-          Claude Work
-        </div>
-        <div class="card-body">
-          <i class="st"></i>
-          <span class="card-title">Lead</span>
-        </div>
-      </div>
-
-      <div class="card s3-card s3-c3b">
+      <div class="card s3-card p-t4-sec">
         <div class="card-head gemini">
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
@@ -1094,22 +1608,41 @@
           Gemini
         </div>
         <div class="card-body">
-          <i class="st working"></i>
-          <span class="card-title">Coder</span>
+          <div class="s3-card-top"><i class="st"></i><span class="card-title">Second opinion</span></div>
+          <div class="s3-desc">It is the clock, not the network</div>
         </div>
       </div>
-      <div class="s3-subs s3-c3-subs">
-        <div class="s3-sub-role mono">writes the code</div>
-        <div class="s3-sub-line"><i class="st working"></i><span>Collect failing traces</span></div>
-      </div>
 
-      <!-- Questions to the shared chat -->
-      <div class="s3-msg s3-m1">
+      <!-- ===== Messages ===== -->
+      <!-- Between tasks: Lead 1 -> Lead 2 -->
+      <div class="s3-msg lead-pair p-m-leads">
         <div class="s3-msg-line">
-          <svg class="ic c-gemini" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          <svg class="ic c-work" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
+            <path d="M6 5V3.2h4V5M2 9h12"/>
           </svg>
-          <span>Where is the theme stored?</span>
+          <span>Run your evals on the new prompt.</span>
+        </div>
+        <div class="s3-msg-line ans">
+          <svg class="ic-elbow" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 3v7h8"/>
+          </svg>
+          <svg class="ic c-personal" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          <span>Score holds at 94%.</span>
+        </div>
+      </div>
+
+      <!-- Task 1 Coder -> Codebase guide -->
+      <div class="s3-msg p-m-t1">
+        <div class="s3-msg-line">
+          <svg class="ic c-personal" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          <span>Where is the prompt built?</span>
         </div>
         <div class="s3-msg-line ans">
           <svg class="ic-elbow" viewBox="0 0 16 16" aria-hidden="true">
@@ -1119,11 +1652,33 @@
             <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
             <path d="M6 5V3.2h4V5M2 9h12"/>
           </svg>
-          <span>In theme.ts.</span>
+          <span>In agent/prompt.ts</span>
         </div>
       </div>
 
-      <div class="s3-msg s3-m2">
+      <!-- Task 2 Analyst -> Trace guide -->
+      <div class="s3-msg p-m-t2">
+        <div class="s3-msg-line">
+          <svg class="ic c-gemini" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          <span>Which tools fail most?</span>
+        </div>
+      </div>
+
+      <!-- Task 3 Coder -> Codebase guide -->
+      <div class="s3-msg p-m-t3">
+        <div class="s3-msg-line">
+          <svg class="ic c-personal" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          <span>Who owns the socket?</span>
+        </div>
+      </div>
+
+      <!-- Task 4 Coder -> Codebase guide -->
+      <div class="s3-msg p-m-t4">
         <div class="s3-msg-line">
           <svg class="ic c-work" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
@@ -1132,32 +1687,37 @@
           <span>Who refreshes the token?</span>
         </div>
       </div>
+    </div>
 
-      <div class="s3-msg s3-m3">
-        <div class="s3-msg-line">
-          <svg class="ic c-gemini" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
-          </svg>
-          <span>Where are tool schemas?</span>
-        </div>
+    <!-- App bottom status bar -->
+    <footer class="s3-botbar">
+      <div class="s3-bot-left">
+        <i class="st working"></i>
+        <span>9 working</span>
       </div>
-
-      <!-- Shared chat outside the tasks -->
-      <div class="card s3-card s3-shared">
-        <div class="card-head work">
-          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
+      <div class="s3-limits">
+        <span class="s3-lim">
+          <svg class="ic c-work" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5" width="12" height="8.5" rx="1.5"/>
             <path d="M6 5V3.2h4V5M2 9h12"/>
           </svg>
-          Claude Work
-        </div>
-        <div class="card-body">
-          <i class="st"></i>
-          <span class="card-title">Codebase guide</span>
-          <span class="card-meta">shared</span>
-        </div>
+          <b class="c-work">Work</b> 5h 58%
+        </span>
+        <span class="s3-lim">
+          <svg class="ic c-personal" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="5.2" r="2.6"/>
+            <path d="M2.8 13.8c.5-3.2 2.6-4.4 5.2-4.4s4.7 1.2 5.2 4.4"/>
+          </svg>
+          <b class="c-personal">Personal</b> 5h 41%
+        </span>
+        <span class="s3-lim">
+          <svg class="ic c-gemini" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z"/>
+          </svg>
+          <b class="c-gemini">Gemini</b> 5h 72%
+        </span>
       </div>
-    </div>
+    </footer>
   </section>
 
 <script>

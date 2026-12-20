@@ -1,7 +1,7 @@
 // Captures all README pictures in parallel from three hidden offscreen Electron windows:
-//   1. docs/what-it-does.png, docs/many-at-once.png, docs/chat-or-subagent.png from scripts/readme-pictures.html (2x, transparent corners)
-//   2. docs/triage-queue.png from dist/window/index.html (2x, cropped to .pop.triage)
-//   3. /tmp/orchestrator-readme-frames/frame-*.png + args.txt for docs/map-live.webp (Web app, dark, Messages shut)
+//   1. docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png from scripts/readme-pictures.html (2x, transparent corners)
+//   2. docs/triage-queue.png from dist/window/index.html (2x, cropped to .pop.triage with transparent rounded corners)
+//   3. /tmp/orchestrator-readme-frames/frame-*.png + args.txt for docs/map-live.webp (AI agent, dark, sidebar hidden, Messages shut)
 //
 // Run from the repository root:
 //   node_modules/.bin/electron scripts/readme-pictures.cjs
@@ -25,13 +25,15 @@ const MAX_BYTES = 1.5 * 1024 * 1024;
 const TIMEOUT_MS = 60_000;
 const SCALE = 2;
 
-// Narrowest CSS viewport where Web app fits unclipped with >=200 px cards and <=40 px gap above the zoom bar.
-const HERO_W = 830;
-const HERO_H = 556;
+// Busy AI agent project: fits both tasks + both shared chats (Trace guide & Code guide) in two compact rows
+// with sidebar hidden and Messages shut (~0.84x scale, 1660 px wide output frames).
+const HERO_W = 1380;
+const HERO_H = 740;
+const HERO_OUT_W = 1660;
 const TRIAGE_W = 1100;
 const TRIAGE_H = 800;
-const STILLS_W = 1280;
-const STILLS_H = 960;
+const STILLS_W = 1600;
+const STILLS_H = 1400;
 
 for (const req of [INDEX, PICTURES]) {
   if (!fs.existsSync(req)) {
@@ -89,13 +91,6 @@ function makeWindow(cssW, cssH, extraOpts, partition) {
   const nextPaint = () =>
     js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
 
-  const loadAt2x = async (file, expectedCssW) => {
-    await w.loadFile(file);
-    w.webContents.setZoomFactor(SCALE);
-    await waitFor('2x zoom applied', `Math.abs(window.innerWidth - ${expectedCssW}) <= 2`, 5_000);
-    await nextPaint();
-  };
-
   const waitFor = async (label, expr, timeoutMs = 15_000) =>
     js(`new Promise((resolve, reject) => {
       const deadline = performance.now() + ${timeoutMs};
@@ -111,6 +106,13 @@ function makeWindow(cssW, cssH, extraOpts, partition) {
       };
       check();
     })`);
+
+  const loadAt2x = async (file, expectedCssW) => {
+    await w.loadFile(file);
+    w.webContents.setZoomFactor(SCALE);
+    await waitFor('2x zoom applied', `Math.abs(window.innerWidth - ${expectedCssW}) <= 2`, 5_000);
+    await nextPaint();
+  };
 
   const waitSettled = async (label, measureExpr, timeoutMs = 4_000) => {
     await js(`new Promise((resolve, reject) => {
@@ -229,7 +231,7 @@ function logShot(file, width, height, bytes) {
 }
 
 // ---------------------------------------------------------------------------
-// Window 1: static stills from scripts/readme-pictures.html (2x, transparent corners)
+// Window 1: static stills from scripts/readme-pictures.html (2x, transparent corners, both sizes read from page)
 // ---------------------------------------------------------------------------
 async function captureDesignStills() {
   const win = makeWindow(STILLS_W, STILLS_H, { transparent: true, frame: false, hasShadow: false }, 'stills');
@@ -238,9 +240,9 @@ async function captureDesignStills() {
     await win.waitFor('readme-pictures.html scene helper', `typeof window.scene === 'function'`);
 
     const scenes = [
-      { name: 'what-it-does', width: 1280, height: 640, out: path.join(DOCS, 'what-it-does.png') },
-      { name: 'many-at-once', width: 1280, height: null, out: path.join(DOCS, 'many-at-once.png') },
-      { name: 'chat-or-subagent', width: 1280, height: 560, out: path.join(DOCS, 'chat-or-subagent.png') },
+      { name: 'many-at-once', out: path.join(DOCS, 'many-at-once.png') },
+      { name: 'what-it-does', out: path.join(DOCS, 'what-it-does.png') },
+      { name: 'chat-or-subagent', out: path.join(DOCS, 'chat-or-subagent.png') },
     ];
     const outputs = [];
     for (const s of scenes) {
@@ -252,22 +254,27 @@ async function captureDesignStills() {
         const r = el.getBoundingClientRect();
         return { x: r.left, y: r.top, width: r.width, height: r.height };
       })()`);
-      if (!rect || Math.round(rect.width) !== s.width || (s.height !== null ? Math.round(rect.height) !== s.height : rect.height < 100)) {
-        throw new Error(`Scene ${s.name} measured ${JSON.stringify(rect)}, expected ${s.width}x${s.height ?? 'auto'}`);
+      if (!rect || rect.width < 200 || rect.height < 100) {
+        throw new Error(`Scene ${s.name} missing or invalid size: ${JSON.stringify(rect)}`);
       }
-      const needW = Math.ceil(rect.x + rect.width) * SCALE;
-      const needH = Math.ceil(rect.y + rect.height) * SCALE;
+      let curRect = rect;
+      const needCssW = Math.ceil(curRect.x + curRect.width);
+      const needCssH = Math.ceil(curRect.y + curRect.height);
       const [curW, curH] = win.w.getContentSize();
-      if (needW > curW || needH > curH) {
-        win.w.setContentSize(Math.max(curW, needW), Math.max(curH, needH));
+      if (needCssW * SCALE > curW || needCssH * SCALE > curH) {
+        win.w.setContentSize(Math.max(curW, needCssW * SCALE), Math.max(curH, needCssH * SCALE));
         win.w.webContents.setZoomFactor(SCALE);
-        await win.waitFor(`stills window fit ${s.name}`, `window.innerWidth >= ${Math.ceil(rect.x + rect.width)} && window.innerHeight >= ${Math.ceil(rect.y + rect.height)}`);
+        await win.waitFor(`stills window fit ${s.name}`, `window.innerWidth >= ${needCssW} && window.innerHeight >= ${needCssH}`);
         await win.nextPaint();
+        curRect = await win.js(`(() => {
+          const el = window.scene(${JSON.stringify(s.name)});
+          const r = el.getBoundingClientRect();
+          return { x: r.left, y: r.top, width: r.width, height: r.height };
+        })()`);
       }
-      // .pop.triage has border-radius: 8px (16px at 2x); round corners transparent so no map pixels peek behind them.
-    const shot = await win.captureCssRect(rect, { roundRadius: 8 * SCALE });
-      const expectedW = Math.round(rect.width) * SCALE;
-      const expectedH = Math.round(rect.height) * SCALE;
+      const shot = await win.captureCssRect(curRect);
+      const expectedW = Math.round(curRect.width) * SCALE;
+      const expectedH = Math.round(curRect.height) * SCALE;
       if (shot.width !== expectedW || shot.height !== expectedH) {
         throw new Error(`Expected 2x output ${expectedW}x${expectedH} for ${s.name}, got ${shot.width}x${shot.height}`);
       }
@@ -281,7 +288,7 @@ async function captureDesignStills() {
 }
 
 // ---------------------------------------------------------------------------
-// Window 2: triage queue popover (2x, cropped to .pop.triage)
+// Window 2: triage queue popover (2x, cropped to .pop.triage with transparent rounded corners)
 // ---------------------------------------------------------------------------
 async function captureTriage() {
   const win = makeWindow(TRIAGE_W, TRIAGE_H, { backgroundColor: '#1f1f1f' }, 'triage');
@@ -323,33 +330,43 @@ async function captureTriage() {
 }
 
 // ---------------------------------------------------------------------------
-// Window 3: live map motion frames for docs/map-live.webp (Web app, dark, Messages shut)
+// Window 3: live map motion frames for docs/map-live.webp (AI agent, dark, sidebar hidden, Messages shut)
 // ---------------------------------------------------------------------------
 async function captureLiveMapFrames() {
   const win = makeWindow(HERO_W, HERO_H, { backgroundColor: '#1f1f1f' }, 'map');
   try {
     const prepare = async () => {
       await win.loadAt2x(INDEX, HERO_W);
-      await win.waitFor('Web app ready', `!!document.querySelector('.node') && !!document.querySelector('.proto button')`);
+      await win.w.webContents.insertCSS('.tree{display:none!important}');
+      await win.waitFor('demo ready', `!!document.querySelector('.node') && !!document.querySelector('.proto button')`);
       if (await win.js(`document.hidden`)) {
         throw new Error('Offscreen map window reports document.hidden === true; demo loop would pause.');
       }
       await win.clickButton('Dark', { scope: "document.querySelector('.proto')", exact: true });
       await win.waitFor('map dark theme', `document.documentElement.dataset.theme === 'dark'`);
 
-      const tab = await win.js(`document.querySelector('button.tab[aria-selected="true"]')?.textContent?.trim() ?? ''`);
-      if (!tab.startsWith('Web app')) {
-        throw new Error(`Expected Web app to open first in demo mode, got ${JSON.stringify(tab)}`);
-      }
+      // Switch to the busy AI agent project (two parallel tasks, nested subagents, two shared chats, pending permission).
+      await win.clickButton('AI agent', { scope: "document.querySelector('.tabs')" });
+      await win.waitFor(
+        'AI agent active with both shared chats',
+        `document.querySelector('button.tab[aria-selected="true"]')?.textContent?.trim().startsWith('AI agent') &&
+         [...document.querySelectorAll('.node .nb strong')].some((el) => el.textContent.trim() === 'Trace guide') &&
+         [...document.querySelectorAll('.node .nb strong')].some((el) => el.textContent.trim() === 'Code guide')`,
+      );
 
       if (await win.js(`!!document.querySelector('.log:not(.shut) header')`)) {
         await win.js(`document.querySelector('.log header').click()`);
         await win.waitFor('Messages shut', `!!document.querySelector('.log.shut')`);
       }
 
-      // Wait for ResizeObserver + React to absorb the zoomed viewport and shut Messages height BEFORE clicking Fit.
-      const minMapH = HERO_H - 140;
-      await win.waitFor('map resized after Messages shut', `(document.querySelector('.map')?.getBoundingClientRect().height ?? 0) >= ${minMapH}`);
+      // Wait for ResizeObserver + React to apply hidden sidebar and shut Messages BEFORE clicking Fit.
+      await win.waitFor(
+        'map resized to full width and shut height',
+        `(() => {
+          const r = document.querySelector('.map')?.getBoundingClientRect();
+          return !!r && r.width >= ${HERO_W - 4} && r.height >= ${HERO_H - 140};
+        })()`,
+      );
       await win.nextPaint();
       await win.nextPaint();
 
@@ -361,9 +378,8 @@ async function captureLiveMapFrames() {
         );
       };
       await fitAndSettle();
-      // If ResizeObserver updated right as Fit ran, press Fit once more after paint settles.
       const minCardW = await win.js(`Math.min(...[...document.querySelectorAll('.node')].map((n) => n.getBoundingClientRect().width))`);
-      if (minCardW < 200) {
+      if (minCardW < 190) {
         await win.nextPaint();
         await fitAndSettle();
       }
@@ -371,36 +387,47 @@ async function captureLiveMapFrames() {
       await win.nextPaint();
     };
 
+    const hasPill = (needle) =>
+      `[...document.querySelectorAll('.pill')].some((p) => ((p.getAttribute('title') || '') + ' ' + p.textContent).includes(${JSON.stringify(needle)}))`;
+
     await prepare();
-    // If step 0 already fired during cold boot, reload once (log:shut persists in this partition).
-    if (await win.js(`[...document.querySelectorAll('.pill')].some((p) => p.textContent.includes('Looks good'))`)) {
+    // If live[2] already ran during a slow boot, reload once (log:shut persists in this partition).
+    if (await win.js(hasPill('Do tool timeouts'))) {
       await prepare();
     }
 
-    // Strict framing checks: >=200 CSS px cards, <=40 CSS px empty map under the task, natural top margin, nothing clipped.
+    // Verify all tasks, cards, shared chats and status-bar limits fit unclipped with minimal wasted space.
     const heroCheck = await win.js(`(() => {
       const map = document.querySelector('.map')?.getBoundingClientRect();
       const st = document.querySelector('.status')?.getBoundingClientRect();
       const tools = document.querySelector('.tools')?.getBoundingClientRect();
       if (!map || !st || !tools) return { ok: false, why: 'Missing .map, .status, or .tools' };
-      const names = ['Lead', 'Coder', 'Reviewer', 'Codebase guide'];
-      for (const name of names) {
-        const el = [...document.querySelectorAll('.node')].find((n) => n.querySelector('.nb strong')?.textContent?.trim() === name);
-        if (!el) return { ok: false, why: 'Missing card: ' + name };
-        const r = el.getBoundingClientRect();
-        if (r.width < 200) return { ok: false, why: 'Card too small (' + Math.round(r.width) + 'px < 200px): ' + name };
+      const nodes = [...document.querySelectorAll('.node')];
+      if (nodes.length < 9) return { ok: false, why: 'Expected 9 cards in AI agent, got ' + nodes.length };
+      for (const n of nodes) {
+        const name = n.querySelector('.nb strong')?.textContent?.trim() ?? '?';
+        const r = n.getBoundingClientRect();
+        if (r.width < 190) return { ok: false, why: 'Card too small (' + Math.round(r.width) + 'px < 190px): ' + name };
         if (r.left < map.left - 1 || r.right > map.right + 1 || r.top < map.top - 1 || r.bottom > map.bottom + 1) {
           return { ok: false, why: 'Card clipped: ' + name + ' ' + JSON.stringify(r) };
         }
       }
-      const reg = document.querySelector('section.region')?.getBoundingClientRect();
-      if (!reg || reg.left < map.left - 1 || reg.right > map.right + 1) {
-        return { ok: false, why: 'Task region clipped: ' + JSON.stringify(reg) };
+      const regs = [...document.querySelectorAll('section.region')];
+      if (regs.length < 2) return { ok: false, why: 'Expected 2 task regions in AI agent' };
+      const minTop = Math.min(...regs.map((el) => el.getBoundingClientRect().top));
+      if (minTop - map.top > 40) return { ok: false, why: 'Too much empty map at top (' + Math.round(minTop - map.top) + 'px)' };
+      for (const el of regs) {
+        const r = el.getBoundingClientRect();
+        if (r.left < map.left - 1 || r.right > map.right + 1) return { ok: false, why: 'Task region clipped: ' + JSON.stringify(r) };
       }
-      const topGap = reg.top - map.top;
-      if (topGap > 32) return { ok: false, why: 'Too much empty map above task (' + Math.round(topGap) + 'px > 32px)' };
-      const underTask = tools.top - reg.bottom;
-      if (underTask > 40) return { ok: false, why: 'Too much empty map under task (' + Math.round(underTask) + 'px > 40px)' };
+      const pills = [...document.querySelectorAll('.pill')];
+      const paths = [...document.querySelectorAll('.world svg.lines path')];
+      const maxBot = Math.max(
+        ...nodes.map((el) => el.getBoundingClientRect().bottom),
+        ...pills.map((el) => el.getBoundingClientRect().bottom),
+        ...paths.map((el) => el.getBoundingClientRect().bottom),
+      );
+      if (tools.top - maxBot > 60) return { ok: false, why: 'Too much empty map at bottom (' + Math.round(tools.top - maxBot) + 'px)' };
       const lims = [...document.querySelectorAll('.status .lim')].map((el) => el.getBoundingClientRect());
       if (lims.length < 3 || lims.some((r) => r.top >= st.bottom - 2 || r.right > window.innerWidth + 1)) {
         return { ok: false, why: 'Account limits wrapped or clipped on status bar' };
@@ -414,8 +441,7 @@ async function captureLiveMapFrames() {
     let frameIdx = 0;
     const snapFrame = async (durationMs) => {
       const name = `frame-${String(frameIdx++).padStart(3, '0')}.png`;
-      // Keep full 2x (1660 px wide) so cards stay Retina-sharp at 830 px; WebP delta frames stay well under 1.5 MB.
-      const shot = await win.captureCssRect(heroRect, { resizeWidth: HERO_W * SCALE });
+      const shot = await win.captureCssRect(heroRect, { resizeWidth: HERO_OUT_W });
       frames.push({ name, durationMs, ...shot });
     };
 
@@ -426,24 +452,29 @@ async function captureLiveMapFrames() {
 
     const captureFlight = async (label) => {
       let lastPos = '';
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 14; i++) {
         const pos = await win.js(`(() => {
           const c = document.querySelector('.world svg.lines circle');
           if (!c) return null;
+          if (!c.hasAttribute('cx') || !c.hasAttribute('cy')) return 'pending';
           return Math.round(Number(c.getAttribute('cx'))) + ',' + Math.round(Number(c.getAttribute('cy')));
         })()`);
-        if (!pos) break;
+        if (pos === null) break;
+        if (pos === 'pending') {
+          await win.js(`new Promise((r) => requestAnimationFrame(() => r(true)))`);
+          continue;
+        }
         if (pos !== lastPos) {
           lastPos = pos;
-          await snapFrame(95);
+          await snapFrame(110);
         }
         await win.js(`new Promise((resolve) => {
           const start = performance.now();
           const tick = () => {
             const c = document.querySelector('.world svg.lines circle');
             if (!c) return resolve(true);
-            const cur = Math.round(Number(c.getAttribute('cx'))) + ',' + Math.round(Number(c.getAttribute('cy')));
-            if ((cur !== ${JSON.stringify(pos)} && performance.now() - start >= 75) || performance.now() - start >= 180) return resolve(true);
+            const cur = c.hasAttribute('cx') ? Math.round(Number(c.getAttribute('cx'))) + ',' + Math.round(Number(c.getAttribute('cy'))) : 'pending';
+            if ((cur !== 'pending' && cur !== ${JSON.stringify(pos)} && performance.now() - start >= 105) || performance.now() - start >= 200) return resolve(true);
             requestAnimationFrame(tick);
           };
           requestAnimationFrame(tick);
@@ -452,30 +483,27 @@ async function captureLiveMapFrames() {
       await win.waitFor(`${label} dot finished`, `!document.querySelector('.world svg.lines circle')`, 5_000);
     };
 
-    // Frame 0: initial resting state on Web app before step 0 fires.
-    await snapFrame(900);
+    const steps = [
+      { label: 'Eval lead -> Trace guide', needle: 'Do tool timeouts', holdMs: 700, waitMs: 20_000 },
+      { label: 'Trace guide -> Eval lead', needle: 'Mostly on web fetches', holdMs: 800, waitMs: 12_000 },
+      { label: 'Lead -> Code guide', needle: 'Does any tool mutate', holdMs: 700, waitMs: 12_000 },
+      { label: 'Code guide -> Lead', needle: 'Only registerPluginTools', holdMs: 800, waitMs: 12_000 },
+      { label: 'Lead -> Eval lead', needle: 'Does sorting tool names', holdMs: 1500, waitMs: 12_000 },
+    ];
 
-    // Step 0: Reviewer answers Coder ("Looks good. Disabled buttons pass contrast now.").
-    await win.waitFor(
-      'Web app step 0 (Reviewer answers Coder)',
-      `!!document.querySelector('.world svg.lines circle') || [...document.querySelectorAll('.pill')].some((p) => p.textContent.includes('Looks good'))`,
-      12_000,
-    );
-    if (!reducedMotion) await captureFlight('step 0');
-    await win.waitFor('step 0 pill updated', `[...document.querySelectorAll('.pill')].some((p) => p.textContent.includes('Looks good'))`, 5_000);
-    await win.nextPaint();
-    await snapFrame(1100);
-
-    // Step 1: Coder tells Lead ("Reviewer signed off. Dark mode is ready to merge.").
-    await win.waitFor(
-      'Web app step 1 (Coder tells Lead)',
-      `!!document.querySelector('.world svg.lines circle') || [...document.querySelectorAll('.pill')].some((p) => p.textContent.includes('Reviewer signed off'))`,
-      12_000,
-    );
-    if (!reducedMotion) await captureFlight('step 1');
-    await win.waitFor('step 1 pill updated', `[...document.querySelectorAll('.pill')].some((p) => p.textContent.includes('Reviewer signed off'))`, 5_000);
-    await win.nextPaint();
-    await snapFrame(1800);
+    // Capture resting frame right before the first AI agent live message fires, then record ~10 s across all 5 flights.
+    await snapFrame(650);
+    for (const s of steps) {
+      await win.waitFor(
+        `AI agent live step (${s.label})`,
+        `!!document.querySelector('.world svg.lines circle') || ${hasPill(s.needle)}`,
+        s.waitMs,
+      );
+      if (!reducedMotion) await captureFlight(s.label);
+      await win.waitFor(`pill updated (${s.label})`, hasPill(s.needle), 5_000);
+      await win.nextPaint();
+      await snapFrame(s.holdMs);
+    }
 
     win.assertNoErrors('live map');
     return { frames, heroRect };
@@ -507,7 +535,7 @@ app.whenReady().then(async () => {
 
     fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
     fs.mkdirSync(FRAMES_DIR, { recursive: true });
-    const argsLines = ['-min_size', '-mixed', '-q', '82', '-loop', '0'];
+    const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
     for (const f of liveMap.frames) {
       const file = path.join(FRAMES_DIR, f.name);
       fs.writeFileSync(file, f.buf);
@@ -517,7 +545,8 @@ app.whenReady().then(async () => {
     const argsPath = path.join(FRAMES_DIR, 'args.txt');
     fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
     const f0 = liveMap.frames[0];
-    console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px) in ${FRAMES_DIR}`);
+    const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
+    console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
 
     clearTimeout(watchdog);
     cleanup();

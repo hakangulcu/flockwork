@@ -2,13 +2,17 @@
 
 A Mac app that runs your Claude Code and Gemini (Antigravity) chats side by side on a live map, lets them ask each other, and keeps each task's code edits on its own git branch.
 
+![Four tasks running in parallel with their own teams on separate branches, a band of shared chats in the middle that all tasks ask, and teams asking each other](docs/many-at-once.png)
+
+Several tasks run at the same time, each with its own team, branch and worktree. Shared chats read the codebase or traces once and answer every task, across projects too as your rules allow.
+
+Teams ask each other directly when their work overlaps, instead of passing context through you. You answer when a chat needs you, and merging stays yours (pushing too, unless allowed in Rules).
+
+## One task, close up
+
 ![Add dark mode on task/add-dark-mode: Lead on Claude Work manages Coder on Claude Personal and Reviewer on Gemini as they message each other](docs/what-it-does.png)
 
-## Many tasks at once
-
-![Three tasks running in parallel on separate branches — Add dark mode, Fix flaky login test with two subagents, and Add evals for tool calls — all asking the shared Codebase guide chat](docs/many-at-once.png)
-
-Several tasks run at the same time, each with its own team, branch and worktree so they stay out of each other's way. A shared chat learns the codebase once and answers all of them, across projects too as your rules allow. One view shows which chat needs you.
+Inside a task, one coder chat writes code in the task's worktree; the lead and reviewer have edit tools off, including in their subagents.
 
 ## Why several chats, and when a subagent
 
@@ -20,7 +24,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 
 ## In the app
 
-![Live map of Web app in demo mode showing Add dark mode and Codebase guide, with messages moving between Reviewer, Coder and Lead](docs/map-live.webp)
+![Live map of AI agent in demo mode: Cut token cost and Add evals for tool calls running in parallel with nested subagents, a waiting permission, shared Trace guide and Code guide chats, and messages travelling between tasks and shared chats](docs/map-live.webp)
 
 *Demo data (`npm run app -- --demo`), not real chats.*
 

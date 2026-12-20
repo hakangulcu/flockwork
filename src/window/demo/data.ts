@@ -268,6 +268,7 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-traces', 'Trace guide', 'acc-work', 'p-ai', null, null, 'sonnet-5.5', 'medium', 'idle', 25, 'eval logs, token traces', {
       needs: [{ id: 'need-1', what: 'Set EVAL_API_KEY in .env so I can run the live eval set', mergeOf: null, at: ago(4) }],
     }),
+    chat('c-cguide', 'Code guide', 'acc-personal', 'p-ai', null, null, 'sonnet-5.5', 'medium', 'idle', 32, 'agent architecture, tool registry, runner mocks'),
     // Docs
     chat('c-dlead', 'Docs lead', 'acc-personal', 'p-docs', 't-docs', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'quickstart guide, CLI flags', {
       waitingFor: 'c-elead',
@@ -354,22 +355,43 @@ export function makeDemo(now = Date.now()): DemoData {
     msg('c-tlead', 'c-tcode', 'tell', 'Sort tool names before caching. Otherwise the cache misses every turn.', 14, {
       reason: 'Same files, already open.',
     }),
-    msg('c-tcode', 'c-tres', 'ask', 'Which tool schema is the largest? I want to trim that one first.', 6, {
+    msg('c-tcode', 'c-tres', 'ask', 'Which tool schema is the largest? I want to trim that one first.', 8, {
       id: 'ask-schema',
       status: 'delivered',
       summary: 'Which tool schema uses the most tokens?',
       reason: 'It already profiled the tool schemas.',
     }),
+    msg('c-ecode', 'c-erev', 'ask', 'Check the new tool mock cases. Only evals/tools.test.ts changed.', 7, {
+      id: 'ask-evals',
+      status: 'delivered',
+    }),
     msg('c-elead', 'c-traces', 'ask', 'Which tool calls fail most often in recent traces?', 11, {
       id: 'ask-fails',
       reason: 'It has the eval logs open.',
     }),
-    msg('c-traces', 'c-elead', 'answer', 'Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.', 8, {
+    msg('c-traces', 'c-elead', 'answer', 'Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.', 6, {
       replyTo: 'ask-fails',
     }),
-    msg('c-ecode', 'c-erev', 'ask', 'Check the new tool mock cases. Only evals/tools.test.ts changed.', 7, {
-      id: 'ask-evals',
-      status: 'delivered',
+    msg('c-tres', 'c-traces', 'ask', 'What is the median input prompt size across recent traces?', 9, {
+      id: 'ask-size',
+      reason: 'It reads the token traces.',
+    }),
+    msg('c-traces', 'c-tres', 'answer', '18.4k tokens per turn; 41% is tool schemas.', 5, {
+      replyTo: 'ask-size',
+    }),
+    msg('c-ecode', 'c-cguide', 'ask', 'How does the runner mock tool calls in tests?', 7, {
+      id: 'ask-mock',
+      reason: 'It knows the agent codebase.',
+    }),
+    msg('c-cguide', 'c-ecode', 'answer', 'Pass a map to createRunner; see evals/stub.ts.', 4, {
+      replyTo: 'ask-mock',
+    }),
+    msg('c-tlead', 'c-cguide', 'ask', 'Where are tool schemas registered before a turn?', 6, {
+      id: 'ask-reg',
+      reason: 'It knows the agent codebase.',
+    }),
+    msg('c-cguide', 'c-tlead', 'answer', 'In src/agent/registry.ts, loaded once at startup.', 3, {
+      replyTo: 'ask-reg',
     }),
     msg('user', 'c-elead', 'user', 'task/add-evals-for-tool-calls was merged into main. "Merge the evals task" is done: go on.', 2, { byApp: true }),
     // Docs & cross-project ask to AI agent
@@ -379,7 +401,7 @@ export function makeDemo(now = Date.now()): DemoData {
     msg('c-dlead', 'c-dcode', 'tell', 'Update the quickstart examples to the new --model flag.', 19, {
       reason: 'It owns quickstart.md.',
     }),
-    msg('c-dlead', 'c-elead', 'ask', 'Which env var sets the model in the new eval runner? The quickstart still lists the old one.', 4, {
+    msg('c-dlead', 'c-elead', 'ask', 'Which env var sets the model in the new eval runner? The quickstart still lists the old one.', 12, {
       id: 'ask-env',
       status: 'delivered',
     }),
@@ -397,6 +419,9 @@ export function makeDemo(now = Date.now()): DemoData {
     pair('c-tlead', 'c-tskep', 1),
     pair('c-tlead', 'c-tcode', 2),
     pair('c-elead', 'c-traces', 2),
+    pair('c-tres', 'c-traces', 1),
+    pair('c-tlead', 'c-cguide', 1),
+    pair('c-ecode', 'c-cguide', 1),
     pair('c-dlead', 'c-dcode', 1),
   ];
 
@@ -526,7 +551,13 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-ecode', 30, me('Eval runner fixtures are ready.'), end());
   say('c-erev', 7, from('c-ecode', 'Check the new tool mock cases. Only evals/tools.test.ts changed.'), me('No open notes.'), end());
   say('c-traces', 11, from('c-elead', 'Which tool calls fail most often in recent traces?'));
-  say('c-traces', 8, me('Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.'), end());
+  say('c-traces', 6, me('Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.'), end());
+  say('c-traces', 9, from('c-tres', 'What is the median input prompt size across recent traces?'));
+  say('c-traces', 5, me('18.4k tokens per turn; 41% is tool schemas.'), end());
+  say('c-cguide', 7, from('c-ecode', 'How does the runner mock tool calls in tests?'));
+  say('c-cguide', 4, me('Pass a map to createRunner; see evals/stub.ts.'), end());
+  say('c-cguide', 6, from('c-tlead', 'Where are tool schemas registered before a turn?'));
+  say('c-cguide', 3, me('In src/agent/registry.ts, loaded once at startup.'), end());
 
   // Docs transcripts
   say('c-dlead', 25, you('Update the quickstart for the new CLI flags. Ask AI agent which env var the eval runner expects.'));
@@ -586,6 +617,25 @@ export function makeDemo(now = Date.now()): DemoData {
       m('c-traces', 'c-elead', 'answer', 'Mostly on web fetches over 10 seconds, not file reads.', null, { replyTo: 'live-timeout' }),
       as('c-traces', 'idle'),
       t('c-traces', me('Mostly on web fetches over 10 seconds, not file reads.')),
+    ],
+    [
+      m('c-tlead', 'c-cguide', 'ask', 'Does any tool mutate its schema at runtime?', 'It knows the tool registry.', { id: 'live-mutate' }),
+      as('c-cguide', 'working'),
+      t('c-cguide', tool('live-cg', 'Grep', { pattern: 'registerTool', path: 'src/agent' })),
+    ],
+    [
+      m('c-cguide', 'c-tlead', 'answer', 'Only registerPluginTools, once on load. Safe to cache after that.', null, { replyTo: 'live-mutate' }),
+      as('c-cguide', 'idle'),
+      t('c-cguide', me('Only registerPluginTools, once on load. Safe to cache after that.')),
+    ],
+    [
+      m('c-tlead', 'c-elead', 'ask', 'Does sorting tool names break any eval fixture?', 'Eval lead owns the tool-call suite.', { id: 'live-sort' }),
+      as('c-elead', 'working'),
+      t('c-elead', me('Checking sorted tool order against the eval fixtures.')),
+    ],
+    [
+      m('c-elead', 'c-tlead', 'answer', 'All 30 fixtures pass with sorted tools.', null, { replyTo: 'live-sort' }),
+      t('c-elead', me('All 30 fixtures pass with sorted tools.')),
     ],
     [m('c-tres', 'c-tcode', 'answer', 'search_code is the largest at 1,800 tokens. Trim its examples first.', null, { replyTo: 'ask-schema' })],
     [
