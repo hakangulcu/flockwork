@@ -52,6 +52,8 @@ export interface StartOptions {
   // stay allowed.
   readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
+  // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
+  forkSession?: boolean;
   // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the
   // session's total, so the first turn costs only what it adds.
   sessionCostUsd?: number;

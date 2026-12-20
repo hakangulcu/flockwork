@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /* ---------- basics ---------- */
 
@@ -68,6 +68,9 @@ export interface AccountLimits {
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
   reported?: boolean; // false: this account's CLI cannot report limits at all
+  // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
+  blockedUntil?: IsoTime | null;
+  blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
 }
 
 /* ---------- projects and tasks ---------- */
@@ -222,6 +225,14 @@ export interface UserNeed {
   at: IsoTime;
 }
 
+// Recorded when a chat moved from another account: shown as a subtle mark on its card while recent.
+export interface ChatMoved {
+  fromAccountId: Id;
+  at: IsoTime;
+  why: 'limit' | 'user';
+  mode: 'fork' | 'brief';
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -281,6 +292,7 @@ export interface Chat {
   // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
+  moved?: ChatMoved | null;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
@@ -426,6 +438,14 @@ export interface LiveText {
 
 export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
 
+export type LimitHandoverMode = 'off' | 'most_weekly' | 'order';
+
+// What to do when a chat's account hits its limit. Nothing moves automatically unless mode !== 'off' and accounts is non-empty.
+export interface LimitHandoverRule {
+  mode: LimitHandoverMode;
+  accounts: Id[]; // accounts that may take over; order matters in 'order' mode and as tie-breaker
+}
+
 export interface RuleSet {
   scope: RuleScope;
   allowedAccounts: Id[] | null; // null = no restriction at this level
@@ -434,6 +454,7 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
+  handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
@@ -567,6 +588,8 @@ export type WindowCommandBody =
   | { type: 'set_model'; chatId: Id; model: string }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
+  // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.
+  | { type: 'move_chat_account'; chatId: Id; accountId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told

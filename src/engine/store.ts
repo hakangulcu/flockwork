@@ -76,7 +76,24 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE told_rules (chat_id TEXT PRIMARY KEY, text TEXT NOT NULL);
   `,
+  // Pending account/folder handover state (staged fork copy and/or handover brief), kept out of snapshots.
+  `
+  CREATE TABLE chat_handoff (chat_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  `,
 ];
+
+export interface ForkHandoff {
+  sourceAccountId: Id;
+  sourceSessionId: string;
+  sourcePath: string | null; // original .jsonl, never deleted by this app
+  stagedPath: string | null; // staged copy written by this app, deleted once forked or cancelled
+  forkedSessionId?: string; // new session id emitted by the CLI; kept until its .jsonl is on disk
+}
+
+export interface ChatHandoff {
+  fork?: ForkHandoff;
+  brief?: string;
+}
 
 export function scopeKey(scope: RuleScope): string {
   if (scope.level === 'app') return 'app';
@@ -201,6 +218,18 @@ export class Store {
 
   putToldRules(chatId: Id, text: string): void {
     this.db.prepare('INSERT OR REPLACE INTO told_rules (chat_id, text) VALUES (?, ?)').run(chatId, text);
+  }
+
+  handoff(chatId: Id): ChatHandoff | undefined {
+    return parse<ChatHandoff>(this.db.prepare('SELECT data FROM chat_handoff WHERE chat_id = ?').get(chatId) as Row | undefined);
+  }
+
+  putHandoff(chatId: Id, handoff: ChatHandoff): void {
+    this.db.prepare('INSERT OR REPLACE INTO chat_handoff (chat_id, data) VALUES (?, ?)').run(chatId, JSON.stringify(handoff));
+  }
+
+  dropHandoff(chatId: Id): void {
+    this.db.prepare('DELETE FROM chat_handoff WHERE chat_id = ?').run(chatId);
   }
 
   /* messages */
@@ -374,5 +403,27 @@ export class Store {
         .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?')
         .all(chatId, afterSeq, limit) as Row[]
     ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+  }
+
+  // The newest `limit` transcript events of a chat, oldest first.
+  lastTranscriptEvents(chatId: Id, limit: number): TranscriptEvent[] {
+    return (
+      this.db
+        .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT ?')
+        .all(chatId, limit) as Row[]
+    )
+      .map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }))
+      .reverse();
+  }
+
+  // The newest `limit` messages to or from a chat (excluding shell output), oldest first.
+  recentMessagesOf(chatId: Id, limit: number): Message[] {
+    return (
+      this.db
+        .prepare("SELECT data FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND kind <> 'shell' ORDER BY seq DESC LIMIT ?")
+        .all(chatId, chatId, limit) as Row[]
+    )
+      .map((r) => parse<Message>(r)!)
+      .reverse();
   }
 }

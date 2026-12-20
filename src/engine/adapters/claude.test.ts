@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claudeEnv } from './claude-common.js';
+import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
+import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -723,5 +724,132 @@ describe('claude adapter', () => {
     } finally {
       process.env = keep;
     }
+  });
+
+  it('prepareFork stages a copy for another account or folder without overwriting, and removeStagedFork only deletes what it wrote', () => {
+    const home = tempDir();
+    const srcRoot = path.join(home, '.claude');
+    const dstRoot = path.join(home, '.claude-personal');
+    const cwdA = path.join(home, 'repo');
+    const cwdB = path.join(home, 'worktree');
+    const srcFolder = encodeClaudeFolder(cwdA);
+    const srcDir = path.join(srcRoot, 'projects', srcFolder);
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, `${SID}.jsonl`);
+    fs.writeFileSync(srcFile, '{"type":"user","message":{"role":"user","content":"hello"}}\n');
+
+    // Cross-account, same folder: copies into the exact source folder name.
+    const staged = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(staged).not.toBeNull();
+    expect(staged!.stagedPath).toBe(path.join(dstRoot, 'projects', srcFolder, `${SID}.jsonl`));
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe(fs.readFileSync(srcFile, 'utf8'));
+
+    // Never overwrites an existing file at the destination.
+    fs.writeFileSync(staged!.stagedPath!, 'existing content');
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe('existing content');
+
+    // Clean up only the staged file; source is untouched.
+    removeStagedFork(staged!.stagedPath, staged!.sourcePath);
+    expect(fs.existsSync(staged!.stagedPath!)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Cross-folder (same account): copies into encoded dstCwd folder (job 4 reuse).
+    const crossFolder = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdB });
+    expect(crossFolder!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(crossFolder!.stagedPath, crossFolder!.sourcePath);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
+    const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });
+    removeStagedFork(srcFile, srcFile);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Missing source returns null.
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'missing-id', srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+
+    // claudeArgs passes --fork-session only alongside --resume.
+    const baseOpts: StartOptions = {
+      account: account('claude'),
+      cwd: cwdA,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      readOnly: false,
+      resumeSessionId: SID,
+      forkSession: true,
+      instructions: '',
+      mcp: MCP,
+      saveImage: () => null,
+    };
+    expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
+    expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
+  });
+
+  it('costs a forked session from the source session total instead of double-charging it', async () => {
+    const newSid = '77777777-1111-4222-8333-944455556666';
+    const home = tempDir();
+    const sessions = path.join(home, '.claude', 'projects', 'p');
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(sessions, `${SID}.jsonl`), '{"type":"user"}\n');
+    const { start } = setup(
+      {
+        turns: [
+          [
+            { out: { type: 'system', subtype: 'init', session_id: newSid } },
+            result({ session_id: newSid, total_cost_usd: 0.03988 }),
+            { exit: 0 },
+          ],
+        ],
+      },
+      home,
+    );
+    const chat = await start({ resumeSessionId: SID, forkSession: true, sessionCostUsd: 0.02988 });
+    const { waitFor } = recorder(chat);
+    chat.prompt('go');
+    const end = (await waitFor((e) => e.type === 'turn_end')) as { usage: { costUsd: number | null; sessionCostUsd?: number | null } };
+    await waitFor((e) => e.type === 'exit');
+    expect(end.usage.costUsd).toBeCloseTo(0.01, 5);
+    expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
+  });
+
+  it('reads account limits via /usage with no model call or session file, ignoring per-model lines and advice', async () => {
+    const usageText = [
+      'Current session: 4% used · 46m of 5h · resets Dec 20 at 7:20pm (Europe/Brussels)',
+      'Current week (all models): 49% used · day 5 of 7 · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Current week (Fable): 3% used · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Tip: Your secret project repo could use shorter prompts.',
+    ].join('\n');
+    const { adapter, records } = setup({
+      usageStdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, num_turns: 0, result: usageText }),
+    });
+    expect(adapter.readLimits).toBeTypeOf('function');
+    const got = await adapter.readLimits!(account('claude', '~/.claude-personal'));
+    expect(got).toEqual({
+      fiveHour: { usedPct: 4, resetsAt: expect.stringMatching(/^\d{4}-12-20T18:20:00\.000Z$/) },
+      weekly: { usedPct: 49, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) },
+    });
+    const start = records().find((r) => r.kind === 'start');
+    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
+    const usage = records().find((r) => r.kind === 'usage');
+    expect(usage.stdin.trim()).toBe('/usage');
+
+    // Edge cases: Dec -> Jan year rollover, no active 5h session -> 0%, signed out -> null, unknown command -> 'unsupported', unknown tz -> null reset.
+    const dec29 = Date.parse('2026-12-29T12:00:00Z');
+    expect(parseClaudeReset('Jan 3 at 9pm (Europe/Brussels)', dec29)).toBe('2027-01-03T20:00:00.000Z');
+    expect(parseClaudeReset('Dec 20 at 7:20pm (Not/A_Zone)', dec29)).toBeNull();
+    expect(parseClaudeReset('Dec 20 at 7:20pm', dec29)).toBeNull();
+
+    const noFiveHour = parseClaudeUsageJson(
+      JSON.stringify({ result: 'Current week (all models): 100% used · resets Jan 3 at 9pm (Europe/Brussels)\nCurrent week (Fable): 3% used' }),
+      dec29,
+    );
+    expect(noFiveHour).toEqual({
+      fiveHour: { usedPct: 0, resetsAt: null },
+      weekly: { usedPct: 100, resetsAt: '2027-01-03T20:00:00.000Z' },
+    });
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
   });
 });

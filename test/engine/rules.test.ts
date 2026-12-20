@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RuleSet } from '../../src/shared/protocol.js';
+import type { Chat, RuleSet } from '../../src/shared/protocol.js';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness, type Script, type ToolReply } from './harness.js';
 
 let h: Harness;
@@ -639,5 +643,672 @@ describe('account models', () => {
     slow.open();
     await probing;
     expect(shown()).toContain('Gemini');
+  });
+});
+
+describe('moving a chat to another account', () => {
+  const writeClaudeTranscript = (home: string, configDir: string | null, cwd: string, sessionId: string, content = '{"type":"user","message":{"role":"user","content":"hi"}}\n') => {
+    const dir = path.join(claudeConfigRoot({ configDir }, home), 'projects', encodeClaudeFolder(cwd));
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${sessionId}.jsonl`);
+    fs.writeFileSync(file, content);
+    return file;
+  };
+
+  it('Claude to Claude stages a fork copy, suppresses the screen-switch note, deletes only the staged copy on fork, and survives restart', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.setup({ Chat: 'Claude Work' });
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'first turn' });
+    const oldSessionId = await h.waitFor(() => (h.chat('Chat').lastTurnAt ? h.chat('Chat').sessionId : null), 'first turn done');
+    const chatId = h.chat('Chat').id;
+    const srcFile = writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, oldSessionId);
+
+    const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(moved.accountId).toBe(h.account('Claude Personal').id);
+    expect(moved.sessionId).toBeNull();
+    expect(moved.commands).toEqual([]);
+    expect(moved.warmUntil).toBeNull();
+    expect(moved.moved).toMatchObject({ fromAccountId: h.account('Claude Work').id, why: 'user', mode: 'fork' });
+
+    const stagedFile = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', encodeClaudeFolder(moved.cwd), `${oldSessionId}.jsonl`);
+    expect(fs.existsSync(stagedFile)).toBe(true);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Persisted in chat_handoff (schema v8): survives an engine restart before the next turn.
+    const dataDir = h.dataDir;
+    await h.close(true);
+    const checkStore = new Store(dataDir);
+    expect(checkStore.schemaVersion).toBe(8);
+    expect(checkStore.handoff(chatId)?.fork?.stagedPath).toBe(stagedFile);
+    checkStore.close();
+
+    h = await startHarness({
+      dataDir,
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.cmd({ type: 'send', chatId, text: 'after move' });
+    const newSessionId = await h.waitFor(() => h.chat('Chat').sessionId, 'forked session id');
+    expect(newSessionId).not.toBe(oldSessionId);
+    const startOpts = h.claude.started.at(-1)!.options;
+    expect(startOpts.resumeSessionId).toBe(oldSessionId);
+    expect(startOpts.forkSession).toBe(true);
+    // Wait for turn end so the forked .jsonl is written and the staged copy is cleaned up.
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('after move') && t.result), 'forked turn done');
+    // Staged copy was deleted once the forked .jsonl existed; source was never touched.
+    expect(fs.existsSync(stagedFile)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notes.some((t) => t?.includes('Moved from Claude Work to Claude Personal') && t.includes('Session copied.') && t.includes('Now on '))).toBe(true);
+    expect(notes.some((t) => t?.includes('You went to another session on its screen'))).toBe(false);
+  });
+
+  it('a forked chat killed before its new .jsonl is on disk forks again, and cleans up staged copy across restart', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+    ];
+    h = await startHarness({ accounts });
+    await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+    h.claude.turnUsage = { costUsd: 0.02988, sessionCostUsd: 0.02988 };
+    await h.cmd({ type: 'send', chatId, text: 'first' });
+    const oldSessionId = await h.waitFor(() => (h.chat('Chat').lastTurnAt ? h.chat('Chat').sessionId : null), 'first turn');
+    writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, oldSessionId);
+
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    const stagedFile = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', encodeClaudeFolder(h.chat('Chat').cwd), `${oldSessionId}.jsonl`);
+    expect(fs.existsSync(stagedFile)).toBe(true);
+
+    // Hold the first forked turn AFTER the session event and BEFORE turn_end writes the new .jsonl.
+    const hold = gate();
+    h.scripts.set('Chat', async () => {
+      await hold.promise;
+      return 'never';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'second' });
+    const killedSessionId = await h.waitFor(() => h.chat('Chat').sessionId, 'fork session event');
+    expect(killedSessionId).not.toBe(oldSessionId);
+    // Fault 2: forked start must receive the source session's stored cost total.
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBe(0.02988);
+    // Fault 1: new .jsonl is not on disk yet, so staged copy must still exist.
+    expect(fs.existsSync(stagedFile)).toBe(true);
+
+    // Hard kill before the CLI writes the new .jsonl.
+    h.proc('Chat').emit({ type: 'exit', code: null, signal: 'SIGKILL', error: 'killed' });
+    await h.waitFor(() => h.chat('Chat').state === 'crashed', 'crashed');
+    expect(fs.existsSync(stagedFile)).toBe(true);
+
+    // Next start must fork again from oldSessionId instead of resuming the nonexistent killedSessionId.
+    h.scripts.set('Chat', () => 'recovered');
+    await h.cmd({ type: 'send', chatId, text: 'try again' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.result === 'recovered'), 'recovered turn');
+    const retryOpts = h.claude.started.at(-1)!.options;
+    expect(retryOpts.resumeSessionId).toBe(oldSessionId);
+    expect(retryOpts.forkSession).toBe(true);
+    expect(retryOpts.sessionCostUsd).toBe(0.02988);
+    // Now the new .jsonl IS on disk, so the staged copy is gone.
+    expect(fs.existsSync(stagedFile)).toBe(false);
+
+    // Also verify cleanup across an app restart when the new .jsonl appears on disk while closed.
+    const latestSid = h.chat('Chat').sessionId!;
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Work').id });
+    const stagedBack = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.chat('Chat').cwd), `${latestSid}.jsonl`);
+    expect(fs.existsSync(stagedBack)).toBe(true);
+    const hold2 = gate();
+    h.scripts.set('Chat', async () => {
+      await hold2.promise;
+      return 'later';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'closing mid-fork' });
+    const midSid = await h.waitFor(() => h.chat('Chat').sessionId, 'second fork session event');
+    const dataDir = h.dataDir;
+    await h.close(true);
+    // CLI wrote the new .jsonl while ending cleanly; next engine startup cleans up stagedBack.
+    writeClaudeTranscript(dataDir, null, h.repo, midSid);
+    h = await startHarness({ dataDir, accounts });
+    expect(fs.existsSync(stagedBack)).toBe(false);
+  });
+
+  it('cross-provider move injects the handover brief once on success, keeps it on failure, and falls back when fork target already exists', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+    await h.cmd({ type: 'send', chatId, text: 'remember the token bug' });
+    const sid = await h.waitFor(() => (h.chat('Chat').lastTurnAt ? h.chat('Chat').sessionId : null), 'first turn');
+    const srcFile = writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, sid);
+
+    // Pre-existing file at destination: prepareFork refuses to overwrite and falls back to brief without deleting it.
+    const existingDst = writeClaudeTranscript(h.dataDir, '~/.claude-personal', h.chat('Chat').cwd, sid, 'do not touch\n');
+    const fallback = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(fallback.moved?.mode).toBe('brief');
+    expect(fs.readFileSync(existingDst, 'utf8')).toBe('do not touch\n');
+
+    // Move to Gemini: cross-provider brief with factual summary, cleared only after the model takes up the turn.
+    const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
+    expect(moved.accountId).toBe(h.account('Gemini').id);
+    expect(moved.contextTokens).toBeNull();
+    expect(moved.imageInput).toBeNull();
+    expect(moved.moved).toMatchObject({ fromAccountId: h.account('Claude Personal').id, why: 'user', mode: 'brief' });
+
+    // A turn that fails before works keeps the brief for the retry.
+    h.gemini.silent = true;
+    h.scripts.set('Chat', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'error', text: 'transient error' } });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'try 1' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 1') && t.result !== null), 'failed turn');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+    expect(h.turns.at(-1)!.prompt).toContain('remember the token bug');
+
+    // Next turn succeeds: brief is delivered and then cleared so the following turn does not repeat it.
+    h.gemini.silent = false;
+    h.scripts.set('Chat', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'try 2' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 2') && t.result === 'ok'), 'second turn');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+
+    await h.cmd({ type: 'send', chatId, text: 'try 3' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 3') && t.result === 'ok'), 'third turn');
+    expect(h.turns.at(-1)!.prompt).not.toContain('Summary made by Orchestrator');
+    expect(fs.existsSync(srcFile)).toBe(true);
+    expect(fs.readFileSync(existingDst, 'utf8')).toBe('do not touch\n');
+  });
+
+  it('guards in-turn, rules and openElsewhere; allows starting, stopped and account_limit chats; cleans up staged copy on move back', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    const { projectId } = await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+
+    // Refuses during an active turn, including while a question to the user is open.
+    const hold = gate();
+    h.scripts.set('Chat', async (_p, ctx) => {
+      ctx.emit({
+        type: 'item',
+        item: { type: 'question', requestId: 'q1', questions: [{ question: 'Pick one?', header: 'Q', options: [{ label: 'A', description: '' }], multiSelect: false }] },
+      });
+      await hold.promise;
+      return 'done';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'busy' });
+    await h.waitFor(() => h.chat('Chat').state === 'asked_you', 'question open');
+    await expect(h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id })).rejects.toThrow('Wait for its turn to end');
+    hold.open();
+    await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'turn ended');
+
+    // Refuses when target account is disallowed by project rules.
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedProviders: ['claude'] }) });
+    await expect(h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id })).rejects.toThrow('project rules allow only claude');
+
+    // Moving a chat at account_limit clears the limit and preserves open needs.
+    h.scripts.set('Chat', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'hit limit' });
+    await h.waitFor(() => h.chat('Chat').state === 'account_limit', 'hit limit');
+    await h.engine.toolNeedUser(chatId, { what: 'Sign in on staging' });
+    const rescued = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(rescued.state).toBe('finished_unread');
+    expect(rescued.limitResetsAt).toBeNull();
+    expect(rescued.needs).toMatchObject([{ what: 'Sign in on staging' }]);
+    // Move back to Claude Work for the stopped / staged-cleanup check.
+    h.scripts.set('Chat', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'fresh turn' });
+    await h.waitFor(() => h.chat('Chat').sessionId, 'new session on personal');
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Work').id });
+    await h.cmd({ type: 'send', chatId, text: 'back on work' });
+    await h.waitFor(() => h.chat('Chat').sessionId, 'session on work');
+
+    // Refuses when open elsewhere.
+    h.claude.existing = [
+      { accountId: h.account('Claude Work').id, sessionId: 'ext-open', cwd: h.repo, title: 'Open', model: 'sonnet', lastUsedAt: '2026-12-20T10:00:00Z', openElsewhere: true },
+    ];
+    const openExt = await h.cmd<Chat>({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Claude Work').id, sessionId: 'ext-open' });
+    await expect(h.cmd({ type: 'move_chat_account', chatId: openExt.id, accountId: h.account('Claude Personal').id })).rejects.toThrow('open elsewhere');
+
+    // Allows moving a stopped chat and keeps it stopped; moving away and back before any turn restores the original sessionId and deletes staged copy.
+    const sid = h.chat('Chat').sessionId!;
+    writeClaudeTranscript(h.dataDir, null, h.chat('Chat').cwd, sid);
+    await h.cmd({ type: 'stop_chat', chatId });
+    const toPersonal = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    expect(toPersonal.state).toBe('stopped');
+    const staged = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', encodeClaudeFolder(toPersonal.cwd), `${sid}.jsonl`);
+    expect(fs.existsSync(staged)).toBe(true);
+    const backToWork = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Claude Work').id });
+    expect(backToWork.state).toBe('stopped');
+    expect(backToWork.sessionId).toBe(sid);
+    expect(fs.existsSync(staged)).toBe(false);
+
+    // Allows moving a chat whose CLI is still starting (detaches old start and starts on the new account for queued work).
+    const slow = gate();
+    h.claude.startGate = slow.promise;
+    const starter = await h.cmd<Chat>({
+      type: 'open_chat',
+      projectId,
+      taskId: null,
+      parentId: null,
+      name: 'Starter',
+      accountId: h.account('Claude Work').id,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: 'hello after start',
+    });
+    expect(h.chat('Starter').state).toBe('starting');
+    const moving = h.cmd<Chat>({ type: 'move_chat_account', chatId: starter.id, accountId: h.account('Claude Personal').id });
+    h.claude.startGate = null;
+    slow.open();
+    const movedStarter = await moving;
+    expect(movedStarter.accountId).toBe(h.account('Claude Personal').id);
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Starter' && t.prompt.includes('hello after start') && t.result), 'queued message delivered on new account');
+    expect(h.claude.started.at(-1)!.options.account.id).toBe(h.account('Claude Personal').id);
+  });
+
+  it('auto-handover continues a cut turn without user input or duplicate work, bounces once on stale limits without looping, and respects app < project rules', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts });
+    const { projectId } = await h.setup({ A: 'Claude Work', B: 'Claude Work', Idle: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+
+    // Handover OFF by default: hitting a limit does NOT move the chat.
+    h.claude.silent = true;
+    h.scripts.set('A', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'before handover on' });
+    await h.waitFor(() => h.chat('A').state === 'account_limit', 'stays at limit when off');
+    expect(h.chat('A').accountId).toBe(workId);
+
+    // Enable handover on app level (most_weekly across all three), with Gemini reporting 80% weekly left via readLimits.
+    h.gemini.readLimits = async () => ({ fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 20, resetsAt: '2099-01-07T00:00:00Z' } });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+
+    // Cut BEFORE model work on B: auto-moves to Gemini (fresh 80% left beats unknown Personal), re-sends exact prompt once, logs in Messages, no duplicate user_text.
+    h.scripts.set('B', (prompt, ctx) => {
+      if (h.chat('B').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      return `finished on ${h.chat('B').accountId}: ${prompt}`;
+    });
+    h.gemini.silent = false;
+    await h.cmd({ type: 'send', chatId: h.chat('B').id, text: 'do the report' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'B' && t.result?.startsWith(`finished on ${gemId}`)), 'B moved and finished on Gemini');
+    expect(h.chat('B').accountId).toBe(gemId);
+    expect(h.chat('B').moved).toMatchObject({ fromAccountId: workId, why: 'limit', mode: 'brief' });
+    const bUserItems = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('B').id, afterSeq: 0 })).filter(
+      (e) => e.item.type === 'user_text' && e.item.text === 'do the report',
+    );
+    expect(bUserItems).toHaveLength(1);
+    expect(h.engine.snapshot().messages.some((m) => m.to === h.chat('B').id && m.kind === 'note' && m.status === 'delivered' && m.text.includes('Claude Work hit its limit'))).toBe(true);
+
+    // Idle chat on the now-blocked Claude Work account moves lazily on userSend!
+    h.scripts.set('Idle', () => 'lazy ok');
+    await h.cmd({ type: 'send', chatId: h.chat('Idle').id, text: 'wake up' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Idle' && t.result === 'lazy ok'), 'Idle moved lazily');
+    expect(h.chat('Idle').accountId).toBe(gemId);
+
+    // Cut MID-TURN (after works): sends continuation prompt without repeating finished work, NOT the original user prompt.
+    h.gemini.silent = false;
+    let gemHits = 0;
+    h.scripts.set('B', (prompt, ctx) => {
+      if (h.chat('B').accountId === gemId && gemHits++ === 0) {
+        ctx.emit({ type: 'works' });
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-02T00:00:00Z' });
+        return '';
+      }
+      return `continued: ${prompt}`;
+    });
+    h.claude.silent = false;
+    await h.cmd({ type: 'send', chatId: h.chat('B').id, text: 'original mid-turn job' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'B' && t.result?.startsWith('continued:')), 'B continued mid-turn on Personal');
+    expect(h.chat('B').accountId).toBe(personalId);
+    const contPrompt = h.turns.at(-1)!.prompt;
+    expect(contPrompt).toContain('Continue from where you left off without repeating work you already finished');
+    expect(contPrompt).not.toContain('\n\noriginal mid-turn job');
+
+    // Anti-bounce: when Personal ALSO rejects, all 3 accounts are now blocked/tried -> stops cleanly with "No allowed account has limit left." and never loops!
+    const turnsBefore = h.turns.length;
+    h.claude.silent = true;
+    h.scripts.set('B', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-03T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('B').id, text: 'all full now' });
+    await h.waitFor(() => h.chat('B').state === 'account_limit', 'B stopped cleanly when all full');
+    expect(h.turns.length).toBe(turnsBefore + 1); // no loop!
+    expect(h.events.some((e) => e.type === 'notify' && e.chatId === h.chat('B').id && e.body.includes('No allowed account has limit left'))).toBe(true);
+
+    // Project-level override blocks spillover even when app-level handover is on.
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, handover: { mode: 'off', accounts: [] } }) });
+    // Even if we open a chat on a fresh account and hit limit, project handover: off stops it without moving.
+    h.gemini.silent = true;
+    h.scripts.set('Idle', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-04T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Idle').id, text: 'stay put' });
+    await h.waitFor(() => h.chat('Idle').state === 'account_limit', 'project off prevents move');
+    expect(h.chat('Idle').accountId).toBe(gemId);
+  });
+
+  it('keeps an asking master waiting while its child auto-moves, moves two chats at once, stops cleanly if user stops mid-handover, and steers toolOpenChat off a full default', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts });
+    await h.setup({ Master: 'Gemini', Worker1: 'Claude Work', Worker2: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    await h.cmd({
+      type: 'set_rules',
+      rules: rules({
+        scope: { level: 'app' },
+        defaults: { accountId: workId, model: null, effort: null },
+        handover: { mode: 'order', accounts: [personalId] },
+      }),
+    });
+
+    // Two chats on Claude Work hit its limit at the same moment; Master waits on Worker1's live ask and gets its answer without failing.
+    h.claude.silent = true;
+    h.scripts.set('Worker1', (_p, ctx) => {
+      if (h.chat('Worker1').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      return 'worker1 answer after move';
+    });
+    h.scripts.set('Worker2', (_p, ctx) => {
+      if (h.chat('Worker2').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      return 'worker2 answer after move';
+    });
+    const ask1 = h.engine.toolAsk(h.chat('Master').id, { chat: 'Worker1', message: 'do job 1', reason: 'test' });
+    const send2 = h.cmd({ type: 'send', chatId: h.chat('Worker2').id, text: 'do job 2' });
+    const [reply1] = await Promise.all([ask1, send2]);
+    expect(reply1.isError).toBeFalsy();
+    expect(reply1.text).toContain('worker1 answer after move');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Worker2' && t.result === 'worker2 answer after move'), 'Worker2 moved and finished');
+    expect([h.chat('Worker1').accountId, h.chat('Worker2').accountId]).toEqual([personalId, personalId]);
+
+    // toolOpenChat without explicit account picks Personal instead of the full Work default; explicit account is not overridden.
+    const openedAuto = h.engine.toolOpenChat(h.chat('Master').id, { name: 'Helper', purpose: 'helps', reason: 'test' });
+    expect(openedAuto.isError).toBeFalsy();
+    expect(h.chat('Helper').accountId).toBe(personalId);
+    const openedExplicit = h.engine.toolOpenChat(h.chat('Master').id, { name: 'Explicit', account: 'Claude Work', purpose: 'explicit', reason: 'test' });
+    expect(openedExplicit.isError).toBeFalsy();
+    expect(h.chat('Explicit').accountId).toBe(workId);
+
+    // Stopping a chat while its handover awaits a slow limit refresh cancels the move cleanly and keeps it stopped.
+    const slow = gate();
+    h.gemini.readLimits = async () => {
+      await slow.promise;
+      return { fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    await h.cmd({
+      type: 'set_rules',
+      rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [h.account('Gemini').id] } }),
+    });
+    h.scripts.set('Worker1', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Worker1').id, text: 'hits limit then stopped' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Worker1' && t.prompt.includes('hits limit then stopped') && t.result !== null), 'limit hit');
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('Worker1').id });
+    slow.open();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(h.chat('Worker1').state).toBe('stopped');
+    expect(h.chat('Worker1').accountId).toBe(personalId);
+
+    // blockedUntil persists across an engine restart.
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ dataDir, accounts });
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === workId)?.blockedUntil).toBe('2099-01-01T00:00:00Z');
+  });
+
+  it('a failed move ends at account_limit with the reason and keeps unread work; exit between account_limit and turn_end still hands over', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+    ];
+    h = await startHarness({ accounts });
+    const { projectId } = await h.setup({ Master: 'Claude Personal', A: 'Claude Work', B: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [personalId] } }) });
+
+    // Cause moveChatAccount to throw mid-move (during await r.killed): ban Personal while A's old proc is stopping.
+    h.claude.silent = true;
+    const procA = h.proc('A');
+    const origStop = procA.stop.bind(procA);
+    procA.stop = async () => {
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: [workId] }) });
+      return origStop();
+    };
+    h.scripts.set('A', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    const ask = h.engine.toolAsk(h.chat('Master').id, { chat: 'A', message: 'do important work', reason: 'test' });
+    const reply = await ask;
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('could not move to Claude Personal');
+    // Must end in account_limit (NOT stuck in 'working'), with its reset time and unread message kept.
+    await h.waitFor(() => h.chat('A').state === 'account_limit', 'A ends at account_limit after failed move');
+    expect(h.chat('A').limitResetsAt).toBe('2099-01-01T00:00:00Z');
+    const notesA = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notesA.some((t) => t?.includes('Could not move to Claude Personal'))).toBe(true);
+
+    // Re-allow Personal for B, then simulate a process that exits right after account_limit WITHOUT emitting turn_end.
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: null }) });
+    h.claude.silent = false;
+    h.scripts.set('B', (_p, ctx) => {
+      if (h.chat('B').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        ctx.emit({ type: 'exit', code: 1, error: 'exited early' });
+        return new Promise<string>(() => {}); // never emits turn_end
+      }
+      return 'continued after early exit';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('B').id, text: 'survive early exit' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'B' && t.result === 'continued after early exit'), 'B handed over after early exit');
+    expect(h.chat('B').accountId).toBe(personalId);
+  });
+
+  it('during a merge says the merge reason instead of no limit left, and moves the coder once the merge finishes', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+    const coder = await h.cmd<Chat>({
+      type: 'open_chat',
+      projectId,
+      taskId,
+      parentId: null,
+      name: 'Coder',
+      accountId: workId,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+      coder: true,
+    });
+    await h.waitFor(() => h.chat('Coder').state === 'idle', 'coder started');
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+
+    // Hold pickNextAccount on a slow Gemini readLimits while a merge starts on the task.
+    const slow = gate();
+    h.gemini.readLimits = async () => {
+      await slow.promise;
+      return { fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    h.claude.silent = true;
+    h.scripts.set('Coder', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: coder.id, text: 'hits limit' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder' && t.result !== null), 'coder hit limit');
+
+    // Simulate an active merge on the task while handoverAfterCut is awaiting slow.promise.
+    const mergeGate = gate();
+    const landing = (h.engine as unknown as { landing: Map<string, { what: 'merge' | 'push'; stop: AbortController; done: Promise<void> }> }).landing;
+    landing.set(taskId!, { what: 'merge', stop: new AbortController(), done: mergeGate.promise });
+    slow.open();
+    await h.waitFor(() => h.chat('Coder').state === 'account_limit', 'coder held at limit during merge');
+    const notify = h.events.filter((e) => e.type === 'notify' && e.chatId === coder.id).at(-1) as { body: string } | undefined;
+    expect(notify?.body).toContain('merged');
+    expect(notify?.body).not.toContain('No allowed account has limit left');
+    const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: coder.id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notes.some((t) => t?.includes('merged'))).toBe(true);
+    expect(notes.some((t) => t?.includes('No allowed account has limit left'))).toBe(false);
+
+    // End the merge via real land/cancel_merge: coder must automatically move once the merge is done.
+    landing.delete(taskId!);
+    mergeGate.open();
+    await h.cmd({ type: 'cancel_merge', taskId: taskId! }).catch(() => {});
+    await h.waitFor(() => h.chat('Coder').accountId !== workId, 'coder moved after merge finished');
+    expect(h.chat('Coder').state).not.toBe('account_limit');
+  });
+
+  it('recordLimits clears blockedUntil only on a reading taken after the rejection, not one started before it', async () => {
+    let now = Date.parse('2026-12-20T12:00:00Z');
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts, now: () => now });
+    await h.setup({ Gem: 'Gemini' });
+    const gemId = h.account('Gemini').id;
+
+    // Start a standalone readLimits BEFORE the rejection (at T0).
+    const beforeRead = gate();
+    let reads = 0;
+    h.gemini.readLimits = async () => {
+      reads++;
+      if (reads === 1) await beforeRead.promise;
+      return {
+        fiveHour: { usedPct: 10, resetsAt: new Date(now + 3600_000).toISOString() },
+        weekly: { usedPct: 20, resetsAt: new Date(now + 86_400_000).toISOString() },
+      };
+    };
+    const staleRefresh = (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Gemini'));
+
+    // At T0 + 1s, Gemini hits account_limit while that earlier read is still in flight.
+    now += 1_000;
+    h.gemini.silent = true;
+    h.scripts.set('Gem', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: new Date(now + 5 * 3600_000).toISOString() });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hit limit' });
+    await h.waitFor(() => h.chat('Gem').state === 'account_limit', 'Gem hit limit');
+    const blockedUntil = h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil;
+    expect(blockedUntil).toBeTruthy();
+
+    // Now the earlier read (started BEFORE the rejection) returns with room in both windows: must NOT clear blockedUntil.
+    now += 1_000;
+    beforeRead.open();
+    await staleRefresh;
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil).toBe(blockedUntil);
+
+    // A fresh read started AFTER the rejection shows room in both windows: MUST clear blockedUntil.
+    now += 1_000;
+    await (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Gemini'));
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil ?? null).toBeNull();
+  });
+
+  it('reads an unused Claude account weekly limit before picking in most_weekly and skips post-turn standalone reads once turns report limits', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts, limitsPoll: { afterTurnMs: 20, intervalMs: 60_000 } });
+    await h.setup({ WorkChat: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+
+    let claudeReads = 0;
+    h.claude.readLimits = async (acc) => {
+      claudeReads++;
+      if (acc.id === personalId) {
+        return { fiveHour: { usedPct: 0, resetsAt: null }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+      }
+      return { fiveHour: { usedPct: 50, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 50, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    h.gemini.readLimits = async () => ({
+      fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' },
+      weekly: { usedPct: 60, resetsAt: '2099-01-07T00:00:00Z' },
+    });
+
+    // Enable most_weekly across Personal and Gemini: Claude Personal has 90% left (read via readLimits) vs Gemini 40% left -> picks Personal!
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+    h.claude.silent = true;
+    h.scripts.set('WorkChat', (_p, ctx) => {
+      if (h.chat('WorkChat').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      // Turn reports fresh limits on Personal: should not trigger another standalone readLimits after afterTurnMs.
+      ctx.emit({ type: 'limits', fiveHour: { usedPct: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 11, resetsAt: '2099-01-07T00:00:00Z' } });
+      return 'done on personal';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('WorkChat').id, text: 'move to best weekly' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'WorkChat' && t.result === 'done on personal'), 'moved to Personal');
+    expect(h.chat('WorkChat').accountId).toBe(personalId);
+    const readsAfterPick = claudeReads;
+    expect(readsAfterPick).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(claudeReads).toBe(readsAfterPick); // turn limits kept standalone poll quiet
   });
 });
