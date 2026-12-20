@@ -81,7 +81,7 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .toast{flex:none;max-width:100%;background:var(--card);border:1px solid var(--line2);padding:8px 12px;border-radius:6px;display:flex;gap:12px;overflow-wrap:anywhere;pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.25)}.toast button{color:var(--accent)}
 
 .log{flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column;position:relative}.log.shut{height:32px}
-.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none;cursor:pointer}.log header strong{font-weight:600}.log header span{color:var(--soft);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log header{display:flex;align-items:center;gap:12px;height:32px;padding:0 12px;flex:none;cursor:pointer}.log header strong{font-weight:600}.log header span:not(.badge){color:var(--soft);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.log header .badge{flex:none}
 .log .rows{overflow:auto;flex:1;container-type:inline-size}.lr{display:grid;grid-template-columns:48px minmax(190px,300px) minmax(150px,1fr) 72px;gap:0 12px;align-items:baseline;width:100%;padding:6px 12px;border-top:1px solid var(--line);white-space:nowrap}
 .lr:first-child{border-top:0}.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--soft);font-size:12px}
 .lr .who,.xh h2{display:flex;gap:6px;align-items:baseline;overflow:hidden}.verb{color:var(--soft);font-weight:400;flex:none}
