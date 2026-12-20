@@ -23,11 +23,24 @@ import readline from 'node:readline';
 const [scenarioPath, ...args] = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
+const settingsIdx = args.indexOf('--settings');
+let settingsContent = null;
+if (scenario.recordLocal && settingsIdx >= 0 && args[settingsIdx + 1]) {
+  const raw = args[settingsIdx + 1];
+  try {
+    settingsContent = raw.startsWith('{') ? JSON.parse(raw) : JSON.parse(fs.readFileSync(raw, 'utf8'));
+  } catch {
+    settingsContent = null;
+  }
+}
 record({
   kind: 'start',
   args,
   pid: process.pid,
-  env: { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT ?? null },
+  env: scenario.recordLocal
+    ? { ...process.env }
+    : { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT ?? null },
+  ...(scenario.recordLocal ? { settings: settingsContent } : {}),
 });
 if (args.includes('--version')) {
   process.stdout.write(`${scenario.version ?? '2.1.352'} (Claude Code)\n`);

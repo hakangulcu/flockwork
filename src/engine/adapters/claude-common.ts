@@ -192,7 +192,7 @@ export function removeStagedFork(stagedPath: string | null | undefined, sourcePa
 }
 
 export function cliPermissionMode(mode: PermissionMode): string {
-  return mode === 'auto' ? 'auto' : 'manual';
+  return mode === 'auto' ? 'auto' : mode === 'accept_edits' ? 'acceptEdits' : 'manual';
 }
 
 export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {

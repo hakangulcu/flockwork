@@ -2,6 +2,7 @@
 // and images), permission and question cards, who sent a message, images and diffs.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
+import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT, permissionLabel } from '../../shared/local';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -23,6 +24,7 @@ export type Run = (body: WindowCommandBody, done?: string | false) => Promise<un
 // agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
 // commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
 export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands your agy settings allow run without asking.';
+export const ACCEPT_EDITS_NOTE = 'Accept edits lets Claude Code edit files and run simple file commands inside the folder without asking; other shell commands still ask.';
 
 /* ---------- settings ---------- */
 
@@ -40,8 +42,9 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
       : !others.length
         ? 'No other allowed account is available.'
         : undefined;
-  const hasSame = others.some((x) => x.provider === a.provider);
-  const hasOther = others.some((x) => x.provider !== a.provider);
+  const isLocal = a.provider === 'local';
+  const hasSame = !isLocal && others.some((x) => x.provider === a.provider);
+  const hasOther = isLocal ? others.length > 0 : others.some((x) => x.provider !== a.provider);
   const accountHint = !others.length
     ? null
     : hasSame && hasOther
@@ -110,10 +113,12 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
           disabled={c.openElsewhere}
           onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
         >
-          <option value="auto">Auto</option>
+          {!isLocal && <option value="auto">Auto</option>}
+          <option value="accept_edits">Accept edits</option>
           <option value="manual">Ask first</option>
         </select>
       </label>
+      {c.permissionMode === 'accept_edits' && <p className="hintw">{ACCEPT_EDITS_NOTE}</p>}
       {a.provider === 'gemini' && c.permissionMode === 'manual' && <p className="hintw">{GEMINI_ASK_FIRST}</p>}
       {children}
     </div>
@@ -132,7 +137,7 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
         <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="chev">{open ? '▾' : '▸'}</span>
           <span>
-            {[model.modelLabel(c), c.effort, c.permissionMode === 'auto' ? 'Auto' : 'Ask first', pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
           </span>
           <span>Settings</span>
         </button>
@@ -142,7 +147,7 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
           <ChatSettings model={model} c={c} run={run}>
             <HandOver model={model} c={c} run={run} />
           </ChatSettings>
-          <ChatMemory model={model} c={c} onMerge={onMerge} />
+          <ChatMemory model={model} c={c} run={run} onMerge={onMerge} />
         </div>
       )}
     </>
@@ -746,7 +751,7 @@ function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
 }
 
 // Why a master opened it (with "Use an open chat instead"), what it already knows, what it asks first, its context.
-function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(fromId: Id, toId: Id): void }) {
+function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
   const up = model.chat(c.parentId);
   const target = c.openReason ? mergeTarget(model, c) : undefined;
   const knows = knowsParts(c.card.knows);
@@ -776,6 +781,29 @@ function ChatMemory({ model, c, onMerge }: { model: Model; c: Chat; onMerge(from
       )}
       {c.card.asksUserFirst && <p style={{ marginBottom: 6 }}>Asks you first: {c.card.asksUserFirst}</p>}
       <Meter model={model} c={c} jobs={model.infoOf(c).jobs} />
+      {(() => {
+        const isLocal = model.account(c.accountId).provider === 'local';
+        const pct = model.ctxPct(c);
+        if (!isLocal || pct == null || pct < LOCAL_CONTEXT_WARN_PCT) return null;
+        const busy = isWorking(c) || c.state === 'asked_you';
+        const msg =
+          pct >= LOCAL_CONTEXT_BLOCK_PCT
+            ? `Context is at ${pct}%: other chats will not send new work here. You can keep writing, or start fresh with a summary.`
+            : `Context is at ${pct}%: consider starting fresh with a summary soon.`;
+        return (
+          <div className="hint" style={{ marginTop: 8 }}>
+            <span>{msg}</span>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || c.openElsewhere}
+              onClick={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}
+            >
+              Start fresh with a summary
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

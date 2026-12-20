@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Account, ImageRef } from '../../../shared/protocol.js';
+import type { Account, ImageRef, LocalAccountConfig, Provider } from '../../../shared/protocol.js';
 import type { ChatProcess, ChatProcessEvent } from '../types.js';
 
 export const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.mjs');
@@ -25,19 +25,20 @@ export function scenario(dir: string, body: Record<string, unknown>) {
   };
 }
 
-export function account(provider: 'claude' | 'gemini', configDir: string | null = null): Account {
+export function account(provider: Provider, configDir: string | null = null, local?: LocalAccountConfig): Account {
   return {
     id: `${provider}-account`,
-    name: 'Test account',
+    name: provider === 'local' ? 'Ollama' : 'Test account',
     provider,
     configDir,
-    look: { color: 'blue', icon: 'person' },
+    look: { color: provider === 'local' ? 'teal' : 'blue', icon: provider === 'local' ? 'server' : 'person' },
     installed: null,
     signedIn: null,
     plan: null,
     email: null,
     orgName: null,
     loginExpiresAt: null,
+    ...(local ? { local } : {}),
     models: [],
     cliVersion: null,
     testedVersion: null,

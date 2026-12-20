@@ -44,7 +44,7 @@ export function Screen(props: {
   }, [starts, c.id]);
   // The app's own requests: the CLI's are on its screen.
   const asks = model.infoOf(c).open.filter((o) => OWN_REQUESTS.includes(o.tool));
-  const cli = model.account(c.accountId).provider === 'claude' ? 'Claude' : 'Antigravity';
+  const cli = model.account(c.accountId).provider === 'gemini' ? 'Antigravity' : 'Claude';
   return (
     <>
       {asks.map((o) => (
