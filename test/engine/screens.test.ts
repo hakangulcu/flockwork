@@ -447,7 +447,7 @@ it('"No screen" in Setup starts the next chats without one', async () => {
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true });
+  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true, local: false });
 });
 
 it('a permission that opens while the app types an image is not answered by that, and the message goes out once after it', async () => {

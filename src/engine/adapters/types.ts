@@ -8,6 +8,8 @@ import type {
   ImageRef,
   IsoTime,
   LimitWindow,
+  LocalAccountStatus,
+  LocalProbeResult,
   ModelInfo,
   PermissionMode,
   Provider,
@@ -46,6 +48,7 @@ export interface AccountProbe {
   testedVersion: boolean; // false: the app warns that this CLI version is untested
   shareSettings?: boolean; // Gemini secondary account: current sharing choice with ~/.gemini
   securityWarning?: string | null; // Gemini secondary account: plain warning when managed files diverged or hooks are weaker
+  localStatus?: LocalAccountStatus | null; // Local accounts: reachability and loaded models
 }
 
 // Positive error thrown by an adapter when the CLI itself rejected loading/opening a resumed conversation (e.g. session/load).
@@ -75,6 +78,8 @@ export interface AuthProcess {
 export interface StartOptions {
   account: Account;
   cwd: string;
+  // Main repository checkout path when `cwd` is a task worktree (used to carry over gitignored repo settings).
+  repoPath?: string;
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
@@ -209,6 +214,8 @@ export type LimitsRead =
 export interface Adapter {
   readonly provider: Provider;
   probe(account: Account, options?: { signal?: AbortSignal }): Promise<AccountProbe>; // no model call, no tokens
+  // Probes a local model endpoint read-only before an account is added.
+  probeUrl?(kind: 'ollama' | 'server', baseUrl: string, options?: { signal?: AbortSignal }): Promise<LocalProbeResult>;
   // Reads the account's limits without a chat and without spending tokens, when this CLI can.
   // 'unsupported': this CLI cannot report them at all; null: failed, slow, signed out or missing.
   readLimits?(account: Account, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<LimitsRead>;

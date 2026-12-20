@@ -2,13 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
+import { permissionLabel } from '../../shared/local';
 import { accountProblem } from '../../shared/protocol';
 import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { FilterList } from './FilterList';
 import { Icon, Own } from './icons';
-import { GEMINI_ASK_FIRST } from './chat';
+import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from './chat';
 import { useSession } from '../state/session';
 import { idOf, openNewChat, taskOfPlace } from './newChat';
 
@@ -76,7 +77,11 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
   const [modelId, setModelId] = useSession('newchat:model', '');
-  const mi = acc?.models.find((m) => m.id === modelId) ?? acc?.models.find((m) => m.id === rules.model) ?? acc?.models[0];
+  const mi =
+    acc?.models.find((m) => m.id === modelId) ??
+    acc?.models.find((m) => m.id === rules.model) ??
+    (acc?.provider === 'local' && acc.local?.defaultModel ? acc.models.find((m) => m.id === acc.local!.defaultModel) : undefined) ??
+    acc?.models[0];
   const [effort, setEffort] = useSession<Effort | ''>('newchat:effort', '');
   const eff: Effort | null =
     mi && effort && mi.efforts.includes(effort)
@@ -86,6 +91,16 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
         : mi?.efforts.includes('high')
           ? 'high'
           : (mi?.efforts[mi.efforts.length - 1] ?? null);
+  const isLocal = acc?.provider === 'local';
+  const isGemini = acc?.provider === 'gemini';
+  const effectiveMode: PermissionMode =
+    isLocal && mode === 'auto'
+      ? canCode && coder
+        ? 'accept_edits'
+        : 'manual'
+      : isGemini && mode === 'accept_edits'
+        ? 'manual'
+        : mode;
 
   const submit = async () => {
     if (none || !acc) return setError(none ?? 'No account is offered here.');
@@ -104,7 +119,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
           accountId: acc.id,
           model: mi.id,
           effort: eff,
-          permissionMode: mode,
+          permissionMode: effectiveMode,
           firstMessage: msg.trim() || null,
         },
         made.current,
@@ -121,7 +136,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const stuck = !!none || !acc || !mi;
   const showMore = moreOpen || stuck;
   const roleLabel = canCode && coder ? 'writes the code' : 'reads only';
-  const modeLabel = mode === 'auto' ? 'Auto' : 'Ask first';
+  const modeLabel = permissionLabel(effectiveMode);
   const summaryParts = [mi?.label ?? (acc ? 'loading models…' : null), eff, modeLabel, roleLabel].filter(Boolean).join(' · ');
 
   return (
@@ -232,12 +247,14 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
             </label>
             <label>
               Permissions
-              <select value={mode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
-                <option value="auto">Auto</option>
+              <select value={effectiveMode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
+                {!isLocal && <option value="auto">Auto</option>}
+                {!isGemini && <option value="accept_edits">Accept edits</option>}
                 <option value="manual">Ask first</option>
               </select>
             </label>
-            {acc?.provider === 'gemini' && mode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
+            {effectiveMode === 'accept_edits' && <p className="note w">{ACCEPT_EDITS_NOTE}</p>}
+            {acc?.provider === 'gemini' && effectiveMode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
             {canCode && (
               <label className="check w">
                 <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />

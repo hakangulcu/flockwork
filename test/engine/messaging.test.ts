@@ -462,7 +462,7 @@ describe('several asks in one call', () => {
     expect(text).toContain('Your ask to "Nobody" failed:\nNo chat named "Nobody". Use list_chats.');
     expect(text).toContain('Your ask to "Ok" returned:\nok answer');
     expect(text).toContain('Your ask to "Ok" failed:\nNot sent: this call already asks "Ok".');
-    expect(text).toContain('Your ask to "Lead" failed:\nThat is you.');
+    expect(text).toContain('Your ask to "Lead" failed:\nThat is you: answer from what you know.');
     expect(h.turns.filter((t) => t.chat === 'Ok')).toHaveLength(1);
     expect(refused).toMatchObject({ isError: true });
   });

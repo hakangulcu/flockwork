@@ -13,6 +13,7 @@ function normalizeRule(r: RuleSet): RuleSet {
       effort: r.defaults.effort ?? null,
     },
     mayPublish: r.mayPublish ?? null,
+    localFirst: r.localFirst ?? null,
     maxChatAgeMinutes: r.maxChatAgeMinutes ?? null,
     handover: r.handover ?? null,
     text: r.text ?? '',
@@ -33,7 +34,9 @@ export function scopeLabel(model: Model, scope: RuleScope): string {
 }
 
 // Rules where limit-handover is on, this account is allowed, and it is not yet listed to take over.
+// Local accounts are never suggested automatically unless the owner picks them in Rules.
 export function handoverRulesMissing(model: Model, account: Pick<Account, 'id' | 'name' | 'provider'>): RuleSet[] {
+  if (account.provider === 'local') return [];
   return model.app.rules.filter((r) => {
     if (!r.handover || r.handover.mode === 'off') return false;
     if (r.handover.accounts.includes(account.id)) return false;
@@ -51,6 +54,7 @@ export function handoverRulesMissing(model: Model, account: Pick<Account, 'id' |
 
 // Rules where limit-handover is on and a newly added account of `provider` would be allowed.
 export function handoverRulesForNewAccount(model: Model, provider: Provider): RuleSet[] {
+  if (provider === 'local') return [];
   return model.app.rules.filter((r) => {
     if (!r.handover || r.handover.mode === 'off') return false;
     const projectId =

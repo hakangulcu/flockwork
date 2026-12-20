@@ -2,7 +2,7 @@
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
-import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
+import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
@@ -556,15 +556,56 @@ export class DemoEngine implements Connection {
           name: body.name.trim(),
           look: body.look,
           ...(a.provider === 'gemini' && a.configDir && typeof body.shareSettings === 'boolean' ? { shareSettings: body.shareSettings } : {}),
+          ...(a.provider === 'local' && body.local ? { local: body.local } : {}),
         };
         this.emit({ type: 'account', account });
         return account;
+      }
+      case 'probe_local_url':
+        return {
+          reachable: true,
+          models: [
+            { id: 'qwen3.5:4b', label: 'qwen3.5:4b', efforts: [], contextWindow: 65_536, sizeBytes: 2_800_000_000 },
+            { id: 'lfm3:1.7b', label: 'lfm3:1.7b', efforts: [], contextWindow: 65_536, sizeBytes: 1_100_000_000 },
+          ],
+          loadedModels: [{ name: 'qwen3.5:4b', contextLength: 65_536 }],
+          error: null,
+        };
+      case 'start_fresh_chat': {
+        const c = this.app.chats.find((x) => x.id === body.chatId);
+        if (!c) throw new Error(`No chat ${body.chatId}`);
+        const chat = { ...c, contextTokens: null };
+        this.emit({ type: 'chat', chat });
+        return chat;
       }
       case 'add_account': {
         const name = body.name.trim();
         if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
         if (this.app.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
           throw new Error(`Another account is already called "${name}".`);
+        }
+        if (body.provider === 'local') {
+          const dir = `/Users/demo/.claude-local-${localAccountSlug(name)}`;
+          const account: Account = {
+            id: `acc-${Date.now()}`,
+            name,
+            provider: 'local',
+            configDir: dir,
+            look: { color: 'teal', icon: 'server' },
+            installed: true,
+            signedIn: null,
+            plan: body.local?.kind === 'server' ? 'Server' : 'Ollama',
+            email: null,
+            orgName: null,
+            loginExpiresAt: null,
+            local: body.local ?? null,
+            localStatus: { reachable: true, loadedModels: [], activeTurns: 0, queuedTurns: 0 },
+            models: [{ id: body.local?.defaultModel || 'qwen3.5:4b', label: body.local?.defaultModel || 'qwen3.5:4b', efforts: [], contextWindow: body.local?.contextWindow ?? 65_536 }],
+            cliVersion: '2.1.353',
+            testedVersion: true,
+          };
+          this.emit({ type: 'account', account });
+          return account;
         }
         const removed = this.app.removedAccounts ?? [];
         const isGemini = body.provider === 'gemini';
