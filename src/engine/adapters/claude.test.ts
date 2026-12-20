@@ -681,6 +681,37 @@ describe('claude adapter', () => {
     expect(await failed.adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null, plan: null, email: null, orgName: null, loginExpiresAt: null, cliVersion: '2.1.352' });
   });
 
+  it('closes stdin on auth status, does not wait for a slow auth status, kills a stubborn logout, and keeps CLAUDE_CONFIG_DIR unchanged', async () => {
+    // Keeps CLAUDE_CONFIG_DIR byte-for-byte as listed (e.g. trailing slash preserved for keychain hash).
+    const home = tempDir();
+    expect(claudeEnv(account('claude', '~/.claude-personal/'), home).CLAUDE_CONFIG_DIR).toBe(path.join(home, '.claude-personal/'));
+
+    // Fault 1a: a CLI that reads stdin on `auth status` gets EOF immediately and does not hang 15 s.
+    const readsStdin = setup({ authStatusReadsStdin: true, init: { account: { email: 'fast@example.com' }, models: [] } });
+    const t0 = Date.now();
+    const res1 = await readsStdin.adapter.probe(account('claude'));
+    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(res1).toMatchObject({ installed: true, signedIn: true, email: 'fast@example.com' });
+
+    // Fault 1b: a slow `auth status` does not make `initializeOnly` wait 15 s.
+    const slowStatus = setup({ authStatusDelayMs: 10_000, init: { account: { email: 'init@example.com' }, models: [] } });
+    const t1 = Date.now();
+    const res2 = await slowStatus.adapter.probe(account('claude'));
+    expect(Date.now() - t1).toBeLessThan(3_000);
+    expect(res2).toMatchObject({ installed: true, signedIn: true, email: 'init@example.com' });
+
+    // Fault 4a: a logout CLI that ignores SIGTERM is killed with SIGKILL (and its child) on timeout.
+    const stubborn = setup({ logoutStubborn: true });
+    const t2 = Date.now();
+    await expect(stubborn.adapter.signOut!(account('claude'), { timeoutMs: 150 })).rejects.toThrow('timed out');
+    expect(Date.now() - t2).toBeLessThan(3_000);
+    const childPid = stubborn.records().find((r) => r.kind === 'logout_child')?.pid as number | undefined;
+    expect(childPid).toBeTypeOf('number');
+    // Give OS a brief tick to reap the killed process group.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(isPidAlive(childPid!)).toBe(false);
+  });
+
   it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {
     const home = tempDir();
     const before = process.env.PATH;

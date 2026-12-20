@@ -397,24 +397,25 @@ export class Model {
     return id ? this.app.projects.find((p) => p.id === id) : undefined;
   }
   account(id: Id): Account {
-    return (
-      this.accountById.get(id) ?? {
-        id,
-        name: 'Unknown account',
-        provider: 'claude',
-        configDir: null,
-        look: { color: 'gray', icon: 'circle' },
-        installed: null,
-        signedIn: null,
-        plan: null,
-        email: null,
-        orgName: null,
-        loginExpiresAt: null,
-        models: [],
-        cliVersion: null,
-        testedVersion: null,
-      }
-    );
+    const active = this.accountById.get(id);
+    if (active) return active;
+    const removed = this.app.removedAccounts?.find((a) => a.id === id);
+    return {
+      id,
+      name: removed?.name ?? 'Unknown account',
+      provider: removed?.provider ?? 'claude',
+      configDir: removed?.configDir ?? null,
+      look: removed?.look ?? { color: 'gray', icon: 'circle' },
+      installed: null,
+      signedIn: null,
+      plan: null,
+      email: null,
+      orgName: null,
+      loginExpiresAt: null,
+      models: [],
+      cliVersion: null,
+      testedVersion: null,
+    };
   }
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);

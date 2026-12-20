@@ -28,6 +28,7 @@ import {
   type PermissionMode,
   type Project,
   type Provider,
+  type RemovedAccount,
   type RuleSet,
   type Task,
   type TaskLogEntry,
@@ -59,7 +60,7 @@ import { EFFORTS, isPidAlive, killTree, nearest, processStart, slashName } from 
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
-import { accountKey, normalizedAccountKey, parseHiddenAccounts, type AccountEntry } from './accounts.js';
+import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, sameAccount, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
@@ -399,6 +400,8 @@ export class Engine {
   private readonly removeAccountFile: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void;
   private readonly rescan: ((hiddenKeys: ReadonlySet<string>) => AccountEntry[]) | null;
   private readonly hiddenAccounts: Set<string>;
+  private readonly removedAccounts = new Map<Id, RemovedAccount>();
+  private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
   private readonly elsewhereTimer: NodeJS.Timeout;
   private checkingElsewhere = false;
   private readonly accountsFile: string | null;
@@ -428,6 +431,7 @@ export class Engine {
     this.removeAccountFile = options.removeAccountEntry ?? (() => {});
     this.rescan = options.rescanAccounts ?? null;
     this.hiddenAccounts = parseHiddenAccounts(this.store.setting('hiddenAccounts'));
+    for (const r of parseRemovedAccounts(this.store.setting('removedAccounts'))) this.removedAccounts.set(r.id, r);
     this.accountsFile = options.accountsFile ?? null;
     this.auth = new AccountAuth(
       {
@@ -437,8 +441,12 @@ export class Engine {
         iso: () => this.iso(),
         getAccount: (id) => this.accounts.get(id),
         allAccounts: () => [...this.accounts.values()],
+        removedAccounts: () => [...this.removedAccounts.values()],
         adapterOf: (p) => this.adapters[p],
         probeAccount: (a, opts) => this.probeAccount(a, opts),
+        bumpProbeGen: (id) => {
+          this.probeGen.set(id, (this.probeGen.get(id) ?? 0) + 1);
+        },
         runningChatsFor: (id) =>
           [...this.chats.values()].filter((c) => {
             if (c.accountId !== id) return false;
@@ -458,15 +466,29 @@ export class Engine {
         onSignedIn: (a) => this.dropStaleIdleProcesses(a.id),
         addManagedAccount: (entry) => {
           const normKey = normalizedAccountKey(entry, this.home);
-          if (this.hiddenAccounts.delete(normKey)) {
-            this.store.putSetting('hiddenAccounts', JSON.stringify([...this.hiddenAccounts]));
-          }
+          this.unhideAccount(normKey);
           this.addAccountFile(entry);
           const account = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
           this.emit({ type: 'account', account });
           return account;
         },
+        restoreManagedAccount: (removed, overrides) => {
+          const entry: AccountEntry = {
+            name: overrides?.name ?? removed.name,
+            provider: removed.provider,
+            configDir: removed.configDir,
+            look: removed.look,
+          };
+          this.removedAccounts.delete(removed.id);
+          this.hiddenAccounts.delete(normalizedAccountKey(removed, this.home));
+          this.saveRemovedAccounts();
+          this.addAccountFile(entry);
+          const account = this.addAccount(entry, removed.id) ?? this.accounts.get(removed.id)!;
+          this.emit({ type: 'account', account });
+          return account;
+        },
         removeManagedAccount: (account) => {
+          this.probeGen.set(account.id, (this.probeGen.get(account.id) ?? 0) + 1);
           this.clearLimitsTimer(account.id);
           this.limitRerun.delete(account.id);
           this.limitsUnsupported.delete(account.id);
@@ -474,10 +496,18 @@ export class Engine {
           this.store.deleteLimits(account.id);
           this.accounts.delete(account.id);
           this.removeAccountFile({ provider: account.provider, configDir: account.configDir });
-          const normKey = normalizedAccountKey(account, this.home);
-          this.hiddenAccounts.add(normKey);
-          this.store.putSetting('hiddenAccounts', JSON.stringify([...this.hiddenAccounts]));
-          this.emit({ type: 'account_removed', accountId: account.id });
+          const removed: RemovedAccount = {
+            id: account.id,
+            name: account.name,
+            provider: account.provider,
+            configDir: account.configDir,
+            look: account.look,
+            removedAt: this.iso(),
+          };
+          this.removedAccounts.set(removed.id, removed);
+          this.hiddenAccounts.add(normalizedAccountKey(account, this.home));
+          this.saveRemovedAccounts();
+          this.emit({ type: 'account_removed', accountId: account.id, account: removed });
         },
         emit: (event) => this.emit(event),
         log: (line) => this.log(line),
@@ -501,7 +531,15 @@ export class Engine {
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
-    for (const entry of options.accounts) this.addAccount(entry);
+    for (const entry of options.accounts) {
+      const wasRemoved = [...this.removedAccounts.values()].find((r) => sameAccount(r, entry, this.home));
+      if (wasRemoved) {
+        this.removedAccounts.delete(wasRemoved.id);
+        this.hiddenAccounts.delete(normalizedAccountKey(wasRemoved, this.home));
+        this.saveRemovedAccounts();
+      }
+      this.addAccount(entry, wasRemoved?.id);
+    }
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -661,11 +699,33 @@ export class Engine {
     return !!old && sameToken(old, token);
   }
 
+  private saveRemovedAccounts(): void {
+    this.store.putSetting('removedAccounts', JSON.stringify([...this.removedAccounts.values()]));
+    this.store.putSetting('hiddenAccounts', JSON.stringify([...this.hiddenAccountKeys()]));
+  }
+
+  private hiddenAccountKeys(): Set<string> {
+    const keys = new Set(this.hiddenAccounts);
+    for (const r of this.removedAccounts.values()) keys.add(normalizedAccountKey(r, this.home));
+    return keys;
+  }
+
+  private unhideAccount(normKey: string): void {
+    let changed = this.hiddenAccounts.delete(normKey);
+    for (const [id, r] of [...this.removedAccounts]) {
+      if (normalizedAccountKey(r, this.home) === normKey) {
+        this.removedAccounts.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.saveRemovedAccounts();
+  }
+
   // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, name and look
   // from the entry. Returns it when it is new.
-  private addAccount(entry: AccountEntry): Account | null {
+  private addAccount(entry: AccountEntry, preferredId?: Id): Account | null {
     const key = accountKey(entry);
-    const id = this.store.accountIdForKey(key);
+    const id = preferredId ?? this.store.accountIdForKey(key);
     const known = id ? this.accounts.get(id) : undefined;
     if (known) {
       Object.assign(known, { name: entry.name, look: entry.look });
@@ -696,7 +756,7 @@ export class Engine {
   // Setup's Rescan: accounts found since the start join, and every account is checked again.
   async rescanAccounts(): Promise<Account[]> {
     if (this.rescan) {
-      for (const entry of this.rescan(this.hiddenAccounts)) {
+      for (const entry of this.rescan(this.hiddenAccountKeys())) {
         const added = this.addAccount(entry);
         if (added) this.log(`found a new account: ${added.name}`);
       }
@@ -710,14 +770,17 @@ export class Engine {
     await Promise.all([...this.accounts.values()].map((account) => this.probeAccount(account)));
   }
 
-  async probeAccount(account: Account, opts?: { force?: boolean }): Promise<void> {
+  async probeAccount(account: Account, opts?: { force?: boolean; signal?: AbortSignal }): Promise<void> {
     if (!opts?.force && this.auth.stateOf(account.id) === 'signing_out') return;
     const adapter = this.adapters[account.provider];
     if (!adapter) return;
+    // Count probes per account so an older probe finishing after sign-out or a newer probe cannot overwrite newer state.
+    const gen = (this.probeGen.get(account.id) ?? 0) + 1;
+    this.probeGen.set(account.id, gen);
     const wasSignedIn = account.signedIn;
     try {
-      const probe = await adapter.probe(account);
-      if (!this.accounts.has(account.id)) return;
+      const probe = await adapter.probe(account, { signal: opts?.signal });
+      if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
       Object.assign(account, {
         installed: probe.installed,
         signedIn: probe.signedIn,
@@ -735,13 +798,14 @@ export class Engine {
       const cli = [version, ...(probe.models.length ? [] : ['it listed no models'])];
       this.log(`${account.name}: ${[...(problem ? [problem.what] : []), ...(probe.installed ? cli : [])].join('; ')}`);
     } catch (err) {
-      if (!this.accounts.has(account.id)) return;
+      if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
       // Says nothing about the sign-in: "could not check", and chats may still start. The adapters answer
       // "not installed" without throwing, so a probe that throws found its CLI.
       this.log(`${account.name}: probe failed: ${factsIn(String(err), 'kept nowhere')}`);
       account.installed = account.installed ?? true;
       account.signedIn = null;
     }
+    if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
     if (wasSignedIn === false && account.signedIn === true) this.dropStaleIdleProcesses(account.id);
     // Shown as soon as its own probe ends (agy can take a minute); labels it unified on others show again.
     const before = new Map([...this.accounts.values()].map((a) => [a.id, a.models.map((m) => m.label).join('\n')]));
@@ -802,6 +866,7 @@ export class Engine {
     return {
       protocolVersion: PROTOCOL_VERSION,
       accounts: [...this.accounts.values()],
+      removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
@@ -5138,6 +5203,8 @@ export class Engine {
       case 'remove_account':
         this.auth.removeAccount(cmd.accountId);
         return null;
+      case 'restore_account':
+        return this.auth.restoreAccount(cmd.accountId);
       case 'open_auth_screen':
         if (from) this.auth.screens.open(cmd.accountId, from);
         return null;

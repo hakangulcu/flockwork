@@ -398,6 +398,7 @@ export function makeDemo(now = Date.now()): DemoData {
   const state: AppState = {
     protocolVersion: PROTOCOL_VERSION,
     accounts,
+    removedAccounts: [],
     limits,
     projects,
     tasks,

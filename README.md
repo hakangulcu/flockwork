@@ -83,7 +83,8 @@ offered for a new chat, and the app refuses to start chats on it.
   hooks and plugins in `~/.claude`, never overwriting existing files). If that folder already exists and holds a Claude
   config, Orchestrator uses it without changing anything inside.
 - **Remove** unlists an account with no open chats from Orchestrator and remembers not to re-add it on Rescan; it
-  never deletes the folder or signs out.
+  never deletes the folder or signs out. Removed accounts stay listed in Setup with **Add back**, which restores
+  them with their original folder and settings so older chats and rules still match.
 
 ## Where your data lives
 

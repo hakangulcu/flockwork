@@ -32,6 +32,17 @@ export interface Account {
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
 }
 
+// An account the user removed from Orchestrator: kept so Setup can offer "Add back" with its original id,
+// configDir, name and look, and so old chats and rules match again when it returns.
+export interface RemovedAccount {
+  id: Id;
+  name: string;
+  provider: Provider;
+  configDir: string | null;
+  look: Account['look'];
+  removedAt: IsoTime;
+}
+
 // Why chats cannot run on this account, and what the user does about it; null when they can, or before the engine
 // has checked. The engine refuses with this text and Setup shows it, so both say the same.
 export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn'>): { what: string; fix: string } | null {
@@ -459,6 +470,7 @@ export interface ExistingChat {
 export interface AppState {
   protocolVersion: number;
   accounts: Account[];
+  removedAccounts: RemovedAccount[];
   limits: AccountLimits[];
   projects: Project[];
   tasks: Task[];
@@ -477,7 +489,7 @@ export interface AppState {
 export type EngineEvent =
   | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
-  | { type: 'account_removed'; accountId: Id }
+  | { type: 'account_removed'; accountId: Id; account?: RemovedAccount }
   | { type: 'account_auth_done'; accountId: Id; kind: 'sign_in' | 'sign_out'; ok: boolean; message: string }
   // What a sign-in CLI draws, only to a window that opened its auth view (Show CLI). Never stored or logged.
   | { type: 'auth_screen'; accountId: Id; data: string; start?: { cols: number; rows: number } }
@@ -588,6 +600,8 @@ export type WindowCommandBody =
   | { type: 'sign_out_account'; accountId: Id; stopRunning: boolean }
   // Unlists an account with no open chats from Orchestrator without deleting its folder or signing out.
   | { type: 'remove_account'; accountId: Id }
+  // Brings a removed account back with its original id, configDir, name and look. Reply data: Account.
+  | { type: 'restore_account'; accountId: Id }
   // The terminal of an active sign-in (Show CLI in Setup). Only the window can open or type into it.
   | { type: 'open_auth_screen'; accountId: Id }
   | { type: 'close_auth_screen'; accountId: Id }

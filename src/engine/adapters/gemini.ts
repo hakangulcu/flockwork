@@ -83,7 +83,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   const stopGraceMs = options.stopGraceMs ?? 1_000;
   const home = options.home ?? os.homedir();
   let models: ModelInfo[] = []; // as `agy models` last listed them
-  const listModels = async (agy: string, cwd: string) => (models = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: chatEnv(), timeoutMs: 60_000 })));
+  const listModels = async (agy: string, cwd: string, signal?: AbortSignal) =>
+    (models = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: chatEnv(), timeoutMs: 60_000, signal })));
   // What an engine that was killed left behind.
   if (options.configDir) fs.rmSync(options.configDir, { recursive: true, force: true });
 
@@ -124,24 +125,29 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     provider: 'gemini',
 
     // `agy --version`, `agy login --status` and `agy models`, in an empty folder: no session, no tokens.
-    async probe() {
+    async probe(_account, probeOpts) {
       const agy = command();
       if (!agy) {
         return { installed: false, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: false };
       }
       return withEmptyDir(async (dir) => {
-        const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
+        const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv(), signal: probeOpts?.signal })
           .then(parseVersion)
           .catch(() => null);
         const testedVersion = cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion);
-        const statusRes = await runAuthCommand(agy, [...commandArgs, 'login', '--status'], { cwd: dir, env: chatEnv(), timeoutMs: 15_000 });
+        const statusRes = await runAuthCommand(agy, [...commandArgs, 'login', '--status'], {
+          cwd: dir,
+          env: chatEnv(),
+          timeoutMs: 15_000,
+          signal: probeOpts?.signal,
+        });
         const status = parseAgyLoginStatus(statusRes.stdout, statusRes.stderr, statusRes.code);
         if (status?.signedIn === false) {
           lastPlan = null;
           return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
         }
         let signedOut = false;
-        const listed = await listModels(agy, dir).catch((error: Error) => {
+        const listed = await listModels(agy, dir, probeOpts?.signal).catch((error: Error) => {
           signedOut = SIGNED_OUT.test(error.message);
           return null;
         });

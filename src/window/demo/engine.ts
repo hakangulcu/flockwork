@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import { claudeAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
@@ -179,6 +179,30 @@ export class DemoEngine implements Connection {
     const old = this.app.pairs.find((p) => p.a === a && p.b === b);
     const pair: PairCount = { a, b, roundTrips: (old?.roundTrips ?? 0) + 1 };
     this.emit({ type: 'pair', pair });
+  }
+
+  private restoreDemoAccount(r: RemovedAccount, name: string, signIn: boolean): Account {
+    const models = this.app.accounts.find((a) => a.provider === r.provider && a.models.length > 0)?.models ?? [];
+    const account: Account = {
+      id: r.id,
+      name,
+      provider: r.provider,
+      configDir: r.configDir,
+      look: r.look,
+      installed: true,
+      signedIn: true,
+      plan: r.provider === 'gemini' ? 'Antigravity' : 'Pro plan',
+      email: `${claudeAccountSlug(name)}@demo.example`,
+      orgName: null,
+      loginExpiresAt: null,
+      auth: null,
+      models,
+      cliVersion: r.provider === 'gemini' ? '1.6.1' : '2.1.353',
+      testedVersion: true,
+    };
+    this.emit({ type: 'account', account });
+    if (signIn) return this.startDemoSignIn(account, models);
+    return account;
   }
 
   private startDemoSignIn(account: Account, models: Account['models']): Account {
@@ -527,17 +551,32 @@ export class DemoEngine implements Connection {
         return account;
       }
       case 'add_account': {
-        if (body.provider !== 'claude') throw new Error('Adding a second Gemini account is not supported yet.');
         const name = body.name.trim();
         if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
         if (this.app.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
           throw new Error(`Another account is already called "${name}".`);
         }
+        const removed = this.app.removedAccounts ?? [];
+        if (body.provider === 'gemini') {
+          const r = removed.find((x) => x.provider === 'gemini');
+          if (!r || this.app.accounts.some((a) => a.provider === 'gemini')) {
+            throw new Error('Adding a second Gemini account is not supported yet.');
+          }
+          return this.restoreDemoAccount(r, name, body.signIn);
+        }
+        const removedDefault = removed.find(
+          (r) => r.provider === 'claude' && r.configDir === null && (name.toLowerCase() === 'claude' || r.name.toLowerCase() === name.toLowerCase()),
+        );
+        if (removedDefault) return this.restoreDemoAccount(removedDefault, name, body.signIn);
         const folderSlug = claudeAccountSlug(name);
         const dir = `/Users/demo/.claude-${folderSlug}`;
         if (this.app.accounts.some((a) => a.provider === 'claude' && a.configDir === dir)) {
           throw new Error(`Another account already uses ~/.claude-${folderSlug}.`);
         }
+        const removedSame = removed.find(
+          (r) => r.provider === 'claude' && r.configDir?.replace(/^~(?=\/)/, '/Users/demo').toLowerCase() === dir.toLowerCase(),
+        );
+        if (removedSame) return this.restoreDemoAccount(removedSame, name, body.signIn);
         const claudeModels = this.app.accounts.find((a) => a.provider === 'claude')?.models ?? [];
         const account: Account = {
           id: `acc-${Date.now()}`,
@@ -559,6 +598,11 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'account', account });
         if (body.signIn) return this.startDemoSignIn(account, claudeModels);
         return account;
+      }
+      case 'restore_account': {
+        const r = (this.app.removedAccounts ?? []).find((x) => x.id === body.accountId);
+        if (!r) throw new Error(`No removed account ${body.accountId}`);
+        return this.restoreDemoAccount(r, r.name, false);
       }
       case 'sign_in_account': {
         const a = this.app.accounts.find((x) => x.id === body.accountId);
@@ -604,7 +648,8 @@ export class DemoEngine implements Connection {
           return !t || t.status !== 'done';
         });
         if (live.length) throw new Error(`Stop and remove its ${live.length} ${live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.`);
-        this.emit({ type: 'account_removed', accountId: a.id });
+        const removed: RemovedAccount = { id: a.id, name: a.name, provider: a.provider, configDir: a.configDir, look: a.look, removedAt: now };
+        this.emit({ type: 'account_removed', accountId: a.id, account: removed });
         return null;
       }
       case 'open_auth_screen': {

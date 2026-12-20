@@ -63,13 +63,23 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
 
   switch (action.type) {
     case 'account':
-      return { ...state, app: { ...app, accounts: upsert(app.accounts, action.account, (a, b) => a.id === b.id) } };
+      return {
+        ...state,
+        app: {
+          ...app,
+          accounts: upsert(app.accounts, action.account, (a, b) => a.id === b.id),
+          removedAccounts: (app.removedAccounts ?? []).filter((a) => a.id !== action.account.id),
+        },
+      };
     case 'account_removed':
       return {
         ...state,
         app: {
           ...app,
           accounts: app.accounts.filter((a) => a.id !== action.accountId),
+          removedAccounts: action.account
+            ? upsert(app.removedAccounts ?? [], action.account, (a, b) => a.id === b.id)
+            : (app.removedAccounts ?? []),
           limits: app.limits.filter((l) => l.accountId !== action.accountId),
         },
       };

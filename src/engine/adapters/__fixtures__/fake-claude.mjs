@@ -35,6 +35,16 @@ if (args.includes('--version')) {
 }
 if (args[0] === 'auth') {
   if (args[1] === 'status') {
+    if (scenario.authStatusReadsStdin) {
+      await new Promise((resolve) => {
+        process.stdin.resume();
+        process.stdin.once('end', resolve);
+      });
+      process.exit(1);
+    }
+    if (scenario.authStatusDelayMs) {
+      await new Promise((r) => setTimeout(r, scenario.authStatusDelayMs));
+    }
     if (scenario.authStatus !== undefined) {
       if (typeof scenario.authStatus === 'string') process.stdout.write(scenario.authStatus + '\n');
       else process.stdout.write(JSON.stringify(scenario.authStatus) + '\n');
@@ -44,6 +54,12 @@ if (args[0] === 'auth') {
     process.exit(1);
   }
   if (args[1] === 'logout') {
+    if (scenario.logoutStubborn) {
+      process.on('SIGTERM', () => record({ kind: 'logout_sigterm' }));
+      const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+      record({ kind: 'logout_child', pid: child.pid });
+      await new Promise(() => {});
+    }
     if (scenario.logoutFail) {
       process.stderr.write(scenario.logoutFail + '\n');
       process.exit(1);

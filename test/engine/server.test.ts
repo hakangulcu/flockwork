@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
-import { loadAccountEntries } from '../../src/engine/accounts.js';
+import { createClaudeAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
@@ -817,9 +817,9 @@ describe('accounts', () => {
     expect(existsSync(path.join(dir, 'agents'))).toBe(false); // missing in ~/.claude -> not linked
     expect(existsSync(path.join(dir, '.claude.json'))).toBe(false); // never symlinked
 
-    // Reuses an existing Claude folder without changing anything inside.
+    // Reuses an existing Claude folder without changing anything inside, storing its real on-disk path.
     const reused = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Existing', shareSettings: true, signIn: false });
-    expect(reused.configDir).toBe(path.join(home, '.claude-existing'));
+    expect(reused.configDir).toBe(realpathSync.native(path.join(home, '.claude-existing')));
     expect(lstatSync(path.join(home, '.claude-existing', 'settings.json')).isSymbolicLink()).toBe(false);
     expect(readFileSync(path.join(home, '.claude-existing', 'settings.json'), 'utf8')).toBe('{"own":true}');
     expect(existsSync(path.join(home, '.claude-existing', 'CLAUDE.md'))).toBe(false);
@@ -834,17 +834,57 @@ describe('accounts', () => {
     // After removing its chat, Remove unlists the account without deleting the folder or signing out, and Rescan keeps it hidden.
     await h.cmd({ type: 'remove_chat', chatId: h.chat('Bot').id });
     await h.cmd({ type: 'remove_account', accountId: added.id });
-    expect(h.events).toContainEqual({ type: 'account_removed', accountId: added.id });
+    expect(h.events).toContainEqual(expect.objectContaining({ type: 'account_removed', accountId: added.id }));
     expect(existsSync(dir)).toBe(true);
     expect(h.claude.signOutCalls).toEqual([]);
     const afterRescan = await h.cmd<Account[]>({ type: 'rescan_accounts' });
     expect(afterRescan.some((a) => a.configDir === dir)).toBe(false);
     expect(projectId).toBeTruthy();
 
-    // Explicitly adding the same folder again un-hides it and brings it back untouched.
+    // Explicitly adding the same folder again brings back the removed account with its original id and configDir.
     const back = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Claude Work 2', shareSettings: false, signIn: false });
+    expect(back.id).toBe(added.id);
     expect(back.configDir).toBe(dir);
     expect(h.engine.snapshot().accounts.some((a) => a.id === back.id)).toBe(true);
+  });
+
+  it('brings back removed Gemini, default ~/.claude, and ~/.claude-personal accounts with their original id, configDir and look', async () => {
+    const home = fakeHome();
+    h = await startHarness({
+      home,
+      accounts: [
+        { name: 'Claude', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+      rescanAccounts: (hidden) => loadAccountEntries(h.dataDir, home, '', hidden),
+    });
+    const claudeOrig = h.account('Claude');
+    const personalOrig = h.account('Claude Personal');
+    const geminiOrig = h.account('Gemini');
+
+    await h.cmd({ type: 'remove_account', accountId: claudeOrig.id });
+    await h.cmd({ type: 'remove_account', accountId: personalOrig.id });
+    await h.cmd({ type: 'remove_account', accountId: geminiOrig.id });
+    expect(h.engine.snapshot().removedAccounts.map((a) => a.id).sort()).toEqual([claudeOrig.id, personalOrig.id, geminiOrig.id].sort());
+    // Rescan keeps all three hidden.
+    expect(await h.cmd<Account[]>({ type: 'rescan_accounts' })).toEqual([]);
+
+    // 1. Removed Gemini comes back via Add back (restore_account) with original id, configDir: null, name, look.
+    const geminiBack = await h.cmd<Account>({ type: 'restore_account', accountId: geminiOrig.id });
+    expect(geminiBack).toMatchObject({ id: geminiOrig.id, name: 'Gemini', configDir: null, look: geminiOrig.look });
+
+    // 2. Removed default ~/.claude comes back as itself via add_account("Claude") — NOT a new ~/.claude-claude folder.
+    const claudeBack = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Claude', shareSettings: true, signIn: false });
+    expect(claudeBack).toMatchObject({ id: claudeOrig.id, name: 'Claude', configDir: null, look: claudeOrig.look });
+    expect(existsSync(path.join(home, '.claude-claude'))).toBe(false);
+
+    // 3. Removed "~/.claude-personal" comes back via add_account("Claude Personal") keeping original id and "~/.claude-personal" spelling.
+    const personalBack = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Claude Personal', shareSettings: true, signIn: false });
+    expect(personalBack).toMatchObject({ id: personalOrig.id, name: 'Claude Personal', configDir: '~/.claude-personal', look: personalOrig.look });
+    expect(h.engine.snapshot().removedAccounts).toEqual([]);
+    const saved = JSON.parse(readFileSync(path.join(h.dataDir, 'accounts.json'), 'utf8')) as { configDir: string | null }[];
+    expect(saved.some((a) => a.configDir === '~/.claude-personal')).toBe(true);
   });
 
   it('runs sign-in where status decides, handles concurrency/cancel/timeout/window-close/shutdown, and never logs URLs', async () => {
@@ -992,6 +1032,86 @@ describe('accounts', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Alice').id, text: 'continue' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Alice' && t.result === 'back online'), 'Alice resumed');
     expect(h.chat('Alice').sessionId).toBe(savedSession);
+  });
+
+  it('drops stale probes after sign-out, allows Cancel during post-sign-in probe, serializes same-tick sign-in, blocks case-duplicate folders, and cleans up partial folder creation', async () => {
+    // Fault 7: partial folder creation cleans up what it created so retry succeeds with all links.
+    const tmpHome = fakeHome();
+    writeFileSync(path.join(tmpHome, '.claude', 'settings.json'), '{}');
+    writeFileSync(path.join(tmpHome, '.claude', 'CLAUDE.md'), '# hi');
+    const partialDir = path.join(tmpHome, '.claude-partial');
+    let links = 0;
+    expect(() =>
+      createClaudeAccountFolder(partialDir, tmpHome, true, {
+        symlink: () => {
+          if (++links === 2) throw new Error('boom link');
+          return symlinkSync(path.join(tmpHome, '.claude', 'settings.json'), path.join(partialDir, 'settings.json'));
+        },
+      }),
+    ).toThrow('boom link');
+    expect(existsSync(partialDir)).toBe(false);
+    const created = createClaudeAccountFolder(partialDir, tmpHome, true);
+    expect(created.created).toBe(true);
+    expect(lstatSync(path.join(partialDir, 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+
+    // Fault 5: case-only duplicate folder on macOS is refused, and reusing an existing folder stores its real on-disk path.
+    const caseDir = path.join(tmpHome, '.claude-Work');
+    mkdirSync(caseDir);
+    writeFileSync(path.join(caseDir, 'settings.json'), '{}');
+    h = await startHarness({
+      home: tmpHome,
+      accounts: [
+        { name: 'Claude', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Work', provider: 'claude', configDir: caseDir, look: { color: 'purple', icon: 'circle' } },
+      ],
+    });
+    await expect(h.cmd({ type: 'add_account', provider: 'claude', name: 'Work', shareSettings: false, signIn: false })).rejects.toThrow('already uses');
+
+    // Fault 6: two sign_in_account commands in one tick only start one CLI; the second is refused.
+    const slowStart = gate();
+    let signInCalls = 0;
+    let firstAuth: ReturnType<typeof fakeAuthProcess> | null = null;
+    h.claude.onSignIn = async () => {
+      signInCalls++;
+      await slowStart.promise;
+      firstAuth = fakeAuthProcess();
+      return firstAuth.proc;
+    };
+    const claudeAcc = h.account('Claude');
+    const p1 = h.cmd({ type: 'sign_in_account', accountId: claudeAcc.id });
+    const p2 = h.cmd({ type: 'sign_in_account', accountId: claudeAcc.id });
+    await expect(p2).rejects.toThrow('already signing in');
+    slowStart.open();
+    await p1;
+    expect(signInCalls).toBe(1);
+
+    // Fault 4b: while the post-sign-in probe is running, Cancel still cancels and clears account.auth.
+    const probeHold = gate();
+    h.claude.probeGate = probeHold.promise;
+    firstAuth!.finish(0);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.account('Claude').auth?.kind).toBe('signing_in');
+    await h.cmd({ type: 'cancel_account_auth', accountId: claudeAcc.id });
+    expect(h.account('Claude').auth).toBeNull();
+    probeHold.open();
+    h.claude.probeGate = null;
+
+    // Fault 3: a Rescan probe started before sign-out cannot overwrite sign-out's result when it finishes later.
+    const oldProbeGate = gate();
+    h.claude.probeGate = oldProbeGate.promise;
+    h.claude.probeAs['Claude'] = { signedIn: true, email: 'stale@example.com', plan: 'max' };
+    const staleRescan = h.cmd({ type: 'rescan_accounts' });
+    await new Promise((r) => setTimeout(r, 20));
+    h.claude.probeGate = null; // sign-out's own probe does not block on the old gate
+    h.claude.onSignOut = async () => {
+      h.claude.probeAs['Claude'] = { signedIn: false, email: null, plan: null, models: [] };
+    };
+    await h.cmd({ type: 'sign_out_account', accountId: claudeAcc.id, stopRunning: true });
+    expect(h.account('Claude').signedIn).toBe(false);
+    oldProbeGate.open();
+    await staleRescan;
+    expect(h.account('Claude').signedIn).toBe(false);
+    expect(h.account('Claude').email).toBeNull();
   });
 });
 

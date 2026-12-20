@@ -1,9 +1,9 @@
-// Account sign-in, sign-out, add and remove orchestration for the engine.
+// Account sign-in, sign-out, add, restore and remove orchestration for the engine.
 // Only reachable from window commands (never from chat tools or MCP).
 // Never reads, stores or logs credentials, tokens, codes or PTY output.
 
 import path from 'node:path';
-import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type Provider } from '../shared/protocol.js';
+import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type Provider, type RemovedAccount } from '../shared/protocol.js';
 import { claudeAccountSlug } from '../shared/slug.js';
 import { createClaudeAccountFolder, defaultLook, sameAccount, type AccountEntry } from './accounts.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
@@ -11,6 +11,8 @@ import { nameKey, nameProblem } from './letters.js';
 import type { Viewer } from './screens.js';
 
 const AUTH_TIMEOUT_MS = 5 * 60_000;
+const SIGN_OUT_TIMEOUT_MS = 30_000;
+const POST_AUTH_PROBE_TIMEOUT_MS = 20_000;
 const BATCH_MS = 8;
 const TOO_MUCH = 4_000_000;
 const CAUGHT_UP = 200_000;
@@ -105,14 +107,17 @@ export interface AccountAuthHost {
   iso(): IsoTime;
   getAccount(accountId: Id): Account | undefined;
   allAccounts(): Account[];
+  removedAccounts(): RemovedAccount[];
   adapterOf(provider: Provider): Adapter | undefined;
-  probeAccount(account: Account, opts?: { force?: boolean }): Promise<void>;
+  probeAccount(account: Account, opts?: { force?: boolean; signal?: AbortSignal }): Promise<void>;
+  bumpProbeGen(accountId: Id): void;
   runningChatsFor(accountId: Id): Chat[];
   liveChatsFor(accountId: Id): Chat[];
   stopChat(chat: Chat, why: string): Promise<void>;
   clearAccountLimits(accountId: Id): void;
   onSignedIn(account: Account): void;
   addManagedAccount(entry: AccountEntry): Account;
+  restoreManagedAccount(removed: RemovedAccount, overrides?: { name?: string }): Account;
   removeManagedAccount(account: Account): void;
   emit(event: EngineEvent): void;
   log(line: string): void;
@@ -133,12 +138,14 @@ export class AccountAuth {
   private readonly jobs = new Map<Id, AuthJob>();
   private readonly expiredProbes = new Map<Id, Promise<void>>();
   private readonly timeoutMs: number;
+  private readonly signOutTimeoutMs: number;
 
   constructor(
     private readonly host: AccountAuthHost,
-    options: { authTimeoutMs?: number } = {},
+    options: { authTimeoutMs?: number; signOutTimeoutMs?: number } = {},
   ) {
     this.timeoutMs = options.authTimeoutMs ?? AUTH_TIMEOUT_MS;
+    this.signOutTimeoutMs = options.signOutTimeoutMs ?? SIGN_OUT_TIMEOUT_MS;
   }
 
   stateOf(accountId: Id): 'signing_in' | 'signing_out' | null {
@@ -146,7 +153,6 @@ export class AccountAuth {
   }
 
   async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean }): Promise<Account> {
-    if (cmd.provider !== 'claude') throw new Error('Adding a second Gemini account is not supported yet.');
     const name = cmd.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const badName = nameProblem(name);
@@ -154,13 +160,54 @@ export class AccountAuth {
     const clash = this.host.allAccounts().find((a) => nameKey(a.name) === nameKey(name));
     if (clash) throw new Error(`Another account is already called "${clash.name}".`);
 
+    const removed = this.host.removedAccounts();
+    if (cmd.provider === 'gemini') {
+      const removedGemini = removed.find((r) => r.provider === 'gemini');
+      if (!removedGemini) throw new Error('Adding a second Gemini account is not supported yet.');
+      const activeGemini = this.host.allAccounts().find((a) => a.provider === 'gemini');
+      if (activeGemini) throw new Error('Adding a second Gemini account is not supported yet.');
+      const account = this.host.restoreManagedAccount(removedGemini, { name });
+      this.host.log(`restored account ${account.name}`);
+      await this.host.probeAccount(account);
+      if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
+        await this.signIn(account.id);
+      }
+      return account;
+    }
+
+    // If the user removed the default ~/.claude account and adds "Claude" (or its old name), bring it back as itself.
+    const removedDefault = removed.find(
+      (r) => r.provider === 'claude' && r.configDir === null && (nameKey(name) === 'claude' || nameKey(r.name) === nameKey(name)),
+    );
+    if (removedDefault && !this.host.allAccounts().some((a) => sameAccount(a, removedDefault, this.host.home))) {
+      const account = this.host.restoreManagedAccount(removedDefault, { name });
+      this.host.log(`restored account ${account.name}`);
+      await this.host.probeAccount(account);
+      if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
+        await this.signIn(account.id);
+      }
+      return account;
+    }
+
     const folderSlug = claudeAccountSlug(name);
     const dir = path.join(this.host.home, `.claude-${folderSlug}`);
     const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: 'claude', configDir: dir }, this.host.home));
     if (same) throw new Error(`Another account ("${same.name}") already uses ~/.claude-${folderSlug}.`);
 
-    const { created } = createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
-    const entry: AccountEntry = { name, provider: 'claude', configDir: dir, look: defaultLook('claude', dir) };
+    // If a removed account used this same folder (including "~/.claude-personal" or case variants), reuse its id and original configDir.
+    const removedSame = removed.find((r) => sameAccount(r, { provider: 'claude', configDir: dir }, this.host.home));
+    if (removedSame) {
+      const account = this.host.restoreManagedAccount(removedSame, { name });
+      this.host.log(`restored account ${account.name}`);
+      await this.host.probeAccount(account);
+      if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
+        await this.signIn(account.id);
+      }
+      return account;
+    }
+
+    const { created, configDir } = createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
+    const entry: AccountEntry = { name, provider: 'claude', configDir, look: defaultLook('claude', configDir) };
     const account = this.host.addManagedAccount(entry);
     this.host.log(`added account ${account.name} (${created ? 'new folder' : 'existing Claude folder'})`);
 
@@ -168,6 +215,21 @@ export class AccountAuth {
     if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
       await this.signIn(account.id);
     }
+    return account;
+  }
+
+  async restoreAccount(accountId: Id): Promise<Account> {
+    const removed = this.host.removedAccounts().find((r) => r.id === accountId);
+    if (!removed) throw new Error(`No removed account ${accountId}`);
+    const same = this.host.allAccounts().find((a) => sameAccount(a, removed, this.host.home));
+    if (same) throw new Error(`Another account ("${same.name}") already uses that folder.`);
+    let name = removed.name;
+    for (let n = 2; this.host.allAccounts().some((a) => nameKey(a.name) === nameKey(name)); n++) {
+      name = `${removed.name} ${n}`;
+    }
+    const account = this.host.restoreManagedAccount(removed, { name });
+    this.host.log(`restored account ${account.name}`);
+    await this.host.probeAccount(account);
     return account;
   }
 
@@ -184,37 +246,61 @@ export class AccountAuth {
       throw new Error(problem ? `${problem.what}. ${problem.fix}` : `${account.name}'s CLI is not installed.`);
     }
 
-    account.auth = { kind: 'signing_in', startedAt: this.host.iso() };
-    this.host.emit({ type: 'account', account });
-
-    let proc: AuthProcess;
-    try {
-      proc = await adapter.signIn(account, { method, screen: this.screens.size });
-    } catch (err) {
-      account.auth = null;
-      this.host.emit({ type: 'account', account });
-      this.host.log(`${account.name}: sign-in failed to start`);
-      throw err;
-    }
-
-    this.host.log(`${account.name}: sign-in started`);
-    this.screens.started(accountId, proc.screen);
-
+    // Register the job synchronously BEFORE awaiting adapter.signIn so two commands in the same tick cannot both start.
+    let proc: AuthProcess | null = null;
+    const probeAc = new AbortController();
+    let cancelProbe!: () => void;
+    const probeCancelled = new Promise<void>((r) => (cancelProbe = r));
     let doneResolve!: () => void;
     const finished = new Promise<void>((r) => (doneResolve = r));
     const job: AuthJob = {
       kind: 'signing_in',
       cancelled: false,
       timedOut: false,
-      cancel: () => proc.cancel(),
+      cancel: async () => {
+        job.cancelled = true;
+        probeAc.abort();
+        cancelProbe();
+        if (proc) await proc.cancel();
+      },
       finished,
     };
     this.jobs.set(accountId, job);
+    account.auth = { kind: 'signing_in', startedAt: this.host.iso() };
+    this.host.emit({ type: 'account', account });
+
+    try {
+      proc = await adapter.signIn(account, { method, screen: this.screens.size });
+    } catch (err) {
+      if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
+      account.auth = null;
+      this.host.emit({ type: 'account', account });
+      this.host.log(`${account.name}: sign-in failed to start`);
+      doneResolve();
+      throw err;
+    }
+
+    // Cancelled or shutting down while adapter.signIn was starting.
+    if (job.cancelled || this.host.closing()) {
+      await proc.cancel().catch(() => {});
+      if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
+      account.auth = null;
+      this.host.emit({ type: 'account', account });
+      if (!this.host.closing()) {
+        this.host.log(`${account.name}: sign-in cancelled`);
+        this.host.emit({ type: 'account_auth_done', accountId, kind: 'sign_in', ok: false, message: 'Sign-in cancelled.' });
+      }
+      doneResolve();
+      return account;
+    }
+
+    this.host.log(`${account.name}: sign-in started`);
+    this.screens.started(accountId, proc.screen);
 
     const timer = setTimeout(() => {
       if (this.jobs.get(accountId) !== job) return;
       job.timedOut = true;
-      void proc.cancel();
+      void proc!.cancel();
     }, this.timeoutMs);
     timer.unref();
 
@@ -223,40 +309,60 @@ export class AccountAuth {
       .then(async ({ code }) => {
         clearTimeout(timer);
         this.screens.ended(accountId);
-        if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
-        if (this.host.closing()) {
-          account.auth = null;
-          return;
-        }
-        await this.host.probeAccount(account, { force: true });
-        account.auth = null;
-        this.host.emit({ type: 'account', account });
+        let ok = false;
+        let message = '';
+        let shouldEmit = false;
+        try {
+          if (this.host.closing()) return;
+          // Keep the job registered during the post-sign-in probe so Cancel works and no concurrent auth job starts.
+          if (!job.cancelled) {
+            let probeTimer: NodeJS.Timeout | undefined;
+            const probeTimeout = new Promise<void>((r) => {
+              probeTimer = setTimeout(() => {
+                probeAc.abort();
+                r();
+              }, POST_AUTH_PROBE_TIMEOUT_MS);
+              probeTimer.unref();
+            });
+            try {
+              await Promise.race([this.host.probeAccount(account, { force: true, signal: probeAc.signal }), probeCancelled, probeTimeout]);
+            } finally {
+              clearTimeout(probeTimer);
+            }
+          }
+          if (this.host.closing()) return;
 
-        // Status decides, never the CLI exit code alone.
-        let ok: boolean;
-        let message: string;
-        if (job.cancelled) {
-          ok = false;
-          message = 'Sign-in cancelled.';
-        } else if (job.timedOut) {
-          ok = false;
-          message = 'Sign-in timed out after 5 minutes.';
-        } else if (account.signedIn === true) {
-          ok = true;
-          message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
-        } else if (account.signedIn === false) {
-          ok = false;
-          message = `Sign-in did not finish for ${account.name}.`;
-        } else {
-          ok = false;
-          message = `Could not confirm sign-in for ${account.name}. Press Rescan to check again.`;
+          // Status decides, never the CLI exit code alone.
+          if (job.cancelled) {
+            ok = false;
+            message = 'Sign-in cancelled.';
+          } else if (job.timedOut) {
+            ok = false;
+            message = 'Sign-in timed out after 5 minutes.';
+          } else if (account.signedIn === true) {
+            ok = true;
+            message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
+          } else if (account.signedIn === false) {
+            ok = false;
+            message = `Sign-in did not finish for ${account.name}.`;
+          } else {
+            ok = false;
+            message = `Could not confirm sign-in for ${account.name}. Press Rescan to check again.`;
+          }
+          if (account.signedIn === true && !job.cancelled) this.host.onSignedIn(account);
+          const outcome = ok ? 'succeeded' : job.cancelled ? 'cancelled' : job.timedOut ? 'timed out' : 'did not finish';
+          this.host.log(`${account.name}: sign-in ${outcome} (exit ${code ?? 'none'})`);
+          shouldEmit = true;
+        } finally {
+          if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
+          account.auth = null;
+          this.host.emit({ type: 'account', account });
+          if (shouldEmit && !this.host.closing()) {
+            this.host.emit({ type: 'account_auth_done', accountId, kind: 'sign_in', ok, message });
+          }
+          doneResolve();
         }
-        if (account.signedIn === true) this.host.onSignedIn(account);
-        const outcome = ok ? 'succeeded' : job.cancelled ? 'cancelled' : job.timedOut ? 'timed out' : 'did not finish';
-        this.host.log(`${account.name}: sign-in ${outcome} (exit ${code ?? 'none'})`);
-        this.host.emit({ type: 'account_auth_done', accountId, kind: 'sign_in', ok, message });
-      })
-      .finally(() => doneResolve());
+      });
 
     return account;
   }
@@ -286,7 +392,8 @@ export class AccountAuth {
       throw new Error(`Cannot sign out of ${account.name} while chats are running: ${running.map((c) => c.name).join(', ')}.`);
     }
 
-    // Mark signing_out synchronously before any await so no chat can start on this account meanwhile.
+    // Mark signing_out and invalidate any older in-flight probe synchronously before any await.
+    this.host.bumpProbeGen(accountId);
     account.auth = { kind: 'signing_out', startedAt: this.host.iso() };
     let doneResolve!: () => void;
     const finished = new Promise<void>((r) => (doneResolve = r));
@@ -310,13 +417,26 @@ export class AccountAuth {
       }
       let logoutErr: string | null = null;
       try {
-        await adapter.signOut(account, { signal: this.host.quittingSignal, timeoutMs: 30_000 });
+        await adapter.signOut(account, { signal: this.host.quittingSignal, timeoutMs: this.signOutTimeoutMs });
       } catch (err) {
         logoutErr = err instanceof Error ? err.message : 'Sign-out failed.';
       }
       this.host.clearAccountLimits(accountId);
       if (!this.host.closing()) {
-        await this.host.probeAccount(account, { force: true });
+        const probeAc = new AbortController();
+        let probeTimer: NodeJS.Timeout | undefined;
+        const probeTimeout = new Promise<void>((r) => {
+          probeTimer = setTimeout(() => {
+            probeAc.abort();
+            r();
+          }, POST_AUTH_PROBE_TIMEOUT_MS);
+          probeTimer.unref();
+        });
+        try {
+          await Promise.race([this.host.probeAccount(account, { force: true, signal: probeAc.signal }), probeTimeout]);
+        } finally {
+          clearTimeout(probeTimer);
+        }
         if (account.signedIn === false) {
           ok = true;
           message = `Signed out of ${account.name}.`;

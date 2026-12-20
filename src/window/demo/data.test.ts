@@ -89,6 +89,9 @@ describe('demo engine account commands', () => {
       expect(events.some((e) => e.type === 'account_auth_done' && e.accountId === 'acc-work' && e.kind === 'sign_out' && e.ok)).toBe(true);
       await engine.send({ type: 'remove_account', accountId: added.id });
       expect(events.some((e) => e.type === 'account_removed' && e.accountId === added.id)).toBe(true);
+      const restored = (await engine.send({ type: 'restore_account', accountId: added.id })) as { id: string; configDir: string };
+      expect(restored.id).toBe(added.id);
+      expect(restored.configDir).toBe(added.configDir);
     } finally {
       off();
       engine.close();

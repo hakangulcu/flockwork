@@ -3,7 +3,7 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
-import { accountProblem, type Account, type Id } from '../../shared/protocol';
+import { accountProblem, type Account, type Id, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug } from '../../shared/slug';
 import { COLORS, Model, clock, isRunning, limitsText, shortPath, until } from '../model';
 import { onAuthScreen } from '../state/screens';
@@ -33,11 +33,24 @@ function useModal(onClose: () => void) {
 
 export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
   const [adding, setAdding] = useState(false);
+  const [restoring, setRestoring] = useState<Id | null>(null);
   const [signOutId, setSignOutId] = useState<Id | null>(null);
   const [removeId, setRemoveId] = useState<Id | null>(null);
 
   const signOutAcc = signOutId ? model.accounts.find((a) => a.id === signOutId) ?? null : null;
   const removeAcc = removeId ? model.accounts.find((a) => a.id === removeId) ?? null : null;
+  const removed = model.app.removedAccounts ?? [];
+
+  const restore = async (r: RemovedAccount) => {
+    setRestoring(r.id);
+    try {
+      await run({ type: 'restore_account', accountId: r.id }, `Added ${r.name} back`);
+    } catch {
+      // toast already shown by run()
+    } finally {
+      setRestoring(null);
+    }
+  };
 
   return (
     <>
@@ -53,6 +66,24 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
           </button>
         )}
       </div>
+      {removed.length > 0 && (
+        <div className="acct-removed">
+          <h3>Removed accounts</h3>
+          {removed.map((r) => (
+            <div key={r.id} className="acct-head acct-rem-row">
+              <div>
+                <Own account={model.account(r.id)} full />
+                <p className="note" style={{ margin: '2px 0 0' }}>
+                  <code>{accountFolder(r)}</code>
+                </p>
+              </div>
+              <button type="button" className="mini go" disabled={restoring === r.id || model.offline} onClick={() => void restore(r)}>
+                {restoring === r.id ? 'Adding…' : 'Add back'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {signOutAcc && <SignOutDialog a={signOutAcc} model={model} run={run} onClose={() => setSignOutId(null)} />}
       {removeAcc && <RemoveAccountDialog a={removeAcc} model={model} run={run} onClose={() => setRemoveId(null)} />}
     </>
