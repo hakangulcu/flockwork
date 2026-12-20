@@ -10,6 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, ImportedTranscript, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -43,6 +44,7 @@ export class FakeProcess implements ChatProcess {
   readonly sentNow: string[] = [];
   private client: Client | null = null;
   private sessionSent = false;
+  private sessionId: string | null = null;
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
   private works = false; // no limit or error came first in this turn
@@ -86,6 +88,7 @@ export class FakeProcess implements ChatProcess {
     if (!this.sessionSent) {
       this.sessionSent = true;
       const sid = this.options.forkSession ? randomUUID() : (this.options.resumeSessionId ?? randomUUID());
+      this.sessionId = sid;
       this.emit({ type: 'session', sessionId: sid });
     }
     const turn: Turn = { chat: this.name, prompt: text, result: null, ...(images?.length ? { images } : {}) };
@@ -143,6 +146,12 @@ export class FakeProcess implements ChatProcess {
   }
 
   private endTurn(resultText: string): void {
+    // Real Claude writes the forked session's .jsonl after emitting the session event (by turn end / normal exit).
+    if (this.provider === 'claude' && this.options.forkSession && this.sessionId && !this.fake.skipForkFile && this.fake.home) {
+      const dir = path.join(claudeConfigRoot(this.options.account, this.fake.home), 'projects', encodeClaudeFolder(this.options.cwd));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${this.sessionId}.jsonl`), '{"type":"user","message":{"role":"user","content":"forked"}}\n');
+    }
     this.emit({
       type: 'turn_end',
       resultText,
@@ -199,6 +208,8 @@ export class FakeAdapter implements Adapter {
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
   silent = false; // the CLIs take a prompt and give no sign of work on it
+  skipForkFile = false; // simulate a fork that dies before writing its new .jsonl
+  home: string | null = null; // set by startHarness so fake Claude writes forked .jsonl files in the right home
   pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
@@ -370,6 +381,7 @@ export async function startHarness(
   const scripts = new Map<string, Script>();
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
+  claude.home = dataDir;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({

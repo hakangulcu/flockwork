@@ -117,7 +117,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         configRoot,
         dir,
         permissionMode: o.permissionMode,
-        costSoFar: o.forkSession ? null : o.resumeSessionId ? (o.sessionCostUsd ?? 0) : 0,
+        costSoFar: o.resumeSessionId ? (o.sessionCostUsd ?? null) : 0,
         stopGraceMs: options.stopGraceMs ?? 1_000,
         saveImage: o.saveImage,
         nudge: o.nudge,
@@ -167,7 +167,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       if (!command) throw new Error(CLAUDE_MISSING);
       const sessionId = wanted.resumeSessionId ?? randomUUID();
       // A session without a turn yet starts under its id. One that cost something, and lost its transcript, fails and says so.
-      const resumes = !!wanted.sessionCostUsd || hasTranscript(configRootOf(wanted.account), sessionId);
+      const resumes = (!!wanted.sessionCostUsd && !wanted.forkSession) || hasTranscript(configRootOf(wanted.account), sessionId);
       const resumeSessionId = resumes ? wanted.resumeSessionId : null;
       const startOptions = { ...wanted, resumeSessionId, forkSession: !!resumeSessionId && !!wanted.forkSession };
       if (startOptions.screen) return startOnScreen(command, startOptions, sessionId, startOptions.screen);
@@ -187,7 +187,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         child.once('spawn', resolve);
         child.once('error', reject);
       });
-      const costSoFar = startOptions.forkSession ? 0 : startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
+      const costSoFar = startOptions.resumeSessionId ? (startOptions.sessionCostUsd ?? 0) : 0;
       return new ClaudeChat(child, sessionId, options.stopGraceMs ?? 1_000, startOptions.saveImage, costSoFar, startOptions.forkSession ? sessionId : null);
     },
 

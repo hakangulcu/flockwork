@@ -879,4 +879,31 @@ describe('claude adapter', () => {
     expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
     expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
   });
+
+  it('costs a forked session from the source session total instead of double-charging it', async () => {
+    const newSid = '77777777-1111-4222-8333-944455556666';
+    const home = tempDir();
+    const sessions = path.join(home, '.claude', 'projects', 'p');
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(sessions, `${SID}.jsonl`), '{"type":"user"}\n');
+    const { start } = setup(
+      {
+        turns: [
+          [
+            { out: { type: 'system', subtype: 'init', session_id: newSid } },
+            result({ session_id: newSid, total_cost_usd: 0.03988 }),
+            { exit: 0 },
+          ],
+        ],
+      },
+      home,
+    );
+    const chat = await start({ resumeSessionId: SID, forkSession: true, sessionCostUsd: 0.02988 });
+    const { waitFor } = recorder(chat);
+    chat.prompt('go');
+    const end = (await waitFor((e) => e.type === 'turn_end')) as { usage: { costUsd: number | null; sessionCostUsd?: number | null } };
+    await waitFor((e) => e.type === 'exit');
+    expect(end.usage.costUsd).toBeCloseTo(0.01, 5);
+    expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
+  });
 });

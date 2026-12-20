@@ -199,9 +199,16 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   reset time is not known, a chat with work waiting tries again every 5 minutes.
 - **Moving a chat to another account.** Choose another allowed account in a chat's settings (while it is not in a turn) to
   move it in place: same place on the map, card, team, coder role, asks, needs and transcript. Moving a Claude chat to
-  another Claude account copies its session file and forks it under a new session id, then deletes the staged copy. Moving
-  between Claude and Gemini (or when no session file can be copied) starts a fresh session with a summary made by the app
-  from its own records.
+  another Claude account copies its session file and forks it under a new session id, removing the staged copy once the
+  new session file is on disk. Moving between Claude and Gemini (or when no session file can be copied) starts a fresh
+  session with a summary made by the app from its own records.
+- **Automatic move when a limit is full.** Nothing moves by itself until you turn **When an account limit is full** on in
+  Rules (whole app, project or task) and tick which accounts may take over, either to the account with the most weekly
+  limit left or in a fixed order. In "most weekly limit left", accounts with a fresh known weekly percentage always come
+  before accounts whose limits have not been read or are stale (those are only tried when no account with known limits is
+  free). When an account hits its limit, a cut turn moves at once and goes on without repeating finished work; idle chats
+  move lazily on their next turn, and stay on the new account after reset. If no allowed account has limit left, the chat
+  stops at the limit and tells you. Cards at a limit offer both **Move** and **Rules**.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI

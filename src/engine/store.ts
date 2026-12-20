@@ -87,6 +87,7 @@ export interface ForkHandoff {
   sourceSessionId: string;
   sourcePath: string | null; // original .jsonl, never deleted by this app
   stagedPath: string | null; // staged copy written by this app, deleted once forked or cancelled
+  forkedSessionId?: string; // new session id emitted by the CLI; kept until its .jsonl is on disk
 }
 
 export interface ChatHandoff {

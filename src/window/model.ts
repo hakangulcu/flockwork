@@ -7,6 +7,7 @@ import type {
   ChatState,
   Effort,
   Id,
+  LimitHandoverRule,
   Message,
   ModelInfo,
   Project,
@@ -165,6 +166,7 @@ export interface Effective {
   model: string | null;
   effort: Effort | null;
   maxChatAgeMinutes: number | null;
+  handover: LimitHandoverRule | null;
 }
 
 export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: Id | null): Effective {
@@ -173,7 +175,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -183,8 +185,40 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
+    if (r.handover != null) out.handover = r.handover;
   }
   return out;
+}
+
+// True when this account's limits or blockedUntil indicate it is currently full.
+export function accountIsFull(l: AccountLimits | undefined, now: number): boolean {
+  if (!l) return false;
+  if (l.blockedUntil && Date.parse(l.blockedUntil) > now) return true;
+  const full = (w: AccountLimits['fiveHour']) => !!w && w.usedPct >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > now);
+  return full(l.fiveHour) || full(l.weekly);
+}
+
+// Best free allowed runnable account to move a chat at its limit to on a one-click Move; null when none is free.
+export function freeMoveAccount(model: Model, c: Chat): Account | null {
+  const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
+  const current = model.account(c.accountId);
+  const free = model.usableAccounts.filter(
+    (a) => a.id !== c.accountId && !accountBlocked(rules, a) && !accountIsFull(model.limits(a.id), model.now),
+  );
+  if (!free.length) return null;
+  const staleMs = 6 * 60 * 60_000;
+  const leftOf = (a: Account): number | null => {
+    const l = model.limits(a.id);
+    if (!l || l.reported === false || !l.weekly) return null;
+    if (l.weekly.resetsAt && Date.parse(l.weekly.resetsAt) <= model.now) return 100;
+    if (model.now - Date.parse(l.updatedAt) > staleMs) return null;
+    return Math.max(0, 100 - l.weekly.usedPct);
+  };
+  const known = free.filter((a) => leftOf(a) !== null);
+  if (known.length) {
+    return known.sort((a, b) => leftOf(b)! - leftOf(a)! || Number(b.provider === current.provider) - Number(a.provider === current.provider))[0]!;
+  }
+  return free.find((a) => a.provider === current.provider) ?? free[0]!;
 }
 
 const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in this project', task: 'in this task' };

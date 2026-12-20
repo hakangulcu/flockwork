@@ -1,11 +1,115 @@
 // Account handover helpers: mapping model & effort across accounts/providers, and building a bounded,
 // factual summary for a chat that starts fresh on another account or provider.
 
-import type { Account, Chat, Effort, ModelInfo, Project, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, Project, Provider, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { EFFORTS, nearest } from './adapters/common.js';
-import type { MergedRules } from './rules.js';
+import { accountRefusal, type MergedRules } from './rules.js';
 
 export const BRIEF_MAX_BYTES = 20_000;
+// Readings older than this are treated as stale (unknown) in most_weekly ranking unless their reset time has passed.
+export const STALE_LIMIT_MS = 6 * 60 * 60_000;
+const FIVE_HOUR_MS = 5 * 60 * 60_000;
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
+function windowFull(w: LimitWindow | null | undefined, updatedAt: number, spanMs: number, now: number): { full: boolean; resetsAt: string | null } {
+  if (!w || w.usedPct < 100) return { full: false, resetsAt: null };
+  if (w.resetsAt) {
+    const t = Date.parse(w.resetsAt);
+    return Number.isFinite(t) && t > now ? { full: true, resetsAt: w.resetsAt } : { full: false, resetsAt: null };
+  }
+  return now - updatedAt < spanMs ? { full: true, resetsAt: null } : { full: false, resetsAt: null };
+}
+
+// True when this account is known to be at its 5-hour or weekly limit, or actively blocked after a limit rejection.
+export function isAccountFull(limits: AccountLimits | undefined, now: number): { full: boolean; resetsAt: string | null } {
+  if (!limits) return { full: false, resetsAt: null };
+  const updated = Date.parse(limits.updatedAt) || 0;
+  const blocked = limits.blockedUntil && Date.parse(limits.blockedUntil) > now ? limits.blockedUntil : null;
+  const fh = windowFull(limits.fiveHour, updated, FIVE_HOUR_MS, now);
+  const wk = windowFull(limits.weekly, updated, WEEK_MS, now);
+  if (!blocked && !fh.full && !wk.full) return { full: false, resetsAt: null };
+  const resets = [blocked, fh.resetsAt, wk.resetsAt]
+    .filter((r): r is string => !!r && Date.parse(r) > now)
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { full: true, resetsAt: resets.at(-1) ?? null };
+}
+
+// Known weekly percentage left (0-100), or null when the account has no fresh weekly reading (never read,
+// stale, no weekly window, or CLI does not report limits). An expired reset time means the window reset to 100%.
+export function weeklyLeftPct(limits: AccountLimits | undefined, now: number): number | null {
+  if (!limits || limits.reported === false || !limits.weekly) return null;
+  const w = limits.weekly;
+  if (w.resetsAt && Date.parse(w.resetsAt) <= now) return 100;
+  const updated = Date.parse(limits.updatedAt);
+  if (!Number.isFinite(updated) || now - updated > STALE_LIMIT_MS) return null;
+  return Math.max(0, 100 - w.usedPct);
+}
+
+// Earliest future reset time across a set of accounts (for telling the user when any allowed account opens up again).
+export function earliestReset(accountIds: Iterable<Id>, limits: ReadonlyMap<Id, AccountLimits>, now: number): string | null {
+  let best: string | null = null;
+  let bestMs = Infinity;
+  for (const id of accountIds) {
+    const info = isAccountFull(limits.get(id), now);
+    if (!info.resetsAt) continue;
+    const ms = Date.parse(info.resetsAt);
+    if (ms > now && ms < bestMs) {
+      bestMs = ms;
+      best = info.resetsAt;
+    }
+  }
+  return best;
+}
+
+export interface PickHandoverInput {
+  rules: MergedRules;
+  currentAccountId: Id | null;
+  currentProvider: Provider | null;
+  accounts: ReadonlyMap<Id, Account>;
+  limits: ReadonlyMap<Id, AccountLimits>;
+  triedAccounts: ReadonlySet<Id>;
+  cannotRun: (account: Account) => string | null;
+  now: number;
+}
+
+// Picks the next account to take over when a chat's account is full, or null when handover is off or none is free.
+// In most_weekly mode, accounts with a fresh known weekly reading always rank ahead of accounts with unknown/stale
+// readings (an unmeasured account is never treated as 100% left, and is only tried as a fallback when no known account is free).
+export function pickHandoverAccount(input: PickHandoverInput): Account | null {
+  const handover = input.rules.handover;
+  if (!handover || handover.mode === 'off' || handover.accounts.length === 0) return null;
+
+  const seen = new Set<Id>();
+  const eligible: { account: Account; order: number; weeklyLeft: number | null; sameProvider: boolean }[] = [];
+  for (let i = 0; i < handover.accounts.length; i++) {
+    const id = handover.accounts[i]!;
+    if (seen.has(id) || id === input.currentAccountId || input.triedAccounts.has(id)) continue;
+    seen.add(id);
+    const account = input.accounts.get(id);
+    if (!account) continue;
+    if (accountRefusal(input.rules, account)) continue;
+    if (input.cannotRun(account)) continue;
+    if (isAccountFull(input.limits.get(id), input.now).full) continue;
+    eligible.push({
+      account,
+      order: i,
+      weeklyLeft: weeklyLeftPct(input.limits.get(id), input.now),
+      sameProvider: input.currentProvider !== null && account.provider === input.currentProvider,
+    });
+  }
+  if (!eligible.length) return null;
+  if (handover.mode === 'order') return eligible[0]!.account;
+
+  // most_weekly: known fresh weekly readings first (highest left, tie-break same provider then list order);
+  // unknown/stale/unreported accounts only as fallback when no known account is free.
+  const known = eligible.filter((c) => c.weeklyLeft !== null);
+  if (known.length) {
+    known.sort((a, b) => b.weeklyLeft! - a.weeklyLeft! || Number(b.sameProvider) - Number(a.sameProvider) || a.order - b.order);
+    return known[0]!.account;
+  }
+  eligible.sort((a, b) => Number(b.sameProvider) - Number(a.sameProvider) || a.order - b.order);
+  return eligible[0]!.account;
+}
 
 export interface MappedSettings {
   model: string;

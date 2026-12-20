@@ -447,7 +447,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (expectingFork) this.forked = true;
     this.sessionId = id;
     this.cost = null;
-    this.costSoFar = body.source === 'resume' || body.source === 'fork' || expectingFork ? null : 0;
+    this.costSoFar = expectingFork ? (this.options.costSoFar ?? null) : body.source === 'resume' || body.source === 'fork' ? null : 0;
     this.contextTokens = null;
     this.line.ran();
     this.emit({ type: 'session', sessionId: id });
@@ -478,7 +478,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private onStatus(body: Json): void {
     this.cost = num(body.cost?.total_cost_usd) ?? this.cost;
-    this.costSoFar ??= this.cost;
+    if (this.cost !== null && (this.costSoFar === null || (!this.turnOpen && this.cost < this.costSoFar))) this.costSoFar = this.cost;
     this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
     this.settings({ model: body.model?.id, effort: body.effort?.level }, body.model?.display_name);
     const window = (w: Json | undefined): LimitWindow | null => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, Chat, Project, Task, TranscriptEvent } from '../shared/protocol.js';
-import { buildHandoverBrief, mapModelAndEffort } from './handover.js';
-import { mergeRules } from './rules.js';
+import type { Account, AccountLimits, Chat, Project, Task, TranscriptEvent } from '../shared/protocol.js';
+import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
+import { emptyRuleSet, mergeRules } from './rules.js';
 
 const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Account['models']): Account => ({
   id,
@@ -181,5 +181,103 @@ describe('buildHandoverBrief', () => {
     });
     expect(withoutPath).toContain('hit its account limit');
     expect(withoutPath).not.toContain('can be read on disk');
+  });
+});
+
+describe('pickHandoverAccount', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const freshAt = new Date(now - 5 * 60_000).toISOString();
+  const staleAt = new Date(now - STALE_LIMIT_MS - 60_000).toISOString();
+  const future = new Date(now + 3600_000).toISOString();
+  const past = new Date(now - 60_000).toISOString();
+
+  const work = acc('work', 'Claude Work', 'claude', claudeModels);
+  const personal = acc('personal', 'Claude Personal', 'claude', claudeModels);
+  const gem = acc('gem', 'Gemini', 'gemini', geminiModels);
+  const accounts = new Map([work, personal, gem].map((a) => [a.id, a]));
+  const lim = (id: string, patch: Partial<AccountLimits>): [string, AccountLimits] => [
+    id,
+    { accountId: id, fiveHour: null, weekly: null, updatedAt: freshAt, reported: true, ...patch },
+  ];
+
+  it('never treats unknown, stale or unreported accounts as most left, using them only as fallback when no known account is free', () => {
+    const rules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'most_weekly', accounts: ['personal', 'gem'] } }]);
+
+    // personal is never measured (unknown), gem has a fresh 40% weekly left -> gem wins over unknown personal.
+    const limits1 = new Map([lim('gem', { weekly: { usedPct: 60, resetsAt: future } })]);
+    expect(weeklyLeftPct(limits1.get('personal'), now)).toBeNull();
+    expect(weeklyLeftPct(limits1.get('gem'), now)).toBe(40);
+    expect(
+      pickHandoverAccount({ rules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: limits1, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('gem');
+
+    // personal has a stale 90% left reading, gem has a fresh 30% left -> fresh gem still wins over stale personal.
+    const limits2 = new Map([
+      lim('personal', { weekly: { usedPct: 10, resetsAt: future }, updatedAt: staleAt }),
+      lim('gem', { weekly: { usedPct: 70, resetsAt: future } }),
+    ]);
+    expect(weeklyLeftPct(limits2.get('personal'), now)).toBeNull();
+    expect(
+      pickHandoverAccount({ rules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: limits2, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('gem');
+
+    // gem is full (100% weekly), personal is unmeasured -> unmeasured personal is used as fallback.
+    const limits3 = new Map([lim('gem', { weekly: { usedPct: 100, resetsAt: future } })]);
+    expect(isAccountFull(limits3.get('gem'), now).full).toBe(true);
+    expect(
+      pickHandoverAccount({ rules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: limits3, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('personal');
+
+    // expired weekly resetsAt counts as known 100% left (beats gem's 80% left).
+    const limits4 = new Map([
+      lim('personal', { weekly: { usedPct: 100, resetsAt: past }, updatedAt: staleAt }),
+      lim('gem', { weekly: { usedPct: 20, resetsAt: future } }),
+    ]);
+    expect(weeklyLeftPct(limits4.get('personal'), now)).toBe(100);
+    expect(
+      pickHandoverAccount({ rules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: limits4, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('personal');
+  });
+
+  it('respects order mode, blockedUntil, five-hour full, triedAccounts, allowedAccounts and off mode', () => {
+    const offRules = mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'off', accounts: ['personal', 'gem'] } }]);
+    expect(
+      pickHandoverAccount({ rules: offRules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now }),
+    ).toBeNull();
+
+    const orderRules = mergeRules([
+      { ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['gem', 'personal'] } },
+    ]);
+    // gem is first in order and free even if personal has more weekly left.
+    const limits = new Map([
+      lim('gem', { weekly: { usedPct: 80, resetsAt: future } }),
+      lim('personal', { weekly: { usedPct: 10, resetsAt: future } }),
+    ]);
+    expect(
+      pickHandoverAccount({ rules: orderRules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('gem');
+
+    // blockedUntil or 5-hour full excludes gem, so personal wins.
+    const blocked = new Map([
+      lim('gem', { weekly: { usedPct: 20, resetsAt: future }, fiveHour: { usedPct: 100, resetsAt: future } }),
+      lim('personal', { weekly: { usedPct: 50, resetsAt: future } }),
+    ]);
+    expect(
+      pickHandoverAccount({ rules: orderRules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: blocked, triedAccounts: new Set(), cannotRun: () => null, now })?.id,
+    ).toBe('personal');
+
+    // triedAccounts prevents revisiting personal.
+    expect(
+      pickHandoverAccount({ rules: orderRules, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: blocked, triedAccounts: new Set(['personal']), cannotRun: () => null, now }),
+    ).toBeNull();
+
+    // lower-level allowedAccounts blocks personal spillover.
+    const restricted = mergeRules([
+      { ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['personal'] } },
+      { ...emptyRuleSet({ level: 'project', projectId: 'p1' }), allowedAccounts: ['work'] },
+    ]);
+    expect(
+      pickHandoverAccount({ rules: restricted, currentAccountId: 'work', currentProvider: 'claude', accounts, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now }),
+    ).toBeNull();
   });
 });
