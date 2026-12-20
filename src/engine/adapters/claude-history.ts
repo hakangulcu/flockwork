@@ -12,10 +12,16 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
+import { EDIT_TOOLS, toolResult } from './claude-common.js';
 import { expandHome, isPidAlive } from './common.js';
+import type { ImportedTranscript, ImportedTranscriptEntry } from './types.js';
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
+const TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
+const TRANSCRIPT_MAX_ITEMS = 500;
+const TOOL_TEXT_MAX = 4_000;
+const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
@@ -48,7 +54,8 @@ async function sessionFiles(projectsDir: string): Promise<string[]> {
       .map(async (f) => {
         const dir = path.join(projectsDir, f.name);
         const names = await fs.promises.readdir(dir).catch(() => [] as string[]);
-        return names.filter((n) => n.endsWith('.jsonl')).map((n) => path.join(dir, n));
+        // Subagent transcripts (agent-*.jsonl) are not standalone chats.
+        return names.filter((n) => n.endsWith('.jsonl') && !n.startsWith('agent-')).map((n) => path.join(dir, n));
       }),
   );
   return lists.flat();
@@ -124,7 +131,7 @@ async function readChat(file: string): Promise<Omit<ExistingChat, 'accountId' | 
     let firstMessage: string | null = null;
     for (const line of headLines) {
       const m = parse(line);
-      if (!m) continue;
+      if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (!entrypoint && typeof m.entrypoint === 'string') entrypoint = m.entrypoint;
       if (!firstMessage) firstMessage = userText(m);
@@ -138,11 +145,11 @@ async function readChat(file: string): Promise<Omit<ExistingChat, 'accountId' | 
       // Most lines are tool output; parse only the few kinds this needs.
       if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && cwd) continue;
       const m = parse(line);
-      if (!m) continue;
+      if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (m.type === 'custom-title' && m.customTitle) customTitle = String(m.customTitle);
       else if (m.type === 'ai-title' && m.aiTitle) aiTitle = String(m.aiTitle);
-      else if (m.type === 'assistant' && !m.isSidechain && typeof m.message?.model === 'string' && m.message.model !== '<synthetic>') {
+      else if (m.type === 'assistant' && typeof m.message?.model === 'string' && m.message.model !== '<synthetic>') {
         model = m.message.model;
       }
     }
@@ -191,4 +198,128 @@ function userText(m: Json): string | null {
 function shorten(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length <= TITLE_CHARS ? flat : flat.slice(0, TITLE_CHARS - 1).trimEnd() + '…';
+}
+
+// Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
+export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
+  if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..' || sessionId.startsWith('agent-')) return null;
+  const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
+  const file = await findSessionFile(path.join(root, 'projects'), sessionId);
+  if (!file) return null;
+
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { size, mtime } = await handle.stat();
+    if (size === 0) return { entries: [], truncated: false, userPrompts: [] };
+    let truncated = size > TRANSCRIPT_MAX_BYTES;
+    const raw = await readRange(handle, truncated ? size - TRANSCRIPT_MAX_BYTES : 0, Math.min(size, TRANSCRIPT_MAX_BYTES));
+    const lines = raw.split('\n');
+    if (truncated) lines.shift(); // first line may be cut mid-way
+
+    const entries: ImportedTranscriptEntry[] = [];
+    const userPrompts: string[] = [];
+    const edits = new Map<string, { name: string; input: Json }>();
+    let lastAt = mtime.toISOString();
+
+    for (const line of lines) {
+      const m = parse(line);
+      if (!m || m.isSidechain || m.isMeta) continue;
+      if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
+      const at = lastAt;
+
+      if (m.type === 'assistant') {
+        const msg = m.message;
+        if (!msg || msg.model === '<synthetic>') continue;
+        for (const block of Array.isArray(msg.content) ? msg.content : []) {
+          if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+            entries.push({ at, item: { type: 'thinking', text: cap(block.thinking, TEXT_MAX) } });
+          } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+            entries.push({ at, item: { type: 'assistant_text', text: cap(block.text, TEXT_MAX) } });
+          } else if (block?.type === 'tool_use' && block.id && block.name) {
+            const callId = String(block.id);
+            const name = String(block.name);
+            const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
+            if (EDIT_TOOLS.includes(name)) edits.set(callId, { name, input: rawInput });
+            entries.push({ at, item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput), subagentOf: null } });
+          }
+        }
+      } else if (m.type === 'user') {
+        const content = m.message?.content;
+        const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
+        if (results.length) {
+          for (const block of results) {
+            const id = String(block.tool_use_id ?? '');
+            const edit = edits.get(id);
+            edits.delete(id);
+            const stripped = stripBase64Images(block);
+            const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
+            entries.push({ at, item: { ...res, text: cap(res.text, TOOL_TEXT_MAX) } });
+          }
+          continue;
+        }
+        const text = fullUserText(content);
+        if (!text || text.startsWith('<') || text.startsWith('[Request interrupted by user')) continue;
+        userPrompts.push(text);
+        entries.push({ at, item: { type: 'user_text', text: cap(text, TEXT_MAX), from: 'user' } });
+      }
+    }
+
+    if (entries.length > TRANSCRIPT_MAX_ITEMS) {
+      truncated = true;
+      entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
+    }
+    return { entries, truncated, userPrompts };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function findSessionFile(projectsDir: string, sessionId: string): Promise<string | null> {
+  const folders = await fs.promises.readdir(projectsDir, { withFileTypes: true }).catch(() => []);
+  const name = `${sessionId}.jsonl`;
+  for (const f of folders) {
+    if (!f.isDirectory()) continue;
+    const candidate = path.join(projectsDir, f.name, name);
+    const stat = await fs.promises.stat(candidate).catch(() => null);
+    if (stat?.isFile()) return candidate;
+  }
+  return null;
+}
+
+function fullUserText(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((b) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+// Drops base64 image payloads before passing a tool_result block to toolResult so no image data is decoded or kept.
+function stripBase64Images(block: Json): Json {
+  if (!Array.isArray(block.content)) return block;
+  let hadImage = false;
+  const kept = block.content.filter((b: Json) => {
+    if (b?.type === 'image') {
+      hadImage = true;
+      return false;
+    }
+    return true;
+  });
+  if (!hadImage) return block;
+  return { ...block, content: kept.length ? kept : [{ type: 'text', text: '[image omitted]' }] };
+}
+
+function cap(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
+}
+
+function sanitizeValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return value.length <= TOOL_TEXT_MAX ? value : `${value.slice(0, TOOL_TEXT_MAX)}…`;
+  if (depth >= 4 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeValue(v, depth + 1));
+  const out: Json = {};
+  for (const [k, v] of Object.entries(value as Json)) out[k] = sanitizeValue(v, depth + 1);
+  return out;
 }

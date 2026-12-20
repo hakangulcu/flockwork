@@ -36,7 +36,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
-import { listClaudeChats } from './claude-history.js';
+import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
@@ -191,6 +191,10 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
 
     listExisting(account) {
       return listClaudeChats(account, home, ownPids);
+    },
+
+    readTranscript(account, sessionId) {
+      return readClaudeTranscript(account, home, sessionId);
     },
   };
 }

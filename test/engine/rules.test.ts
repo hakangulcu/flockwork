@@ -610,6 +610,103 @@ describe('existing chats', () => {
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 })).map((e) => e.item);
     expect(items).toEqual([{ type: 'note', text: 'The CLI does not say which model this chat used, so it continues on gemini-neon.' }]);
   });
+
+  it('lists all accounts with project/branch/removedChat and imports several chats without one failure stopping the rest', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Active: 'Claude Work' }, { task: true });
+    const work = h.account('Claude Work').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    await h.cmd({ type: 'send', chatId: h.chat('Active').id, text: 'hi' });
+    const activeSid = await h.waitFor(() => h.chat('Active').sessionId, 'active session');
+
+    h.claude.existing = [
+      { accountId: work, sessionId: activeSid, cwd: h.repo, title: 'Active', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-c', cwd: task.worktreePath!, title: 'Worktree work', model: 'sonnet', lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-gone', cwd: '/nonexistent/folder-for-import-test', title: 'Missing dir', model: 'sonnet', lastUsedAt: '2026-12-16T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'ext-g', cwd: h.repo, title: 'Gemini outside', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    h.claude.transcripts.set('ext-c', {
+      entries: [
+        { at: '2026-12-18T00:00:00Z', item: { type: 'user_text', text: 'Refactor login flow', from: 'user' } },
+        { at: '2026-12-18T00:00:05Z', item: { type: 'assistant_text', text: 'Done refactoring.' } },
+      ],
+      truncated: false,
+      userPrompts: ['Refactor login flow'],
+    });
+
+    const all = await h.cmd<{ sessionId: string; projectId: string | null; branch: string | null; matchingTaskId: string | null; inAppChat: string | null }[]>({
+      type: 'list_existing_chats',
+    });
+    expect(all.map((e) => [e.sessionId, e.projectId, e.matchingTaskId, e.inAppChat])).toEqual([
+      ['ext-g', projectId, null, null],
+      ['ext-c', projectId, taskId, null],
+      [activeSid, projectId, null, 'Active'],
+      ['ext-gone', null, null, null],
+    ]);
+    expect(all.find((e) => e.sessionId === 'ext-c')!.branch).toBe(task.branch);
+
+    const res = await h.cmd<{ imported: { id: string; name: string; isCoder: boolean; card: { knows: string } }[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [
+        { accountId: work, sessionId: 'ext-c', coder: true },
+        { accountId: work, sessionId: 'ext-gone' },
+        { accountId: work, sessionId: activeSid },
+        { accountId: gem, sessionId: 'ext-g' },
+      ],
+    });
+    expect(res.imported.map((c) => [c.name, c.isCoder])).toEqual([
+      ['Worktree work', true],
+      ['Gemini outside', false],
+    ]);
+    expect(res.imported[0]!.card.knows).toContain('Refactor login flow');
+    expect(res.failed.map((f) => f.sessionId)).toEqual(['ext-gone', activeSid]);
+    expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBe(res.imported[0]!.id);
+    const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: res.imported[0]!.id, afterSeq: 0 })).map((e) => e.item);
+    expect(items).toEqual([
+      { type: 'user_text', text: 'Refactor login flow', from: 'user' },
+      { type: 'assistant_text', text: 'Done refactoring.' },
+    ]);
+  });
+
+  it('bringing back a removed chat marks removedChat and appends only transcript items newer than what was stored', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Old: 'Claude Work' });
+    const work = h.account('Claude Work').id;
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: 'inside turn' });
+    const sid = await h.waitFor(() => (h.chat('Old').state === 'idle' || h.chat('Old').unread ? h.chat('Old').sessionId : null), 'turn');
+    const id = h.chat('Old').id;
+    await h.cmd({ type: 'remove_chat', chatId: id });
+
+    h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Old', model: 'sonnet', lastUsedAt: '2099-01-01T00:00:00Z', openElsewhere: false }];
+    h.claude.transcripts.set(sid, {
+      entries: [
+        { at: '2020-01-01T00:00:00Z', item: { type: 'user_text', text: 'old duplicate', from: 'user' } },
+        { at: '2099-01-01T00:00:00Z', item: { type: 'user_text', text: 'added outside', from: 'user' } },
+      ],
+      truncated: false,
+      userPrompts: ['added outside'],
+    });
+
+    expect(await h.cmd({ type: 'list_existing_chats' })).toMatchObject([{ sessionId: sid, removedChat: 'Old', inAppChat: null }]);
+    const res = await h.cmd<{ imported: { id: string }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [{ accountId: work, sessionId: sid }],
+    });
+    expect(res.failed).toEqual([]);
+    expect(res.imported[0]!.id).toBe(id);
+    const texts = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'user_text')
+      .map((e) => e.item.text);
+    expect(texts).toEqual(['inside turn', 'added outside']);
+  });
 });
 
 describe('account models', () => {

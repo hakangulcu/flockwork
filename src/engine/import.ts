@@ -1,0 +1,136 @@
+// Helpers for listing and importing outside chats: fast per-folder project/worktree/branch matching,
+// default card generation from title + branch + recent user prompts, and the fork plug-in seam.
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { Account, ChatCard, ExistingChat, Id, Project, Task } from '../shared/protocol.js';
+import type { ImportedTranscript } from './adapters/types.js';
+import { plainName } from './letters.js';
+import { gitPlace, type GitPlace } from './repos.js';
+
+const CARD_TOPIC_CHARS = 90;
+const CARD_KNOWS_MAX = 360;
+
+const inside = (child: string, parent: string): boolean =>
+  parent === path.sep ? child.startsWith(path.sep) : child === parent || child.startsWith(parent + path.sep);
+
+export interface AnnotateContext {
+  projects: Project[];
+  openTasks: Task[];
+  home: string;
+  inAppChat(accountId: Id, sessionId: string): string | null;
+  removedProject(accountId: Id, sessionId: string): string | null;
+  removedChat(accountId: Id, sessionId: string): string | null;
+}
+
+// Tags each existing chat with app ownership and git/project/task location.
+// Caches folder lookups per unique cwd and reads git metadata straight from disk (no git subprocesses).
+export async function annotateExistingChats(chats: ExistingChat[], ctx: AnnotateContext): Promise<ExistingChat[]> {
+  const realOr = (p: string) => fs.realpath(p).catch(() => p);
+  const [projects, tasks] = await Promise.all([
+    Promise.all(ctx.projects.map(async (project) => ({ project, realRepo: await realOr(project.repoPath) }))),
+    Promise.all(
+      ctx.openTasks.map(async (task) => ({
+        task,
+        realWt: task.worktreePath ? await realOr(task.worktreePath) : null,
+        realCodeWt: task.codeWorktreePath ? await realOr(task.codeWorktreePath) : null,
+      })),
+    ),
+  ]);
+
+  // Resolve each distinct cwd once in parallel.
+  const folderCache = new Map<string, Promise<{ realCwd: string | null; place: GitPlace | null }>>();
+  const folderOf = (cwd: string) => {
+    let pending = folderCache.get(cwd);
+    if (!pending) {
+      pending = Promise.all([fs.realpath(cwd).catch(() => null), gitPlace(cwd, ctx.home)]).then(([realCwd, place]) => ({ realCwd, place }));
+      folderCache.set(cwd, pending);
+    }
+    return pending;
+  };
+  for (const c of chats) folderOf(c.cwd);
+
+  const annotated = await Promise.all(
+    chats.map(async (e): Promise<ExistingChat> => {
+      const { realCwd, place } = await folderOf(e.cwd);
+      const matchingTask =
+        tasks.find(
+          (t) =>
+            (realCwd && ((t.realWt && inside(realCwd, t.realWt)) || (t.realCodeWt && inside(realCwd, t.realCodeWt)))) ||
+            (place && ((t.realWt && place.worktreePath === t.realWt) || (t.realCodeWt && place.worktreePath === t.realCodeWt))),
+        )?.task ?? null;
+
+      let projectId: Id | null = matchingTask?.projectId ?? null;
+      if (!projectId && place) {
+        projectId = projects.find((p) => p.realRepo === place.repoPath)?.project.id ?? null;
+      }
+      if (!projectId && realCwd) {
+        projectId = projects.find((p) => inside(realCwd, p.realRepo))?.project.id ?? null;
+      }
+      if (!projectId) {
+        projectId = projects.find((p) => inside(e.cwd, p.project.repoPath))?.project.id ?? null;
+      }
+
+      return {
+        ...e,
+        inAppChat: ctx.inAppChat(e.accountId, e.sessionId),
+        removedProject: ctx.removedProject(e.accountId, e.sessionId),
+        removedChat: ctx.removedChat(e.accountId, e.sessionId),
+        projectId,
+        worktreePath: place?.worktreePath ?? null,
+        branch: place?.branch ?? null,
+        matchingTaskId: matchingTask?.id ?? null,
+      };
+    }),
+  );
+
+  return annotated.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+}
+
+// Builds a useful card.knows from title + branch + last 2-3 user prompts so other chats know what this chat worked on.
+export function defaultImportedCard(existing: ExistingChat, transcript: ImportedTranscript | null, customKnows?: string): ChatCard {
+  const custom = customKnows?.trim();
+  if (custom) return { knows: custom, sendMe: '', asksUserFirst: '' };
+
+  const title = plainName(existing.title) || 'untitled';
+  const head = existing.branch ? `An earlier chat: ${title} (branch ${existing.branch})` : `An earlier chat: ${title}`;
+  const titleKey = title.toLowerCase();
+  const seen = new Set<string>();
+  const topics: string[] = [];
+  for (let i = (transcript?.userPrompts.length ?? 0) - 1; i >= 0 && topics.length < 3; i--) {
+    const clean = plainName(transcript!.userPrompts[i]!);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (key === titleKey || titleKey.startsWith(key.slice(0, 40)) || seen.has(key)) continue;
+    seen.add(key);
+    topics.unshift(clean.length <= CARD_TOPIC_CHARS ? clean : `${clean.slice(0, CARD_TOPIC_CHARS - 1).trimEnd()}…`);
+  }
+  const full = topics.length ? `${head}. Recent: ${topics.join('; ')}` : head;
+  const knows = full.length <= CARD_KNOWS_MAX ? full : `${full.slice(0, CARD_KNOWS_MAX - 1).trimEnd()}…`;
+  return { knows, sendMe: '', asksUserFirst: '' };
+}
+
+export interface ImportTarget {
+  cwd: string;
+  openElsewhere: boolean;
+  sessionId: string | null;
+  note: string | null;
+}
+
+// Plug-in point for job 3's prepareFork and chat_handoff:
+// When job 3 lands, importing into a task with a different worktree or copying an openElsewhere Claude session
+// will fork the session into targetCwd (or build a handover brief for Gemini) here.
+// Until then, keep the chat's original folder and openElsewhere flag.
+export function prepareImportTarget(
+  _account: Account,
+  existing: ExistingChat,
+  _task: Task | null,
+  _forkOpen: boolean,
+): ImportTarget {
+  return {
+    cwd: existing.cwd,
+    openElsewhere: existing.openElsewhere,
+    sessionId: existing.sessionId,
+    note: null,
+  };
+}

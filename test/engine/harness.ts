@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
+import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, ImportedTranscript, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
 import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -205,6 +205,7 @@ export class FakeAdapter implements Adapter {
   interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
   untaken: string[] = []; // what interrupt() says the CLI had not taken yet
   existing: ExistingChat[] = []; // what listExisting returns
+  transcripts = new Map<string, ImportedTranscript>(); // sessionId -> what readTranscript returns
   turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports
   // Model labels and context windows as the account's CLI reports them (Claude Personal's CLI adds versions).
   probeModel = (account: Account, id: string): { label: string; contextWindow: number | null } => ({
@@ -249,6 +250,10 @@ export class FakeAdapter implements Adapter {
 
   async listExisting(account: Account) {
     return this.existing.filter((e) => e.accountId === account.id);
+  }
+
+  async readTranscript(_account: Account, sessionId: string) {
+    return this.transcripts.get(sessionId) ?? null;
   }
 }
 

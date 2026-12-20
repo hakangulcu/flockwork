@@ -17,8 +17,12 @@ import {
   type Chat,
   type ChatCard,
   type EngineEvent,
+  type ExistingChat,
   type CoderJob,
   type FinishResult,
+  type ImportChatFailure,
+  type ImportChatItem,
+  type ImportChatsResult,
   type MergeCommits, MergeState,
   type Id,
   type ImageRef,
@@ -63,6 +67,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
+import { annotateExistingChats, defaultImportedCard, prepareImportTarget } from './import.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import {
@@ -856,11 +861,28 @@ export class Engine {
   }
 
   private transcript(chatId: Id, item: TranscriptItem): void {
+    this.transcriptAt(chatId, this.iso(), item);
+  }
+
+  private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
     if (item.type === 'permission_request') {
       // agy may give a title where the name is missing, and that can hold the command.
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
-    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, this.iso(), item) });
+    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
+  }
+
+  private lastTranscriptAt(chatId: Id): string | null {
+    let after = 0;
+    let last: string | null = null;
+    for (;;) {
+      const batch = this.store.transcriptAfter(chatId, after, 2000);
+      if (!batch.length) return last;
+      const tail = batch[batch.length - 1]!;
+      last = tail.at;
+      after = tail.seq;
+      if (batch.length < 2000) return last;
+    }
   }
 
   private runtime(chatId: Id): Runtime {
@@ -4274,6 +4296,11 @@ export class Engine {
     return chat && this.removedProjects.get(chat.projectId);
   }
 
+  // A chat the user removed on its own that holds this session, if any.
+  private removedChat(accountId: Id, sessionId: string): Chat | undefined {
+    return [...this.removed.values()].find((c) => !!c.removedAt && c.accountId === accountId && c.sessionId === sessionId);
+  }
+
   // Checks the user's pasted images and keeps them as files. Throws with the reason when one cannot be sent.
   private keepImages(chat: Chat, pasted: { mimeType: string; data: string }[]): { refs: ImageRef[]; data: PromptImage[] } {
     if (!this.images) throw new Error('This engine keeps no images.');
@@ -4988,72 +5015,201 @@ export class Engine {
         return rules;
       }
       case 'list_existing_chats': {
-        const account = this.accounts.get(cmd.accountId);
-        if (!account) throw new Error(`No account ${cmd.accountId}`);
-        const adapter = this.adapters[account.provider];
-        if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
-        // A session an app chat holds is marked: continuing it again would make two chats on one session.
-        return (await adapter.listExisting(account)).map((e) => ({
-          ...e,
-          inAppChat: this.holder(account.id, e.sessionId)?.name ?? null,
-          removedProject: this.outWithProject(account.id, e.sessionId)?.name ?? null,
-        }));
+        return this.listExistingChats(cmd.accountId);
       }
       case 'continue_chat': {
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         const project = this.project(cmd.projectId);
-        const adapter = this.adapters[account.provider];
-        if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+        const task = this.openTaskForImport(cmd.taskId);
         this.assertAllowed(project.id, cmd.taskId, account);
         this.assertRunnable(account);
         const out = this.outWithProject(account.id, cmd.sessionId);
         if (out) throw new Error(`That chat is in project "${out.name}", which was removed from the app: add its repository again to bring the chat back.`);
         const holder = this.holder(account.id, cmd.sessionId);
         if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
-        if (cmd.taskId) {
-          const task = this.tasks.get(cmd.taskId);
-          if (!task || task.status !== 'open') throw new Error(`Continue chats in an open task.`);
-          const closed = this.taskClosed(task);
-          if (closed) throw new Error(closed);
-        }
-        const existing = (await adapter.listExisting(account)).find((e) => e.sessionId === cmd.sessionId);
-        if (!existing) throw new Error(`No chat ${cmd.sessionId} on ${account.name}`);
-        this.project(project.id); // throws when it was removed during the wait
-        // Again after the wait: a second Continue of the same session may have made its chat meanwhile.
-        const taken = this.holder(account.id, cmd.sessionId);
-        if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
-        // No process yet: it starts with the session on its first message.
-        // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
-        const back = [...this.removed.values()].find((c) => c.accountId === account.id && c.sessionId === cmd.sessionId);
-        const title = back?.name ?? (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
-        const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && nameKey(c.name) === nameKey(n));
-        let name = title;
-        for (let n = 2; nameTaken(name); n++) name = `${title} (${n})`;
-        if (back) return this.bringBack(back, { name, projectId: project.id, taskId: cmd.taskId, cwd: existing.cwd, openElsewhere: existing.openElsewhere });
-        const chat = this.createChat({
-          name,
-          accountId: account.id,
-          projectId: project.id,
-          taskId: cmd.taskId,
-          parentId: null,
-          isCoder: false,
-          model: existing.model ?? account.models[0]?.id ?? 'default',
-          effort: null,
-          // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
-          permissionMode: 'auto',
-          cwd: existing.cwd,
-          sessionId: existing.sessionId,
-          // The app has none of its messages: its title is all that tells other chats what it knows.
-          card: { knows: `An earlier chat: ${plainName(existing.title) || 'untitled'}`, sendMe: '', asksUserFirst: '' },
-          openReason: null,
-          openElsewhere: existing.openElsewhere,
+        const listed = await this.listExistingChats(cmd.accountId);
+        return this.importOneChat(project, task, { accountId: cmd.accountId, sessionId: cmd.sessionId }, listed);
+      }
+      case 'import_chats': {
+        const project = this.project(cmd.projectId);
+        const task = this.openTaskForImport(cmd.taskId);
+        const runnableAccounts = [...new Set(cmd.items.map((i) => i.accountId))].filter((id) => {
+          const a = this.accounts.get(id);
+          if (!a || !this.adapters[a.provider]) return false;
+          try {
+            this.assertAllowed(project.id, cmd.taskId, a);
+            this.assertRunnable(a);
+            return true;
+          } catch {
+            return false;
+          }
         });
-        if (!existing.model) {
-          this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
+        const perAccount = await Promise.all(
+          runnableAccounts.map(async (accountId) => {
+            try {
+              return await this.listExistingChats(accountId);
+            } catch {
+              return [] as ExistingChat[];
+            }
+          }),
+        );
+        const listed = perAccount.flat();
+        const imported: Chat[] = [];
+        const failed: ImportChatFailure[] = [];
+        for (const item of cmd.items) {
+          const match = listed.find((e) => e.accountId === item.accountId && e.sessionId === item.sessionId);
+          try {
+            imported.push(await this.importOneChat(project, task, item, listed));
+          } catch (err) {
+            failed.push({
+              accountId: item.accountId,
+              sessionId: item.sessionId,
+              title: item.name?.trim() || match?.title || item.sessionId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
-        return chat;
+        return { imported, failed } satisfies ImportChatsResult;
       }
     }
+  }
+
+  private openTaskForImport(taskId: Id | null): Task | null {
+    if (!taskId) return null;
+    const task = this.tasks.get(taskId);
+    if (!task || task.status !== 'open') throw new Error(`Continue chats in an open task.`);
+    const closed = this.taskClosed(task);
+    if (closed) throw new Error(closed);
+    return task;
+  }
+
+  private async listExistingChats(accountId?: Id): Promise<ExistingChat[]> {
+    let raw: ExistingChat[];
+    if (accountId !== undefined) {
+      const account = this.accounts.get(accountId);
+      if (!account) throw new Error(`No account ${accountId}`);
+      const adapter = this.adapters[account.provider];
+      if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+      raw = await adapter.listExisting(account);
+    } else {
+      const accounts = [...this.accounts.values()].filter((a) => a.installed !== false && this.adapters[a.provider]);
+      const lists = await Promise.all(
+        accounts.map(async (account) => {
+          try {
+            return await this.adapters[account.provider]!.listExisting(account);
+          } catch (err) {
+            this.log(`listing existing chats for ${account.name} failed: ${appError(err)}`);
+            return [] as ExistingChat[];
+          }
+        }),
+      );
+      raw = lists.flat();
+    }
+    return annotateExistingChats(raw, {
+      projects: [...this.projects.values()],
+      openTasks: [...this.tasks.values()].filter((t) => t.status === 'open'),
+      home: this.home,
+      inAppChat: (aid, sid) => this.holder(aid, sid)?.name ?? null,
+      removedProject: (aid, sid) => this.outWithProject(aid, sid)?.name ?? null,
+      removedChat: (aid, sid) => this.removedChat(aid, sid)?.name ?? null,
+    });
+  }
+
+  private async importOneChat(project: Project, task: Task | null, item: ImportChatItem, listed: ExistingChat[]): Promise<Chat> {
+    const account = this.accounts.get(item.accountId);
+    if (!account) throw new Error(`No account ${item.accountId}`);
+    const adapter = this.adapters[account.provider];
+    if (!adapter) throw new Error(`No ${account.provider} adapter is available.`);
+    const taskId = task?.id ?? null;
+    this.assertAllowed(project.id, taskId, account);
+    this.assertRunnable(account);
+    const out = this.outWithProject(account.id, item.sessionId);
+    if (out) throw new Error(`That chat is in project "${out.name}", which was removed from the app: add its repository again to bring the chat back.`);
+    const holder = this.holder(account.id, item.sessionId);
+    if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
+    if (item.coder) {
+      if (!task) throw new Error('Only a chat inside a task can answer for the code.');
+      if (task.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
+    }
+    const existing = listed.find((e) => e.accountId === account.id && e.sessionId === item.sessionId);
+    if (!existing) throw new Error(`No chat ${item.sessionId} on ${account.name}`);
+
+    const target = prepareImportTarget(account, existing, task, !!item.forkOpen);
+    if (!existsSync(target.cwd)) throw new Error(`Folder no longer exists: ${target.cwd}`);
+
+    const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
+    this.project(project.id); // throws when it was removed during the wait
+    if (taskId) this.openTaskForImport(taskId);
+    // Again after the wait: a second import of the same session may have made its chat meanwhile.
+    const taken = this.holder(account.id, item.sessionId);
+    if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
+    if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
+
+    // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
+    const back = this.removedChat(account.id, item.sessionId);
+    const rawName = item.name?.trim() || back?.name || (plainName(existing.title).slice(0, 60) || `Chat ${short(existing.sessionId)}`);
+    const nameTaken = (n: string) => [...this.chats.values()].some((c) => c.projectId === project.id && nameKey(c.name) === nameKey(n));
+    let name = rawName;
+    for (let n = 2; nameTaken(name); n++) name = `${rawName} (${n})`;
+
+    if (back) {
+      const chat = this.bringBack(back, { name, projectId: project.id, taskId, cwd: target.cwd, openElsewhere: target.openElsewhere });
+      if (item.knows?.trim()) {
+        chat.card = { ...chat.card, knows: item.knows.trim() };
+        this.saveChat(chat);
+      }
+      if (item.coder && task && !task.coderChatId) {
+        chat.isCoder = true;
+        task.coderChatId = chat.id;
+        this.saveChat(chat);
+        this.saveTask(task);
+      }
+      if (transcript?.entries.length) {
+        const lastAt = this.lastTranscriptAt(chat.id);
+        const fresh = transcript.entries.filter((e) => !lastAt || e.at > lastAt);
+        if (fresh.length) {
+          this.store.atomic(() => {
+            for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          });
+        }
+      }
+      return chat;
+    }
+
+    const isCoder = !!(item.coder && task && !task.coderChatId);
+    const chat = this.createChat({
+      name,
+      accountId: account.id,
+      projectId: project.id,
+      taskId,
+      parentId: null,
+      isCoder,
+      model: existing.model ?? account.models[0]?.id ?? 'default',
+      effort: null,
+      // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
+      permissionMode: 'auto',
+      cwd: target.cwd,
+      sessionId: target.sessionId,
+      card: defaultImportedCard(existing, transcript, item.knows),
+      openReason: null,
+      openElsewhere: target.openElsewhere,
+    });
+    if (isCoder && task) {
+      task.coderChatId = chat.id;
+      this.saveTask(task);
+    }
+    this.store.atomic(() => {
+      if (transcript?.truncated) {
+        const at = transcript.entries[0]?.at ?? this.iso();
+        this.transcriptAt(chat.id, at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
+      }
+      for (const e of transcript?.entries ?? []) this.transcriptAt(chat.id, e.at, e.item);
+      if (!existing.model) {
+        this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
+      }
+      if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
+    });
+    return chat;
   }
 }

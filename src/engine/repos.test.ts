@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { git, makeRepo } from '../../test/engine/harness.js';
-import { findRepos, listBranches } from './repos.js';
+import { findRepos, gitPlace, listBranches } from './repos.js';
+import { annotateExistingChats, defaultImportedCard } from './import.js';
 import { remoteBranches } from './worktrees.js';
 
 const made: string[] = [];
@@ -144,5 +145,50 @@ describe('the branches to pick a base from', () => {
     }
     expect(existsSync(pid)).toBe(true);
     expect(() => process.kill(Number(readFileSync(pid, 'utf8')), 0)).toThrow('ESRCH');
+  });
+});
+
+describe('outside chat annotation and card', () => {
+  it('resolves repo, linked worktree, branch, matching task and builds card from title, branch and recent prompts', async () => {
+    const home = realpathSync(dir());
+    const repo = path.join(home, 'code', 'shop');
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const wt = path.join(home, '.orchestrator', 'worktrees', 'shop', 'fix-auth');
+    git(repo, 'worktree', 'add', '-q', '-b', 'task/fix-auth', wt);
+    const other = path.join(home, 'code', 'other');
+    mkdirSync(other, { recursive: true });
+
+    expect(await gitPlace(repo, home)).toEqual({ repoPath: repo, worktreePath: repo, branch: 'main' });
+    expect(await gitPlace(wt, home)).toEqual({ repoPath: repo, worktreePath: wt, branch: 'task/fix-auth' });
+
+    const annotated = await annotateExistingChats(
+      [
+        { accountId: 'a1', sessionId: 's1', cwd: repo, title: 'Investigate auth', model: 'sonnet', lastUsedAt: '2026-12-01T10:00:00Z', openElsewhere: false },
+        { accountId: 'a2', sessionId: 's2', cwd: wt, title: 'Fix token refresh', model: null, lastUsedAt: '2026-12-02T10:00:00Z', openElsewhere: false },
+        { accountId: 'a1', sessionId: 's3', cwd: other, title: 'Scratch', model: null, lastUsedAt: '2026-12-03T10:00:00Z', openElsewhere: false },
+      ],
+      {
+        projects: [{ id: 'p1', name: 'Shop', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [] }],
+        openTasks: [{ id: 't1', projectId: 'p1', name: 'fix-auth', status: 'open', baseBranch: 'main', worktreePath: wt, branch: 'task/fix-auth', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' }],
+        home,
+        inAppChat: () => null,
+        removedProject: () => null,
+        removedChat: (_a, s) => (s === 's1' ? 'Old Auth' : null),
+      },
+    );
+    expect(annotated.map((c) => [c.sessionId, c.projectId, c.branch, c.matchingTaskId, c.removedChat])).toEqual([
+      ['s3', null, null, null, null],
+      ['s2', 'p1', 'task/fix-auth', 't1', null],
+      ['s1', 'p1', 'main', null, 'Old Auth'],
+    ]);
+
+    const card = defaultImportedCard(annotated[1]!, {
+      entries: [],
+      truncated: false,
+      userPrompts: ['Fix token refresh', 'Check why refresh loops', 'Add unit test'],
+    });
+    expect(card.knows).toBe('An earlier chat: Fix token refresh (branch task/fix-auth). Recent: Check why refresh loops; Add unit test');
   });
 });

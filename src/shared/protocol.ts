@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 20;
 
 /* ---------- basics ---------- */
 
@@ -449,6 +449,32 @@ export interface ExistingChat {
   openElsewhere: boolean;
   inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
   removedProject?: string | null; // the removed project that chat is in: adding the project again brings it back
+  removedChat?: string | null; // the name of a chat the user removed from the app that held this session
+  projectId?: Id | null; // the project whose repository or worktree `cwd` is in
+  worktreePath?: string | null; // real path of the git worktree `cwd` is in, when it is in a git repo
+  branch?: string | null; // the branch checked out in that worktree, if any
+  matchingTaskId?: Id | null; // open task whose worktree matches `cwd`
+}
+
+export interface ImportChatItem {
+  accountId: Id;
+  sessionId: string;
+  name?: string; // optional override for the imported chat's name
+  knows?: string; // optional override for card.knows
+  coder?: boolean; // answers for the code in the target task (when it has no coder yet)
+  forkOpen?: boolean; // for a Claude chat open elsewhere: copy into a writable session instead of linking read-only
+}
+
+export interface ImportChatFailure {
+  accountId: Id;
+  sessionId: string;
+  title: string;
+  error: string;
+}
+
+export interface ImportChatsResult {
+  imported: Chat[];
+  failed: ImportChatFailure[];
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */
@@ -579,8 +605,11 @@ export type WindowCommandBody =
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
-  | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]
-  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null };
+  | { type: 'list_existing_chats'; accountId?: Id } // omitted: all accounts; reply data: ExistingChat[]
+  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
+  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
+  // Reply data: ImportChatsResult.
+  | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] };
 
 export type WindowCommand = { id: string } & WindowCommandBody;
 

@@ -216,10 +216,16 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write
   to each other** > **Never ask** turns it off; two chats can then loop. Not covered: one chat's own long turn, its
   subagents, and three or more chats that take turns so that no two of them reach 20.
+- **Import.** **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the
+  current project's repository and worktrees. Sessions the app itself made (including removed chats) and subagent files
+  are left out of the outside list. Pick one or several and put them in Shared or an open task: each joins the map with
+  its recent messages and a card built from its title, branch and recent prompts, and continues its session on the next
+  message. Nothing is written into the CLI's own session files.
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
-  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
-  project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
+  its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**
+  does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again
+  brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.
 

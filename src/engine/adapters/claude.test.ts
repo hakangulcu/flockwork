@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeEnv } from './claude-common.js';
+import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -709,6 +710,82 @@ describe('claude adapter', () => {
     const personalChats = await adapter.listExisting(account('claude', '~/.claude-personal'));
     expect(personalChats.map((c) => [c.sessionId, c.title])).toEqual([['personal', 'personal chat']]);
     await own.stop();
+  });
+
+  it('skips subagent files and tail-reads large or corrupt Claude transcripts cleanly', async () => {
+    const home = tempDir();
+    const projects = path.join(home, '.claude', 'projects', '-work-app');
+    fs.mkdirSync(projects, { recursive: true });
+    // Subagent file by name and pure-sidechain file must not be listed as outside chats.
+    fs.writeFileSync(
+      path.join(projects, 'agent-sub1.jsonl'),
+      JSON.stringify({ type: 'user', cwd: '/work/app', message: { role: 'user', content: 'subagent work' } }) + '\n',
+    );
+    fs.writeFileSync(
+      path.join(projects, 'sidechain-only.jsonl'),
+      JSON.stringify({ type: 'user', isSidechain: true, cwd: '/work/app', message: { role: 'user', content: 'sidechain' } }) + '\n',
+    );
+    // Main session > 2 MB with corrupt lines, base64 image in tool_result, oversized tool output, and edit diff.
+    const pad = JSON.stringify({ type: 'progress', pad: 'p'.repeat(1000) });
+    const bigLines = [
+      JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'early prompt' } }),
+      ...Array.from({ length: 2400 }, () => pad),
+      '{not valid json',
+      JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-02T10:00:00Z', message: { role: 'user', content: 'fix token refresh' } }),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-12-02T10:00:05Z',
+        message: {
+          model: 'claude-sonnet-5-5',
+          content: [
+            { type: 'thinking', thinking: 'checking auth' },
+            { type: 'tool_use', id: 'c1', name: 'Edit', input: { file_path: 'auth.ts', old_string: 'a', new_string: 'b' } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2026-12-02T10:00:06Z',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'c1',
+              content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+                { type: 'text', text: 'x'.repeat(5000) },
+              ],
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-12-02T10:00:07Z',
+        message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Updated auth.ts.' }] },
+      }),
+    ];
+    fs.writeFileSync(path.join(projects, 'main-1.jsonl'), bigLines.join('\n') + '\n');
+
+    const acc = account('claude');
+    const listed = await listClaudeChats(acc, home, new Set());
+    expect(listed.map((c) => c.sessionId)).toEqual(['main-1']);
+
+    const tr = await readClaudeTranscript(acc, home, 'main-1');
+    expect(tr).not.toBeNull();
+    expect(tr!.truncated).toBe(true);
+    expect(tr!.userPrompts).toEqual(['fix token refresh']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    const result = tr!.entries[3]!.item;
+    expect(result.type).toBe('tool_result');
+    if (result.type === 'tool_result') {
+      expect(result.text.length).toBeLessThan(4100);
+      expect(result.text).toContain('(truncated)');
+      expect(result.images).toBeUndefined();
+      expect(result.diffs?.[0]?.path).toBe('auth.ts');
+    }
+    expect(await readClaudeTranscript(acc, home, '../escape')).toBeNull();
   });
 
   it("never passes a parent Claude Code session's variables to a chat", () => {

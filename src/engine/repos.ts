@@ -135,14 +135,28 @@ async function childFolders(dir: string, closed: (dir: string) => boolean, never
   }
 }
 
-// The main folder of the repository `dir` is in, also when that is one of its worktrees; null when there is none, or
-// when that worktree's repository is in a closed folder.
-async function mainFolder(dir: string, home: string, closed: (dir: string) => boolean = () => false): Promise<string | null> {
+export interface GitPlace {
+  repoPath: string; // main repository root, real path
+  worktreePath: string; // this worktree's root (equals repoPath in the main checkout), real path
+  branch: string | null; // checked out branch, or null when detached
+}
+
+async function readBranch(headFile: string): Promise<string | null> {
+  const text = await fs.readFile(headFile, 'utf8').catch(() => '');
+  const match = /^ref:\s*refs\/heads\/(.+)$/.exec(text.trim());
+  return match ? match[1]! : null;
+}
+
+// The repository, worktree and branch `dir` is in, read straight from git's own files (no git subprocess).
+// Null when `dir` is not in a repository, gone, or its repository lies in a closed folder.
+export async function gitPlace(dir: string, home: string, closed: (dir: string) => boolean = () => false): Promise<GitPlace | null> {
   try {
     for (let at = await fs.realpath(dir); at !== home && at !== path.dirname(at); at = path.dirname(at)) {
       const dotGit = path.join(at, '.git');
       const stat = await fs.lstat(dotGit).catch(() => null);
-      if (stat?.isDirectory() && (await exists(path.join(dotGit, 'HEAD')))) return at;
+      if (stat?.isDirectory() && (await exists(path.join(dotGit, 'HEAD')))) {
+        return { repoPath: at, worktreePath: at, branch: await readBranch(path.join(dotGit, 'HEAD')) };
+      }
       if (!stat?.isFile()) continue;
       // A worktree: .git names its folder in the repository's .git, whose commondir names that .git.
       const own = path.resolve(at, (await fs.readFile(dotGit, 'utf8')).replace(/^gitdir:\s*/, '').trim());
@@ -150,10 +164,17 @@ async function mainFolder(dir: string, home: string, closed: (dir: string) => bo
       const common = await fs.readFile(path.join(own, 'commondir'), 'utf8').catch(() => null);
       if (common === null) continue; // a submodule: its parent repository is the one
       const main = path.resolve(own, common.trim());
-      return path.basename(main) === '.git' ? await fs.realpath(path.dirname(main)) : null;
+      if (path.basename(main) !== '.git') return null;
+      return { repoPath: await fs.realpath(path.dirname(main)), worktreePath: at, branch: await readBranch(path.join(own, 'HEAD')) };
     }
   } catch {
     // gone, or not readable
   }
   return null;
+}
+
+// The main folder of the repository `dir` is in, also when that is one of its worktrees; null when there is none, or
+// when that worktree's repository is in a closed folder.
+async function mainFolder(dir: string, home: string, closed: (dir: string) => boolean = () => false): Promise<string | null> {
+  return (await gitPlace(dir, home, closed))?.repoPath ?? null;
 }

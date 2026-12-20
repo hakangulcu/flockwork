@@ -43,6 +43,7 @@ import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, Mo
 import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import { writeChatFolder } from './gemini-config.js';
+import { geminiSubagentIds, readGeminiTranscript } from './gemini-log.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
@@ -165,22 +166,31 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     async listExisting(account) {
       const agy = command();
       if (!agy) return [];
-      return withEmptyDir(async (dir) => {
-        let child: ChildProcessWithoutNullStreams;
-        try {
-          child = await spawnAcp(agy, commandArgs, dir);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-          throw error;
-        }
-        const connection = acp.client().connect(acpStream(child));
-        try {
-          return await withTimeout(listSessions(connection, account.id), timeoutMs, 'agy session/list');
-        } finally {
-          connection.close();
-          await stopProcess(child, 1_000);
-        }
-      });
+      const brain = path.join(home, '.gemini/antigravity-cli/brain');
+      const [chats, subagents] = await Promise.all([
+        withEmptyDir(async (dir) => {
+          let child: ChildProcessWithoutNullStreams;
+          try {
+            child = await spawnAcp(agy, commandArgs, dir);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+            throw error;
+          }
+          const connection = acp.client().connect(acpStream(child));
+          try {
+            return await withTimeout(listSessions(connection, account.id), timeoutMs, 'agy session/list');
+          } finally {
+            connection.close();
+            await stopProcess(child, 1_000);
+          }
+        }),
+        geminiSubagentIds(brain),
+      ]);
+      return chats.filter((c) => !subagents.has(c.sessionId));
+    },
+
+    readTranscript(_account, sessionId) {
+      return readGeminiTranscript(path.join(home, '.gemini/antigravity-cli/brain'), sessionId);
     },
   };
 }
