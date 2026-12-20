@@ -362,7 +362,9 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const willRelocate = (x: ExistingChat) =>
     !!taskObj?.worktreePath && x.matchingTaskId !== taskObj.id && x.cwd !== taskObj.worktreePath && x.worktreePath !== taskObj.worktreePath;
   const relocatedGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && willRelocate(x));
-  const inPlaceGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && !willRelocate(x));
+  const inPlaceGemini = selectedItems.filter(
+    (x) => model.account(x.accountId).provider === 'gemini' && !willRelocate(x) && !x.openElsewhere,
+  );
   const openElsewhereClaudeInPlace = selectedItems.filter(
     (x) => model.account(x.accountId).provider === 'claude' && x.openElsewhere && !willRelocate(x),
   );
@@ -600,11 +602,17 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             </label>
             <label className="check">
               <input type="radio" name="imp-fork-open" checked={!forkOpen} onChange={() => setForkOpen(false)} />
-              <span>Link read-only until closed there</span>
+              <span>Follow live (read only until closed there)</span>
             </label>
           </fieldset>
         )}
-        {openElsewhereOther.length > 0 && <p className="note w">Chats open elsewhere stay read only here until closed there.</p>}
+        {openElsewhereOther.length > 0 && (
+          <p className="note w">
+            {openElsewhereOther.length > 1
+              ? 'Chats open elsewhere are followed live, read only until closed there.'
+              : 'This chat is open elsewhere: followed live, read only until closed there.'}
+          </p>
+        )}
         {relocatedGemini.length > 0 && taskObj && (
           <p className="note w">
             {relocatedGemini.length > 1
@@ -615,8 +623,8 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         {inPlaceGemini.length > 0 && (
           <p className="note w">
             {inPlaceGemini.length > 1
-              ? 'Close Gemini chats in your terminal first so both do not write to them.'
-              : 'Close this chat in your terminal first so both do not write to it.'}
+              ? 'If any of these chats is still open in a terminal, close it there before writing here.'
+              : 'If this chat is still open in a terminal, close it there before writing here.'}
           </p>
         )}
         {failures && (

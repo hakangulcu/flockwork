@@ -1,11 +1,12 @@
 // What agy writes into the log of a session: the same for a chat and for each subagent, which has a session of its own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { describeTool } from '../../shared/describe.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
-import { capText, sanitizeValue } from './common.js';
+import { appendSeenKeys, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
-import type { ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
 
 type Json = Record<string, any>;
 
@@ -64,70 +65,213 @@ export async function geminiSubagentIds(brain: string): Promise<Set<string>> {
   return ids;
 }
 
+export interface GeminiParseState {
+  lastAt: string;
+  inTurn: boolean;
+  step: { text: string; since: string } | null;
+  calls: NonNullable<FollowCursor['geminiCalls']>;
+  seenKeys: string[];
+}
+
+export interface GeminiParseResult {
+  entries: ImportedTranscriptEntry[];
+  userPrompts: string[];
+  model: string | null;
+  lastTurnAt: string | null;
+  state: GeminiParseState;
+}
+
+// Parses complete Gemini transcript_full.jsonl lines incrementally, sharing formatting between import and live tailing.
+export function parseGeminiLines(
+  lines: readonly string[],
+  sessionId: string,
+  initial: GeminiParseState,
+  mode: 'append' | 'replace',
+  server = 'orchestrator',
+): GeminiParseResult {
+  const parsed: { l: Json; key: string }[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const l = parseJson(trimmed);
+    if (!l) continue;
+    parsed.push({ l, key: `h:${lineHash(trimmed)}` });
+  }
+
+  const seenSet = new Set(initial.seenKeys);
+  let lastMatchIdx = -1;
+  if (mode === 'replace') {
+    for (let i = 0; i < parsed.length; i++) {
+      if (seenSet.has(parsed[i]!.key)) lastMatchIdx = i;
+    }
+  }
+
+  let lastAt = initial.lastAt;
+  let inTurn = mode === 'replace' ? false : initial.inTurn;
+  let step: { text: string; since: string } | null = mode === 'replace' ? null : initial.step ? { ...initial.step } : null;
+  const pending: NonNullable<FollowCursor['geminiCalls']> =
+    mode === 'replace' ? [] : initial.calls.map((c) => ({ ...c }));
+  const rawArgsInBatch = new Map<string, Json>();
+
+  const entries: ImportedTranscriptEntry[] = [];
+  const userPrompts: string[] = [];
+  const addedKeys: string[] = [];
+  let model: string | null = null;
+  let lastTurnAt: string | null = null;
+
+  for (let i = 0; i < parsed.length; i++) {
+    const { l, key } = parsed[i]!;
+    const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
+    if (!seenSet.has(key)) {
+      seenSet.add(key);
+      addedKeys.push(key);
+    }
+
+    if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
+    const at = lastAt;
+    const seenModel = typeof l.model === 'string' ? l.model : typeof l.model_id === 'string' ? l.model_id : null;
+    if (seenModel) model = seenModel;
+
+    if (l.type === 'USER_INPUT') {
+      const raw = String(l.content ?? '');
+      const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
+      if (!words) continue;
+      inTurn = true;
+      pending.length = 0;
+      step = { text: 'Thinking', since: at };
+      if (emit) {
+        userPrompts.push(words);
+        entries.push({ at, key, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
+      }
+    } else if (l.type === 'PLANNER_RESPONSE') {
+      if (l.status === 'ERROR') continue;
+      if (l.status === 'CANCELED') {
+        inTurn = false;
+        pending.length = 0;
+        step = null;
+        continue;
+      }
+      if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
+        entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
+      }
+      if (emit && typeof l.content === 'string' && l.content.trim()) {
+        entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
+      }
+      const calls = callsIn(l, sessionId, server);
+      for (const call of calls) {
+        const stepText = describeTool(call.name, call.args).slice(0, 200);
+        rawArgsInBatch.set(call.callId, call.args);
+        pending.push({
+          callId: call.callId,
+          name: call.name,
+          stepText,
+          since: at,
+          args: sanitizeValue(call.args, TEXT_MAX) as Record<string, unknown>,
+        });
+        if (emit) {
+          entries.push({
+            at,
+            key,
+            item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null },
+          });
+        }
+      }
+      if (calls.length > 0 || pending.length > 0) {
+        inTurn = true;
+        const last = pending.at(-1)!;
+        step = { text: last.stepText, since: last.since };
+      } else {
+        inTurn = false;
+        step = null;
+        lastTurnAt = at;
+      }
+    } else if (l.type === 'GENERIC') {
+      const call = pending.shift();
+      if (!call) continue;
+      const args = rawArgsInBatch.get(call.callId) ?? call.args;
+      rawArgsInBatch.delete(call.callId);
+      if (emit) {
+        const res = resultOf({ callId: call.callId, name: call.name, args }, l);
+        entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+      }
+      inTurn = true;
+      step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: at };
+    }
+  }
+
+  return {
+    entries,
+    userPrompts,
+    model,
+    lastTurnAt,
+    state: {
+      lastAt,
+      inTurn,
+      step,
+      calls: pending,
+      seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
+    },
+  };
+}
+
 // Reads the recent tail of one agy session's transcript_full.jsonl for import. Strictly read only.
 export async function readGeminiTranscript(brain: string, sessionId: string, server = 'orchestrator'): Promise<ImportedTranscript | null> {
   if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..') return null;
+  const file = logOf(brain, sessionId);
   let handle: fs.promises.FileHandle;
   try {
-    handle = await fs.promises.open(logOf(brain, sessionId), 'r');
+    handle = await fs.promises.open(file, 'r');
   } catch {
     return null;
   }
   try {
-    const { size, mtime } = await handle.stat();
-    if (size === 0) return { entries: [], truncated: false, userPrompts: [] };
+    const { size, dev, ino, mtime, mtimeMs } = await handle.stat();
+    const baseCursor = (offset: number, state: GeminiParseState): FollowCursor => ({
+      file,
+      dev,
+      ino,
+      offset,
+      seenKeys: state.seenKeys,
+      lastAt: state.lastAt,
+      inTurn: state.inTurn,
+      step: state.step,
+      geminiCalls: state.calls,
+      lastActivityMs: mtimeMs,
+    });
+    if (size === 0) {
+      const empty: GeminiParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
+      return { entries: [], truncated: false, userPrompts: [], cursor: baseCursor(0, empty) };
+    }
     let truncated = size > TRANSCRIPT_MAX_BYTES;
+    const startPos = truncated ? size - TRANSCRIPT_MAX_BYTES : 0;
     const len = Math.min(size, TRANSCRIPT_MAX_BYTES);
     const buf = Buffer.alloc(len);
-    const { bytesRead } = await handle.read(buf, 0, len, truncated ? size - TRANSCRIPT_MAX_BYTES : 0);
-    const lines = buf.subarray(0, bytesRead).toString('utf8').split('\n');
-    if (truncated) lines.shift(); // first line may be cut mid-way
+    const { bytesRead } = await handle.read(buf, 0, len, startPos);
+    const slice = buf.subarray(0, bytesRead);
+    const end = slice.lastIndexOf(0x0a) + 1;
+    // Leave any trailing incomplete line unread so live following picks it up cleanly once terminated.
+    const lines = end > 0 ? slice.subarray(0, end).toString('utf8').split('\n') : [];
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    if (truncated && lines.length) lines.shift(); // first line may be cut mid-way
 
-    const entries: ImportedTranscriptEntry[] = [];
-    const userPrompts: string[] = [];
-    const pending: Call[] = [];
-    let lastAt = mtime.toISOString();
-    let model: string | null = null;
-
-    for (const line of lines) {
-      const l = parseJson(line);
-      if (!l) continue;
-      if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
-      const at = lastAt;
-      const seenModel = typeof l.model === 'string' ? l.model : typeof l.model_id === 'string' ? l.model_id : null;
-      if (seenModel) model = seenModel;
-
-      if (l.type === 'USER_INPUT') {
-        const raw = String(l.content ?? '');
-        const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
-        if (!words) continue;
-        userPrompts.push(words);
-        entries.push({ at, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
-      } else if (l.type === 'PLANNER_RESPONSE') {
-        if (l.status === 'ERROR') continue;
-        if (typeof l.thinking === 'string' && l.thinking.trim()) {
-          entries.push({ at, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
-        }
-        if (typeof l.content === 'string' && l.content.trim()) {
-          entries.push({ at, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
-        }
-        for (const call of callsIn(l, sessionId, server)) {
-          pending.push(call);
-          entries.push({ at, item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null } });
-        }
-      } else if (l.type === 'GENERIC') {
-        const call = pending.shift();
-        if (!call) continue;
-        const res = resultOf(call, l);
-        entries.push({ at, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
-      }
-    }
-
+    const parsed = parseGeminiLines(
+      lines,
+      sessionId,
+      { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] },
+      'replace',
+      server,
+    );
+    const entries = parsed.entries;
     if (entries.length > TRANSCRIPT_MAX_ITEMS) {
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
     }
-    return { entries, truncated, userPrompts, model };
+    return {
+      entries,
+      truncated,
+      userPrompts: parsed.userPrompts,
+      model: parsed.model,
+      cursor: baseCursor(startPos + end, parsed.state),
+    };
   } finally {
     await handle.close();
   }

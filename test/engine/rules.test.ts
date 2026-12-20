@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chat, RuleSet } from '../../src/shared/protocol.js';
-import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { claudeConfigRoot, encodeClaudeFolder, findTranscript } from '../../src/engine/adapters/claude-common.js';
+import { readClaudeTranscript } from '../../src/engine/adapters/claude-history.js';
+import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf, readGeminiTranscript } from '../../src/engine/adapters/gemini-log.js';
 import { SessionLoadError } from '../../src/engine/adapters/types.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -1007,6 +1010,267 @@ describe('existing chats', () => {
     await h.cmd({ type: 'send', chatId: res.imported[0]!.id, text: 'go' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'No cost'), 'no-cost turn');
     expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeUndefined();
+  });
+
+  it('follows a live Claude outside chat (half lines, steps, quiet rules, compact, file replacement) without unread, notifications or doubles', async () => {
+    let clock = Date.parse('2026-12-20T12:00:00Z');
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 5_000, quietMs: 5_000, now: () => clock });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const sid = 'live-claude-1';
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const file = path.join(srcDir, `${sid}.jsonl`);
+
+    const line = (obj: Record<string, unknown>) => JSON.stringify(obj) + '\n';
+    // Include >2.2 MB of earlier filler so import truncates to the 2 MB tail and live following reads only from the byte offset.
+    const filler = line({ type: 'progress', pad: 'p'.repeat(1_000) }).repeat(2_300);
+    const firstTurn =
+      filler +
+      line({ type: 'user', uuid: 'u1', cwd: h.repo, timestamp: '2026-12-20T11:59:00Z', message: { role: 'user', content: 'start work' } }) +
+      line({ type: 'assistant', uuid: 'a1', timestamp: '2026-12-20T11:59:05Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ready to help.' }] } }) +
+      line({ type: 'system', uuid: 's1', subtype: 'turn_duration', timestamp: '2026-12-20T11:59:05Z', durationMs: 5000 });
+    // Leave a half-written user line at EOF during import: must not be lost or duplicated.
+    const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: 'run the suite' } });
+    const cut = Math.floor(halfLine.length / 2);
+    fs.writeFileSync(file, firstTurn + halfLine.slice(0, cut));
+
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Live Claude', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true }];
+
+    const imp = await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: sid }] });
+    const chatId = imp.imported[0]!.id;
+    expect(h.engine.outside.watchedCount).toBe(1);
+    const itemsOf = async () => (await h.cmd<{ item: { type: string; text?: string; name?: string; diffs?: { path: string }[] } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    expect((await itemsOf()).map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text']);
+    expect(h.chat('Live Claude')).toMatchObject({ state: 'idle', unread: false });
+
+    // Complete the half-written line -> appears once and sets card to working/Thinking.
+    fs.appendFileSync(file, halfLine.slice(cut) + '\n');
+    await h.waitFor(() => h.chat('Live Claude').state === 'working', 'working after half-line completes');
+    expect(h.chat('Live Claude').step?.text).toBe('Thinking');
+    expect(h.chat('Live Claude').unread).toBe(false);
+
+    // Append tool_use (Edit) -> card step updates to Editing app.ts.
+    fs.appendFileSync(
+      file,
+      line({
+        type: 'assistant',
+        uuid: 'a2',
+        timestamp: '2026-12-20T12:00:02Z',
+        message: {
+          model: 'sonnet',
+          stop_reason: 'tool_use',
+          usage: { input_tokens: 120, cache_read_input_tokens: 30, output_tokens: 20 },
+          content: [{ type: 'tool_use', id: 'c1', name: 'Edit', input: { file_path: 'src/app.ts', old_string: 'old', new_string: 'new' } }],
+        },
+      }),
+    );
+    await h.waitFor(() => h.chat('Live Claude').step?.text === 'Editing app.ts', 'step updates to Editing app.ts');
+    expect(h.chat('Live Claude').contextTokens).toBe(170);
+
+    // Advance virtual clock past quietMs with no file writes -> quietSince is set, NO Mac notifications.
+    clock += 6_000;
+    await h.waitFor(() => h.chat('Live Claude').quietSince !== null, 'quietSince set');
+    expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
+
+    // Append tool_result + final reply + turn_duration -> quiet clears, diff is attached, card returns idle, unread stays false.
+    fs.appendFileSync(
+      file,
+      line({
+        type: 'user',
+        uuid: 'u3',
+        timestamp: '2026-12-20T12:00:08Z',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }] },
+      }) +
+        line({
+          type: 'assistant',
+          uuid: 'a3',
+          timestamp: '2026-12-20T12:00:09Z',
+          message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'All green.' }] },
+        }) +
+        line({ type: 'system', uuid: 's2', subtype: 'turn_duration', timestamp: '2026-12-20T12:00:09Z', durationMs: 8000 }) +
+        line({ type: 'cost-state', sessionId: sid, totalCostUSD: 1.75 }),
+    );
+    await h.waitFor(() => h.chat('Live Claude').state === 'idle', 'idle after turn_duration');
+    expect(h.chat('Live Claude')).toMatchObject({ step: null, quietSince: null, unread: false });
+    expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
+    const afterTurn2 = await itemsOf();
+    expect(afterTurn2.map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(afterTurn2[5]!.diffs?.[0]?.path).toBe('src/app.ts');
+
+    // Compact + atomic file replacement (shrunk new inode keeping last line + 1 new line) must not duplicate anything.
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(
+      tmp,
+      line({ type: 'system', uuid: 's-cmp', subtype: 'compact_boundary', timestamp: '2026-12-20T12:00:10Z' }) +
+        line({ type: 'user', uuid: 'u-sum', isCompactSummary: true, timestamp: '2026-12-20T12:00:10Z', message: { role: 'user', content: 'Summary...' } }) +
+        line({ type: 'assistant', uuid: 'a3', timestamp: '2026-12-20T12:00:09Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'All green.' }] } }) +
+        line({ type: 'user', uuid: 'u4', cwd: h.repo, timestamp: '2026-12-20T12:00:11Z', message: { role: 'user', content: 'after compact' } }),
+    );
+    fs.renameSync(tmp, file);
+    await h.waitFor(
+      () => h.events.some((e) => e.type === 'transcript' && e.event.chatId === chatId && e.event.item.type === 'user_text' && e.event.item.text === 'after compact'),
+      'after compact appended',
+    );
+    expect((await itemsOf()).filter((i) => i.type === 'assistant_text' && i.text === 'All green.')).toHaveLength(1);
+    expect((await itemsOf()).some((i) => i.text === 'Summary...')).toBe(false);
+    expect(h.chat('Live Claude').state).toBe('working');
+  });
+
+  it('follows a live Gemini outside chat from transcript_full.jsonl, matching pending calls across ticks', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 5_000 });
+    const { projectId } = await h.setup({});
+    const gem = h.account('Gemini').id;
+    const sid = 'live-gem-1';
+    const brain = geminiBrainDir({ configDir: null }, h.dataDir);
+    const file = logOf(brain, sid);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // Start mid-turn with an open run_command call so import immediately reflects working + step.
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-20T12:00:00Z', content: '<USER_REQUEST>\ncheck build\n</USER_REQUEST>' }) +
+        '\n' +
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          status: 'DONE',
+          created_at: '2026-12-20T12:00:01Z',
+          thinking: 'running tests',
+          tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }],
+        }) +
+        '\n',
+    );
+    h.gemini.onReadTranscript = (acc, id) => readGeminiTranscript(geminiBrainDir(acc, h.dataDir), id);
+    h.gemini.onSessionFile = (acc, id) => logOf(geminiBrainDir(acc, h.dataDir), id);
+    h.gemini.existing = [{ accountId: gem, sessionId: sid, cwd: h.repo, title: 'Live Gem', model: 'gemini-neon', lastUsedAt: '2026-12-20T12:00:01Z', openElsewhere: true }];
+
+    const imp = await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: gem, sessionId: sid }] });
+    const chatId = imp.imported[0]!.id;
+    expect(h.chat('Live Gem')).toMatchObject({ state: 'working', openElsewhere: true, unread: false });
+    expect(h.chat('Live Gem').step?.text).toBe('Running npm test');
+
+    // Append GENERIC result -> matches pending call from import cursor and switches step to Thinking.
+    fs.appendFileSync(file, JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-20T12:00:03Z', content: 'all passed' }) + '\n');
+    await h.waitFor(() => h.chat('Live Gem').step?.text === 'Thinking', 'thinking after GENERIC');
+
+    // Append final PLANNER_RESPONSE (no tool_calls) -> idle.
+    fs.appendFileSync(file, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 2, status: 'DONE', created_at: '2026-12-20T12:00:04Z', content: 'Build is clean.' }) + '\n');
+    await h.waitFor(() => h.chat('Live Gem').state === 'idle', 'idle after final PLANNER_RESPONSE');
+    const items = (await h.cmd<{ item: { type: string; text?: string; callId?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    expect(items.map((i) => i.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(items[3]).toMatchObject({ type: 'tool_result', callId: `${sid}-1-0`, text: 'all passed' });
+    expect(items[4]).toMatchObject({ type: 'assistant_text', text: 'Build is clean.' });
+  });
+
+  it('catches up across app restart without doubles, continues cleanly in-app once closed outside, and never watches closed/removed chats', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const sid = 'restart-claude-1';
+    const closedSid = 'closed-claude-1';
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const file = path.join(srcDir, `${sid}.jsonl`);
+    const closedFile = path.join(srcDir, `${closedSid}.jsonl`);
+    const line = (obj: Record<string, unknown>) => JSON.stringify(obj) + '\n';
+
+    fs.writeFileSync(
+      file,
+      line({ type: 'user', uuid: 'r-u1', cwd: h.repo, timestamp: '2026-12-20T12:00:00Z', message: { role: 'user', content: 'first prompt' } }) +
+        line({ type: 'assistant', uuid: 'r-a1', timestamp: '2026-12-20T12:00:01Z', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'rc1', name: 'Bash', input: { command: 'ls' } }] } }),
+    );
+    fs.writeFileSync(
+      closedFile,
+      line({ type: 'user', uuid: 'c-u1', cwd: h.repo, timestamp: '2026-12-20T11:00:00Z', message: { role: 'user', content: 'done already' } }),
+    );
+
+    const wireClaude = (harness: Harness) => {
+      harness.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, harness.dataDir, id);
+      harness.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, harness.dataDir), id, cwd)?.file ?? null;
+    };
+    wireClaude(h);
+    h.claude.existing = [
+      { accountId: work, sessionId: sid, cwd: h.repo, title: 'Restart Chat', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:01Z', openElsewhere: true },
+      { accountId: work, sessionId: closedSid, cwd: h.repo, title: 'Closed Chat', model: 'sonnet', lastUsedAt: '2026-12-20T11:00:00Z', openElsewhere: false },
+    ];
+
+    const imp = await h.cmd<{ imported: Chat[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [
+        { accountId: work, sessionId: sid },
+        { accountId: work, sessionId: closedSid },
+      ],
+    });
+    const chatId = imp.imported[0]!.id;
+    // Only the openElsewhere chat is watched; the closed chat is not.
+    expect(h.engine.outside.watchedCount).toBe(1);
+    expect(h.chat('Restart Chat').state).toBe('working');
+
+    // Close app (keep SQLite data): watcher must stop cleanly.
+    const dataDir = h.dataDir;
+    await h.close(true);
+    expect(h.engine.outside.watchedCount).toBe(0);
+
+    // While the app is closed, the outside chat finishes its turn and records its cost.
+    fs.appendFileSync(
+      file,
+      line({ type: 'user', uuid: 'r-u2', timestamp: '2026-12-20T12:00:03Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'rc1', content: 'a.ts' }] } }) +
+        line({ type: 'assistant', uuid: 'r-a2', timestamp: '2026-12-20T12:00:04Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Found a.ts.' }] } }) +
+        line({ type: 'system', uuid: 'r-s1', subtype: 'turn_duration', timestamp: '2026-12-20T12:00:04Z', durationMs: 4000 }) +
+        line({ type: 'cost-state', sessionId: sid, totalCostUSD: 2.5 }),
+    );
+
+    // Restart app on the same dataDir: keep chat openElsewhere first, catch up without doubles or quit note.
+    h = await startHarness({ dataDir, followPollMs: 25, openElsewhereCheckMs: 200 });
+    wireClaude(h);
+    h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Restart Chat', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:04Z', openElsewhere: true }];
+    // Trigger immediate catch-up now that sessionFile is wired on the fake adapter.
+    await h.engine.outside.pollOne(chatId, { force: true });
+
+    const itemsAfterRestart = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    expect(itemsAfterRestart.map((i) => i.type)).toEqual(['user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(itemsAfterRestart.some((i) => i.type === 'note' && i.text?.includes('Stopped when the app quit'))).toBe(false);
+    expect(h.chat('Restart Chat')).toMatchObject({ openElsewhere: true, state: 'idle', unread: false });
+
+    // Outside chat writes one final message and closes: app drains it, unlocks, stops watching, and goes on inside without doubles or cost double-counting.
+    fs.appendFileSync(
+      file,
+      line({ type: 'user', uuid: 'r-u3', cwd: h.repo, timestamp: '2026-12-20T12:00:06Z', message: { role: 'user', content: 'last outside note' } }) +
+        line({ type: 'assistant', uuid: 'r-a3', timestamp: '2026-12-20T12:00:07Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Bye outside.' }] } }),
+    );
+    h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Restart Chat', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:07Z', openElsewhere: false }];
+    await h.waitFor(() => !h.chat('Restart Chat').openElsewhere, 'unlocked once closed outside');
+    expect(h.engine.outside.watchedCount).toBe(0);
+
+    h.claude.turnUsage = { costUsd: 0.1, sessionCostUsd: 2.6 };
+    await h.cmd({ type: 'send', chatId, text: 'now inside' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Restart Chat' && t.result), 'in-app turn finished');
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ resumeSessionId: sid, sessionCostUsd: 2.5 });
+    const finalItems = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    expect(finalItems.filter((i) => i.type === 'user_text').map((i) => i.text)).toEqual(['first prompt', 'last outside note', 'now inside']);
+    expect(finalItems.filter((i) => i.type === 'assistant_text').map((i) => i.text)).toEqual(['Found a.ts.', 'Bye outside.']);
+
+    // Removing a watched chat stops watching immediately, and re-importing adds no duplicates.
+    const sid2 = 'reimport-claude-1';
+    const file2 = path.join(srcDir, `${sid2}.jsonl`);
+    fs.writeFileSync(file2, line({ type: 'user', uuid: 'ri-1', cwd: h.repo, timestamp: '2026-12-20T13:00:00Z', message: { role: 'user', content: 'one' } }));
+    h.claude.existing = [{ accountId: work, sessionId: sid2, cwd: h.repo, title: 'Reimport', model: 'sonnet', lastUsedAt: '2026-12-20T13:00:00Z', openElsewhere: true }];
+    const r1 = await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: sid2 }] });
+    expect(h.engine.outside.watchedCount).toBe(1);
+    await h.cmd({ type: 'remove_chat', chatId: r1.imported[0]!.id });
+    expect(h.engine.outside.watchedCount).toBe(0);
+    // Append a line with the exact same timestamp while removed -> re-import adds only the new line, never 'one' again.
+    fs.appendFileSync(file2, line({ type: 'user', uuid: 'ri-2', cwd: h.repo, timestamp: '2026-12-20T13:00:00Z', message: { role: 'user', content: 'two' } }));
+    const r2 = await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: sid2 }] });
+    expect(r2.imported[0]!.id).toBe(r1.imported[0]!.id);
+    const reItems = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: r2.imported[0]!.id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'user_text')
+      .map((e) => e.item.text);
+    expect(reItems).toEqual(['one', 'two']);
   });
 });
 

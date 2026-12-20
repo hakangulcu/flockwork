@@ -39,7 +39,7 @@ export function ChatView(props: {
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
-  const live = isRunning(c) || awaitsAnswer(c);
+  const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const agents = workingAgents(c).map((x) => x.callId).join('\n');
   const rows = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n'))), [events, live, agents]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -53,7 +53,7 @@ export function ChatView(props: {
       }),
     [],
   );
-  const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
+  const stoppable = !c.openElsewhere && c.state !== 'stopped' && c.state !== 'crashed';
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
@@ -162,7 +162,7 @@ export function ChatView(props: {
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
-      {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
+      {c.openElsewhere && <div className="ro">Open elsewhere. Followed live, read only until you close it there.</div>}
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {props.agents.agentId !== undefined ? (

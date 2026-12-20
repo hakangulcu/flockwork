@@ -93,6 +93,7 @@ import { scopeKey, type ChatHandoff, type ChatPid, type ForkHandoff, type Store 
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
+import { OutsideFollower, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import {
@@ -342,6 +343,8 @@ export interface EngineOptions {
   accountsFile?: string | null; // shown in Setup
   // How often chats open elsewhere are checked again, so one closed outside the app becomes writable (default 10 s).
   openElsewhereCheckMs?: number;
+  // How often watched outside session files are stat-polled alongside fs.watch (default 1.5 s).
+  followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
   limitsPoll?: Partial<typeof LIMITS_POLL>;
 }
@@ -452,11 +455,10 @@ export class Engine {
   private readonly hiddenAccounts: Set<string>;
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
   private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
-  private readonly elsewhereTimer: NodeJS.Timeout;
-  private checkingElsewhere = false;
   private readonly accountsFile: string | null;
   readonly screens = new Screens();
   readonly auth: AccountAuth;
+  readonly outside: OutsideFollower;
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private readonly loopMessages: number;
@@ -501,6 +503,7 @@ export class Engine {
           [...this.chats.values()].filter((c) => {
             if (c.accountId !== id) return false;
             const r = this.runtimes.get(c.id);
+            if (c.openElsewhere && !r?.proc && !r?.starting) return false;
             return ['starting', 'working', 'needs_permission', 'waiting_for_chat'].includes(c.state) || !!r?.proc || !!r?.starting;
           }),
         liveChatsFor: (id) =>
@@ -558,12 +561,35 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.loopMessages = options.loopMessages ?? LOOP_MESSAGES;
-    this.elsewhereTimer = setInterval(() => void this.recheckOpenElsewhere(), options.openElsewhereCheckMs ?? 10_000);
-    this.elsewhereTimer.unref();
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
     this.limitRetryMs = options.limitRetryMs ?? 5 * 60_000;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
+    this.outside = new OutsideFollower(
+      {
+        now: () => this.now(),
+        closing: () => this.closing,
+        store: this.store,
+        getChat: (id) => this.chats.get(id),
+        allChats: () => [...this.chats.values()],
+        isDoneTask: (taskId) => !!taskId && this.tasks.get(taskId)?.status === 'done',
+        getAccount: (id) => this.accounts.get(id),
+        getAdapter: (p) => this.adapters[p],
+        saveChat: (chat) => this.saveChat(chat),
+        emitChat: (chat) => this.emit({ type: 'chat', chat: { ...chat } }),
+        appendTranscriptAt: (chatId, at, item) => this.transcriptAt(chatId, at, item),
+        markCompacted: (chatId) => {
+          const chat = this.chats.get(chatId);
+          if (chat) this.setTold(chat, RULES_UNSURE);
+        },
+        log: (line) => this.log(line),
+      },
+      {
+        followPollMs: options.followPollMs,
+        openElsewhereCheckMs: options.openElsewhereCheckMs,
+        quietMs: this.quietMs,
+      },
+    );
     this.quietChecked = this.now();
     this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
     this.quietTimer.unref();
@@ -609,7 +635,10 @@ export class Engine {
       }
       chat.openRequests = [];
       const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
-      if (between) {
+      if (chat.openElsewhere) {
+        // An outside chat kept running when this app quit; the follower catches up its live state next.
+        chat.state = 'idle';
+      } else if (between) {
         chat.state = chat.unread ? 'finished_unread' : 'idle';
       } else if (['working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
         // Its turn was cut when the app quit: say so where the user looks.
@@ -690,6 +719,7 @@ export class Engine {
         note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed; ask again if you still need it. It said: ${m.text.slice(0, 300)}`);
       });
     }
+    this.outside.start();
   }
 
   /* ---------- wiring ---------- */
@@ -1022,7 +1052,7 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
-    clearInterval(this.elsewhereTimer);
+    this.outside.shutdown();
     clearInterval(this.quietTimer);
     for (const t of this.mergeTimers) clearInterval(t);
     for (const { timer } of this.limitTimers.values()) clearTimeout(timer);
@@ -1383,6 +1413,7 @@ export class Engine {
     if (!adapter) throw new Error(`No ${account.provider} adapter is available, so "${chat.name}" cannot run`);
     r.starting = true;
     r.stopping = r.restart = false;
+    this.outside.onInAppTurn(chat.id);
     const gen = ++r.startGen;
     chat.state = 'starting';
     this.saveChat(chat);
@@ -5365,6 +5396,7 @@ export class Engine {
           this.newMessage({ from: 'app', to: chat.id, kind: 'note', text: `The user finished the task "${task.name}". As far as the app knows, ${task.branch} was not merged into ${task.baseBranch}; you waited for that merge.`, status: 'queued' });
         }
       });
+      for (const c of this.chats.values()) if (c.taskId === task.id) this.outside.stopWatching(c.id);
       return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
       this.checking.delete(task.id);
@@ -5413,6 +5445,7 @@ export class Engine {
       task.status = 'open';
       this.taskLog(task, 'info', 'Reopened by the user. Its chats are stopped; write to one to go on.');
       this.saveTask(task);
+      for (const c of this.chats.values()) if (c.taskId === task.id && c.openElsewhere) this.outside.watch(c, { catchUp: true });
       return { ...task };
     } finally {
       this.checking.delete(task.id);
@@ -5740,33 +5773,8 @@ export class Engine {
 
   // A chat continued from outside the app stays read only while it is open there. Checked again before writing to it.
   // Chats continued while open in a terminal become writable here once that terminal chat has closed.
-  private async recheckOpenElsewhere(): Promise<void> {
-    if (this.checkingElsewhere || this.closing) return;
-    this.checkingElsewhere = true;
-    try {
-      for (const chat of [...this.chats.values()].filter((c) => c.openElsewhere)) await this.stillOpenElsewhere(chat);
-    } catch (err) {
-      this.log(`checking chats open elsewhere failed: ${appError(err)}`);
-    } finally {
-      this.checkingElsewhere = false;
-    }
-  }
-
-  private async stillOpenElsewhere(chat: Chat): Promise<boolean> {
-    if (!chat.openElsewhere) return false;
-    const account = this.accounts.get(chat.accountId);
-    const adapter = account ? this.adapters[account.provider] : undefined;
-    if (!account || !adapter || !chat.sessionId) return true;
-    try {
-      const existing = await adapter.listExisting(account);
-      const found = existing.find((e) => e.sessionId === chat.sessionId);
-      if (found?.openElsewhere) return true;
-    } catch {
-      return true;
-    }
-    chat.openElsewhere = false;
-    this.saveChat(chat);
-    return false;
+  private stillOpenElsewhere(chat: Chat): Promise<boolean> {
+    return this.outside.stillOpenElsewhere(chat);
   }
 
   // A rule holds for the chat wherever it lives: the rules of its own project and task, whoever opens or writes to it
@@ -5997,6 +6005,7 @@ export class Engine {
   // Takes a chat out of the app. Its record stays, so old messages can name it and bringBack() can return it; nothing
   // the CLI saved is touched.
   private async removeChat(chat: Chat): Promise<void> {
+    this.outside.stopWatching(chat.id);
     this.dropAsks(chat.id);
     this.undoPendingGeminiPlan(chat.id);
     const handoff = this.store.handoff(chat.id);
@@ -6053,6 +6062,7 @@ export class Engine {
       this.removedTasks.set(t.id, t);
     }
     for (const c of chats) {
+      this.outside.stopWatching(c.id);
       this.chats.delete(c.id);
       this.removed.set(c.id, c);
     }
@@ -6091,10 +6101,11 @@ export class Engine {
     }
     for (const c of chats) {
       if (c.parentId && !this.chats.has(c.parentId)) c.parentId = null; // its master, in another project, left meanwhile
-      Object.assign(c, { state: 'stopped', waitingFor: null });
+      Object.assign(c, { state: c.openElsewhere ? 'idle' : 'stopped', waitingFor: null });
       this.store.putChat(c);
     }
     this.emit({ type: 'snapshot', state: this.snapshot() });
+    for (const c of chats) if (c.openElsewhere) this.outside.watch(c, { catchUp: true });
     return project;
   }
 
@@ -6646,9 +6657,12 @@ export class Engine {
       case 'resize_auth_screen':
         this.auth.screens.resize(cmd.accountId, cmd.cols, cmd.rows);
         return null;
-      case 'stop_chat':
-        await this.stopChat(this.chat(cmd.chatId));
+      case 'stop_chat': {
+        const chat = this.chat(cmd.chatId);
+        if (chat.openElsewhere) throw new Error(`"${chat.name}" is open elsewhere: stop it there.`);
+        await this.stopChat(chat);
         return null;
+      }
       case 'run_shell':
         this.runCommand(this.chat(cmd.chatId), cmd.command);
         return null;
@@ -6660,7 +6674,7 @@ export class Engine {
         return null;
       case 'stop_task': {
         this.task(cmd.taskId); // throws when it is not in the app
-        await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId).map((c) => this.stopChat(c)));
+        await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId && !c.openElsewhere).map((c) => this.stopChat(c)));
         return null;
       }
       case 'close_need': {
@@ -6921,7 +6935,7 @@ export class Engine {
 
       if (back) {
         const lastAt = transcript?.entries.length ? this.lastTranscriptAt(back.id) : null;
-        const fresh = (transcript?.entries ?? []).filter((e) => !lastAt || e.at > lastAt);
+        const fresh = filterFreshImportEntries(transcript?.entries ?? [], lastAt, loadFollowCursor(this.store, back.id), transcript?.cursor);
         const card = item.knows?.trim() ? { ...back.card, knows: item.knows.trim() } : back.card;
         const willCode = !!(item.coder && task && !task.coderChatId);
         // Build the brief before mutating chat/task state so any failure leaves nothing half-applied.
@@ -6963,8 +6977,10 @@ export class Engine {
           if (typeof transcript?.costUsd === 'number' && Number.isFinite(transcript.costUsd) && transcript.costUsd >= 0) {
             this.store.putSessionCost(existing.sessionId, Math.max(this.store.sessionCost(existing.sessionId) ?? 0, transcript.costUsd));
           }
+          if (!target.isCopy && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
           if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
         });
+        if (chat.openElsewhere) this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
         return chat;
       }
 
@@ -7052,8 +7068,10 @@ export class Engine {
         if (typeof transcript?.costUsd === 'number' && Number.isFinite(transcript.costUsd) && transcript.costUsd >= 0) {
           this.store.putSessionCost(existing.sessionId, transcript.costUsd);
         }
+        if (!target.isCopy && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
         if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
       });
+      if (chat.openElsewhere) this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
       return chat;
     } catch (err) {
       // Undo both the chat and any staged copy so a failed transcript/handoff write never leaves a broken chat behind.

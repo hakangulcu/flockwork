@@ -216,7 +216,7 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
 
 // What to type into, by the chat's state.
 export function writeTo(c: Chat, asks: number, more = ''): string {
-  if (c.openElsewhere) return 'Read only while it is open elsewhere';
+  if (c.openElsewhere) return 'Followed live; read only until closed there';
   if (asks) return 'Your answer to its question, in your own words';
   return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name}${more}`;
 }

@@ -191,6 +191,22 @@ export interface ChatProcess {
 export interface ImportedTranscriptEntry {
   at: IsoTime;
   item: TranscriptItem;
+  key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
+}
+
+// Persisted file cursor for live-following an outside chat without duplicating lines across ticks or restarts.
+export interface FollowCursor {
+  file: string;
+  dev: number;
+  ino: number;
+  offset: number; // byte offset immediately after the last complete '\n'-terminated line parsed
+  seenKeys: string[]; // recent line keys (bounded) for dedup across file shrink/replace/re-import
+  lastAt: IsoTime;
+  inTurn: boolean;
+  step: { text: string; since: IsoTime } | null;
+  claudeCalls?: { callId: string; name: string; stepText: string; since: IsoTime; edit?: boolean; input?: Record<string, unknown> }[];
+  geminiCalls?: { callId: string; name: string; stepText: string; since: IsoTime; args: Record<string, unknown> }[];
+  lastActivityMs?: number;
 }
 
 export interface ImportedTranscript {
@@ -199,6 +215,7 @@ export interface ImportedTranscript {
   userPrompts: string[]; // real user prompts in order, for the default card
   model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
+  cursor?: FollowCursor | null; // offset and parser state at end of read, for live following
 }
 
 export type LimitsRead =
@@ -219,6 +236,10 @@ export interface Adapter {
   start(options: StartOptions): Promise<ChatProcess>;
   // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
   listExisting(account: Account): Promise<ExistingChat[]>;
+  // Fast check of which of `sessionIds` are currently open outside the app (no full session scan).
+  openElsewhereIds?(account: Account, sessionIds: readonly string[]): Promise<ReadonlySet<string>>;
+  // Resolves the session transcript file path on disk (read only), if available.
+  sessionFile?(account: Account, sessionId: string, cwd: string): string | null;
   // Reads recent transcript items of an existing session on disk (read only). Null when no session file is available.
   readTranscript?(account: Account, sessionId: string, cwd: string): Promise<ImportedTranscript | null>;
 }

@@ -81,7 +81,7 @@ export const restsOnYou = (c: Chat) => !!c.needs?.length && (c.state === 'idle' 
 export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
-  c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat';
+  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat');
 
 // What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
@@ -640,7 +640,7 @@ export class Model {
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
     const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
     // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
-    const waits = this.offline || isRunning(c) ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
+    const waits = this.offline || isRunning(c) || c.openElsewhere ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
     const need = this.offline ? null : needOf(c);
     const does = need && restsOnYou(c) ? null : this.doing(c, items, open[0] ?? null, asks[0] ?? null);
     const doing = [does, need].filter(Boolean).join(' · ');
@@ -717,7 +717,7 @@ export class Model {
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';
     }
-    return c.state === 'working' ? 'Working' : 'Ready';
+    return c.state === 'working' ? (c.step?.text ?? 'Working') : 'Ready';
   }
 
   // Jobs a master gave its chats: to a chat it had already (an ask or tell) or to a new one (open_chat).

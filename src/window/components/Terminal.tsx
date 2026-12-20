@@ -55,7 +55,7 @@ export function Terminal(props: {
   const { model, c, run, onAnswered } = props;
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
-  const running = isRunning(c) || awaitsAnswer(c);
+  const running = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const { live, said } = useBeside(c.id);
   const agents = workingAgents(c).map((a) => a.callId).join('\n');
   const done = useMemo(() => buildRows(events ?? [], running, said, new Set(agents.split('\n'))), [events, running, said, agents]);
@@ -162,7 +162,7 @@ export function Terminal(props: {
       ref={box}
       onKeyDown={(e) => {
         // What the prompt left of Esc: the command, then the turn.
-        if (e.key !== 'Escape' || e.nativeEvent.isComposing || (!c.shell && !stops)) return;
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || (!c.shell && (!stops || c.openElsewhere))) return;
         e.preventDefault();
         e.stopPropagation();
         void run({ type: c.shell ? 'stop_shell' : 'stop_chat', chatId: c.id }).catch(() => {});

@@ -11,14 +11,15 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
-import { EDIT_TOOLS, encodeClaudeFolder, toolResult } from './claude-common.js';
-import { capText, expandHome, isPidAlive, sanitizeValue } from './common.js';
-import type { ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import { EDIT_TOOLS, encodeClaudeFolder, num, toolResult } from './claude-common.js';
+import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, sanitizeValue } from './common.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
-const TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
+export const TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
 const TRANSCRIPT_MAX_ITEMS = 500;
 const TOOL_TEXT_MAX = 4_000;
 const TEXT_MAX = 16_000;
@@ -27,6 +28,12 @@ const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
 
 type Json = Record<string, any>;
+
+// Fast per-account check of which Claude session ids are running in an outside process (reads only sessions/*.json + ps).
+export function claudeRunningSessions(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<Set<string>> {
+  const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
+  return runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids);
+}
 
 export async function listClaudeChats(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<ExistingChat[]> {
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
@@ -221,6 +228,218 @@ function shorten(text: string): string {
   return flat.length <= TITLE_CHARS ? flat : flat.slice(0, TITLE_CHARS - 1).trimEnd() + '…';
 }
 
+export interface ClaudeParseState {
+  lastAt: string;
+  inTurn: boolean;
+  step: { text: string; since: string } | null;
+  calls: NonNullable<FollowCursor['claudeCalls']>;
+  seenKeys: string[];
+}
+
+export interface ClaudeParseResult {
+  entries: ImportedTranscriptEntry[];
+  userPrompts: string[];
+  model: string | null;
+  costUsd: number | null;
+  contextTokens: number | null;
+  compacted: boolean;
+  lastTurnAt: string | null;
+  state: ClaudeParseState;
+}
+
+// Parses complete Claude JSONL lines incrementally, sharing exact formatting between import and live tailing.
+export function parseClaudeLines(
+  lines: readonly string[],
+  initial: ClaudeParseState,
+  mode: 'append' | 'replace',
+): ClaudeParseResult {
+  const parsed: { m: Json; key: string }[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const m = parse(trimmed);
+    if (!m) continue;
+    const key = typeof m.uuid === 'string' && m.uuid ? `u:${m.uuid}` : `h:${lineHash(trimmed)}`;
+    parsed.push({ m, key });
+  }
+
+  const seenSet = new Set(initial.seenKeys);
+  let lastMatchIdx = -1;
+  if (mode === 'replace') {
+    for (let i = 0; i < parsed.length; i++) {
+      if (seenSet.has(parsed[i]!.key)) lastMatchIdx = i;
+    }
+  }
+
+  let lastAt = initial.lastAt;
+  let inTurn = mode === 'replace' ? false : initial.inTurn;
+  let step: { text: string; since: string } | null = mode === 'replace' ? null : initial.step ? { ...initial.step } : null;
+  const calls: NonNullable<FollowCursor['claudeCalls']> =
+    mode === 'replace' ? [] : initial.calls.map((c) => ({ ...c }));
+  const editsInBatch = new Map<string, { name: string; input: Json }>();
+
+  const entries: ImportedTranscriptEntry[] = [];
+  const userPrompts: string[] = [];
+  const addedKeys: string[] = [];
+  let model: string | null = null;
+  let costUsd: number | null = null;
+  let contextTokens: number | null = null;
+  let compacted = false;
+  let lastTurnAt: string | null = null;
+
+  for (let i = 0; i < parsed.length; i++) {
+    const { m, key } = parsed[i]!;
+    if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
+    const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
+    if (!seenSet.has(key)) {
+      seenSet.add(key);
+      addedKeys.push(key);
+    }
+
+    if (m.isSidechain) continue;
+    if (m.type === 'cost-state') {
+      const c = validCost(m.totalCostUSD);
+      if (c !== null) costUsd = c;
+      continue;
+    }
+    if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
+    const at = lastAt;
+
+    if (m.type === 'system') {
+      if (m.subtype === 'compact_boundary') {
+        compacted = true;
+        contextTokens = null;
+      } else if (m.subtype === 'turn_duration' || m.subtype === 'stop_hook_summary') {
+        inTurn = false;
+        calls.length = 0;
+        step = null;
+        lastTurnAt = at;
+      }
+      continue;
+    }
+    if (m.isMeta || m.isCompactSummary) continue;
+
+    if (m.type === 'assistant') {
+      const msg = m.message;
+      if (!msg) continue;
+      if (msg.model === '<synthetic>') {
+        inTurn = false;
+        calls.length = 0;
+        step = null;
+        continue;
+      }
+      if (typeof msg.model === 'string' && msg.model) model = msg.model;
+      const u = msg.usage;
+      if (u) {
+        const ctx =
+          (num(u.input_tokens) ?? 0) +
+          (num(u.cache_creation_input_tokens) ?? 0) +
+          (num(u.cache_read_input_tokens) ?? 0) +
+          (num(u.output_tokens) ?? 0);
+        if (ctx > 0) contextTokens = ctx;
+      }
+      let hadToolUse = false;
+      let hadContent = false;
+      for (const block of Array.isArray(msg.content) ? msg.content : []) {
+        if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+          hadContent = true;
+          if (!calls.length) step = { text: 'Thinking', since: at };
+          if (emit) entries.push({ at, key, item: { type: 'thinking', text: capText(block.thinking, TEXT_MAX) } });
+        } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+          hadContent = true;
+          if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
+        } else if (block?.type === 'tool_use' && block.id && block.name) {
+          hadToolUse = true;
+          hadContent = true;
+          const callId = String(block.id);
+          const name = String(block.name);
+          const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
+          const isEdit = EDIT_TOOLS.includes(name);
+          const stepText = describeTool(name, rawInput).slice(0, 200);
+          if (isEdit) editsInBatch.set(callId, { name, input: rawInput });
+          calls.push({
+            callId,
+            name,
+            stepText,
+            since: at,
+            ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+          });
+          step = { text: stepText, since: at };
+          if (emit) {
+            entries.push({
+              at,
+              key,
+              item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: null },
+            });
+          }
+        }
+      }
+      const stopReason = typeof msg.stop_reason === 'string' ? msg.stop_reason : '';
+      if (hadToolUse) {
+        inTurn = true;
+      } else if ((stopReason === 'end_turn' || stopReason === 'stop_sequence' || stopReason === 'max_tokens') && calls.length === 0) {
+        inTurn = false;
+        step = null;
+        lastTurnAt = at;
+      } else if (hadContent) {
+        inTurn = true;
+        if (!calls.length) step = { text: 'Thinking', since: at };
+      }
+    } else if (m.type === 'user') {
+      const content = m.message?.content;
+      const text = fullUserText(content);
+      if (m.interruptedMessageId || text.startsWith('[Request interrupted by user')) {
+        inTurn = false;
+        calls.length = 0;
+        step = null;
+        continue;
+      }
+      const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
+      if (results.length) {
+        for (const block of results) {
+          const id = String(block.tool_use_id ?? '');
+          const idx = calls.findIndex((c) => c.callId === id);
+          const call = idx >= 0 ? calls.splice(idx, 1)[0] : undefined;
+          const edit = editsInBatch.get(id) ?? (call?.edit && call.input ? { name: call.name, input: call.input } : undefined);
+          editsInBatch.delete(id);
+          if (emit) {
+            const stripped = stripBase64Images(block);
+            const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
+            entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+          }
+        }
+        inTurn = true;
+        step = calls.length ? { text: calls.at(-1)!.stepText, since: calls.at(-1)!.since } : { text: 'Thinking', since: at };
+        continue;
+      }
+      if (!text || text.startsWith('<')) continue;
+      inTurn = true;
+      calls.length = 0;
+      step = { text: 'Thinking', since: at };
+      if (emit) {
+        userPrompts.push(text);
+        entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
+      }
+    }
+  }
+
+  return {
+    entries,
+    userPrompts,
+    model,
+    costUsd,
+    contextTokens,
+    compacted,
+    lastTurnAt,
+    state: {
+      lastAt,
+      inTurn,
+      step,
+      calls,
+      seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
+    },
+  };
+}
+
 // Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
 export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
   if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..' || sessionId.startsWith('agent-')) return null;
@@ -230,75 +449,53 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
 
   const handle = await fs.promises.open(file, 'r');
   try {
-    const { size, mtime } = await handle.stat();
-    if (size === 0) return { entries: [], truncated: false, userPrompts: [], model: null, costUsd: null };
-    let truncated = size > TRANSCRIPT_MAX_BYTES;
-    const raw = await readRange(handle, truncated ? size - TRANSCRIPT_MAX_BYTES : 0, Math.min(size, TRANSCRIPT_MAX_BYTES));
-    const lines = raw.split('\n');
-    if (truncated) lines.shift(); // first line may be cut mid-way
-
-    const entries: ImportedTranscriptEntry[] = [];
-    const userPrompts: string[] = [];
-    const edits = new Map<string, { name: string; input: Json }>();
-    let lastAt = mtime.toISOString();
-    let model: string | null = null;
-    let costUsd: number | null = null;
-
-    for (const line of lines) {
-      const m = parse(line);
-      if (!m || m.isSidechain) continue;
-      if (m.type === 'cost-state') {
-        const c = validCost(m.totalCostUSD);
-        if (c !== null) costUsd = c;
-        continue;
-      }
-      if (m.isMeta || m.isCompactSummary) continue;
-      if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
-      const at = lastAt;
-
-      if (m.type === 'assistant') {
-        const msg = m.message;
-        if (!msg || msg.model === '<synthetic>') continue;
-        if (typeof msg.model === 'string' && msg.model) model = msg.model;
-        for (const block of Array.isArray(msg.content) ? msg.content : []) {
-          if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-            entries.push({ at, item: { type: 'thinking', text: capText(block.thinking, TEXT_MAX) } });
-          } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-            entries.push({ at, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
-          } else if (block?.type === 'tool_use' && block.id && block.name) {
-            const callId = String(block.id);
-            const name = String(block.name);
-            const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
-            if (EDIT_TOOLS.includes(name)) edits.set(callId, { name, input: rawInput });
-            entries.push({ at, item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: null } });
-          }
-        }
-      } else if (m.type === 'user') {
-        const content = m.message?.content;
-        const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
-        if (results.length) {
-          for (const block of results) {
-            const id = String(block.tool_use_id ?? '');
-            const edit = edits.get(id);
-            edits.delete(id);
-            const stripped = stripBase64Images(block);
-            const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
-            entries.push({ at, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
-          }
-          continue;
-        }
-        const text = fullUserText(content);
-        if (!text || text.startsWith('<') || text.startsWith('[Request interrupted by user')) continue;
-        userPrompts.push(text);
-        entries.push({ at, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
-      }
+    const { size, dev, ino, mtime, mtimeMs } = await handle.stat();
+    const baseCursor = (offset: number, state: ClaudeParseState): FollowCursor => ({
+      file,
+      dev,
+      ino,
+      offset,
+      seenKeys: state.seenKeys,
+      lastAt: state.lastAt,
+      inTurn: state.inTurn,
+      step: state.step,
+      claudeCalls: state.calls,
+      lastActivityMs: mtimeMs,
+    });
+    if (size === 0) {
+      const empty: ClaudeParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
+      return { entries: [], truncated: false, userPrompts: [], model: null, costUsd: null, cursor: baseCursor(0, empty) };
     }
+    let truncated = size > TRANSCRIPT_MAX_BYTES;
+    const startPos = truncated ? size - TRANSCRIPT_MAX_BYTES : 0;
+    const len = Math.min(size, TRANSCRIPT_MAX_BYTES);
+    const buf = Buffer.alloc(len);
+    const { bytesRead } = await handle.read(buf, 0, len, startPos);
+    const slice = buf.subarray(0, bytesRead);
+    const end = slice.lastIndexOf(0x0a) + 1;
+    // Leave any trailing incomplete line unread so live following picks it up cleanly once terminated.
+    const lines = end > 0 ? slice.subarray(0, end).toString('utf8').split('\n') : [];
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    if (truncated && lines.length) lines.shift(); // first line may be cut mid-way
 
+    const parsed = parseClaudeLines(
+      lines,
+      { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] },
+      'replace',
+    );
+    const entries = parsed.entries;
     if (entries.length > TRANSCRIPT_MAX_ITEMS) {
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
     }
-    return { entries, truncated, userPrompts, model, costUsd };
+    return {
+      entries,
+      truncated,
+      userPrompts: parsed.userPrompts,
+      model: parsed.model,
+      costUsd: parsed.costUsd,
+      cursor: baseCursor(startPos + end, parsed.state),
+    };
   } finally {
     await handle.close();
   }

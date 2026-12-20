@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
+import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
 import { git, makeRepo } from '../../../test/engine/harness.js';
@@ -1283,5 +1284,82 @@ describe('gemini adapter', () => {
     const verifyClean = new DatabaseSync(cleanCopied!.copiedDbPath, { readOnly: true });
     expect(verifyClean.prepare('SELECT body FROM msgs').all()).toEqual([{ body: 'clean' }]);
     verifyClean.close();
+  });
+
+  it('detects Gemini chats open elsewhere via presence/<id>.lock (held vs released, own PID excluded) and falls back to recent writes', async () => {
+    const home = tempDir();
+    const cliDir = path.join(home, '.gemini/antigravity-cli');
+    const presenceDir = path.join(cliDir, 'presence');
+    const brain = path.join(cliDir, 'brain');
+    fs.mkdirSync(presenceDir, { recursive: true });
+    const heldLock = path.join(presenceDir, 'held-1.lock');
+    const staleLock = path.join(presenceDir, 'stale-1.lock');
+    fs.writeFileSync(heldLock, '');
+    fs.writeFileSync(staleLock, '');
+    // Write fresh transcript logs for both locked and stale sessions to prove an unlocked .lock file
+    // gives an immediate false (not kept read-only by recent writes).
+    for (const sid of ['held-1', 'stale-1', 'nolock-recent', 'nolock-old']) {
+      const f = logOf(brain, sid);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify({ type: 'USER_INPUT', content: sid }) + '\n');
+    }
+    const oldTime = new Date(Date.now() - 10 * 60_000);
+    fs.utimesSync(logOf(brain, 'nolock-old'), oldTime, oldTime);
+
+    // Spawn a real process that keeps held-1.lock open until told to exit.
+    const holder = spawn(process.execPath, [
+      '-e',
+      `const fs=require('node:fs'); const fd=fs.openSync(${JSON.stringify(heldLock)}, 'r'); process.stdout.write('READY\\n'); process.stdin.resume(); process.stdin.on('end', () => { fs.closeSync(fd); process.exit(0); });`,
+    ]);
+    await new Promise<void>((resolve, reject) => {
+      holder.once('error', reject);
+      holder.stdout.on('data', (d) => {
+        if (String(d).includes('READY')) resolve();
+      });
+    });
+
+    const acc = account('gemini');
+    try {
+      const { adapter } = setup(
+        {
+          sessions: [
+            { sessionId: 'held-1', cwd: home, title: 'Held', updatedAt: '2026-12-20T10:00:00Z' },
+            { sessionId: 'stale-1', cwd: home, title: 'Stale', updatedAt: '2026-12-20T09:00:00Z' },
+            { sessionId: 'nolock-recent', cwd: home, title: 'No lock recent', updatedAt: '2026-12-20T08:00:00Z' },
+            { sessionId: 'nolock-old', cwd: home, title: 'No lock old', updatedAt: '2026-12-20T07:00:00Z' },
+          ],
+        },
+        { home },
+      );
+
+      const listed = await adapter.listExisting(acc);
+      const byId = Object.fromEntries(listed.map((c) => [c.sessionId, c.openElsewhere]));
+      expect(byId).toEqual({
+        'held-1': true,
+        'stale-1': false,
+        'nolock-recent': true,
+        'nolock-old': false,
+      });
+
+      // Orchestrator's own agy PID is never reported as open elsewhere.
+      ownGeminiPids.add(holder.pid!);
+      try {
+        expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1']))]).toEqual([]);
+      } finally {
+        ownGeminiPids.delete(holder.pid!);
+      }
+
+      // Release the lock by exiting the holder process: 0-byte .lock file stays, openElsewhere flips false immediately.
+      holder.stdin.end();
+      await new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+      expect(fs.existsSync(heldLock)).toBe(true);
+      expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1']))]).toEqual([]);
+
+      // When lsof cannot run, falls back to recent writes on the session's files.
+      const fallback = await geminiOpenElsewhereIds(acc, home, ['held-1', 'nolock-old'], { lsofCommand: '/nonexistent/lsof' });
+      expect([...fallback]).toEqual(['held-1']);
+    } finally {
+      if (holder.exitCode === null) holder.kill();
+    }
   });
 });

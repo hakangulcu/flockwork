@@ -1,6 +1,7 @@
 // Small helpers shared by the Claude and Gemini adapters.
 
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -401,4 +402,78 @@ export function sanitizeValue(value: unknown, maxString = 4_000, depth = 0): unk
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = sanitizeValue(v, maxString, depth + 1);
   return out;
+}
+
+export const SEEN_KEYS_MAX = 500;
+
+export function lineHash(rawLine: string): string {
+  return createHash('sha256').update(rawLine).digest('hex').slice(0, 16);
+}
+
+export function appendSeenKeys(prev: readonly string[], added: readonly string[]): string[] {
+  if (!added.length) return [...prev];
+  const combined = [...prev, ...added];
+  return combined.length > SEEN_KEYS_MAX ? combined.slice(combined.length - SEEN_KEYS_MAX) : combined;
+}
+
+// Parses `lsof -n -P -w -F pn0` NUL-delimited output into real paths held open by non-own PIDs.
+export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): Set<string> {
+  const held = new Set<string>();
+  let currentPid: number | null = null;
+  for (const raw of stdout.split('\0')) {
+    const field = raw.startsWith('\n') ? raw.slice(1) : raw;
+    if (!field) continue;
+    const tag = field[0];
+    const value = field.slice(1);
+    if (tag === 'p') {
+      const pid = Number(value);
+      currentPid = Number.isInteger(pid) && pid > 0 ? pid : null;
+    } else if (tag === 'n' && currentPid !== null && !ownPids.has(currentPid) && value) {
+      held.add(realPath(value));
+    }
+  }
+  return held;
+}
+
+// Runs one read-only `lsof` call. Returns null when `lsof` cannot tell (missing, timed out, or errored).
+export function checkOpenFilesWithLsof(
+  target: { kind: 'files'; files: string[] } | { kind: 'dir'; dir: string },
+  opts: { lsofCommand?: string; timeoutMs?: number; ownPids?: ReadonlySet<number> } = {},
+): Promise<Set<string> | null> {
+  const bin = opts.lsofCommand ?? 'lsof';
+  const ownPids = opts.ownPids ?? new Set<number>();
+  const args =
+    target.kind === 'dir'
+      ? ['-n', '-P', '-w', '-F', 'pn0', '+d', target.dir]
+      : ['-n', '-P', '-w', '-F', 'pn0', '--', ...target.files];
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      args,
+      { timeout: opts.timeoutMs ?? 5_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const out = String(stdout ?? '');
+        const errText = String(stderr ?? '').trim();
+        if (!error) {
+          resolve(parseLsofOutput(out, ownPids));
+          return;
+        }
+        const code = (error as NodeJS.ErrnoException & { code?: number | string }).code;
+        // lsof exits 1 with empty stderr when none (or only some) of the checked files are open.
+        if (error.killed || error.signal || code === 'ENOENT' || (typeof code === 'number' && code > 1)) {
+          resolve(null);
+          return;
+        }
+        if (out) {
+          resolve(parseLsofOutput(out, ownPids));
+          return;
+        }
+        if (errText) {
+          resolve(null);
+          return;
+        }
+        resolve(new Set());
+      },
+    );
+  });
 }

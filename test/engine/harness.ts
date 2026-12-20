@@ -246,6 +246,7 @@ export class FakeAdapter implements Adapter {
   onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
   onSignOut?: (account: Account) => Promise<void>;
   onReadTranscript?: (account: Account, sessionId: string) => Promise<ImportedTranscript | null>;
+  onSessionFile?: (account: Account, sessionId: string, cwd: string) => string | null;
   readonly signOutCalls: Account[] = [];
 
   async probe(account: Account): Promise<AccountProbe> {
@@ -287,6 +288,10 @@ export class FakeAdapter implements Adapter {
 
   async listExisting(account: Account) {
     return this.existing.filter((e) => e.accountId === account.id);
+  }
+
+  sessionFile(account: Account, sessionId: string, cwd: string): string | null {
+    return this.onSessionFile ? this.onSessionFile(account, sessionId, cwd) : null;
   }
 
   async readTranscript(account: Account, sessionId: string) {
@@ -376,6 +381,7 @@ export async function startHarness(
     geminiAskWaitMs?: number;
     askProgressMs?: number;
     openElsewhereCheckMs?: number;
+    followPollMs?: number;
     stopTimeoutMs?: number;
     quietMs?: number;
     quietCheckMs?: number;
@@ -421,6 +427,7 @@ export async function startHarness(
     geminiAskWaitMs: opts.geminiAskWaitMs,
     askProgressMs: opts.askProgressMs,
     openElsewhereCheckMs: opts.openElsewhereCheckMs,
+    followPollMs: opts.followPollMs,
     stopTimeoutMs: opts.stopTimeoutMs,
     quietMs: opts.quietMs,
     quietCheckMs: opts.quietCheckMs,

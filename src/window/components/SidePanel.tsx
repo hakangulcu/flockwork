@@ -96,7 +96,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
+  const stoppable = !c.openElsewhere && c.state !== 'stopped' && c.state !== 'crashed';
   const taskFolded = !!c.taskId && props.folded.has(c.taskId) && model.task(c.taskId)?.status === 'open';
 
   // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
@@ -163,7 +163,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {c.isCoder ? ', answers for the code' : ', reads only'}
         </p>
       </header>
-      {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
+      {c.openElsewhere && <div className="ro">Open elsewhere. Followed live, read only until you close it there.</div>}
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {agentId !== undefined ? (
