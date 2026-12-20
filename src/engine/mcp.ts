@@ -16,7 +16,7 @@ const SUMMARY_MAX = 300;
 const summary = z
   .string()
   .min(1)
-  .describe('One short line for the user, who follows along: what you want from this chat, in plain words and in the language the user writes in');
+  .describe('One short line for the user, who follows along: what you want from this chat, in plain words and in the language of the user\'s own messages, never a guessed one');
 const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 
 // Claude's CLI (2.1.352) runs the MCP calls of one step one after another, unless a tool says it only reads: then they run
@@ -115,7 +115,7 @@ const TOOLS = {
       'your answer to another chat does not reach them. It returns at once, so finish what you can and end your turn. ' +
       'With mergeOf the app looks for the merge by itself and starts your next turn when it is there: never wait or check for it yourself.',
     schema: z.object({
-      what: z.string().min(1).describe('One short line for the user, in the language they write in, on what they have to do or allow, e.g. "Merge the pull request of the parser task"'),
+      what: z.string().min(1).describe('One short line for the user, in the language of their own messages, on what they have to do or allow, e.g. "Merge the pull request of the parser task"'),
       mergeOf: z.string().min(1).optional().describe('When you wait for the branch of a task of your project to be merged: that task, by id or name from list_chats'),
     }),
   },

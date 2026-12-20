@@ -406,6 +406,14 @@ export interface SlashCommand {
 
 export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note' | 'shell'; // shell: what the user's own command printed, for the chat; the window never gets one
 
+// A piece of a note that holds names or words of these chats: it goes to a chat which may hear of all in `about`, and of
+// one in `any`.
+export interface MessagePart {
+  text: string;
+  about: Id[];
+  any?: Id[];
+}
+
 export interface Message {
   id: Id;
   from: Id | 'user' | 'app'; // 'app': a note the app writes, e.g. that an ask was lost when it quit
@@ -423,6 +431,7 @@ export interface Message {
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
+  parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
 
@@ -606,6 +615,7 @@ export interface AppState {
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
+  setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
 }
 
 export type EngineEvent =
@@ -628,6 +638,7 @@ export type EngineEvent =
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
+  | { type: 'setup'; setup: SetupState }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number } }
@@ -720,7 +731,7 @@ export type WindowCommandBody =
   // A new name, look and (for secondary Gemini accounts) sharing choice or (for local accounts) local settings, kept in accounts.json / manifest. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look']; shareSettings?: boolean; local?: LocalAccountConfig }
   // Adds a new account folder (Claude, Gemini, or local) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
-  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; shareConversations?: boolean; signIn: boolean; local?: LocalAccountConfig }
+  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; sharing?: { settings: boolean; tools: boolean; sessions?: boolean }; shareConversations?: boolean; signIn: boolean; local?: LocalAccountConfig }
   // Probes an Ollama or server address read-only before adding a local account. Reply data: LocalProbeResult.
   | { type: 'probe_local_url'; kind: 'ollama' | 'server'; baseUrl: string }
   // Runs the account's own CLI login in a PTY (window only). Reply data: Account.
@@ -748,7 +759,13 @@ export type WindowCommandBody =
   | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
   // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
   // Reply data: ImportChatsResult.
-  | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] };
+  | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] }
+  // Guided setup and per-account sharing: dry-run planner, exact writer, consent and cross-account chat switch.
+  | { type: 'plan_sharing'; targets: SharingPlanTarget[]; chatsCrossAccount?: boolean }
+  | { type: 'apply_sharing'; plans: { target: SharingPlanTarget; fingerprint: string }[]; chatsCrossAccount?: boolean; completeSetup?: boolean }
+  | { type: 'mark_setup_opened' }
+  | { type: 'complete_setup'; skipped?: boolean }
+  | { type: 'set_chats_cross_account'; on: boolean };
 
 export type WindowCommand = { id: string } & WindowCommandBody;
 
@@ -772,3 +789,98 @@ export interface EngineReady {
 
 export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task', 'need_user'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];
+
+/* ---------- guided setup and account sharing ---------- */
+
+export type SharingCapability = 'settings' | 'tools' | 'sessions' | 'chatsCrossAccount' | 'handover';
+
+export interface AccountSharingChoices {
+  settings: boolean; // Settings and rules
+  tools: boolean; // Skills, plugins and tools
+  sessions: boolean; // Terminal Claude sessions seeing each other (secondary Claude only)
+  separate: boolean; // Keep separate (per-account isolation wall)
+  handover?: boolean; // Move chats at a limit (applied to app handover rule)
+}
+
+export interface CapabilityDiskState {
+  on: boolean;
+  linkedAlready: boolean; // symlink to primary folder not created by Orchestrator
+}
+
+export interface AccountSharingState {
+  accountId: Id;
+  isSecondary: boolean;
+  folder: string; // real path (with ~ where under home)
+  primaryFolder: string; // ~/.claude or ~/.gemini
+  settings: CapabilityDiskState;
+  tools: CapabilityDiskState;
+  sessions: CapabilityDiskState; // secondary Claude only
+  separate: boolean;
+  group: string; // 'default' or 'separate:<accountId>'
+  decidedAt: IsoTime | null;
+  unansweredCapabilities: SharingCapability[]; // newly added capabilities absent from decidedItems
+  needsReview: boolean; // discovered on a later rescan after setup completed
+  hasPreShare: boolean;
+  warning?: string | null; // non-fatal per-account inspection warning (e.g. unreadable folder)
+}
+
+// A folder that looks like an account's but is not taken as one, and why.
+export interface UnusableAccountFolder {
+  provider: 'claude' | 'gemini';
+  folder: string; // as shown, e.g. ~/.claude-work
+  reason: string;
+}
+
+export interface SetupState {
+  completedAt: IsoTime | null;
+  openedAt: IsoTime | null;
+  chatsCrossAccount: boolean; // app-wide "Chats talking across accounts", default true
+  accounts: Record<Id, AccountSharingState>;
+  unusableFolders?: UnusableAccountFolder[];
+}
+
+export type SharingPlanOp =
+  | { kind: 'create_dir'; path: string; label: string }
+  | { kind: 'set_aside'; from: string; to: string; item: string; capability: 'settings' | 'tools' | 'sessions'; label: string }
+  | { kind: 'link'; path: string; target: string; item: string; capability: 'settings' | 'tools' | 'sessions'; label: string }
+  | { kind: 'unlink'; path: string; target: string; item: string; capability: 'settings' | 'tools' | 'sessions'; unclaimed: boolean; label: string }
+  | { kind: 'write'; path: string; key: string; capability: 'settings' | 'tools' | 'always'; label: string }
+  | { kind: 'remove'; path: string; key: string; capability: 'settings' | 'tools'; label: string }
+  | { kind: 'restore'; from: string; to: string; item: string; capability: 'settings' | 'tools' | 'sessions'; label: string }
+  | { kind: 'sync_settings'; path: string; capability: 'settings' | 'always'; label: string };
+
+export interface SharingPlanWarning {
+  item: string;
+  path: string;
+  reason: 'running_sessions' | 'edited_outside' | 'unreadable_manifest' | 'missing_folder' | 'circular_link';
+  message: string;
+}
+
+export interface SharingPlan {
+  accountId: Id | null; // null for queued new accounts not yet created on disk
+  accountName: string;
+  provider: Provider;
+  configDir: string | null; // real path of account folder (or target path for queued new account)
+  folder: string; // display path with real folder name
+  isNew: boolean;
+  choices: AccountSharingChoices;
+  fingerprint: string; // disk snapshot hash; apply refuses if disk changed in between
+  ops: SharingPlanOp[];
+  warnings: SharingPlanWarning[];
+  ruleNotes: string[]; // in-app rule changes (handover, keep separate, cross-account chat)
+}
+
+export interface SharingPlanTarget {
+  accountId?: Id;
+  newAccount?: { provider: Provider; name: string };
+  choices: AccountSharingChoices;
+}
+
+export interface ApplySharingResult {
+  ok: boolean;
+  stale?: boolean;
+  plans: SharingPlan[];
+  accounts?: Account[];
+  setup?: SetupState;
+  error?: string;
+}

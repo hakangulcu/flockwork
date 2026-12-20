@@ -3,11 +3,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { validateLocalBaseUrl } from '../../shared/local.js';
-import { accountProblem, type Account, type Chat, type Id, type LocalAccountConfig, type WindowCommand, type WindowCommandBody } from '../../shared/protocol.js';
+import { accountProblem, type Account, type Chat, type Id, type LocalAccountConfig, type SharingPlan, type WindowCommand, type WindowCommandBody } from '../../shared/protocol.js';
 import { createLocalAccountFolder, detectAccounts } from '../accounts.js';
 import { Engine } from '../engine.js';
 import { buildInstructions } from '../instructions.js';
 import { emptyRuleSet, mergeRules } from '../rules.js';
+import { applicableCapabilities, inspectAccountSharing, isSecondaryAccount, planSharing } from '../sharing.js';
 import { Store } from '../store.js';
 import { AI_CLI_DENY, OLLAMA_TOOLS, buildLocalSettings, createLocalAdapter, localEnv, readRepoClaudeMd, rewritePermissionRule, type LocalAdapterOptions } from './local.js';
 import { EventHub } from './common.js';
@@ -797,6 +798,66 @@ describe('engine local model behaviour', () => {
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
       'Name an account: the rules set no default account. Accounts: Claude, Gemini, Ollama.',
     );
+  });
+
+  it('treats local accounts as non-shared and enforces Keep separate across the wall and small-jobs hints', async () => {
+    const { engine, cmd, repo } = makeFakeEngine({ online: true });
+    await engine.probeAccounts();
+    const claudeAcc = engine.snapshot().accounts.find((a) => a.provider === 'claude')!;
+    const localAcc = engine.snapshot().accounts.find((a) => a.provider === 'local')!;
+    const home = path.dirname(localAcc.configDir!);
+
+    // Local accounts never act as secondary Claude folders: no disk sharing, no manifest, never needsReview.
+    expect(isSecondaryAccount(localAcc, home)).toBe(false);
+    expect(applicableCapabilities(localAcc, home)).toEqual(['chatsCrossAccount']);
+    const inspected = inspectAccountSharing(localAcc, home, undefined, '2026-12-20T10:00:00Z');
+    expect(inspected.isSecondary).toBe(false);
+    expect(inspected.needsReview).toBe(false);
+    const localPlan = planSharing(localAcc, { settings: true, tools: true, sessions: true, separate: false }, home);
+    expect(localPlan.ops).toEqual([]);
+    expect(localPlan.choices).toEqual({ settings: false, tools: false, sessions: false, separate: false });
+
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+    await cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'project', projectId: proj.id }), localFirst: true } });
+    const lead = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Lead',
+      accountId: claudeAcc.id, model: 'opus', effort: 'high', permissionMode: 'auto', firstMessage: null,
+    })) as Chat;
+    const localChat = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local Helper',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+
+    const setSeparate = async (accountId: Id, separate: boolean) => {
+      const choices = { settings: false, tools: false, sessions: false, separate };
+      const plans = (await cmd({ type: 'plan_sharing', targets: [{ accountId, choices }] })) as SharingPlan[];
+      await cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plans[0]!.fingerprint }] });
+    };
+
+    // 1) Local account kept separate: neither asks nor is asked, and no smallJobsRule hint in list_chats or open_chat.
+    await setSeparate(localAcc.id, true);
+    const leadList1 = JSON.parse(engine.toolListChats(lead.id).text);
+    expect(leadList1.smallJobsRule).toBeUndefined();
+    expect(leadList1.chats.map((c: { id: Id }) => c.id)).toEqual([lead.id]);
+    expect(leadList1.limitsLeft.map((a: { account: string }) => a.account)).toEqual(['Claude', 'Gemini']);
+    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
+      'Name an account: the rules set no default account. Accounts: Claude, Gemini.',
+    );
+    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small', account: localAcc.name })).toThrow(/Refused:/);
+    await expect(engine.toolAsk(lead.id, { chat: localChat.id, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
+    await expect(engine.toolAsk(localChat.id, { chat: lead.id, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
+    await expect(engine.toolTell(localChat.id, { chat: lead.name, message: 'hi', reason: 'r', summary: 's' })).rejects.toThrow(/Refused:/);
+
+    // 2) Flip: local account back in default group, lead's account kept separate -> lead still gets no hint about local account.
+    await setSeparate(localAcc.id, false);
+    await setSeparate(claudeAcc.id, true);
+    const leadList2 = JSON.parse(engine.toolListChats(lead.id).text);
+    expect(leadList2.smallJobsRule).toBeUndefined();
+    expect(leadList2.limitsLeft.map((a: { account: string }) => a.account)).toEqual(['Claude']);
+    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
+      'Name an account: the rules set no default account. Accounts: Claude.',
+    );
+    expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small', account: localAcc.id })).toThrow(/Refused:/);
   });
 
   it('restarts idle and post-turn local chats when rename_account changes baseUrl or contextWindow (#1)', async () => {

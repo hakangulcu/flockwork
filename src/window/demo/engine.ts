@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
@@ -795,6 +795,28 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'project', project });
         return project;
       }
+      case 'mark_setup_opened': {
+        const cur = this.demoSetup();
+        const setup: SetupState = { ...cur, openedAt: cur.openedAt ?? now };
+        this.emit({ type: 'setup', setup });
+        return setup;
+      }
+      case 'complete_setup': {
+        const cur = this.demoSetup();
+        const setup: SetupState = { ...cur, completedAt: now, openedAt: cur.openedAt ?? now };
+        this.emit({ type: 'setup', setup });
+        return setup;
+      }
+      case 'set_chats_cross_account': {
+        const cur = this.demoSetup();
+        const setup: SetupState = { ...cur, chatsCrossAccount: body.on };
+        this.emit({ type: 'setup', setup });
+        return setup;
+      }
+      case 'plan_sharing':
+        return this.demoPlanSharing(body.targets, body.chatsCrossAccount);
+      case 'apply_sharing':
+        return this.demoApplySharing(body.plans, body.chatsCrossAccount, body.completeSetup, now);
       default: {
         const type = String((body as { type?: unknown }).type ?? '');
         throw new Error(`Unknown command "${type}".`);
@@ -855,5 +877,209 @@ export class DemoEngine implements Connection {
     this.addTranscript(chat.id, { type: 'user_text', text: ex.title, from: 'user' });
     this.addTranscript(chat.id, { type: 'assistant_text', text: `Imported earlier notes from "${ex.title}".` });
     return chat;
+  }
+
+  private demoSetup(): SetupState {
+    const cur = this.app.setup;
+    const accounts: Record<Id, AccountSharingState> = { ...(cur?.accounts ?? {}) };
+    for (const a of this.app.accounts) {
+      if (!accounts[a.id]) {
+        const isLocal = a.provider === 'local';
+        const isSecondary = !isLocal && a.configDir !== null;
+        accounts[a.id] = {
+          accountId: a.id,
+          isSecondary,
+          folder: a.configDir ?? (isLocal ? '~/.claude-local' : a.provider === 'claude' ? '~/.claude' : '~/.gemini'),
+          primaryFolder: isLocal ? '' : a.provider === 'claude' ? '~/.claude' : '~/.gemini',
+          settings: { on: false, linkedAlready: false },
+          tools: { on: false, linkedAlready: false },
+          sessions: { on: false, linkedAlready: false },
+          separate: false,
+          group: 'default',
+          decidedAt: null,
+          unansweredCapabilities: [],
+          needsReview: false,
+          hasPreShare: false,
+        };
+      }
+    }
+    return {
+      completedAt: cur?.completedAt ?? null,
+      openedAt: cur?.openedAt ?? null,
+      chatsCrossAccount: cur?.chatsCrossAccount ?? true,
+      accounts,
+    };
+  }
+
+  private demoPlanSharing(targets: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
+    const setup = this.demoSetup();
+    const cross = chatsCrossAccount ?? setup.chatsCrossAccount;
+    return targets.map((t) => {
+      const existing = t.accountId ? this.app.accounts.find((a) => a.id === t.accountId) ?? null : null;
+      const provider = existing ? existing.provider : t.newAccount!.provider;
+      const name = existing ? existing.name : t.newAccount!.name.trim();
+      const isNew = !existing;
+      const folder = existing
+        ? (setup.accounts[existing.id]?.folder ?? existing.configDir ?? (provider === 'claude' ? '~/.claude' : '~/.gemini'))
+        : provider === 'gemini'
+          ? `~/.gemini-${geminiAccountSlug(name)}`
+          : `~/.claude-${claudeAccountSlug(name)}`;
+      const isSecondary = provider !== 'local' && (isNew || existing!.configDir !== null);
+      const prev = existing ? setup.accounts[existing.id] : undefined;
+      const separate = t.choices.separate === true;
+      const settings = !separate && provider !== 'local' && t.choices.settings;
+      const tools = !separate && provider !== 'local' && t.choices.tools;
+      const sessions = !separate && provider === 'claude' && t.choices.sessions;
+      const ops: SharingPlanOp[] = [];
+      const primary = provider === 'claude' ? '~/.claude' : '~/.gemini';
+
+      if (isNew) ops.push({ kind: 'create_dir', path: folder, label: `Create folder ${folder}` });
+      if (isSecondary && provider === 'claude') {
+        if (settings && !prev?.settings.on) {
+          if (!isNew) {
+            ops.push({ kind: 'set_aside', from: `${folder}/settings.json`, to: `${folder}/settings.json.pre-share`, item: 'settings.json', capability: 'settings', label: `Set aside ${folder}/settings.json to ${folder}/settings.json.pre-share` });
+          }
+          ops.push({ kind: 'link', path: `${folder}/settings.json`, target: `${primary}/settings.json`, item: 'settings.json', capability: 'settings', label: `Link ${folder}/settings.json to ${primary}/settings.json` });
+          ops.push({ kind: 'link', path: `${folder}/CLAUDE.md`, target: `${primary}/CLAUDE.md`, item: 'CLAUDE.md', capability: 'settings', label: `Link ${folder}/CLAUDE.md to ${primary}/CLAUDE.md` });
+        } else if (!settings && prev?.settings.on) {
+          ops.push({ kind: 'unlink', path: `${folder}/settings.json`, target: `${primary}/settings.json`, item: 'settings.json', capability: 'settings', unclaimed: prev.settings.linkedAlready, label: prev.settings.linkedAlready ? `Remove link ${folder}/settings.json (linked already)` : `Remove link ${folder}/settings.json` });
+          if (prev.hasPreShare) {
+            ops.push({ kind: 'restore', from: `${folder}/settings.json.pre-share`, to: `${folder}/settings.json`, item: 'settings.json', capability: 'settings', label: `Restore ${folder}/settings.json.pre-share to ${folder}/settings.json` });
+          }
+        }
+        if (tools && !prev?.tools.on) {
+          ops.push({ kind: 'link', path: `${folder}/skills`, target: `${primary}/skills`, item: 'skills', capability: 'tools', label: `Link ${folder}/skills to ${primary}/skills` });
+          ops.push({ kind: 'link', path: `${folder}/plugins`, target: `${primary}/plugins`, item: 'plugins', capability: 'tools', label: `Link ${folder}/plugins to ${primary}/plugins` });
+        } else if (!tools && prev?.tools.on) {
+          ops.push({ kind: 'unlink', path: `${folder}/skills`, target: `${primary}/skills`, item: 'skills', capability: 'tools', unclaimed: prev.tools.linkedAlready, label: `Remove link ${folder}/skills` });
+        }
+        if (sessions && !prev?.sessions.on) {
+          ops.push({ kind: 'link', path: `${folder}/sessions`, target: `${primary}/sessions`, item: 'sessions', capability: 'sessions', label: `Link ${folder}/sessions to ${primary}/sessions` });
+        } else if (!sessions && prev?.sessions.on) {
+          ops.push({ kind: 'unlink', path: `${folder}/sessions`, target: `${primary}/sessions`, item: 'sessions', capability: 'sessions', unclaimed: prev.sessions.linkedAlready, label: prev.sessions.linkedAlready ? `Remove link ${folder}/sessions (linked already)` : `Remove link ${folder}/sessions` });
+        }
+      } else if (isSecondary && provider === 'gemini') {
+        if (isNew) {
+          ops.push({ kind: 'write', path: `${folder}/.zshenv`, key: '.zshenv', capability: 'always', label: `Write ${folder}/.zshenv` });
+        }
+        if (settings && !prev?.settings.on) {
+          ops.push({ kind: 'sync_settings', path: `${folder}/.gemini/antigravity-cli/settings.json`, capability: 'settings', label: `Sync rules (including allow rules) in ${folder}/.gemini/antigravity-cli/settings.json` });
+          ops.push({ kind: 'write', path: `${folder}/.gemini/config/AGENTS.md`, key: 'AGENTS.md', capability: 'settings', label: `Write ${folder}/.gemini/config/AGENTS.md from ${primary}/config/AGENTS.md` });
+        } else if (!settings && prev?.settings.on) {
+          ops.push({ kind: 'sync_settings', path: `${folder}/.gemini/antigravity-cli/settings.json`, capability: 'settings', label: `Remove shared allow rules from ${folder}/.gemini/antigravity-cli/settings.json` });
+          ops.push({ kind: 'remove', path: `${folder}/.gemini/config/AGENTS.md`, key: 'AGENTS.md', capability: 'settings', label: `Remove managed ${folder}/.gemini/config/AGENTS.md` });
+        }
+        if (tools && !prev?.tools.on) {
+          ops.push({ kind: 'write', path: `${folder}/.gemini/config/mcp_config.json`, key: 'mcp_config.json', capability: 'tools', label: `Write ${folder}/.gemini/config/mcp_config.json from ${primary}/config/mcp_config.json` });
+          ops.push({ kind: 'link', path: `${folder}/.gemini/config/skills`, target: `${primary}/config/skills`, item: 'config/skills', capability: 'tools', label: `Link ${folder}/.gemini/config/skills to ${primary}/config/skills` });
+        } else if (!tools && prev?.tools.on) {
+          ops.push({ kind: 'remove', path: `${folder}/.gemini/config/mcp_config.json`, key: 'mcp_config.json', capability: 'tools', label: `Remove managed ${folder}/.gemini/config/mcp_config.json` });
+          ops.push({ kind: 'unlink', path: `${folder}/.gemini/config/skills`, target: `${primary}/config/skills`, item: 'config/skills', capability: 'tools', unclaimed: prev.tools.linkedAlready, label: `Remove link ${folder}/.gemini/config/skills` });
+        }
+      }
+
+      const prevSeparate = prev?.separate === true;
+      const appHandover = this.app.rules.find((r) => r.scope.level === 'app')?.handover;
+      const prevHandover = !!existing && !!appHandover && appHandover.mode !== 'off' && appHandover.accounts.includes(existing.id);
+      const ruleNotes: string[] = [];
+      if (separate !== prevSeparate) {
+        ruleNotes.push(
+          separate
+            ? provider === 'local'
+              ? 'Keep separate: messages, opening chats, moving chats and the small-jobs rule are walled off from other accounts.'
+              : 'Keep separate: files, messages, opening chats and handover are walled off from other accounts.'
+            : 'Keep separate: off (account can talk to other non-separate accounts).',
+        );
+      }
+      if (chatsCrossAccount !== undefined && cross !== setup.chatsCrossAccount) {
+        ruleNotes.push(cross ? 'Chats talking across accounts: on for the whole app.' : 'Chats talking across accounts: off for the whole app.');
+      }
+      if (provider !== 'local' && t.choices.handover !== undefined) {
+        const nextHandover = separate ? false : t.choices.handover;
+        if (nextHandover !== prevHandover) {
+          if (nextHandover) ruleNotes.push('Move chats at a limit: included in automatic handover.');
+          else if (!separate) ruleNotes.push('Move chats at a limit: excluded from automatic handover.');
+        }
+      }
+      if (isSecondary && provider === 'gemini') {
+        ruleNotes.push('Before each chat the safety rules, hooks, .zshenv and .gitconfig are brought up to date from ~/.gemini.');
+      }
+
+      return {
+        accountId: existing?.id ?? null,
+        accountName: name,
+        provider,
+        configDir: isSecondary ? folder : null,
+        folder,
+        isNew,
+        choices: { settings, tools, sessions, separate, handover: separate ? false : t.choices.handover },
+        fingerprint: `demo-${existing?.id ?? name}-${ops.length}`,
+        ops,
+        warnings: [],
+        ruleNotes,
+      };
+    });
+  }
+
+  private demoApplySharing(
+    plans: { target: SharingPlanTarget; fingerprint: string }[],
+    chatsCrossAccount: boolean | undefined,
+    completeSetup: boolean | undefined,
+    now: string,
+  ): ApplySharingResult {
+    const fresh = this.demoPlanSharing(plans.map((p) => p.target), chatsCrossAccount);
+    const cur = this.demoSetup();
+    const accounts: Record<Id, AccountSharingState> = { ...cur.accounts };
+    for (let i = 0; i < plans.length; i++) {
+      const target = plans[i]!.target;
+      const plan = fresh[i]!;
+      let id = target.accountId;
+      if (!id && target.newAccount) {
+        id = `acc-${Date.now()}-${i}`;
+        const acc: Account = {
+          id,
+          name: target.newAccount.name.trim(),
+          provider: target.newAccount.provider,
+          configDir: plan.folder,
+          look: target.newAccount.provider === 'gemini' ? { color: 'teal', icon: 'diamond' } : { color: 'purple', icon: 'circle' },
+          installed: true,
+          signedIn: false,
+          plan: null,
+          email: null,
+          orgName: null,
+          loginExpiresAt: null,
+          models: [],
+          cliVersion: null,
+          testedVersion: null,
+        };
+        this.emit({ type: 'account', account: acc });
+      }
+      if (!id) continue;
+      const prev = accounts[id];
+      const separate = plan.choices.separate;
+      accounts[id] = {
+        accountId: id,
+        isSecondary: plan.configDir !== null,
+        folder: plan.folder,
+        primaryFolder: plan.provider === 'claude' ? '~/.claude' : '~/.gemini',
+        settings: { on: !separate && plan.choices.settings, linkedAlready: false },
+        tools: { on: !separate && plan.choices.tools, linkedAlready: false },
+        sessions: { on: !separate && plan.provider === 'claude' && plan.choices.sessions, linkedAlready: false },
+        separate,
+        group: separate ? `separate:${id}` : 'default',
+        decidedAt: now,
+        unansweredCapabilities: [],
+        needsReview: false,
+        hasPreShare: plan.ops.some((o) => o.kind === 'set_aside') || (prev?.hasPreShare === true && !plan.ops.some((o) => o.kind === 'restore')),
+      };
+    }
+    const setup: SetupState = {
+      completedAt: completeSetup ? now : cur.completedAt,
+      openedAt: cur.openedAt ?? now,
+      chatsCrossAccount: chatsCrossAccount ?? cur.chatsCrossAccount,
+      accounts,
+    };
+    this.emit({ type: 'setup', setup });
+    return { ok: true, plans: fresh, accounts: this.app.accounts, setup };
   }
 }

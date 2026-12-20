@@ -7,6 +7,7 @@ import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
 import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
+import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
@@ -49,6 +50,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideAutoChecked = useRef(false);
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -84,6 +87,15 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   openChatRef.current = openChat;
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
+
+  // Auto-open guided setup only on a start without projects and without setupCompletedAt.
+  useEffect(() => {
+    if (guideAutoChecked.current || !client.app) return;
+    guideAutoChecked.current = true;
+    if (client.app.projects.length === 0 && client.app.setup && !client.app.setup.completedAt) {
+      setGuideOpen(true);
+    }
+  }, [client.app]);
 
   const say = useCallback((text: string) => {
     clearTimeout(toastTimer.current);
@@ -941,6 +953,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           starting={startingTasks}
           onStartTask={startSuggested}
           onNewChatIn={newChatIn}
+          onOpenGuide={() => setGuideOpen(true)}
         />
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
@@ -949,15 +962,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           <span>
             <b>Demo data.</b> Recorded sample events, not your chats. {demo}
           </span>
-          <div className="seg" role="group" aria-label="Theme">
-            {(['light', 'dark'] as const).map((t) => (
-              <button key={t} aria-pressed={theme === t} onClick={() => setTheme(theme === t ? '' : t)}>
-                {t === 'light' ? 'Light' : 'Dark'}
-              </button>
-            ))}
+          <div className="acct-acts">
+            <button type="button" className="mini" onClick={() => setGuideOpen(true)}>
+              Guided setup
+            </button>
+            <div className="seg" role="group" aria-label="Theme">
+              {(['light', 'dark'] as const).map((t) => (
+                <button key={t} aria-pressed={theme === t} onClick={() => setTheme(theme === t ? '' : t)}>
+                  {t === 'light' ? 'Light' : 'Dark'}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
+      {guideOpen && <SetupGuide model={model} run={run} onClose={() => setGuideOpen(false)} />}
       {dialog === 'new' && projectForNew && (
         <NewChatDialog
           model={model}
