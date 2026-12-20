@@ -63,8 +63,8 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
 .sub .st,.al .st{width:6px;height:6px}
 /* the agents at work under a card: three lines in the room the layout keeps there (AGENTS_FOOT) */
-.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:13px;padding:0 6px;border:0;background:none}
-.al{display:flex;gap:6px;height:13px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:13px;color:var(--soft);white-space:nowrap}
+.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:15px;padding:0 6px;border:0;background:none;line-height:15px}
+.al{display:flex;gap:6px;height:15px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:15px;color:var(--soft);white-space:nowrap}
 .al button{flex:none}.al button:first-child{flex:0 1 auto;display:flex;align-items:center;gap:5px}.al b{flex:0 0 auto;max-width:60%;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}.al span{overflow:hidden;text-overflow:ellipsis}.al .more{margin-left:auto;color:var(--accent)}.al button:hover :is(b,span),.al .more:hover{text-decoration:underline}
 .port{position:absolute;width:252px;height:44px;border:1px dashed var(--line2);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;transition:transform .3s ease-out}.port:hover{border-color:var(--accent)}.port span{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.port small{color:var(--accent);font-size:12px}
 .pill{position:absolute;max-width:224px;height:21px;display:flex;align-items:center;gap:6px;padding:0 7px;border-radius:4px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;color:var(--soft);white-space:nowrap;translate:-50% -50%}
@@ -132,9 +132,9 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .node.bad{border-color:var(--bad)}.tr .n.unread{font-weight:600}
 .heat{flex:none}.heat.warm{color:var(--need)}
 .pill .rt{flex:none;font-variant-numeric:tabular-nums}
-.sugg{position:absolute;width:252px;border:1px dashed var(--accent);border-radius:6px;background:var(--bg);padding:8px 10px;display:flex;flex-direction:column;gap:3px;transition:transform .3s ease-out}
-.sugg small{color:var(--soft);font-size:11.5px}.sugg strong{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sugg p{color:var(--soft);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.sugg .f{display:flex;align-items:center;gap:8px;margin-top:auto}.sugg .f span{flex:1;color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sugg{position:absolute;width:300px;border:1px dashed var(--accent);border-radius:6px;background:var(--bg);padding:8px 10px;display:flex;flex-direction:column;gap:4px;transition:transform .3s ease-out}
+.sugg small{color:var(--soft);font-size:11.5px;line-height:15px;flex:none}.sugg strong{font-weight:600;line-height:18px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sugg p{color:var(--soft);font-size:12px;line-height:16px;max-height:32px;flex:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sugg .f{display:flex;align-items:center;gap:8px;margin-top:auto;flex:none}.sugg .f span{flex:1;color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tools .note{align-self:center;font-size:12px;background:var(--bg);padding:0 4px;border-radius:3px}
 .tools .note .lnk{margin-left:6px;border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer}.tools .note .lnk:hover{text-decoration:underline}
 .side header{gap:7px}.side header .mini{flex:none;padding:0 8px}
