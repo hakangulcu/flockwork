@@ -138,6 +138,7 @@ export function withCrowd(data: DemoData, now = Date.now(), inTask = false): Dem
       allowedAccounts: null,
       allowedProviders: ['claude'],
       defaults: { accountId: null, model: null, effort: null },
+      mayPublish: null,
       maxChatAgeMinutes: null,
       text: '',
     },

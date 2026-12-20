@@ -517,6 +517,7 @@ describe('claude adapter', () => {
             },
           },
           { out: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'compact', description: 'Free up context', argumentHint: '' }] } },
+          { out: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 1 } } },
           result(),
         ],
       ],
@@ -540,6 +541,7 @@ describe('claude adapter', () => {
       ],
       [{ name: 'compact', description: 'Free up context', hint: '' }],
     ]);
+    expect(events.filter((e) => e.type === 'compacted')).toHaveLength(1);
     const user = records().find((r) => r.kind === 'stdin' && r.message.type === 'user').message;
     expect(user.message.content).toEqual([
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },

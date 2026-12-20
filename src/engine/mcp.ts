@@ -38,7 +38,7 @@ const TOOLS = {
   list_chats: {
     description:
       'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
-      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you start a subagent. Also the accounts you can open chats on, with the limit left on each ' +
+      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
       '("not known yet" until the account has run a turn), the accounts that cannot run chats now and why, ' +
       'and the tasks of your project (id, name, status, branch, coder): open_chat with taskId opens a chat in one.',
     schema: z.object({}),
@@ -80,17 +80,17 @@ const TOOLS = {
   open_chat: {
     description:
       'Open a new chat under you, in your project: in your task, or in the task you name with taskId. A chat in a task works in its worktree; ' +
-      'a chat in no task works in the project folder. Prefer a chat that is already open when what it knows helps; ' +
-      'open a new one for a different job or fresh eyes, and say why in reason. Set coder only for the one chat that writes the code in the task.',
+      'a chat in no task works in the project folder. Only for what a subagent of your own cannot give: the other provider or account, the coder of a task, ' +
+      'or a helper that the user or other chats must reach or that must outlive your turn. A new chat pays its whole start again: first reuse one that is open. Set coder only for the one chat that writes the code in the task.',
     schema: z.object({
       name: z.string().min(1).describe('Short name, unique in the project'),
       account: z.string().min(1).optional().describe('Account name, as list_chats shows it; the rules\' default account when left out'),
-      model: z.string().optional().describe('Model id; the rules\' default when left out'),
-      effort: effort.optional(),
+      model: z.string().optional().describe('Model id, from list_chats. Leave it out for the user\'s default, or name a lighter one for reading, listing and mechanical work. The default belongs to one provider: on an account of another one name the model, the one the user\'s rules name, else a light one for small work'),
+      effort: effort.optional().describe('Leave it out for the user\'s default, which is also the most you can give; lower for reading, listing and mechanical work'),
       purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),
       sendMe: z.string().optional().describe('What a message to it should contain'),
       asksUserFirst: z.string().optional().describe('What it never does without the user'),
-      reason: z.string().min(1).describe('Why a new chat and not an open one, e.g. "fresh eyes for the review" or "no open chat knows the logs"'),
+      reason: z.string().min(1).describe('What a subagent of your own or an open chat could not give, e.g. "a review by the other provider" or "the coder of this task"'),
       summary,
       coder: z.boolean().optional().describe('This chat answers for the code in the task'),
       taskId: z.string().min(1).optional().describe('A task of your project, by id or name from list_chats; your own task when left out'),

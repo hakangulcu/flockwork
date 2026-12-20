@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatProcessEvent } from './types.js';
-import { IMAGE_MAX_BYTES, megabytes } from '../../shared/protocol.js';
+import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
 
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
 // to the first listener, so the core never misses the 'session' event that comes right after start().
@@ -254,6 +254,13 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
     timer = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} s`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// The same level, else the nearest below it that is offered.
+export function nearest(effort: Effort, offered: readonly string[]): Effort | undefined {
+  return EFFORTS.slice(0, EFFORTS.indexOf(effort) + 1).reverse().find((e) => offered.includes(e));
 }
 
 // The command's name when the text is a slash command ("/compact keep the plan"), else null. A path such as

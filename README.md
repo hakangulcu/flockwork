@@ -114,11 +114,18 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   before it uses the tool; a harmless tool of an unknown kind is refused too. On a screen, agy itself refuses its edit tools
   and the tools of your MCP servers; those of another plugin ask on the screen. Not covered: shell commands, which can
   change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
-- **The chat that already knows.** Chats are told to ask a chat that knows a subject before they start a subagent that
-  reads everything again. `list_chats` shows them each chat's card and the last three things it was asked to do, one
-  short line each, across projects as your rules allow. When a Claude chat on a screen starts a subagent all the same, the
-  app refuses it once and names at most four chats it may ask: those that its job is about, or else the latest ones. The
-  same call then goes through. At most once in a turn, only when there is something new to name, and never for a chat that
+- **Your rules reach every chat.** What you save in Rules is in a new chat's instructions, and goes in front of an open
+  chat's next turn as a note from the app, once and as it stands then: no turn of its own, and nothing for you to write.
+  A chat that may remember older ones (Claude compacted or cleared it, or its CLI started again) hears them once more;
+  Antigravity does not report that it compacts. The default effort is also the most a chat can give a chat it opens; a
+  lower one also lowers the open chats that chats opened, unless you set their effort yourself. Your own choices are not
+  limited.
+- **Do it, ask, subagent or new chat.** Chats are told to take the cheapest way that works: a few steps themselves; what
+  another chat knows, ask it; reading, research and checks, a subagent; a new chat only for what a subagent cannot give,
+  such as the other provider or a task's coder. `list_chats` shows them each chat's card, the size of its context and the
+  last three things it was asked to do, one short line each, across projects as your rules allow. When a Claude chat on a
+  screen starts a subagent that another chat may spare it, the app refuses it once and names at most four chats it may ask:
+  those that its job is about, or else the latest ones, with what a cold one has to read again. The same call then goes through. At most once in a turn, only when there is something new to name, and never for a chat that
   you stopped, that is at its limit, open elsewhere or waiting for you. A chat that is asked may spread the work over its own subagents: its turn, and so its answer, waits for them. On a Claude screen
   the app starts them in the foreground for that, and so Claude's agent type "fork" is not there in these chats; a Claude
   chat without a screen is only told to wait for them.
@@ -149,6 +156,11 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   half-way, the app takes nothing back: it names the files that are there already, and Merge again finishes. In a
   project with a remote, **Push branch** pushes the task's branch only, never by force, and shows the GitHub page that
   starts a pull request; the app opens none.
+- **Chats that push.** With **Chats may push their task's branch and open its pull request** in Rules (whole app, project or
+  task; off until you set it) the app tells each task's coder, as your word, that it may do so when the work is finished and
+  its job or your rules ask for it, also where its card or a CLAUDE.md says not to. Only that branch, never by force, and
+  only you merge. The other chats hear that the coder needs no permission from them. It is told, not enforced: No is no
+  lock, as a chat's shell can push.
 - **A Claude chat on its own screen.** A click on a Claude chat opens Claude Code itself, as in your terminal: type there,
   or write to the chat from the map. Permissions and questions can be answered in both places. The app types a message only
   while the line is free: not while a menu or a question is open, or while you type. It then says what it waits for. In a

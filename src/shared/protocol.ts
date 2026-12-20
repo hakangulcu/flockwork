@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 
 /* ---------- basics ---------- */
 
@@ -220,6 +220,7 @@ export interface Chat {
   isCoder: boolean;
   model: string;
   effort: Effort | null;
+  effortByUser?: boolean; // the user set it, in the app or on its screen: a lower default in the rules leaves it alone
   permissionMode: PermissionMode;
   givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
@@ -416,9 +417,11 @@ export interface RuleSet {
   scope: RuleScope;
   allowedAccounts: Id[] | null; // null = no restriction at this level
   allowedProviders: Provider[] | null;
+  // effort: also the most a chat can give to a chat it opens
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
+  mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
-  text: string; // free text added to each chat's instructions
+  text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
 /* ---------- chats that already exist on this Mac ---------- */
