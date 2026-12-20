@@ -2732,7 +2732,7 @@ describe('a message that waits', () => {
     for (const text of ['/clear', 'delete the old branch']) {
       store.putMessage({ id: text, from: 'user', to, kind: 'user', text, replyTo: null, status: 'queued', reason: null, at: '2026-01-01T00:00:00.000Z' });
     }
-    store.db.exec('DROP TABLE settings; DROP TABLE told_rules; PRAGMA user_version = 4');
+    store.db.exec('DROP TABLE settings; DROP TABLE told_rules; DROP TABLE chat_handoff; PRAGMA user_version = 4');
     store.close();
     h = await startHarness({ dataDir });
     await send('A', 'hello');

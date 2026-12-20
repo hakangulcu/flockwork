@@ -1,7 +1,7 @@
 import type { Account } from '../../shared/protocol';
 import { COLORS } from '../model';
 
-export type IconName = Account['look']['icon'] | 'branch';
+export type IconName = Account['look']['icon'] | 'branch' | 'chevron';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   briefcase: (
@@ -26,6 +26,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.5 4" />
     </>
   ),
+  chevron: <path d="M5.5 3.5 10.5 8l-5 4.5" />,
 };
 
 export function Icon({ name }: { name: IconName }) {

@@ -82,6 +82,9 @@ export interface AccountLimits {
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
   reported?: boolean; // false: this account's CLI cannot report limits at all
+  // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
+  blockedUntil?: IsoTime | null;
+  blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
 }
 
 /* ---------- projects and tasks ---------- */
@@ -236,6 +239,14 @@ export interface UserNeed {
   at: IsoTime;
 }
 
+// Recorded when a chat moved from another account: shown as a subtle mark on its card while recent.
+export interface ChatMoved {
+  fromAccountId: Id;
+  at: IsoTime;
+  why: 'limit' | 'user';
+  mode: 'fork' | 'brief';
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -295,6 +306,9 @@ export interface Chat {
   // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
+  moved?: ChatMoved | null;
+  // Set when imported as a fork or brief copy of an outside session, so the original counts as in the app.
+  importedFrom?: { accountId: Id; sessionId: string } | null;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
@@ -440,6 +454,14 @@ export interface LiveText {
 
 export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
 
+export type LimitHandoverMode = 'off' | 'most_weekly' | 'order';
+
+// What to do when a chat's account hits its limit. Nothing moves automatically unless mode !== 'off' and accounts is non-empty.
+export interface LimitHandoverRule {
+  mode: LimitHandoverMode;
+  accounts: Id[]; // accounts that may take over; order matters in 'order' mode and as tie-breaker
+}
+
 export interface RuleSet {
   scope: RuleScope;
   allowedAccounts: Id[] | null; // null = no restriction at this level
@@ -448,6 +470,7 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
+  handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
@@ -463,6 +486,32 @@ export interface ExistingChat {
   openElsewhere: boolean;
   inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
   removedProject?: string | null; // the removed project that chat is in: adding the project again brings it back
+  removedChat?: string | null; // the name of a chat the user removed from the app that held this session
+  projectId?: Id | null; // the project whose repository or worktree `cwd` is in
+  worktreePath?: string | null; // real path of the git worktree `cwd` is in, when it is in a git repo
+  branch?: string | null; // the branch checked out in that worktree, if any
+  matchingTaskId?: Id | null; // open task whose worktree matches `cwd`
+}
+
+export interface ImportChatItem {
+  accountId: Id;
+  sessionId: string;
+  name?: string; // optional override for the imported chat's name
+  knows?: string; // optional override for card.knows
+  coder?: boolean; // answers for the code in the target task (when it has no coder yet)
+  forkOpen?: boolean; // for a Claude chat open elsewhere: copy into a writable session instead of linking read-only
+}
+
+export interface ImportChatFailure {
+  accountId: Id;
+  sessionId: string;
+  title: string;
+  error: string;
+}
+
+export interface ImportChatsResult {
+  imported: Chat[];
+  failed: ImportChatFailure[];
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */
@@ -586,6 +635,8 @@ export type WindowCommandBody =
   | { type: 'set_model'; chatId: Id; model: string }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
+  // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.
+  | { type: 'move_chat_account'; chatId: Id; accountId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
@@ -614,8 +665,11 @@ export type WindowCommandBody =
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
-  | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]
-  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null };
+  | { type: 'list_existing_chats'; accountId?: Id } // omitted: all accounts; reply data: ExistingChat[]
+  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
+  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
+  // Reply data: ImportChatsResult.
+  | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] };
 
 export type WindowCommand = { id: string } & WindowCommandBody;
 

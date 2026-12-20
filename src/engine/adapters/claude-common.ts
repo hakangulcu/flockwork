@@ -1,7 +1,7 @@
 // What the two ways of running `claude` share: with a screen of its own (claude-screen.ts) and without (claude.ts).
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { chatEnv, expandHome, imageNote } from './common.js';
@@ -57,19 +57,137 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
   if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit').join(','));
   if (options.effort) args.push('--effort', options.effort);
   if (options.instructions) args.push('--append-system-prompt', options.instructions);
-  if (options.resumeSessionId) args.push('--resume', options.resumeSessionId);
-  else args.push('--session-id', sessionId);
+  if (options.resumeSessionId) {
+    args.push('--resume', options.resumeSessionId);
+    if (options.forkSession) args.push('--fork-session');
+  } else {
+    args.push('--session-id', sessionId);
+  }
   return args;
+}
+
+export function claudeConfigRoot(account: Pick<Account, 'configDir'>, home: string): string {
+  return account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
+}
+
+// How Claude Code names a folder under <config>/projects/.
+export function encodeClaudeFolder(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+function encodeRealFolder(cwd: string): string {
+  try {
+    return encodeClaudeFolder(realpathSync(cwd));
+  } catch {
+    return encodeClaudeFolder(cwd);
+  }
+}
+
+function samePath(a: string, b: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
+// Finds a session's transcript file under <configRoot>/projects/.
+export function findTranscript(configRoot: string, sessionId: string, cwd?: string): { file: string; folder: string } | null {
+  if (!sessionId || sessionId.includes('/') || sessionId.includes('\\') || sessionId === '.' || sessionId === '..' || path.basename(sessionId) !== sessionId) {
+    return null;
+  }
+  const projects = path.join(configRoot, 'projects');
+  const isFile = (file: string): boolean => {
+    try {
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (cwd) {
+    const folders = new Set([encodeClaudeFolder(cwd)]);
+    try {
+      folders.add(encodeClaudeFolder(realpathSync(cwd)));
+    } catch {
+      // cwd may not exist on disk yet
+    }
+    for (const folder of folders) {
+      const file = path.join(projects, folder, `${sessionId}.jsonl`);
+      if (isFile(file)) return { file, folder };
+    }
+  }
+  try {
+    for (const folder of readdirSync(projects)) {
+      const file = path.join(projects, folder, `${sessionId}.jsonl`);
+      if (isFile(file)) return { file, folder };
+    }
+  } catch {
+    return null; // no session was ever made here
+  }
+  return null;
 }
 
 // The CLI makes a session's transcript with its first prompt or command. It resumes only a session that has one, and takes
 // a session id for a new one only as long as there is none.
 export function hasTranscript(configRoot: string, sessionId: string): boolean {
-  const projects = path.join(configRoot, 'projects');
+  return findTranscript(configRoot, sessionId) !== null;
+}
+
+export interface PrepareForkOptions {
+  srcConfigRoot: string;
+  dstConfigRoot: string;
+  sessionId: string;
+  srcCwd?: string;
+  dstCwd?: string;
+}
+
+export interface PreparedFork {
+  sessionId: string;
+  sourcePath: string;
+  // Set only when prepareFork itself wrote the staged copy; null when forking in place from the source file.
+  stagedPath: string | null;
+}
+
+// Stages a Claude session's .jsonl for --resume <id> --fork-session in another account or folder.
+// Never overwrites an existing file and never modifies the source.
+export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
+  const found = findTranscript(options.srcConfigRoot, options.sessionId, options.srcCwd);
+  if (!found) return null;
+  const matchesDst =
+    !options.dstCwd ||
+    found.folder === encodeClaudeFolder(options.dstCwd) ||
+    found.folder === encodeRealFolder(options.dstCwd);
+  const dstFolder = matchesDst ? found.folder : encodeRealFolder(options.dstCwd!);
+  const dstDir = path.join(options.dstConfigRoot, 'projects', dstFolder);
+  const dstFile = path.join(dstDir, `${options.sessionId}.jsonl`);
+  if (samePath(found.file, dstFile)) {
+    return { sessionId: options.sessionId, sourcePath: found.file, stagedPath: null };
+  }
+  if (existsSync(dstFile)) return null;
+  mkdirSync(dstDir, { recursive: true });
+  const tmpFile = path.join(dstDir, `.${options.sessionId}.${randomUUID()}.tmp`);
   try {
-    return readdirSync(projects).some((folder) => existsSync(path.join(projects, folder, `${sessionId}.jsonl`)));
+    copyFileSync(found.file, tmpFile);
+    linkSync(tmpFile, dstFile); // atomic EEXIST guard: never overwrites a file that was there before
+    return { sessionId: options.sessionId, sourcePath: found.file, stagedPath: dstFile };
   } catch {
-    return false; // no session was ever made here
+    return null;
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}
+
+// Deletes only a staged copy that prepareFork wrote, never the source or an existing file.
+export function removeStagedFork(stagedPath: string | null | undefined, sourcePath?: string | null): void {
+  if (!stagedPath) return;
+  if (sourcePath && samePath(stagedPath, sourcePath)) return;
+  try {
+    unlinkSync(stagedPath);
+  } catch {
+    // already gone
   }
 }
 

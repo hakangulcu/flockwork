@@ -1,6 +1,6 @@
 // Rules for the app's chats merge app < project < task: a lower level adds to a higher one and wins a clash.
 
-import type { Effort, Id, Provider, RuleScope, RuleSet } from '../shared/protocol.js';
+import type { Effort, Id, LimitHandoverRule, Provider, RuleScope, RuleSet } from '../shared/protocol.js';
 
 export type RuleLevel = RuleScope['level'];
 
@@ -15,6 +15,7 @@ export interface MergedRules {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean;
   maxChatAgeMinutes: Ruled<number> | null;
+  handover: LimitHandoverRule | null;
   text: string;
 }
 
@@ -26,6 +27,7 @@ export function emptyRuleSet(scope: RuleScope): RuleSet {
     defaults: { accountId: null, model: null, effort: null },
     mayPublish: null,
     maxChatAgeMinutes: null,
+    handover: null,
     text: '',
   };
 }
@@ -38,6 +40,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     defaults: { accountId: null, model: null, effort: null },
     mayPublish: false,
     maxChatAgeMinutes: null,
+    handover: null,
     text: '',
   };
   const texts: string[] = [];
@@ -51,6 +54,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     if (rules.defaults.effort) merged.defaults.effort = rules.defaults.effort;
     if (rules.mayPublish != null) merged.mayPublish = rules.mayPublish;
     if (rules.maxChatAgeMinutes != null) merged.maxChatAgeMinutes = { value: rules.maxChatAgeMinutes, level };
+    if (rules.handover != null) merged.handover = rules.handover;
     if (rules.text.trim()) texts.push(rules.text.trim());
   }
   merged.text = texts.join('\n');

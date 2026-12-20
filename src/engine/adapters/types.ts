@@ -6,6 +6,7 @@ import type {
   Effort,
   ExistingChat,
   ImageRef,
+  IsoTime,
   LimitWindow,
   ModelInfo,
   PermissionMode,
@@ -66,6 +67,8 @@ export interface StartOptions {
   // stay allowed.
   readOnly: boolean;
   resumeSessionId: string | null; // continue this session; null = a new chat
+  // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
+  forkSession?: boolean;
   // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the
   // session's total, so the first turn costs only what it adds.
   sessionCostUsd?: number;
@@ -168,6 +171,18 @@ export interface ChatProcess {
   on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe
 }
 
+export interface ImportedTranscriptEntry {
+  at: IsoTime;
+  item: TranscriptItem;
+}
+
+export interface ImportedTranscript {
+  entries: ImportedTranscriptEntry[]; // oldest first, capped
+  truncated: boolean; // earlier part of the session was left out
+  userPrompts: string[]; // real user prompts in order, for the default card
+  model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
+}
+
 export type LimitsRead = { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | 'unsupported' | null;
 
 export interface Adapter {
@@ -183,6 +198,8 @@ export interface Adapter {
   start(options: StartOptions): Promise<ChatProcess>;
   // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
   listExisting(account: Account): Promise<ExistingChat[]>;
+  // Reads recent transcript items of an existing session on disk (read only). Null when no session file is available.
+  readTranscript?(account: Account, sessionId: string, cwd: string): Promise<ImportedTranscript | null>;
 }
 
 export type Adapters = Record<Provider, Adapter>;

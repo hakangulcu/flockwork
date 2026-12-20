@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claudeEnv } from './claude-common.js';
+import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
+import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
+import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -801,6 +803,99 @@ describe('claude adapter', () => {
     await own.stop();
   });
 
+  it('skips subagent files and tail-reads large or corrupt Claude transcripts cleanly', async () => {
+    const home = tempDir();
+    const projects = path.join(home, '.claude', 'projects', '-work-app');
+    fs.mkdirSync(projects, { recursive: true });
+    // Subagent file by name and pure-sidechain file must not be listed as outside chats.
+    fs.writeFileSync(
+      path.join(projects, 'agent-sub1.jsonl'),
+      JSON.stringify({ type: 'user', cwd: '/work/app', message: { role: 'user', content: 'subagent work' } }) + '\n',
+    );
+    fs.writeFileSync(
+      path.join(projects, 'sidechain-only.jsonl'),
+      JSON.stringify({ type: 'user', isSidechain: true, cwd: '/work/app', message: { role: 'user', content: 'sidechain' } }) + '\n',
+    );
+    // Main session > 2 MB with corrupt lines, base64 image in tool_result, oversized tool output, and edit diff.
+    const pad = JSON.stringify({ type: 'progress', pad: 'p'.repeat(1000) });
+    const bigLines = [
+      JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'early prompt' } }),
+      ...Array.from({ length: 2400 }, () => pad),
+      '{not valid json',
+      JSON.stringify({ type: 'user', cwd: '/work/app', timestamp: '2026-12-02T10:00:00Z', message: { role: 'user', content: 'fix token refresh' } }),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-12-02T10:00:05Z',
+        message: {
+          model: 'claude-sonnet-5-5',
+          content: [
+            { type: 'thinking', thinking: 'checking auth' },
+            { type: 'tool_use', id: 'c1', name: 'Edit', input: { file_path: 'auth.ts', old_string: 'a', new_string: 'b' } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2026-12-02T10:00:06Z',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'c1',
+              content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+                { type: 'text', text: 'x'.repeat(5000) },
+              ],
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-12-02T10:00:07Z',
+        message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Updated auth.ts.' }] },
+      }),
+      // Compact summary must not appear as user text or enter userPrompts/title.
+      JSON.stringify({
+        type: 'user',
+        isCompactSummary: true,
+        cwd: '/work/app',
+        timestamp: '2026-12-02T10:00:08Z',
+        message: { role: 'user', content: 'This session is being continued from a previous conversation...' },
+      }),
+      // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
+      // while readClaudeTranscript's 2 MB tail still recovers it.
+      JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
+    ];
+    fs.writeFileSync(path.join(projects, 'main-1.jsonl'), bigLines.join('\n') + '\n');
+    // A staged copy in another project folder must not duplicate main-1 in listClaudeChats.
+    const stagedDir = path.join(home, '.claude', 'projects', '-work-wt');
+    fs.mkdirSync(stagedDir, { recursive: true });
+    fs.copyFileSync(path.join(projects, 'main-1.jsonl'), path.join(stagedDir, 'main-1.jsonl'));
+
+    const acc = account('claude');
+    const listed = await listClaudeChats(acc, home, new Set());
+    expect(listed.map((c) => c.sessionId)).toEqual(['main-1']);
+    expect(listed[0]!.model).toBeNull();
+
+    const tr = await readClaudeTranscript(acc, home, 'main-1');
+    expect(tr).not.toBeNull();
+    expect(tr!.truncated).toBe(true);
+    expect(tr!.model).toBe('claude-sonnet-5-5');
+    expect(tr!.userPrompts).toEqual(['fix token refresh']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    const result = tr!.entries[3]!.item;
+    expect(result.type).toBe('tool_result');
+    if (result.type === 'tool_result') {
+      expect(result.text.length).toBeLessThan(4100);
+      expect(result.text).toContain('(truncated)');
+      expect(result.images).toBeUndefined();
+      expect(result.diffs?.[0]?.path).toBe('auth.ts');
+    }
+    expect(await readClaudeTranscript(acc, home, '../escape')).toBeNull();
+  });
+
   it("never passes a parent Claude Code session's variables to a chat", () => {
     const keep = { ...process.env };
     process.env.CLAUDECODE = '1';
@@ -813,5 +908,143 @@ describe('claude adapter', () => {
     } finally {
       process.env = keep;
     }
+  });
+
+  it('prepareFork stages a copy for another account or folder without overwriting, and removeStagedFork only deletes what it wrote', () => {
+    const home = tempDir();
+    const srcRoot = path.join(home, '.claude');
+    const dstRoot = path.join(home, '.claude-personal');
+    const cwdA = path.join(home, 'repo');
+    const cwdB = path.join(home, 'worktree');
+    const srcFolder = encodeClaudeFolder(cwdA);
+    const srcDir = path.join(srcRoot, 'projects', srcFolder);
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, `${SID}.jsonl`);
+    fs.writeFileSync(srcFile, '{"type":"user","message":{"role":"user","content":"hello"}}\n');
+
+    // Cross-account, same folder: copies into the exact source folder name.
+    const staged = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(staged).not.toBeNull();
+    expect(staged!.stagedPath).toBe(path.join(dstRoot, 'projects', srcFolder, `${SID}.jsonl`));
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe(fs.readFileSync(srcFile, 'utf8'));
+
+    // Never overwrites an existing file at the destination.
+    fs.writeFileSync(staged!.stagedPath!, 'existing content');
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+    expect(fs.readFileSync(staged!.stagedPath!, 'utf8')).toBe('existing content');
+
+    // Clean up only the staged file; source is untouched.
+    removeStagedFork(staged!.stagedPath, staged!.sourcePath);
+    expect(fs.existsSync(staged!.stagedPath!)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Cross-folder (same account): copies into encoded dstCwd folder (job 4 reuse).
+    const crossFolder = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdB });
+    expect(crossFolder!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(crossFolder!.stagedPath, crossFolder!.sourcePath);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Source lies in cwdA, but caller only knows chat.cwd (cwdB) for both srcCwd and dstCwd (re-staging or moving
+    // an imported task chat before its first turn): copy must still land in cwdB's folder, not cwdA's.
+    const restaged = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdB, dstCwd: cwdB });
+    expect(restaged).not.toBeNull();
+    expect(restaged!.stagedPath).toBe(path.join(dstRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(restaged!.stagedPath, restaged!.sourcePath);
+    const restagedSameAcc = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdB, dstCwd: cwdB });
+    expect(restagedSameAcc).not.toBeNull();
+    expect(restagedSameAcc!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(restagedSameAcc!.stagedPath, restagedSameAcc!.sourcePath);
+
+    // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
+    const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
+    expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });
+    removeStagedFork(srcFile, srcFile);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // Missing source returns null.
+    expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'missing-id', srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
+
+    // claudeArgs passes --fork-session only alongside --resume.
+    const baseOpts: StartOptions = {
+      account: account('claude'),
+      cwd: cwdA,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      readOnly: false,
+      resumeSessionId: SID,
+      forkSession: true,
+      instructions: '',
+      mcp: MCP,
+      saveImage: () => null,
+    };
+    expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
+    expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
+  });
+
+  it('costs a forked session from the source session total instead of double-charging it', async () => {
+    const newSid = '77777777-1111-4222-8333-944455556666';
+    const home = tempDir();
+    const sessions = path.join(home, '.claude', 'projects', 'p');
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(sessions, `${SID}.jsonl`), '{"type":"user"}\n');
+    const { start } = setup(
+      {
+        turns: [
+          [
+            { out: { type: 'system', subtype: 'init', session_id: newSid } },
+            result({ session_id: newSid, total_cost_usd: 0.03988 }),
+            { exit: 0 },
+          ],
+        ],
+      },
+      home,
+    );
+    const chat = await start({ resumeSessionId: SID, forkSession: true, sessionCostUsd: 0.02988 });
+    const { waitFor } = recorder(chat);
+    chat.prompt('go');
+    const end = (await waitFor((e) => e.type === 'turn_end')) as { usage: { costUsd: number | null; sessionCostUsd?: number | null } };
+    await waitFor((e) => e.type === 'exit');
+    expect(end.usage.costUsd).toBeCloseTo(0.01, 5);
+    expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
+  });
+
+  it('reads account limits via /usage with no model call or session file, ignoring per-model lines and advice', async () => {
+    const usageText = [
+      'Current session: 4% used · 46m of 5h · resets Dec 20 at 7:20pm (Europe/Brussels)',
+      'Current week (all models): 49% used · day 5 of 7 · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Current week (Fable): 3% used · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Tip: Your secret project repo could use shorter prompts.',
+    ].join('\n');
+    const { adapter, records } = setup({
+      usageStdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, num_turns: 0, result: usageText }),
+    });
+    expect(adapter.readLimits).toBeTypeOf('function');
+    const got = await adapter.readLimits!(account('claude', '~/.claude-personal'));
+    expect(got).toEqual({
+      fiveHour: { usedPct: 4, resetsAt: expect.stringMatching(/^\d{4}-12-20T18:20:00\.000Z$/) },
+      weekly: { usedPct: 49, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) },
+    });
+    const start = records().find((r) => r.kind === 'start');
+    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
+    const usage = records().find((r) => r.kind === 'usage');
+    expect(usage.stdin.trim()).toBe('/usage');
+
+    // Edge cases: Dec -> Jan year rollover, no active 5h session -> 0%, signed out -> null, unknown command -> 'unsupported', unknown tz -> null reset.
+    const dec29 = Date.parse('2026-12-29T12:00:00Z');
+    expect(parseClaudeReset('Jan 3 at 9pm (Europe/Brussels)', dec29)).toBe('2027-01-03T20:00:00.000Z');
+    expect(parseClaudeReset('Dec 20 at 7:20pm (Not/A_Zone)', dec29)).toBeNull();
+    expect(parseClaudeReset('Dec 20 at 7:20pm', dec29)).toBeNull();
+
+    const noFiveHour = parseClaudeUsageJson(
+      JSON.stringify({ result: 'Current week (all models): 100% used · resets Jan 3 at 9pm (Europe/Brussels)\nCurrent week (Fable): 3% used' }),
+      dec29,
+    );
+    expect(noFiveHour).toEqual({
+      fiveHour: { usedPct: 0, resetsAt: null },
+      weekly: { usedPct: 100, resetsAt: '2027-01-03T20:00:00.000Z' },
+    });
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
   });
 });
