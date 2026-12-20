@@ -10,6 +10,7 @@ import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type No
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
 import { openLog } from './log.js';
+import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -247,6 +248,11 @@ function main() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle(CHANNELS.orchCommand, (e, action: unknown) => {
+    if (!fromWindow(e)) throw new Error('Unknown sender');
+    const place = { home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') };
+    return (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(place);
   });
   ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? told(false) : null));
   ipcMain.on(CHANNELS.restart, (e) => {

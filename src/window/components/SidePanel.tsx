@@ -16,6 +16,7 @@ import { Markdown } from './Markdown';
 import { Agents } from './Agents';
 import { SetupAccounts } from './accounts';
 import { BranchPicker } from './BranchPicker';
+import { OrchRow } from './OrchRow';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { Screen, hasScreen } from './Screen';
@@ -626,6 +627,7 @@ function SetupPanel({ model, run, onClose }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
+        <OrchRow />
         {PROVIDERS.filter((p) => p.id !== 'local' && model.accounts.some((a) => a.provider === p.id)).map((p) => {
           const on = model.app.ownScreen[p.id];
           const cli = p.id === 'claude' ? 'Claude Code' : 'Antigravity (agy)';

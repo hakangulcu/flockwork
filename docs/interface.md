@@ -8,6 +8,23 @@ Reference for CLI screens inside the app, drawn terminals, live subagents, `!com
 - **A Gemini chat on its own screen.** Works the same way with Antigravity (`agy`). Its permissions and questions are answered on the screen, while the card shows what it asks. Because `agy` cannot stash half-typed text, incoming messages wait while anything may be in the input line, and the card tells you what to press. The app sends with `Alt+M` rather than `Enter` (which could accidentally accept a permission prompt that just opened); `Enter` during a turn therefore waits for the turn to end even if your `agy` settings send immediately. Because `agy` asks for folder trust in every new directory, only Gemini chats in the project's own folder get a screen; Gemini chats in a task worktree run without one. Pressing `Esc` on the screen puts an unread message back in the input line, and the app clears its own messages back out. **Setup > Gemini chats > No screen** runs chats started from then on without a screen.
 - **A chat as its terminal (No screen).** Chats without a screen render as a terminal drawn by the app, showing what the chat writes, thinks, runs and changes live. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and `/resume` work with the keyboard, and `Esc` stops the chat. **Chat** in the header switches to messages only.
 
+- **One screen, several views.** A screen can be open in several windows and in a terminal (see below). The CLI draws at the size of the view you typed in, clicked or turned to last; the others show the same picture smaller or cut, with a line that says so. Only that view's terminal answers what the CLI asks.
+
+## The `orch` command: a chat in your own terminal
+
+Install it in **Setup > The orch command**. Then, in a terminal window, in a project's folder or the worktree of an open task:
+
+```sh
+orch claude                      # or: orch agy
+orch claude --account "Claude Personal" --model opus --effort high "look at the login code"
+```
+
+- The chat opens in the app, under the same rules as in **New chat**, and its screen is in your terminal at the same time. In a repository that is no project yet, it asks first whether to add it.
+- Without `--account` it takes the account whose folder `CLAUDE_CONFIG_DIR` names, else the main one. It takes no other flags of `claude` or `agy` and says so.
+- The chat asks before it runs commands, and reads only, like every chat that is not a task's coder.
+- `Ctrl+\` or closing the window leaves the chat running in the app. `/exit` ends it. Quitting the app ends `orch` too.
+- The app must be open: `orch` starts neither the app nor a plain `claude`. It does not run inside a chat of the app.
+
 ## Live subagents
 
 Subagents started by a chat — and nested subagents they start — appear directly under the chat's card while working: up to three lines, each indented under the agent that started it (two agent lines when the card also shows `writes the code`). Clicking a line opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay listed until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
