@@ -116,9 +116,10 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   change files, and for Claude the tools of your own MCP servers. So this is not a sandbox.
 - **Your rules reach every chat.** What you save in Rules is in a new chat's instructions, and goes in front of an open
   chat's next turn as a note from the app, once and as it stands then: no turn of its own, and nothing for you to write.
-  After Claude compacts or clears a chat it hears again what its instructions lack; Antigravity does not report that it
-  compacts. The default effort is also the most a chat can give a chat it opens; a lower one also lowers the open chats
-  that chats opened, unless you set their effort yourself. Your own choices are not limited.
+  A chat that may remember older ones (Claude compacted or cleared it, or its CLI started again) hears them once more;
+  Antigravity does not report that it compacts. The default effort is also the most a chat can give a chat it opens; a
+  lower one also lowers the open chats that chats opened, unless you set their effort yourself. Your own choices are not
+  limited.
 - **Do it, ask, subagent or new chat.** Chats are told to take the cheapest way that works: a few steps themselves; what
   another chat knows, ask it; reading, research and checks, a subagent; a new chat only for what a subagent cannot give,
   such as the other provider or a task's coder. `list_chats` shows them each chat's card, the size of its context and the

@@ -232,12 +232,11 @@ interface Runtime {
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
-  instructed: string; // the rules in the instructions of its CLI (ruleLines)
-  fresh: boolean; // these are all it knows of them: its session began with them, and no turn has told it any yet
   telling: string | null; // the rules its running turn got, told once the turn took up what it was given
   turn: number; // counts its turns
   cut: number; // the last of them that did not end by itself: a stop, a crash, an interrupt, a limit or an error ended it
   restart: boolean; // the user changed a setting its CLI takes only when it starts
+  lowering: Promise<void>; // the rules' changes to its effort, one after another
   stopping: boolean; // set by a stop or the shutdown until the chat starts again
   interrupting: boolean; // between the interrupt tool and the end of the turn
   turnEnded: (() => void) | null; // what an interrupt waits for
@@ -301,6 +300,9 @@ const closedText = (why: string, requestId: string, question: string): string =>
   `${why} before the user answered: "${question}" Nothing was sent${
     requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
   }`;
+// In place of the rules a chat was told last: its instructions or its context may hold others than the app has written down. Its
+// next turn then hears the ones of now, also that there are none. No rules text is just a space.
+const RULES_UNSURE = ' ';
 const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
 
 const isAbove = (a: Effort, b: Effort): boolean => EFFORTS.indexOf(a) > EFFORTS.indexOf(b);
@@ -880,12 +882,11 @@ export class Engine {
         given: null,
         failed: new Set(),
         shown: new Set(),
-        instructed: '',
-        fresh: false,
         telling: null,
         turn: 0,
         cut: 0,
         restart: false,
+        lowering: Promise.resolve(),
         stopping: false,
         interrupting: false,
         turnEnded: null,
@@ -1003,13 +1004,25 @@ export class Engine {
     return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish, rulesText: text };
   }
 
-  // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. A chat that was never
-  // told any, from before the app kept this or continued from outside, hears them once.
+  // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. From here until the
+  // turn took them up the chat may have read them or not (RULES_UNSURE).
   private rulesNews(chat: Chat, r: Runtime): string | null {
     const ruled = this.ruledFor(chat);
-    const told = this.store.toldRules(chat.id);
     r.telling = ruleLines(ruled);
-    return r.telling === (told ?? (r.fresh ? r.instructed : '')) ? null : rulesNote(ruled);
+    if (r.telling === this.toldRules(chat)) return null;
+    this.store.putToldRules(chat.id, RULES_UNSURE);
+    return rulesNote(ruled);
+  }
+
+  private toldRules(chat: Chat): string {
+    return this.store.toldRules(chat.id) ?? '';
+  }
+
+  // Nothing is kept of a chat that never knew of any rules: without it, nothing can be unsure, and no /clear brings a note.
+  private setTold(chat: Chat, rules: string): void {
+    const never = this.store.toldRules(chat.id) === undefined;
+    if (never && (!rules || rules === RULES_UNSURE)) return;
+    this.store.putToldRules(chat.id, rules);
   }
 
   // Starts the chat's process if it has none. Queued deliveries go in once it runs.
@@ -1026,17 +1039,18 @@ export class Engine {
     this.saveChat(chat);
     // A chat in a task whose setup command still runs starts when it is done.
     const setup = (chat.taskId && this.setups.get(chat.taskId)?.done) || Promise.resolve();
+    const runs = { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode };
     const started = Promise.all([setup, r.killed]).then(() => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
-      // A new session begins with the instructions, and so does every CLI of Claude's.
-      r.fresh = !chat.sessionId || (r.fresh && account.provider === 'claude');
-      r.instructed = ruleLines(this.ruledFor(chat));
+      // A new session knows only the rules in its instructions. An old one may have read others before.
+      const instructed = ruleLines(this.ruledFor(chat));
+      if (!chat.sessionId) this.setTold(chat, instructed);
+      else if (instructed !== this.toldRules(chat)) this.store.putToldRules(chat.id, RULES_UNSURE);
+      Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
       const start = adapter.start({
         account,
         cwd: chat.cwd,
-        model: chat.model,
-        effort: chat.effort,
-        permissionMode: chat.permissionMode,
+        ...runs,
         readOnly: !chat.isCoder,
         resumeSessionId: chat.sessionId,
         sessionCostUsd: chat.sessionId ? this.store.sessionCost(chat.sessionId) : undefined,
@@ -1064,7 +1078,6 @@ export class Engine {
     started.then(
       (proc) => {
         if (r.startGen !== gen) return; // stopped while it started: the stop, or the shutdown, ends it
-        r.starting = false;
         r.startPromise = null;
         r.proc = proc;
         chat.runs = proc.screen ? 'screen' : 'plain';
@@ -1093,10 +1106,19 @@ export class Engine {
           }
         });
         proc.on(onEnd); // also when the engine has let go of it
-        // One that was started again goes back to what it was.
-        if (chat.state === 'starting') chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
-        this.saveChat(chat);
-        this.drain(chat.id);
+        const ready = () => {
+          r.starting = false;
+          if (r.proc !== proc) return; // it ended meanwhile
+          // One that was started again goes back to what it was.
+          if (chat.state === 'starting') chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
+          this.saveChat(chat);
+          this.drain(chat.id);
+        };
+        const late = this.setLate(chat, r, proc, runs);
+        if (!late) return ready();
+        return late.then(() => {
+          if (r.startGen === gen && !this.closing) ready();
+        });
       },
       (err: unknown) => {
         if (r.startGen !== gen) return;
@@ -1114,6 +1136,23 @@ export class Engine {
       .catch((err: unknown) => this.log(`starting ${this.who(chat.id, chat)} failed: ${appError(err)}`));
   }
 
+  // What was set while the CLI started, which it was not started with. Null: nothing. No turn begins before it counts.
+  private setLate(chat: Chat, r: Runtime, proc: ChatProcess, runs: Pick<Chat, 'model' | 'effort' | 'permissionMode'>): Promise<void> | null {
+    const { model, effort, permissionMode } = chat;
+    const set = [
+      ...(model !== runs.model ? [() => proc.setModel(model)] : []),
+      ...(effort && effort !== runs.effort ? [() => proc.setEffort(effort)] : []),
+      ...(permissionMode !== runs.permissionMode ? [() => proc.setPermissionMode(permissionMode)] : []),
+    ];
+    if (!set.length) return null;
+    return Promise.all(set.map((apply) => apply()))
+      .then((done) => {
+        if (done.includes('restart')) r.restart = true;
+      })
+      .catch((err: unknown) => this.log(`setting what changed while ${this.who(chat.id, chat)} started failed: ${appError(err)}`))
+      .then(() => (r.proc === proc ? (this.setLate(chat, r, proc, { model, effort, permissionMode }) ?? undefined) : undefined));
+  }
+
   private onProcessEvent(chatId: Id, proc: ChatProcess, event: ChatProcessEvent): void {
     const chat = this.chats.get(chatId);
     const r = this.runtimes.get(chatId);
@@ -1126,7 +1165,7 @@ export class Engine {
         this.tookUp(chat, r);
         return;
       case 'compacted':
-        this.store.putToldRules(chatId, r.instructed);
+        this.setTold(chat, RULES_UNSURE);
         return;
       case 'agents_rest':
         if (r.agents.stop()) this.showAgents(chat, r);
@@ -1341,7 +1380,7 @@ export class Engine {
     if (chat.sessionId) {
       this.transcript(chat.id, { type: 'note', text: 'You went to another session on its screen: what is above is not in its context any more.' });
       chat.contextTokens = null;
-      this.store.putToldRules(chat.id, r.instructed); // the CLI still has these
+      this.setTold(chat, RULES_UNSURE);
     }
     chat.sessionId = sessionId;
     r.nudged.knew.clear(); // nothing of it is in this session
@@ -1532,7 +1571,7 @@ export class Engine {
   private tookUp(chat: Chat, r: Runtime): void {
     r.failed.clear();
     if (r.given && r.telling !== null) {
-      this.store.putToldRules(chat.id, r.telling);
+      this.setTold(chat, r.telling);
       r.shown.delete(r.telling);
       r.telling = null;
     }
@@ -4392,14 +4431,20 @@ export class Engine {
   }
 
   // The user's rules allow less effort now than a chat has that another chat opened; not where the user set its effort.
-  private async lowerEffort(chat: Chat, most: Effort): Promise<void> {
-    if (!chat.openReason || chat.effortByUser) return;
+  // One without a level runs on what its CLI takes by itself, which the app does not know: it stays.
+  private lowerEffort(chat: Chat, most: Effort): void {
+    const r = this.runtime(chat.id);
+    r.lowering = r.lowering.then(() => this.lowerNow(chat, most)); // two saves side by side lower it once
+  }
+
+  private async lowerNow(chat: Chat, most: Effort): Promise<void> {
     const was = chat.effort;
+    if (!chat.openReason || chat.effortByUser || !was) return;
     const effort = effortUpTo(most, this.accountOf(chat), chat.model);
-    if (!effort || (was && !isAbove(was, effort))) return;
+    if (!effort || !isAbove(was, effort)) return;
     try {
       await this.changeSetting(chat, { type: 'set_effort', chatId: chat.id, effort }, true);
-      this.transcript(chat.id, { type: 'note', text: `Effort ${effort} instead of ${was ?? 'its own default'}: your rules allow no more for a chat that another chat opened.` });
+      this.transcript(chat.id, { type: 'note', text: `Effort ${effort} instead of ${was}: your rules allow no more for a chat that another chat opened.` });
     } catch (err) {
       this.log(`lowering the effort of ${this.who(chat.id, chat)} failed: ${appError(err)}`); // the rules are saved all the same
     }
@@ -4727,13 +4772,15 @@ export class Engine {
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
         if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
         const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
-        const before = [...this.chats.values()].map((chat) => ({ chat, most: effortFor(chat) }));
+        const { scope } = rules;
+        const inScope = (c: Chat) => scope.level === 'app' || (scope.level === 'project' ? c.projectId === scope.projectId : c.taskId === scope.taskId);
+        const before = [...this.chats.values()].filter(inScope).map((chat) => ({ chat, most: effortFor(chat) }));
         this.rules.set(scopeKey(rules.scope), rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
         for (const { chat, most: was } of before) {
           const most = effortFor(chat);
-          if (most && !(was && isAbove(most, was))) void this.lowerEffort(chat, most); // a higher default changes no open chat
+          if (most && !(was && isAbove(most, was))) this.lowerEffort(chat, most); // a higher default changes no open chat
         }
         return rules;
       }

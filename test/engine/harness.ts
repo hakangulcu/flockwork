@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Account, Chat, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
 import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { Engine } from '../../src/engine/engine.js';
@@ -51,6 +51,7 @@ export class FakeProcess implements ChatProcess {
   stopCalls = 0;
   killCalls = 0;
   interruptCalls = 0;
+  readonly efforts: Effort[] = []; // set while it ran
 
   constructor(
     readonly provider: Provider,
@@ -159,7 +160,9 @@ export class FakeProcess implements ChatProcess {
     this.answers.push({ requestId, answers });
   }
   async setModel(): Promise<void> {}
-  async setEffort(): Promise<void> {}
+  async setEffort(effort: Effort): Promise<void> {
+    this.efforts.push(effort);
+  }
   async setPermissionMode(): Promise<void> {}
   async interrupt(): Promise<string[]> {
     this.interruptCalls++;

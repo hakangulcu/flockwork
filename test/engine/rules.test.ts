@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RuleSet } from '../../src/shared/protocol.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import { gate, startHarness, type Harness, type ToolReply } from './harness.js';
+import { gate, startHarness, type Harness, type Script, type ToolReply } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -155,7 +155,7 @@ describe('rules that reach every chat', () => {
     await save({ scope: app, text: 'Speak Dutch.' });
     expect(await say('Old', 'four')).toBe('four'); // changed back
     await save({ scope: app });
-    expect(await say('Old', 'five')).toMatch(/^\[Note from the app\] The user took [^]*away[^]*\n\nfive$/);
+    expect(await say('Old', 'five')).toMatch(/^\[Note from the app\] The user has set no rules [^]*no longer holds[^]*\n\nfive$/);
     expect(prompts('Old')).toHaveLength(6);
 
     // A new chat has them in its instructions; what changes before its first turn it still hears.
@@ -201,6 +201,51 @@ describe('rules that reach every chat', () => {
     h.proc('Old').emit({ type: 'compacted' });
     expect(await say('Old', 'three')).toContain('Speak Dutch.');
     expect(await say('Old', 'four')).toBe('four');
+  });
+
+  // Its instructions or its context may still say that it may push: one note too many is fine, none is not.
+  const breaks: Script = (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'error', text: 'overloaded' } }), '');
+  const broken = async () => {
+    h.claude.silent = true;
+    h.scripts.set('Coder', breaks);
+    await say('Coder', 'breaks off');
+    h.claude.silent = false;
+    h.scripts.delete('Coder');
+  };
+  const coder = () => h.chat('Coder').id;
+  const push = (mayPublish: boolean) => save({ scope: app, mayPublish });
+  const restart = async () => {
+    await h.cmd({ type: 'stop_chat', chatId: coder() });
+    await h.cmd({ type: 'restart_chat', chatId: coder() });
+    await h.waitFor(() => !['starting', 'stopped'].includes(h.chat('Coder').state), 'started again');
+  };
+  it.each<[string, () => Promise<unknown>]>([
+    ['its CLI started again with the switch on', async () => (await push(true), restart())],
+    ['its first turn after such a start broke off', async () => (await push(true), await restart(), broken())],
+    ['the turn that was told of it broke off', async () => (await push(true), broken())],
+    ['its context was compacted after it was told', async () => (await push(true), await say('Coder', 'on'), h.proc('Coder').emit({ type: 'compacted' }))],
+    [
+      'it is back in the session where it was told',
+      async () => {
+        const session = (sessionId: string) => h.proc('Coder').emit({ type: 'session', sessionId });
+        const first = h.chat('Coder').sessionId!;
+        await push(true);
+        await say('Coder', 'on');
+        session('cleared');
+        await push(false);
+        await say('Coder', 'off');
+        session(first);
+      },
+    ],
+  ])('a coder hears that the switch is off when %s', async (_name, way) => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' }, { task: true });
+    await calls('Lead', [['open_chat', { name: 'Coder', account: 'Claude Work', purpose: 'x', coder: true }]]);
+    await say('Coder', 'one');
+    await way();
+    await push(false);
+    expect(await say('Coder', 'go on')).toMatch(/^\[Note from the app\] The user has set no rules [^]*Never do it on your own[^]*\n\ngo on$/);
+    expect(await say('Coder', 'more')).toBe('more');
   });
 
   it('the switch to push tells the coder so over its card, new or open, and the other chats that it needs no permission of theirs', async () => {
@@ -256,18 +301,43 @@ describe('rules that reach every chat', () => {
     await h.cmd({ type: 'stop_chat', chatId: h.chat('Stopped').id });
     await h.cmd({ type: 'set_effort', chatId: h.chat('Menu').id, effort: 'high' });
     h.proc('Screen').emit({ type: 'settings', effort: 'high' });
-    h.proc('Broken').setEffort = () => Promise.reject(new Error('gone'));
+    const works = h.proc('Broken').setEffort;
+    let refused = 0;
+    h.proc('Broken').setEffort = () => (refused++, Promise.reject(new Error('gone')));
+    await calls('Lead', [['open_chat', { name: 'None', account: 'Claude Work', purpose: 'x' }]]);
     const before = h.turns.length;
 
-    await save({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: null, effort: 'low' } });
-    const efforts = () => Object.fromEntries(['Open', 'Stopped', 'Menu', 'Screen', 'Broken', 'Mine'].map((n) => [n, h.chat(n).effort]));
-    const want = { Open: 'low', Stopped: 'low', Menu: 'high', Screen: 'high', Broken: 'high', Mine: 'high' };
+    // Two saves at nearly the same time lower a chat once.
+    const low = { scope: { level: 'project', projectId }, defaults: { accountId: null, model: null, effort: 'low' } } as const;
+    await Promise.all([save(low), save(low)]);
+    const efforts = () => Object.fromEntries(['Open', 'Stopped', 'Menu', 'Screen', 'Broken', 'Mine', 'None'].map((n) => [n, h.chat(n).effort]));
+    const want = { Open: 'low', Stopped: 'low', Menu: 'high', Screen: 'high', Broken: 'high', Mine: 'high', None: null };
     await h.waitFor(() => JSON.stringify(efforts()) === JSON.stringify(want), 'efforts lowered');
     const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Open').id, afterSeq: 0 });
     expect(items.map((e) => e.item.text)).toEqual([expect.stringMatching(/Effort low instead of high: your rules allow no more/)]);
+    // The rules of another place change nothing here, also not for a chat that stands above its own.
+    await h.waitFor(() => refused === 2, 'both saves tried');
+    h.proc('Broken').setEffort = works;
+    const task = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'Elsewhere' });
+    await save({ scope: { level: 'task', taskId: task.id }, text: 'Other rules.' });
+    await new Promise((r) => setTimeout(r, 50));
     await save({ scope: { level: 'project', projectId }, defaults: { accountId: null, model: null, effort: 'medium' } });
     expect(efforts()).toEqual(want);
     expect(h.turns).toHaveLength(before);
+  });
+
+  it('a chat whose effort changes while its CLI starts gets it once the CLI is up', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' });
+    const { promise, open } = gate();
+    h.claude.startGate = promise;
+    await calls('Lead', [['open_chat', { name: 'Starts', account: 'Claude Work', purpose: 'x', effort: 'high' }]]);
+    await h.waitFor(() => h.claude.started.some((s) => s.name === 'Starts'), 'its CLI starts');
+    await save({ scope: app, defaults: { accountId: null, model: null, effort: 'low' } });
+    await h.waitFor(() => h.chat('Starts').effort === 'low', 'lowered');
+    open();
+    await say('Starts', 'go');
+    expect(h.proc('Starts').efforts).toEqual(['low']);
   });
 });
 

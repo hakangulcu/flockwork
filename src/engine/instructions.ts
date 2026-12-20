@@ -78,7 +78,7 @@ export function ruleLines(i: Ruled): string {
 export function rulesNote(i: Ruled): string {
   const text = i.rulesText.trim();
   const before = 'what you were told of them before, in your instructions too';
-  if (!i.mayPublish && !text) return `The user took the rules for the app's chats away: ${before}, no longer holds.\n${publishRule(i)}`;
+  if (!i.mayPublish && !text) return `The user has set no rules for the app's chats now: ${before}, no longer holds.\n${publishRule(i)}`;
   return `These are the user's rules for the app's chats now. They replace ${before}: what is not here any more no longer holds.\n${publishRule(i)}${text ? `\n${text}` : ''}`;
 }
 
