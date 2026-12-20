@@ -1,10 +1,11 @@
 // Helpers for listing and importing outside chats: fast per-folder project/worktree/branch matching,
 // default card generation from title + branch + recent user prompts, and the fork plug-in seam.
 
-import { promises as fs, realpathSync } from 'node:fs';
+import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, Chat, ChatCard, ExistingChat, Id, Project, Task, TranscriptEvent } from '../shared/protocol.js';
+import type { Account, Chat, ChatCard, Effort, ExistingChat, Id, Project, Task, TranscriptEvent } from '../shared/protocol.js';
 import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
+import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
 import { buildHandoverBrief } from './handover.js';
 import { plainName } from './letters.js';
@@ -113,6 +114,67 @@ export function defaultImportedCard(existing: ExistingChat, transcript: Imported
   return { knows, sendMe: '', asksUserFirst: '' };
 }
 
+export interface ResolvedImportModel {
+  model: string;
+  effort: Effort | null;
+  note: string | null;
+}
+
+function claudeFamily(id: string): string | null {
+  const full = /^claude-([a-z]+)-/i.exec(id);
+  if (full) return full[1]!.toLowerCase();
+  const alias = /^(opus|sonnet|haiku)(?:[\s-]|$)/i.exec(id.trim());
+  return alias ? alias[1]!.toLowerCase() : null;
+}
+
+// Resolves a session's recorded model into one this account actually offers (splitting Gemini's "<base>-<level>"
+// into model + effort, and falling back to the account's default with a note when unknown or unoffered).
+export function resolveImportedModel(account: Account, rawModel: string | null): ResolvedImportModel {
+  const fallback = account.models[0]?.id ?? 'default';
+  if (!rawModel?.trim()) {
+    return {
+      model: fallback,
+      effort: null,
+      note: `The CLI does not say which model this chat used, so it continues on ${fallback}.`,
+    };
+  }
+  const trimmed = rawModel.trim();
+  let candidate = trimmed;
+  let effort: Effort | null = null;
+  if (account.provider === 'gemini') {
+    const split = /^(.*)-(low|medium|high|xhigh)$/.exec(trimmed);
+    if (split && !account.models.some((m) => m.id === trimmed)) {
+      candidate = split[1]!;
+      effort = split[2] as Effort;
+    }
+  }
+  if (!account.models.length) return { model: candidate, effort, note: null };
+
+  const exact = account.models.find((m) => m.id === candidate);
+  if (exact) {
+    const eff =
+      effort && exact.efforts.length
+        ? exact.efforts.includes(effort)
+          ? effort
+          : (nearest(effort, exact.efforts) ?? exact.efforts[0]!)
+        : null;
+    return { model: exact.id, effort: eff, note: null };
+  }
+  if (account.provider === 'claude') {
+    const lower = candidate.toLowerCase();
+    const byLabel = account.models.find((m) => m.label.toLowerCase() === lower);
+    const fam = claudeFamily(candidate);
+    const byFamily = fam ? account.models.find((m) => m.id.toLowerCase().includes(fam) || m.label.toLowerCase().includes(fam)) : undefined;
+    const matched = byLabel ?? byFamily;
+    if (matched) return { model: matched.id, effort: null, note: null };
+  }
+  return {
+    model: fallback,
+    effort: null,
+    note: `${account.name} does not offer model ${trimmed}, so it continues on ${fallback}.`,
+  };
+}
+
 export interface ImportTarget {
   cwd: string;
   openElsewhere: boolean;
@@ -148,6 +210,7 @@ export function prepareImportTarget(
   const sameFolder = realOrResolve(existing.cwd) === realOrResolve(targetCwd);
   const needsRelocate = !!task?.worktreePath && !sameFolder;
   const wantsForkOpen = account.provider === 'claude' && existing.openElsewhere && forkOpen;
+  const goneSuffix = needsRelocate && !existsSync(existing.cwd) ? ' (its old folder no longer exists)' : '';
 
   if (!needsRelocate && !wantsForkOpen) {
     return {
@@ -184,7 +247,7 @@ export function prepareImportTarget(
         needsBrief: false,
         isCopy: true,
         note: needsRelocate
-          ? `Copied session into ${task!.name}'s worktree.`
+          ? `Copied session into ${task!.name}'s worktree${goneSuffix}.`
           : 'Copied from the session open elsewhere so you can write here.',
       };
     }
@@ -196,7 +259,7 @@ export function prepareImportTarget(
       needsBrief: true,
       isCopy: true,
       note: needsRelocate
-        ? `Could not copy the Claude session into ${task!.name}'s worktree, so this chat starts fresh with a summary of what was said.`
+        ? `Could not copy the Claude session into ${task!.name}'s worktree${goneSuffix}, so this chat starts fresh with a summary of what was said.`
         : 'Could not copy the Claude session, so this chat starts fresh with a summary of what was said.',
     };
   }
@@ -208,7 +271,7 @@ export function prepareImportTarget(
     fork: null,
     needsBrief: true,
     isCopy: true,
-    note: `Started fresh in ${task!.name}'s worktree with a summary of the outside chat.`,
+    note: `Started fresh in ${task!.name}'s worktree with a summary of the outside chat${goneSuffix}.`,
   };
 }
 

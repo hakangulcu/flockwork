@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { git, makeRepo } from '../../test/engine/harness.js';
 import { findRepos, gitPlace, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget } from './import.js';
+import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { encodeClaudeFolder, removeStagedFork } from './adapters/claude-common.js';
 import { remoteBranches } from './worktrees.js';
 
@@ -231,6 +231,12 @@ describe('outside chat annotation and card', () => {
     expect(fallback).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
     expect(fallback.note).toContain('Could not copy');
 
+    // Missing old folder into a task still imports into the task's worktree and notes that the old folder is gone.
+    const goneOld = prepareImportTarget(claudeAcc, { ...ex, cwd: path.join(home, 'gone-old-folder') }, task, false, home);
+    expect(goneOld).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true });
+    expect(goneOld.note).toContain('old folder no longer exists');
+    if (goneOld.fork) removeStagedFork(goneOld.fork.stagedPath, goneOld.fork.sourcePath);
+
     // Gemini into a different task worktree starts fresh with brief.
     const gemMoved = prepareImportTarget(gemAcc, { ...ex, accountId: 'ag', openElsewhere: false }, task, false, home);
     expect(gemMoved).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
@@ -246,5 +252,34 @@ describe('outside chat annotation and card', () => {
     });
     expect(brief).toContain('imported from an outside session');
     expect(brief).toContain('Check auth');
+  });
+
+  it('resolveImportedModel splits Gemini model+effort and falls back with a note for unoffered models on any provider', () => {
+    const gemAcc = {
+      id: 'ag', name: 'Gemini', provider: 'gemini' as const, configDir: null,
+      look: { color: 'green' as const, icon: 'star' as const }, installed: true, signedIn: true, plan: null,
+      models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'high'] as ('low' | 'high')[], contextWindow: null }],
+      cliVersion: null, testedVersion: null,
+    };
+    const claudeAcc = {
+      ...gemAcc, id: 'ac', name: 'Claude Work', provider: 'claude' as const,
+      models: [
+        { id: 'default', label: 'Opus 5.5', efforts: ['low', 'medium', 'high'] as ('low' | 'medium' | 'high')[], contextWindow: null },
+        { id: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'] as ('low' | 'medium' | 'high')[], contextWindow: null },
+      ],
+    };
+    expect(resolveImportedModel(gemAcc, 'gemini-4-neon-high')).toEqual({ model: 'gemini-4-neon', effort: 'high', note: null });
+    expect(resolveImportedModel(gemAcc, 'gemini-4-neon-xhigh')).toEqual({ model: 'gemini-4-neon', effort: 'high', note: null });
+    expect(resolveImportedModel(gemAcc, 'gemini-unknown-high')).toEqual({
+      model: 'gemini-4-neon',
+      effort: null,
+      note: 'Gemini does not offer model gemini-unknown-high, so it continues on gemini-4-neon.',
+    });
+    expect(resolveImportedModel(claudeAcc, 'claude-sonnet-5-5')).toEqual({ model: 'sonnet', effort: null, note: null });
+    expect(resolveImportedModel(claudeAcc, 'claude-legacy-1')).toEqual({
+      model: 'default',
+      effort: null,
+      note: 'Claude Work does not offer model claude-legacy-1, so it continues on default.',
+    });
   });
 });

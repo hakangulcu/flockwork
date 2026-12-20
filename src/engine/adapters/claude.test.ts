@@ -853,6 +853,17 @@ describe('claude adapter', () => {
     removeStagedFork(crossFolder!.stagedPath, crossFolder!.sourcePath);
     expect(fs.existsSync(srcFile)).toBe(true);
 
+    // Source lies in cwdA, but caller only knows chat.cwd (cwdB) for both srcCwd and dstCwd (re-staging or moving
+    // an imported task chat before its first turn): copy must still land in cwdB's folder, not cwdA's.
+    const restaged = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: SID, srcCwd: cwdB, dstCwd: cwdB });
+    expect(restaged).not.toBeNull();
+    expect(restaged!.stagedPath).toBe(path.join(dstRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(restaged!.stagedPath, restaged!.sourcePath);
+    const restagedSameAcc = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdB, dstCwd: cwdB });
+    expect(restagedSameAcc).not.toBeNull();
+    expect(restagedSameAcc!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
+    removeStagedFork(restagedSameAcc!.stagedPath, restagedSameAcc!.sourcePath);
+
     // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
     const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
     expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });

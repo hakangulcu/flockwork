@@ -75,6 +75,14 @@ export function encodeClaudeFolder(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');
 }
 
+function encodeRealFolder(cwd: string): string {
+  try {
+    return encodeClaudeFolder(realpathSync(cwd));
+  } catch {
+    return encodeClaudeFolder(cwd);
+  }
+}
+
 function samePath(a: string, b: string): boolean {
   const real = (p: string) => {
     try {
@@ -148,8 +156,11 @@ export interface PreparedFork {
 export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
   const found = findTranscript(options.srcConfigRoot, options.sessionId, options.srcCwd);
   if (!found) return null;
-  const sameFolder = !options.dstCwd || (!!options.srcCwd && samePath(options.srcCwd, options.dstCwd));
-  const dstFolder = sameFolder ? found.folder : encodeClaudeFolder(options.dstCwd!);
+  const matchesDst =
+    !options.dstCwd ||
+    found.folder === encodeClaudeFolder(options.dstCwd) ||
+    found.folder === encodeRealFolder(options.dstCwd);
+  const dstFolder = matchesDst ? found.folder : encodeRealFolder(options.dstCwd!);
   const dstDir = path.join(options.dstConfigRoot, 'projects', dstFolder);
   const dstFile = path.join(dstDir, `${options.sessionId}.jsonl`);
   if (samePath(found.file, dstFile)) {

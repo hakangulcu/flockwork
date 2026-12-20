@@ -73,7 +73,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget } from './import.js';
+import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import {
@@ -2695,7 +2695,14 @@ export class Engine {
       let nextHandoff: { fork?: { sourceAccountId: Id; sourceSessionId: string; sourcePath: string | null; stagedPath: string | null }; brief?: string } | null = null;
       let nextSessionId: string | null = null;
 
-      if (srcSessionId && srcAccount.id === freshTo.id) {
+      // An imported copy must never continue the outside session itself; moving it back to the original account
+      // before its first turn must fork again instead of resuming srcSessionId directly.
+      const isImportedSource =
+        !!chat.importedFrom &&
+        chat.importedFrom.accountId === srcAccount.id &&
+        chat.importedFrom.sessionId === srcSessionId;
+
+      if (srcSessionId && srcAccount.id === freshTo.id && !isImportedSource) {
         // Moved back to the original account before any turn ran on the intermediate account.
         mode = 'fork';
         hasHistory = true;
@@ -5988,8 +5995,11 @@ export class Engine {
     if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
 
     const target = prepareImportTarget(account, existing, task, !!item.forkOpen, this.home);
-    const detectedModel = existing.model ?? transcript?.model ?? null;
+    const resolved = resolveImportedModel(account, existing.model ?? transcript?.model ?? null);
 
+    let created: Chat | null = null;
+    let restoredBack: { chat: Chat; prev: Chat } | null = null;
+    let coderChanged = false;
     try {
       // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
       const back = this.removedChat(account.id, item.sessionId);
@@ -5998,51 +6008,99 @@ export class Engine {
       let name = rawName;
       for (let n = 2; nameTaken(name); n++) name = `${rawName} (${n})`;
 
-      const finishHandoff = (chat: Chat) => {
-        if (target.fork) {
-          this.store.putHandoff(chat.id, { fork: target.fork });
-        } else if (target.needsBrief) {
-          const brief = buildImportBrief({
-            chat,
-            account,
-            project,
-            task,
-            existing,
-            transcript: this.store.lastTranscriptEvents(chat.id, 120),
-            historyPath: this.historyFileOf(account, existing.sessionId, existing.cwd),
-          });
-          this.store.putHandoff(chat.id, { brief });
-        } else {
-          this.store.dropHandoff(chat.id);
-        }
-      };
+      const historyPath = target.needsBrief ? this.historyFileOf(account, existing.sessionId, existing.cwd) : null;
 
       if (back) {
+        const lastAt = transcript?.entries.length ? this.lastTranscriptAt(back.id) : null;
+        const fresh = (transcript?.entries ?? []).filter((e) => !lastAt || e.at > lastAt);
+        const card = item.knows?.trim() ? { ...back.card, knows: item.knows.trim() } : back.card;
+        const willCode = !!(item.coder && task && !task.coderChatId);
+        // Build the brief before mutating chat/task state so any failure leaves nothing half-applied.
+        const brief = target.needsBrief
+          ? buildImportBrief({
+              chat: { ...back, name, projectId: project.id, taskId, cwd: target.cwd, isCoder: willCode, card },
+              account,
+              project,
+              task,
+              existing,
+              transcript: [
+                ...this.store.lastTranscriptEvents(back.id, 120),
+                ...fresh.map((e, i) => ({ chatId: back.id, seq: i + 1, at: e.at, item: e.item })),
+              ],
+              historyPath,
+            })
+          : null;
+
+        const prev = { ...back, card: { ...back.card } };
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, cwd: target.cwd, openElsewhere: target.openElsewhere });
+        restoredBack = { chat, prev };
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         }
-        if (item.knows?.trim()) chat.card = { ...chat.card, knows: item.knows.trim() };
-        if (item.coder && task && !task.coderChatId) {
+        chat.card = card;
+        if (willCode && task) {
           chat.isCoder = true;
           task.coderChatId = chat.id;
+          coderChanged = true;
           this.saveTask(task);
         }
         this.saveChat(chat);
         this.store.atomic(() => {
-          if (transcript?.entries.length) {
-            const lastAt = this.lastTranscriptAt(chat.id);
-            const fresh = transcript.entries.filter((e) => !lastAt || e.at > lastAt);
-            for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
-          }
-          finishHandoff(chat);
+          for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
+          else if (brief) this.store.putHandoff(chat.id, { brief });
+          else this.store.dropHandoff(chat.id);
           if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
         });
         return chat;
       }
 
       const isCoder = !!(item.coder && task && !task.coderChatId);
+      const card = defaultImportedCard(existing, transcript, item.knows);
+      // Build the brief before creating the chat so any failure leaves no chat or staged file behind.
+      const brief = target.needsBrief
+        ? buildImportBrief({
+            chat: {
+              id: '',
+              name,
+              accountId: account.id,
+              projectId: project.id,
+              taskId,
+              parentId: null,
+              isCoder,
+              model: resolved.model,
+              effort: resolved.effort,
+              permissionMode: 'auto',
+              cwd: target.cwd,
+              sessionId: target.sessionId,
+              state: 'idle',
+              waitingFor: null,
+              step: null,
+              quietSince: null,
+              card,
+              contextTokens: null,
+              contextWindow: null,
+              lastTurnAt: null,
+              warmUntil: null,
+              openElsewhere: target.openElsewhere,
+              limitResetsAt: null,
+              unread: false,
+              openReason: null,
+              commands: [],
+              imageInput: null,
+              createdAt: this.iso(),
+              removedAt: null,
+            },
+            account,
+            project,
+            task,
+            existing,
+            transcript: (transcript?.entries ?? []).slice(-120).map((e, i) => ({ chatId: '', seq: i + 1, at: e.at, item: e.item })),
+            historyPath,
+          })
+        : null;
+
       const chat = this.createChat({
         name,
         accountId: account.id,
@@ -6050,22 +6108,24 @@ export class Engine {
         taskId,
         parentId: null,
         isCoder,
-        model: detectedModel ?? account.models[0]?.id ?? 'default',
-        effort: null,
+        model: resolved.model,
+        effort: resolved.effort,
         // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
         permissionMode: 'auto',
         cwd: target.cwd,
         sessionId: target.sessionId,
-        card: defaultImportedCard(existing, transcript, item.knows),
+        card,
         openReason: null,
         openElsewhere: target.openElsewhere,
       });
+      created = chat;
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);
       }
       if (isCoder && task) {
         task.coderChatId = chat.id;
+        coderChanged = true;
         this.saveTask(task);
       }
       this.store.atomic(() => {
@@ -6074,14 +6134,47 @@ export class Engine {
           this.transcriptAt(chat.id, at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
         }
         for (const e of transcript?.entries ?? []) this.transcriptAt(chat.id, e.at, e.item);
-        if (!detectedModel) {
-          this.transcript(chat.id, { type: 'note', text: `The CLI does not say which model this chat used, so it continues on ${chat.model}.` });
-        }
-        finishHandoff(chat);
+        if (resolved.note) this.transcript(chat.id, { type: 'note', text: resolved.note });
+        if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
+        else if (brief) this.store.putHandoff(chat.id, { brief });
         if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
       });
       return chat;
     } catch (err) {
+      // Undo both the chat and any staged copy so a failed transcript/handoff write never leaves a broken chat behind.
+      if (created) {
+        this.chats.delete(created.id);
+        this.runtimes.delete(created.id);
+        created.sessionId = null;
+        created.importedFrom = null;
+        created.removedAt = this.iso();
+        this.removed.set(created.id, created);
+        try {
+          this.store.dropHandoff(created.id);
+          this.saveChat(created);
+        } catch {
+          // best effort cleanup
+        }
+      }
+      if (restoredBack) {
+        this.chats.delete(restoredBack.chat.id);
+        Object.assign(restoredBack.chat, restoredBack.prev);
+        this.removed.set(restoredBack.chat.id, restoredBack.chat);
+        try {
+          this.store.dropHandoff(restoredBack.chat.id);
+          this.saveChat(restoredBack.chat);
+        } catch {
+          // best effort cleanup
+        }
+      }
+      if (coderChanged && task) {
+        task.coderChatId = null;
+        try {
+          this.saveTask(task);
+        } catch {
+          // best effort cleanup
+        }
+      }
       if (target.fork) removeStagedFork(target.fork.stagedPath, target.fork.sourcePath);
       throw err;
     }

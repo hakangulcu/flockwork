@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chat, RuleSet } from '../../src/shared/protocol.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
@@ -653,7 +653,7 @@ describe('existing chats', () => {
     ]);
     expect(all.find((e) => e.sessionId === 'ext-c')!.branch).toBe(task.branch);
 
-    const res = await h.cmd<{ imported: { id: string; name: string; isCoder: boolean; card: { knows: string } }[]; failed: { sessionId: string; error: string }[] }>({
+    const res = await h.cmd<{ imported: { id: string; name: string; isCoder: boolean; cwd: string; card: { knows: string } }[]; failed: { sessionId: string; error: string }[] }>({
       type: 'import_chats',
       projectId,
       taskId,
@@ -664,12 +664,29 @@ describe('existing chats', () => {
         { accountId: gem, sessionId: 'ext-g' },
       ],
     });
-    expect(res.imported.map((c) => [c.name, c.isCoder])).toEqual([
-      ['Worktree work', true],
-      ['Gemini outside', false],
+    // ext-gone imports into the task's worktree even though its old folder is gone; activeSid still fails alone.
+    expect(res.imported.map((c) => [c.name, c.isCoder, c.cwd])).toEqual([
+      ['Worktree work', true, task.worktreePath],
+      ['Missing dir', false, task.worktreePath],
+      ['Gemini outside', false, task.worktreePath],
     ]);
     expect(res.imported[0]!.card.knows).toContain('Refactor login flow');
-    expect(res.failed.map((f) => f.sessionId)).toEqual(['ext-gone', activeSid]);
+    expect(res.failed.map((f) => f.sessionId)).toEqual([activeSid]);
+    const goneNotes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: res.imported[1]!.id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(goneNotes.some((n) => n?.includes('old folder no longer exists'))).toBe(true);
+    // Without a task (Shared), a chat whose folder is gone is still refused.
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-gone-shared', cwd: '/nonexistent/folder-for-import-test', title: 'Missing shared', model: 'sonnet', lastUsedAt: '2026-12-15T00:00:00Z', openElsewhere: false });
+    const sharedGone = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [{ accountId: work, sessionId: 'ext-gone-shared' }],
+    });
+    expect(sharedGone.imported).toEqual([]);
+    expect(sharedGone.failed[0]).toMatchObject({ sessionId: 'ext-gone-shared', error: expect.stringContaining('Folder no longer exists') });
+
     expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBe(res.imported[0]!.id);
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: res.imported[0]!.id, afterSeq: 0 })).map((e) => e.item);
     expect(items).toEqual([
@@ -802,6 +819,94 @@ describe('existing chats', () => {
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Outside Gemini'), 'gemini first turn');
     expect(h.gemini.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: null });
     expect(h.turns.find((t) => t.chat === 'Outside Gemini')!.prompt).toContain('gemini notes');
+  });
+
+  it('splits imported Gemini model+effort, falls back on unoffered models, and keeps moving an imported copy to another account and back as a fork in the worktree', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const personal = h.account('Claude Personal').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    // 1. Gemini log records "<base>-<level>" -> splits into base model + effort; unoffered model falls back with note.
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'g-level', cwd: h.repo, title: 'Gem level', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+      { accountId: gem, sessionId: 'g-bad', cwd: h.repo, title: 'Gem bad', model: null, lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.transcripts.set('g-level', { entries: [], truncated: false, userPrompts: [], model: 'gemini-neon-high' });
+    h.gemini.transcripts.set('g-bad', { entries: [], truncated: false, userPrompts: [], model: 'gemini-other-9-high' });
+    const gRes = await h.cmd<{ imported: { id: string; model: string; effort: string | null }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [
+        { accountId: gem, sessionId: 'g-level' },
+        { accountId: gem, sessionId: 'g-bad' },
+      ],
+    });
+    expect(gRes.failed).toEqual([]);
+    expect(gRes.imported[0]).toMatchObject({ model: 'gemini-neon', effort: 'high' });
+    expect(gRes.imported[1]).toMatchObject({ model: 'gemini-neon', effort: null });
+    const badNotes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: gRes.imported[1]!.id, afterSeq: 0 })).map((e) => e.item);
+    expect(badNotes).toEqual([{ type: 'note', text: 'Gemini does not offer model gemini-other-9-high, so it continues on gemini-neon.' }]);
+
+    // 2. Imported Claude chat in a task moved Work -> Personal -> Work before turn 1 must stage into worktree folder
+    //    and fork again (never setting sessionId to the outside session itself).
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'ext-move.jsonl');
+    fs.writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'move me' } }) + '\n');
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-move', cwd: h.repo, title: 'Move copy', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    const imp = await h.cmd<{ imported: { id: string }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-move' }],
+    });
+    const chatId = imp.imported[0]!.id;
+    const wtFolder = encodeClaudeFolder(fs.realpathSync(task.worktreePath!));
+    const personalStaged = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', wtFolder, 'ext-move.jsonl');
+    const workStaged = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', wtFolder, 'ext-move.jsonl');
+
+    const movedToPersonal = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: personal });
+    expect(movedToPersonal.sessionId).toBeNull();
+    expect(fs.existsSync(personalStaged)).toBe(true);
+    expect(fs.existsSync(workStaged)).toBe(false);
+
+    const movedBack = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: work });
+    expect(movedBack.sessionId).toBeNull(); // never resumes ext-move directly
+    expect(fs.existsSync(personalStaged)).toBe(false);
+    expect(fs.existsSync(workStaged)).toBe(true);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // 3. Failure while writing transcript/handoff rolls back both the chat and the staged copy.
+    const srcFile2 = path.join(srcDir, 'ext-fail.jsonl');
+    fs.writeFileSync(srcFile2, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'boom' } }) + '\n');
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-fail', cwd: h.repo, title: 'Boom', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false });
+    const spy = vi.spyOn(Store.prototype, 'putHandoff').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    const failedImp = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-fail', coder: true }],
+    });
+    spy.mockRestore();
+    expect(failedImp.imported).toEqual([]);
+    expect(failedImp.failed[0]).toMatchObject({ sessionId: 'ext-fail', error: 'disk full' });
+    expect(h.engine.snapshot().chats.some((c) => c.name === 'Boom')).toBe(false);
+    expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBeNull();
+    expect(fs.existsSync(path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', wtFolder, 'ext-fail.jsonl'))).toBe(false);
   });
 });
 
