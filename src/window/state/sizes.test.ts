@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { matchShortcut } from '../shortcuts';
-import { taskSummary } from '../taskFold';
+import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { initialState, reduce } from './reducer';
 import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, parseFolded, pruneFolded, sideLimits } from './sizes';
 
@@ -87,5 +87,9 @@ describe('panel sizes', () => {
     expect(onlyCrash.dot).toBe('crashed');
     expect(onlyCrash.border).toBe('bad');
     expect(onlyCrash.alerts.map((c) => c.id)).toEqual(['c-deploy']);
+    expect(chatsText(1)).toBe('1 chat');
+    expect(chatsText(8)).toBe('8 chats');
+    expect(chatsTitle(m.chats.filter((c) => c.taskId === 't-totals'), 'in this task')).toBe('3 chats in this task, 1 working');
+    expect(chatsTitle([], 'in this project')).toBe('0 chats in this project');
   });
 });

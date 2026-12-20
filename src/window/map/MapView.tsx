@@ -5,7 +5,7 @@ import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
 import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, writePreview, type Pending } from '../model';
 import { mapRoom } from '../state/sizes';
-import { alertReason, taskSummary } from '../taskFold';
+import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
 type MM = MapMsg & { msg: Message };
@@ -421,7 +421,7 @@ export function MapView(props: MapProps) {
               if (!skip.current) props.onToggleFold(r.t, e.altKey);
             }}
           >
-            {isFolded ? '▸' : '▾'}
+            <Icon name="chevron" />
           </button>
           <button className="name" title="Open task details" onClick={guard(() => props.onPickTask(r.t))}>
             {task.name}
@@ -487,16 +487,15 @@ export function MapView(props: MapProps) {
                   <button className="mini go" onClick={guard(() => props.onNewChatIn(r.t))}>
                     New chat
                   </button>
-                ) : (
-                  model.accounts.map((a) => {
-                    const count = cs.filter((c) => c.accountId === a.id).length;
-                    return count ? (
-                      <span key={a.id}>
-                        <Own account={a} /> {count}
-                      </span>
-                    ) : null;
-                  })
-                )}
+                ) : (() => {
+                  const accs = model.accounts.map((a) => ({ a, list: cs.filter((c) => c.accountId === a.id) })).filter((x) => x.list.length > 0);
+                  const room = accs.length <= 3;
+                  return accs.map(({ a, list }) => (
+                    <span key={a.id} title={`${a.name}: ${chatsTitle(list, 'in this task')}`}>
+                      <Own account={a} /> {room ? chatsText(list.length) : list.length}
+                    </span>
+                  ));
+                })()}
               </div>
             )}
           </div>
@@ -811,11 +810,11 @@ function ProjCard({
     const sum = taskSummary(model, l);
     return (
       <li key={key}>
-        <button className="proj-row" onClick={guard(onClick)}>
+        <button className="proj-row" title={chatsTitle(l, key === 'lone' ? `shared in ${p.name}` : `in ${n}`)} onClick={guard(onClick)}>
           <i className={'st ' + sum.dot} />
           <span>{n}</span>
           <small>
-            {l.length} {l.length === 1 ? 'chat' : 'chats'}
+            {chatsText(l.length)}
             {sum.working ? `, ${sum.working} working` : ''}
           </small>
         </button>
@@ -823,13 +822,19 @@ function ProjCard({
     );
   };
   const lone = cs.filter((c) => !c.taskId);
+  const accs = model.accounts.map((a) => ({ a, list: cs.filter((c) => c.accountId === a.id) })).filter((x) => x.list.length > 0);
+  const room = accs.length <= 3;
   return (
     <>
       <h3>
         <button className="proj-title" onClick={guard(() => onGo(p.id))}>
           {p.name}
         </button>
-        {q > 0 && <span className="badge">{q} needs you</span>}
+        {q > 0 && (
+          <span className="badge">
+            {q} {q === 1 ? 'needs you' : 'need you'}
+          </span>
+        )}
       </h3>
       <code>{shortPath(p.repoPath)}</code>
       {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
@@ -838,14 +843,11 @@ function ProjCard({
         {lone.length > 0 && row('lone', 'Shared chats', lone, () => onGo(projectId))}
       </ul>
       <div className="f">
-        {model.accounts.map((a) => {
-          const n = cs.filter((c) => c.accountId === a.id).length;
-          return n ? (
-            <span key={a.id}>
-              <Own account={a} /> {n}
-            </span>
-          ) : null;
-        })}
+        {accs.map(({ a, list }) => (
+          <span key={a.id} title={`${a.name}: ${chatsTitle(list, `in ${p.name}`)}`}>
+            <Own account={a} /> {room ? chatsText(list.length) : list.length}
+          </span>
+        ))}
       </div>
     </>
   );

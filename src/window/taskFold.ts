@@ -44,3 +44,11 @@ export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
 export function alertReason(model: Model, c: Chat): string {
   return model.infoOf(c).doing.replace(/^Needs you:\s*/i, '');
 }
+
+// Consistent chat-count label and tooltip wording across sidebar, folded cards, and project cards.
+export const chatsText = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
+
+export function chatsTitle(chats: readonly Chat[], where: string): string {
+  const w = chats.filter(isWorking).length;
+  return `${chatsText(chats.length)} ${where}${w ? `, ${w} working` : ''}`;
+}

@@ -5,7 +5,7 @@ import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, until, isWorking } from '../model';
-import { taskSummary } from '../taskFold';
+import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -44,7 +44,7 @@ export function TopBar(props: {
               {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : '')} />}
               {p.name}
               {q > 0 && (
-                <span className="badge" title="Needs you">
+                <span className="badge" title={`${q} ${q === 1 ? 'chat needs' : 'chats need'} you`}>
                   {q}
                 </span>
               )}
@@ -163,10 +163,10 @@ export function Tree(props: {
           {model.projects.map((p) => {
             const l = live.filter((c) => c.projectId === p.id);
             return (
-              <button key={p.id} className="tr" onClick={() => props.onGo(p.id)}>
+              <button key={p.id} className="tr" title={chatsTitle(l, `in ${p.name}`)} onClick={() => props.onGo(p.id)}>
                 <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : '')} />
                 <span className="n">{p.name}</span>
-                <span className="q">{l.length}</span>
+                <span className="q">{chatsText(l.length)}</span>
               </button>
             );
           })}
@@ -200,13 +200,20 @@ export function Tree(props: {
                     title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
                     onClick={(e) => props.onToggleFold(t.id, e.altKey)}
                   >
-                    {isFolded ? '▸' : '▾'}
+                    <Icon name="chevron" />
                   </button>
-                  <button className="task-btn" onClick={() => props.onTask(t.id)}>
+                  <button
+                    className="task-btn"
+                    title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
+                    onClick={() => props.onTask(t.id)}
+                  >
                     {isFolded ? <i className={'st ' + sum.dot} /> : <Icon name="branch" />}
                     <span className="n">{t.name}</span>
                     {isFolded && sum.needCount > 0 && (
-                      <span className={'badge' + (sum.border === 'bad' ? ' bad' : '')} title={sum.border === 'bad' ? 'Crashed or at account limit' : 'Needs you'}>
+                      <span
+                        className={'badge' + (sum.border === 'bad' ? ' bad' : '')}
+                        title={sum.border === 'bad' ? 'Crashed or at account limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
+                      >
                         {sum.needCount}
                       </span>
                     )}
@@ -220,7 +227,7 @@ export function Tree(props: {
                         Merged
                       </span>
                     )}
-                    {isFolded && <span className="q">{tChats.length}</span>}
+                    {isFolded && <span className="q">{chatsText(tChats.length)}</span>}
                   </button>
                 </div>
                 {!isFolded && (
@@ -254,19 +261,23 @@ export function Tree(props: {
       <h3>
         Accounts{only && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
-      {model.accounts.map((a) => (
-        <button
-          key={a.id}
-          className="tr"
-          aria-pressed={only === a.id}
-          style={{ '--c': accColor(a) } as React.CSSProperties}
-          onClick={() => props.onOnly(only === a.id ? null : a.id)}
-        >
-          <Own account={a} full />
-          <span className="n" />
-          <span className="q">{cs.filter((c) => c.accountId === a.id).length}</span>
-        </button>
-      ))}
+      {model.accounts.map((a) => {
+        const ac = cs.filter((c) => c.accountId === a.id);
+        return (
+          <button
+            key={a.id}
+            className="tr"
+            aria-pressed={only === a.id}
+            title={chatsTitle(ac, view === 'all' ? 'across all projects' : 'in this project')}
+            style={{ '--c': accColor(a) } as React.CSSProperties}
+            onClick={() => props.onOnly(only === a.id ? null : a.id)}
+          >
+            <Own account={a} full />
+            <span className="n" />
+            <span className="q">{chatsText(ac.length)}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -342,18 +353,33 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
         const problem =
           a.installed === false ? 'not installed' : a.signedIn === false ? 'not signed in' : a.installed && a.signedIn === null && !model.limits(a.id) ? 'sign-in not checked' : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
+        const fullParts = l.parts
+          .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets in ${until(x.resetsAt, model.now)})` : ''}`)
+          .join(' · ');
+        const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`;
         return (
-          <span key={a.id} className="lim" title={`${a.name}: limit left${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`}>
+          <span key={a.id} className="lim" title={limTitle}>
             <Own account={a} />
             {l.parts.map((x, i) => (
-              <span key={x.label} className={i ? 'wk' : ''}>
+              <span key={x.label}>
                 {i > 0 && '· '}
-                <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''} title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}>
-                  {x.label} {x.left}% left
+                <span
+                  className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
+                  title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets in ${until(x.resetsAt, model.now)}` : ''}`}
+                >
+                  {x.label === 'week' ? (
+                    <>
+                      <i className="lim-long">week</i>
+                      <i className="lim-short">wk</i>
+                    </>
+                  ) : (
+                    x.label
+                  )}{' '}
+                  {x.left}%<i className="lim-long"> left</i>
                 </span>
               </span>
             ))}
-            {l.asOf && <span className="wk">as of {clock(l.asOf)}</span>}
+            {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
             {l.none && <span>{l.none}</span>}
           </span>
         );
