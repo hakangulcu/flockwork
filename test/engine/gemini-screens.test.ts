@@ -251,7 +251,7 @@ it('a stop, and a crash, leave no process behind', async () => {
 it('"No screen" in Setup counts for Gemini alone', async () => {
   await begin();
   await h.cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: true, gemini: false });
+  expect(h.engine.snapshot().ownScreen).toEqual({ claude: true, gemini: false, local: false });
   let screen: unknown = 'not started';
   h.gemini.start = (o) => ((screen = o.screen), Promise.reject(new Error('enough')));
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });

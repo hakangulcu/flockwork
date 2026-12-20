@@ -36,3 +36,10 @@ export function geminiAccountSlug(name: string): string {
   const stripped = trimmed.replace(/^gemini[\s-]+/i, '').trim();
   return slug(stripped || trimmed);
 }
+
+// The suffix for a new local account folder (~/.claude-local-<slug>): strips a leading "Local ".
+export function localAccountSlug(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^local[\s-]+/i, '').trim();
+  return slug(stripped || trimmed);
+}

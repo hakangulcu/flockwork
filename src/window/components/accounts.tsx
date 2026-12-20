@@ -3,8 +3,16 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
-import { accountProblem, type Account, type Id, type Provider, type RemovedAccount } from '../../shared/protocol';
-import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
+import {
+  DEFAULT_LOCAL_CONTEXT_WINDOW,
+  DEFAULT_OLLAMA_CONCURRENT,
+  DEFAULT_OLLAMA_URL,
+  DEFAULT_SERVER_CONCURRENT,
+  formatDiskSize,
+  validateLocalBaseUrl,
+} from '../../shared/local';
+import { accountProblem, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
+import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import { COLORS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
@@ -13,12 +21,34 @@ import { Icon, Own } from './icons';
 import { AccountSharingEditor } from './SetupGuide';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
-const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle'];
+const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 const EXPIRY_WARN_MS = 24 * 60 * 60_000;
 const AUTH_THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
 function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
+  if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');
   return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : shortPath(a.configDir ?? '~/.gemini');
+}
+
+function CopyCmd({ cmd }: { cmd: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2_000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }}>
+      <code>{cmd}</code>
+      <button type="button" className="mini" onClick={() => void copy()}>
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </span>
+  );
 }
 
 function useModal(onClose: () => void) {
@@ -60,7 +90,9 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
         <AccountSetup key={a.id} a={a} model={model} run={run} onAskSignOut={() => setSignOutId(a.id)} onAskRemove={() => setRemoveId(a.id)} />
       ))}
       <div className="acct-add">
-        {adding ? (
+        {adding === 'local' ? (
+          <AddLocalAccountForm model={model} run={run} onClose={() => setAdding('')} />
+        ) : adding ? (
           <AddAccountForm provider={adding} model={model} run={run} onClose={() => setAdding('')} />
         ) : (
           <div className="acct-acts">
@@ -69,6 +101,9 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
             </button>
             <button type="button" className="btn" onClick={() => setAdding('gemini')}>
               + Add Gemini account
+            </button>
+            <button type="button" className="btn" onClick={() => setAdding('local')}>
+              + Add local model
             </button>
           </div>
         )}
@@ -121,6 +156,7 @@ export function AccountSignInRow({
   bodyId?: string;
   onToggle?: () => void;
 }) {
+  const isLocal = a.provider === 'local';
   const [showCli, setShowCli] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(() => currentAuthUrl(a.id));
   const [copiedLink, setCopiedLink] = useState(false);
@@ -169,17 +205,31 @@ export function AccountSignInRow({
       : [];
 
   const problem = accountProblem(a);
-  const checking = a.installed === null && a.signedIn === null;
-  const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
-  const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
-  const cli = a.provider === 'claude' ? 'claude' : 'agy';
+  const checking = isLocal ? a.installed === null && !a.localStatus : a.installed === null && a.signedIn === null;
+  const expired = !isLocal && !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
+  const limits = !isLocal && a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
+  const cli = a.provider === 'gemini' ? 'agy' : 'claude';
   const shortProblem = problem
     ? (() => {
         const s = problem.what.startsWith(`${a.name} is `) ? problem.what.slice(a.name.length + 4) : problem.what;
         return s[0]!.toUpperCase() + s.slice(1);
       })()
     : null;
-  const statusLine = checking ? `Checking ${cli}…` : shortProblem ? shortProblem : expired ? 'Sign-in expired' : null;
+  const statusLine = checking
+    ? `Checking ${isLocal ? a.name : cli}…`
+    : shortProblem
+      ? shortProblem
+      : expired
+        ? 'Sign-in expired'
+        : null;
+  const localMeta = isLocal
+    ? [
+        a.local?.baseUrl,
+        a.localStatus?.activeTurns ? `${a.localStatus.activeTurns}/${a.local?.maxConcurrent ?? 1} active` : 'ready',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
   const fullLimits = limits
     ? limits.parts.length
       ? limits.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ')
@@ -208,18 +258,28 @@ export function AccountSignInRow({
     }
   };
 
-  const needsSignIn = a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired);
+  const needsSignIn = !isLocal && a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired);
   const shown = { ...a, name: displayName || a.name, look: displayLook ?? a.look };
+  const folderDisplay = model.app.setup?.accounts[a.id]?.folder ?? accountFolder(a);
+  const folderTitle = a.configDir ?? folderDisplay;
   const mainContent = (
     <span className="acct-main">
       <span className="acct-top">
         <Own account={shown} full />
-        {a.plan && <span className="acct-plan">{a.plan}</span>}
-        {showFolder && <code style={{ fontSize: '0.85em' }}>{accountFolder(a)}</code>}
+        {a.plan && a.plan.toLowerCase() !== shown.name.toLowerCase() && <span className="acct-plan">{a.plan}</span>}
+        {showFolder && (
+          <code className="acct-folder" title={folderTitle}>
+            {folderDisplay}
+          </code>
+        )}
       </span>
       {statusLine ? (
         <span className={'acct-meta' + (problem || expired ? ' bad' : '')} title={problem ? `${problem.what}. ${problem.fix}` : statusLine}>
           <span className="acct-status">{statusLine}</span>
+        </span>
+      ) : isLocal ? (
+        <span className="acct-meta" title={localMeta ?? a.name}>
+          <span className="acct-mail">{localMeta}</span>
         </span>
       ) : (
         <span className="acct-meta" title={[a.email, a.plan, fullLimits].filter(Boolean).join(' · ') || 'Signed in'}>
@@ -330,19 +390,38 @@ export function AccountSetup({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(a.name);
   const [look, setLook] = useState(a.look);
+  const isLocal = a.provider === 'local';
+  const [localUrl, setLocalUrl] = useState(a.local?.baseUrl ?? DEFAULT_OLLAMA_URL);
+  const [localDefaultModel, setLocalDefaultModel] = useState(a.local?.defaultModel ?? '');
+  const [localCtx, setLocalCtx] = useState(String(a.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW));
+  const [localConc, setLocalConc] = useState(String(a.local?.maxConcurrent ?? DEFAULT_OLLAMA_CONCURRENT));
+  const [localEditErr, setLocalEditErr] = useState('');
   const [handoverBusy, setHandoverBusy] = useState(false);
 
   useEffect(() => {
     setName(a.name);
     setLook(a.look);
-  }, [a.name, a.look.color, a.look.icon]);
+    if (a.local) {
+      setLocalUrl(a.local.baseUrl);
+      setLocalDefaultModel(a.local.defaultModel);
+      setLocalCtx(String(a.local.contextWindow));
+      setLocalConc(String(a.local.maxConcurrent));
+    }
+  }, [a.name, a.look.color, a.look.icon, a.local?.baseUrl, a.local?.defaultModel, a.local?.contextWindow, a.local?.maxConcurrent]);
 
   const signingIn = a.auth?.kind === 'signing_in';
   const signingOut = a.auth?.kind === 'signing_out';
-  const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
+  const localChanged =
+    isLocal &&
+    !!a.local &&
+    (localUrl.trim() !== a.local.baseUrl ||
+      localDefaultModel.trim() !== a.local.defaultModel ||
+      Number(localCtx) !== a.local.contextWindow ||
+      Number(localConc) !== a.local.maxConcurrent);
+  const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon || localChanged;
   const sharing = model.app.setup?.accounts[a.id];
-  const needsSharingReview = !!sharing && (sharing.needsReview || sharing.unansweredCapabilities.length > 0);
-  const missingHandover = sharing?.separate ? [] : handoverRulesMissing(model, a);
+  const needsSharingReview = !isLocal && !!sharing && (sharing.needsReview || sharing.unansweredCapabilities.length > 0);
+  const missingHandover = isLocal || sharing?.separate ? [] : handoverRulesMissing(model, a);
   const bodyId = `acct-${a.id}`;
 
   const includeInHandover = async () => {
@@ -405,7 +484,33 @@ export function AccountSetup({
             className="form acct-edit"
             onSubmit={(e) => {
               e.preventDefault();
-              void run({ type: 'rename_account', accountId: a.id, name: name.trim(), look }, `Saved ${name.trim()}`);
+              setLocalEditErr('');
+              let nextLocal: LocalAccountConfig | undefined;
+              if (isLocal && a.local) {
+                const checked = validateLocalBaseUrl(localUrl);
+                if (!checked.ok) {
+                  setLocalEditErr(checked.error);
+                  return;
+                }
+                nextLocal = {
+                  kind: a.local.kind,
+                  baseUrl: checked.baseUrl,
+                  defaultModel: localDefaultModel.trim(),
+                  contextWindow: Math.max(2_048, Math.round(Number(localCtx) || DEFAULT_LOCAL_CONTEXT_WINDOW)),
+                  maxConcurrent: Math.max(1, Math.min(64, Math.round(Number(localConc) || 1))),
+                  auth: { mode: 'none' },
+                };
+              }
+              void run(
+                {
+                  type: 'rename_account',
+                  accountId: a.id,
+                  name: name.trim(),
+                  look,
+                  ...(nextLocal ? { local: nextLocal } : {}),
+                },
+                `Saved ${name.trim()}`,
+              );
             }}
           >
             <label className="w">
@@ -430,8 +535,44 @@ export function AccountSetup({
                 </button>
               ))}
             </fieldset>
+            {isLocal && a.local && (
+              <>
+                <label className="w">
+                  Address
+                  <input value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} />
+                </label>
+                <label className="w">
+                  Default model
+                  {a.models.length > 0 ? (
+                    <select value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)}>
+                      <option value="">First listed model</option>
+                      {a.models.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input placeholder="e.g. qwen3.5:4b" value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)} />
+                  )}
+                </label>
+                <label>
+                  Context window
+                  <input type="number" min={2048} max={2000000} step={1024} value={localCtx} onChange={(e) => setLocalCtx(e.target.value)} />
+                </label>
+                <label>
+                  Turns at a time
+                  <input type="number" min={1} max={64} value={localConc} onChange={(e) => setLocalConc(e.target.value)} />
+                </label>
+                {localEditErr && (
+                  <p className="err w" role="alert">
+                    {localEditErr}
+                  </p>
+                )}
+              </>
+            )}
             <div className="acct-foot w">
-              {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
+              {!isLocal && a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
                 <button type="button" className="mini" disabled={model.offline} onClick={onAskSignOut}>
                   Sign out
                 </button>
@@ -454,6 +595,74 @@ export function AccountSetup({
 // What the engine found out about an account's CLI: sign-in, email, plan, organisation, expiry, duplicate email,
 // limits left, chats, version, models, and folder.
 export function AccountStatus({ a, model }: { a: Account; model: Model }) {
+  if (a.provider === 'local') {
+    const problem = accountProblem(a);
+    const liveChats = model.chats.filter((c) => model.live(c) && c.accountId === a.id);
+    const running = liveChats.filter(isRunning).length;
+    const st = a.localStatus;
+    const loaded = st?.loadedModels ?? [];
+    const max = a.local?.maxConcurrent ?? 1;
+    const isOllama = a.local?.kind === 'ollama';
+    const offline = st != null && !st.reachable;
+    const emptyOllama = isOllama && st?.reachable && a.models.length === 0;
+    return (
+      <div className="note acst">
+        {!st && a.installed === null ? (
+          <p>Checking {a.name}…</p>
+        ) : problem ? (
+          <p className="err" role="status">
+            <b>{problem.what[0]!.toUpperCase() + problem.what.slice(1)}.</b> {problem.fix}
+          </p>
+        ) : (
+          <p>
+            Ready · {a.local?.kind === 'ollama' ? 'Ollama' : 'Server'} at <code>{a.local?.baseUrl}</code>
+          </p>
+        )}
+        {isOllama && offline && (
+          <p>
+            Start Ollama yourself: <CopyCmd cmd="ollama serve" />
+          </p>
+        )}
+        {emptyOllama && (
+          <p>
+            Install a model yourself: <CopyCmd cmd="ollama pull qwen3.5:4b" />
+          </p>
+        )}
+        {loaded.length > 0 && (
+          <p>
+            Loaded now: {loaded.map((m) => `${m.name}${m.contextLength ? ` (${Math.round(m.contextLength / 1000)}k context)` : ''}`).join(', ')}
+          </p>
+        )}
+        <p>
+          Context: {Math.round((a.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW) / 1000)}k · Max {max} turn{max === 1 ? '' : 's'} at a time
+          {st?.activeTurns ? ` (${st.activeTurns}/${max} active${st.queuedTurns ? `, ${st.queuedTurns} waiting` : ''})` : ''}
+        </p>
+        <p>
+          Chats: {liveChats.length === 0 ? 'none' : `${liveChats.length} open${running ? ` (${running} running)` : ''}`}
+        </p>
+        {a.installed && (
+          <p>
+            claude {a.cliVersion ?? 'version unknown'}
+            {a.cliVersion && (a.testedVersion ? ', tested with this app' : ', not tested with this app: it may still work')}
+          </p>
+        )}
+        <p>
+          {a.models.length} {a.models.length === 1 ? 'model' : 'models'}
+          {a.models.length
+            ? `: ${a.models
+                .map((m) => {
+                  const sz = formatDiskSize(m.sizeBytes);
+                  return sz ? `${m.label} (${sz})` : m.label;
+                })
+                .join(', ')}`
+            : ''}
+        </p>
+        <p>
+          Isolated folder (no sign-in): <code>{accountFolder(a)}</code>
+        </p>
+      </div>
+    );
+  }
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
   const problem = accountProblem(a);
   const folder =
@@ -623,6 +832,216 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
   return <div className="auth-term" ref={box} />;
 }
 
+export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
+  const [kind, setKind] = useState<'ollama' | 'server'>('ollama');
+  const [name, setName] = useState('Ollama');
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_OLLAMA_URL);
+  const [defaultModel, setDefaultModel] = useState('');
+  const [contextWindow, setContextWindow] = useState(String(DEFAULT_LOCAL_CONTEXT_WINDOW));
+  const [maxConcurrent, setMaxConcurrent] = useState(String(DEFAULT_OLLAMA_CONCURRENT));
+  const [probing, setProbing] = useState(false);
+  const [probe, setProbe] = useState<LocalProbeResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const checked = validateLocalBaseUrl(baseUrl);
+  const trimmed = name.trim();
+  const folder = trimmed ? `~/.claude-local-${localAccountSlug(trimmed)}` : '~/.claude-local-<name>';
+
+  const runProbe = async (targetKind: 'ollama' | 'server', targetUrl: string) => {
+    const valid = validateLocalBaseUrl(targetUrl);
+    if (!valid.ok) {
+      setProbe({ reachable: false, models: [], loadedModels: [], error: valid.error });
+      return;
+    }
+    setProbing(true);
+    setError('');
+    try {
+      const res = (await run({ type: 'probe_local_url', kind: targetKind, baseUrl: valid.baseUrl }, false)) as LocalProbeResult;
+      setProbe(res);
+      if (res.reachable && res.models.length > 0) {
+        setDefaultModel((cur) => (cur && res.models.some((m) => m.id === cur) ? cur : res.models[0]!.id));
+        const liveCtx = res.loadedModels.find((m) => m.contextLength)?.contextLength;
+        if (liveCtx) setContextWindow(String(liveCtx));
+      }
+    } catch (err) {
+      setProbe({ reachable: false, models: [], loadedModels: [], error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  useEffect(() => {
+    void runProbe('ollama', DEFAULT_OLLAMA_URL);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const switchKind = (next: 'ollama' | 'server') => {
+    setKind(next);
+    setProbe(null);
+    setError('');
+    if (next === 'ollama') {
+      if (!name.trim() || name === 'Local Server') setName('Ollama');
+      setBaseUrl(DEFAULT_OLLAMA_URL);
+      setMaxConcurrent(String(DEFAULT_OLLAMA_CONCURRENT));
+      void runProbe('ollama', DEFAULT_OLLAMA_URL);
+    } else {
+      if (!name.trim() || name === 'Ollama') setName('Local Server');
+      setBaseUrl('');
+      setDefaultModel('');
+      setMaxConcurrent(String(DEFAULT_SERVER_CONCURRENT));
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trimmed) return;
+    if (!checked.ok) {
+      setError(checked.error);
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const local: LocalAccountConfig = {
+        kind,
+        baseUrl: checked.baseUrl,
+        defaultModel: defaultModel.trim() || probe?.models[0]?.id || '',
+        contextWindow: Math.max(2_048, Math.round(Number(contextWindow) || DEFAULT_LOCAL_CONTEXT_WINDOW)),
+        maxConcurrent: Math.max(1, Math.min(64, Math.round(Number(maxConcurrent) || (kind === 'ollama' ? DEFAULT_OLLAMA_CONCURRENT : DEFAULT_SERVER_CONCURRENT)))),
+        auth: { mode: 'none' },
+      };
+      await run(
+        { type: 'add_account', provider: 'local', name: trimmed, shareSettings: false, signIn: false, local },
+        `Added ${trimmed}`,
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const models = probe?.models ?? [];
+  const ollamaOffline = kind === 'ollama' && !probing && probe != null && !probe.reachable;
+  const ollamaEmpty = kind === 'ollama' && !probing && probe?.reachable && models.length === 0;
+
+  return (
+    <form className="form auth-box" onSubmit={(e) => void submit(e)}>
+      <h3 className="w" style={{ margin: 0 }}>
+        Add local model
+      </h3>
+      <div className="seg w" role="group" aria-label="Local model source">
+        <button type="button" aria-pressed={kind === 'ollama'} onClick={() => switchKind('ollama')}>
+          Ollama on this Mac
+        </button>
+        <button type="button" aria-pressed={kind === 'server'} onClick={() => switchKind('server')}>
+          Server address
+        </button>
+      </div>
+      <label className="w">
+        Name
+        <input required maxLength={40} placeholder={kind === 'ollama' ? 'Ollama' : 'e.g. Company GPU'} value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="w">
+        Address
+        <div style={{ display: 'flex', gap: 6 }}>
+          <input
+            required
+            style={{ flex: 1 }}
+            placeholder={kind === 'ollama' ? DEFAULT_OLLAMA_URL : 'https://llm.company.internal'}
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
+          <button type="button" className="btn" disabled={probing || !baseUrl.trim() || model.offline} onClick={() => void runProbe(kind, baseUrl)}>
+            {probing ? 'Checking…' : kind === 'ollama' ? 'Check' : 'Test connection'}
+          </button>
+        </div>
+      </label>
+      {baseUrl.trim() && !checked.ok && (
+        <p className="err w" role="alert" style={{ margin: 0 }}>
+          {checked.error}
+        </p>
+      )}
+      {checked.ok && !checked.isThisMac && (
+        <p className="warn w" role="status" style={{ margin: 0 }}>
+          This address is not on this Mac: your chat text and files will be sent to {checked.baseUrl}.
+        </p>
+      )}
+      {probing && (
+        <p className="note w" role="status" style={{ margin: 0 }}>
+          Checking {checked.ok ? checked.baseUrl : baseUrl}…
+        </p>
+      )}
+      {ollamaOffline && (
+        <div className="note w" role="status" style={{ margin: 0 }}>
+          <p className="err" style={{ margin: '0 0 4px' }}>
+            Ollama is not running at {checked.ok ? checked.baseUrl : baseUrl}.
+          </p>
+          <p style={{ margin: 0 }}>
+            Start it yourself: <CopyCmd cmd="ollama serve" />
+          </p>
+        </div>
+      )}
+      {ollamaEmpty && (
+        <div className="note w" role="status" style={{ margin: 0 }}>
+          <p style={{ margin: '0 0 4px' }}>Ollama is running, with no models installed yet.</p>
+          <p style={{ margin: 0 }}>
+            Download one yourself: <CopyCmd cmd="ollama pull qwen3.5:4b" />
+          </p>
+        </div>
+      )}
+      {kind === 'server' && !probing && probe && !probe.reachable && (
+        <p className="err w" role="status" style={{ margin: 0 }}>
+          Could not reach {checked.ok ? checked.baseUrl : baseUrl} ({probe.error ?? 'offline'}).
+        </p>
+      )}
+      <label className="w">
+        Default model
+        {models.length > 0 ? (
+          <select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
+            {models.map((m) => {
+              const sz = formatDiskSize(m.sizeBytes);
+              return (
+                <option key={m.id} value={m.id}>
+                  {sz ? `${m.label} (${sz})` : m.label}
+                </option>
+              );
+            })}
+          </select>
+        ) : (
+          <input placeholder={kind === 'ollama' ? 'e.g. qwen3.5:4b' : 'Model ID from server'} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} />
+        )}
+      </label>
+      <label>
+        Context window
+        <input type="number" min={2048} max={2000000} step={1024} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
+      </label>
+      <label>
+        Turns at a time
+        <input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
+      </label>
+      <p className="note w" style={{ margin: 0 }}>
+        Runs through Claude Code in its own folder without sign-in (<code>{folder}</code>). No API keys are carried or stored, and Orchestrator never starts Ollama or downloads models.
+      </p>
+      {error && (
+        <p className="err w" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="end">
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn main" disabled={busy || !trimmed || !checked.ok}>
+          {busy ? 'Adding…' : 'Add local model'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function AddAccountForm({
   provider,
   model,
@@ -707,11 +1126,11 @@ export function AddAccountForm({
         <>
           <label className="w chk">
             <input type="checkbox" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)} />
-            Settings and rules ({isGemini ? 'allow rules, AGENTS.md and rules folders' : 'settings.json, hooks and CLAUDE.md'})
+            Settings and rules ({isGemini ? 'syncs allow rules and AGENTS.md, links rules folders' : 'links settings.json, hooks and CLAUDE.md'})
           </label>
           <label className="w chk">
             <input type="checkbox" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)} />
-            Skills, plugins and tools ({isGemini ? 'mcp_config.json, plugins, skills and workflows' : 'skills, agents and plugins'})
+            Skills, plugins and tools ({isGemini ? 'writes mcp_config.json, links plugins, skills and workflows' : 'links skills, agents and plugins; MCP servers stay separate'})
           </label>
           {!isGemini && (
             <label className="w chk">

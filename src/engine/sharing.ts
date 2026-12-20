@@ -122,13 +122,14 @@ export function serializeSharingConsent(store: SharingConsentStore): string {
 }
 
 export function isSecondaryAccount(account: Pick<Account, 'provider' | 'configDir'>, home: string): boolean {
-  if (!account.configDir) return false;
+  if (account.provider === 'local' || !account.configDir) return false;
   if (account.provider === 'gemini') return isSecondaryGemini(account, home);
   const full = path.resolve(expandHome(account.configDir, home));
   return realPath(full) !== realPath(path.join(home, '.claude'));
 }
 
 export function applicableCapabilities(account: Pick<Account, 'provider' | 'configDir'>, home: string): SharingCapability[] {
+  if (account.provider === 'local') return ['chatsCrossAccount'];
   if (!isSecondaryAccount(account, home)) return ['chatsCrossAccount', 'handover'];
   return account.provider === 'claude'
     ? ['settings', 'tools', 'sessions', 'chatsCrossAccount', 'handover']
@@ -160,16 +161,17 @@ export function recordAccountConsent(
   const prev = store.accounts[key];
   const decidedItems = [...new Set([...(prev?.decidedItems ?? []), ...capabilities])];
   const separate = choices.separate === true;
+  const isLocal = account.provider === 'local';
   const record: AccountConsentRecord = {
     accountId: account.id,
     decidedAt,
     appVersion,
     choices: {
-      settings: separate ? false : choices.settings === true,
-      tools: separate ? false : choices.tools === true,
-      sessions: separate ? false : account.provider === 'claude' && choices.sessions === true,
+      settings: separate || isLocal ? false : choices.settings === true,
+      tools: separate || isLocal ? false : choices.tools === true,
+      sessions: separate || isLocal ? false : account.provider === 'claude' && choices.sessions === true,
       chatsCrossAccount,
-      handover: separate ? false : choices.handover ?? prev?.choices.handover ?? false,
+      handover: separate || isLocal ? false : choices.handover ?? prev?.choices.handover ?? false,
     },
     separate,
     group: separate ? `separate:${account.id}` : 'default',
@@ -367,15 +369,16 @@ export function inspectAccountSharing(
   consent: AccountConsentRecord | undefined,
   setupCompletedAt: IsoTime | null,
 ): AccountSharingState {
+  const isLocal = account.provider === 'local';
   const isSecondary = isSecondaryAccount(account, home);
   const primaryRoot = account.provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.gemini');
   const fullDir = account.configDir ? path.resolve(expandHome(account.configDir, home)) : primaryRoot;
-  const folder = displayPath(fullDir, home);
-  const primaryFolder = displayPath(primaryRoot, home);
+  const folder = isLocal && !account.configDir ? '~/.claude-local' : displayPath(fullDir, home);
+  const primaryFolder = isLocal ? '' : displayPath(primaryRoot, home);
   const separate = consent?.separate === true;
   const group = accountGroupOf(account.id, consent);
   const unanswered = unansweredCapabilities(account, consent, home);
-  const needsReview = !consent && setupCompletedAt !== null && isSecondary;
+  const needsReview = !isLocal && !consent && setupCompletedAt !== null && isSecondary;
 
   const off: CapabilityDiskState = { on: false, linkedAlready: false };
   if (!isSecondary) {
@@ -571,6 +574,11 @@ export interface PlanSharingAccount {
 export interface PlanSharingOptions {
   chatsCrossAccount?: boolean;
   isNew?: boolean; // true when folder does not exist yet (queued in step 2)
+  current?: {
+    separate?: boolean;
+    handover?: boolean;
+    chatsCrossAccount?: boolean;
+  };
 }
 
 interface InternalPlanResult {
@@ -579,18 +587,36 @@ interface InternalPlanResult {
   manifestDir: string | null;
 }
 
-function buildRuleNotes(choices: AccountSharingChoices, opts: PlanSharingOptions): string[] {
+function buildRuleNotes(provider: Provider, choices: AccountSharingChoices, opts: PlanSharingOptions): string[] {
   const notes: string[] = [];
-  if (choices.separate) {
-    notes.push('Keep separate: files, messages, opening chats and handover are walled off from other accounts.');
-  } else {
-    if (opts.chatsCrossAccount === false) {
-      notes.push('Chats talking across accounts: off for the whole app.');
-    }
-    if (choices.handover === true) {
-      notes.push('Move chats at a limit: included in automatic handover.');
-    } else if (choices.handover === false) {
-      notes.push('Move chats at a limit: excluded from automatic handover.');
+  const prevSeparate = opts.current?.separate === true;
+  const prevHandover = opts.current?.handover === true;
+  const prevCross = opts.current?.chatsCrossAccount ?? true;
+
+  if (choices.separate !== prevSeparate) {
+    notes.push(
+      choices.separate
+        ? provider === 'local'
+          ? 'Keep separate: messages, opening chats, moving chats and the small-jobs rule are walled off from other accounts.'
+          : 'Keep separate: files, messages, opening chats and handover are walled off from other accounts.'
+        : 'Keep separate: off (account can talk to other non-separate accounts).',
+    );
+  }
+  if (opts.chatsCrossAccount !== undefined && opts.chatsCrossAccount !== prevCross) {
+    notes.push(
+      opts.chatsCrossAccount
+        ? 'Chats talking across accounts: on for the whole app.'
+        : 'Chats talking across accounts: off for the whole app.',
+    );
+  }
+  if (provider !== 'local' && choices.handover !== undefined) {
+    const nextHandover = choices.separate ? false : choices.handover;
+    if (nextHandover !== prevHandover) {
+      if (nextHandover) {
+        notes.push('Move chats at a limit: included in automatic handover.');
+      } else if (!choices.separate) {
+        notes.push('Move chats at a limit: excluded from automatic handover.');
+      }
     }
   }
   return notes;
@@ -603,22 +629,23 @@ function planSharingInternal(
   opts: PlanSharingOptions = {},
 ): InternalPlanResult {
   const separate = rawChoices.separate === true;
+  const isLocal = account.provider === 'local';
   const choices: AccountSharingChoices = {
-    settings: separate ? false : rawChoices.settings === true,
-    tools: separate ? false : rawChoices.tools === true,
-    sessions: separate ? false : account.provider === 'claude' && rawChoices.sessions === true,
+    settings: separate || isLocal ? false : rawChoices.settings === true,
+    tools: separate || isLocal ? false : rawChoices.tools === true,
+    sessions: separate || isLocal ? false : account.provider === 'claude' && rawChoices.sessions === true,
     separate,
-    ...(rawChoices.handover !== undefined ? { handover: separate ? false : rawChoices.handover } : {}),
+    ...(!isLocal && rawChoices.handover !== undefined ? { handover: separate ? false : rawChoices.handover } : {}),
   };
 
   const primaryRoot = account.provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.gemini');
   const isSecondary = isSecondaryAccount(account, home);
   const fullDir = account.configDir ? path.resolve(expandHome(account.configDir, home)) : primaryRoot;
-  const folder = displayPath(fullDir, home);
-  const ruleNotes = buildRuleNotes(choices, opts);
+  const folder = isLocal && !account.configDir ? '~/.claude-local' : displayPath(fullDir, home);
+  const ruleNotes = buildRuleNotes(account.provider, choices, opts);
 
-  if (!isSecondary) {
-    const fp = sha256(`primary:${account.provider}:${fullDir}:${JSON.stringify(choices)}`);
+  if (isLocal || !isSecondary) {
+    const fp = sha256(`${isLocal ? 'local' : 'primary'}:${account.provider}:${fullDir}:${JSON.stringify(choices)}`);
     return {
       plan: {
         accountId: account.id,

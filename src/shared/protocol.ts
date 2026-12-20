@@ -8,20 +8,52 @@ export const PROTOCOL_VERSION = 25;
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini';
-export type PermissionMode = 'auto' | 'manual';
+export type Provider = 'claude' | 'gemini' | 'local';
+export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /* ---------- accounts ---------- */
+
+// Stored settings for a local model account (Ollama on this Mac or a server address).
+// `auth` stays open for future key/keychain support; v1 carries no keys.
+export interface LocalAccountConfig {
+  kind: 'ollama' | 'server';
+  baseUrl: string;
+  defaultModel: string;
+  contextWindow: number;
+  maxConcurrent: number;
+  auth?: { mode: 'none' };
+}
+
+// Live status read from a local model server (not persisted in accounts.json).
+export interface LocalLoadedModel {
+  name: string;
+  contextLength: number | null;
+}
+
+export interface LocalAccountStatus {
+  reachable: boolean;
+  loadedModels?: LocalLoadedModel[];
+  activeTurns?: number;
+  queuedTurns?: number;
+  error?: string | null;
+}
+
+export interface LocalProbeResult {
+  reachable: boolean;
+  models: ModelInfo[];
+  loadedModels: LocalLoadedModel[];
+  error: string | null;
+}
 
 export interface Account {
   id: Id;
   name: string; // written in words on every card, e.g. "Claude Work"
   provider: Provider;
-  configDir: string | null; // Claude: CLAUDE_CONFIG_DIR (~/.claude when null). Gemini: agy's HOME folder (real $HOME when null, so ~/.gemini).
-  look: { color: 'blue' | 'orange' | 'green' | 'teal' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'diamond' | 'circle' };
+  configDir: string | null; // Claude: CLAUDE_CONFIG_DIR (~/.claude when null). Gemini: agy's HOME folder (real $HOME when null, so ~/.gemini). Local: isolated ~/.claude-local-<slug> folder.
+  look: { color: 'blue' | 'orange' | 'green' | 'teal' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'diamond' | 'circle' | 'server' };
   installed: boolean | null; // the account's CLI (claude or agy) was found; null = not checked yet
-  signedIn: boolean | null; // null = not checked yet
+  signedIn: boolean | null; // null = not checked yet (or local account, which has no sign-in)
   plan: string | null; // as the CLI reports it
   email: string | null; // as the CLI reports it; null = signed out or unknown
   orgName: string | null; // Claude: the organisation name, if any
@@ -29,7 +61,9 @@ export interface Account {
   auth?: { kind: 'signing_in' | 'signing_out'; startedAt: IsoTime } | null; // active sign-in or sign-out job
   shareSettings?: boolean; // Gemini secondary account: whether optional settings (allow rules, MCP, AGENTS.md, shared dirs) are shared with ~/.gemini
   securityWarning?: string | null; // Gemini secondary account: plain warning when managed files diverged or hooks are weaker than ~/.gemini
-  models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
+  local?: LocalAccountConfig | null; // Local accounts only
+  localStatus?: LocalAccountStatus | null; // Local accounts only: live reachability, loaded models, active/queued turns
+  models: ModelInfo[]; // read from the CLI (or local server) at runtime, never hard-coded
   cliVersion: string | null; // as the CLI reports it; null = not installed, not checked yet or unreadable
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
 }
@@ -42,14 +76,36 @@ export interface RemovedAccount {
   provider: Provider;
   configDir: string | null;
   look: Account['look'];
+  local?: LocalAccountConfig | null;
   removedAt: IsoTime;
 }
 
 // Why chats cannot run on this account, and what the user does about it; null when they can, or before the engine
 // has checked. The engine refuses with this text and Setup shows it, so both say the same.
-export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn'>): { what: string; fix: string } | null {
-  const claude = a.provider === 'claude';
+export function accountProblem(
+  a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn' | 'local' | 'localStatus' | 'models'>,
+): { what: string; fix: string } | null {
   const rescan = 'then press Rescan in Setup';
+  if (a.provider === 'local') {
+    if (a.installed === false) {
+      return {
+        what: 'Claude Code (claude) is not installed',
+        fix: `Local accounts run through Claude Code. Install it as its official "Set up Claude Code" page says, ${rescan}.`,
+      };
+    }
+    if (a.localStatus && !a.localStatus.reachable) {
+      return a.local?.kind === 'ollama'
+        ? { what: `${a.name} is offline`, fix: `Start Ollama with \`ollama serve\`, ${rescan}.` }
+        : { what: `${a.name} is offline`, fix: `Check that the server is running and reachable, ${rescan}.` };
+    }
+    if (a.localStatus?.reachable && a.models.length === 0 && !a.local?.defaultModel) {
+      return a.local?.kind === 'ollama'
+        ? { what: `${a.name} has no models installed`, fix: `Install a model with \`ollama pull qwen3.5:4b\`, ${rescan}.` }
+        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Setup, ${rescan}.` };
+    }
+    return null;
+  }
+  const claude = a.provider === 'claude';
   if (a.installed === false) {
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
@@ -69,6 +125,7 @@ export interface ModelInfo {
   label: string;
   efforts: Effort[];
   contextWindow: number | null;
+  sizeBytes?: number | null; // local Ollama models: size on disk from /api/tags
 }
 
 export interface LimitWindow {
@@ -482,6 +539,7 @@ export interface RuleSet {
   // effort: also the most a chat can give to a chat it opens
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
+  localFirst?: boolean | null; // small bounded jobs try a local model first; null/missing = not set here, nowhere = off
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
@@ -654,13 +712,17 @@ export type WindowCommandBody =
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
   // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.
   | { type: 'move_chat_account'; chatId: Id; accountId: Id }
+  // Starts an idle or stopped chat fresh on the same account with a factual summary of its transcript. Reply data: Chat.
+  | { type: 'start_fresh_chat'; chatId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
-  // A new name, look and (for secondary Gemini accounts) sharing choice, kept in accounts.json / manifest. Reply data: Account.
-  | { type: 'rename_account'; accountId: Id; name: string; look: Account['look']; shareSettings?: boolean }
-  // Adds a new account folder (Claude or Gemini) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
-  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; sharing?: { settings: boolean; tools: boolean; sessions?: boolean }; shareConversations?: boolean; signIn: boolean }
+  // A new name, look and (for secondary Gemini accounts) sharing choice or (for local accounts) local settings, kept in accounts.json / manifest. Reply data: Account.
+  | { type: 'rename_account'; accountId: Id; name: string; look: Account['look']; shareSettings?: boolean; local?: LocalAccountConfig }
+  // Adds a new account folder (Claude, Gemini, or local) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
+  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; sharing?: { settings: boolean; tools: boolean; sessions?: boolean }; shareConversations?: boolean; signIn: boolean; local?: LocalAccountConfig }
+  // Probes an Ollama or server address read-only before adding a local account. Reply data: LocalProbeResult.
+  | { type: 'probe_local_url'; kind: 'ollama' | 'server'; baseUrl: string }
   // Runs the account's own CLI login in a PTY (window only). Reply data: Account.
   | { type: 'sign_in_account'; accountId: Id; method?: 'claudeai' | 'console' | 'sso' }
   | { type: 'cancel_account_auth'; accountId: Id }

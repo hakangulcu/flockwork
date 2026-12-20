@@ -12,6 +12,7 @@ export interface InstructionsInput {
   parent: Chat | undefined;
   coder: Chat | undefined;
   mayPublish: boolean;
+  localFirst?: boolean;
   rulesText: string;
   realHome?: string;
   isolated?: boolean; // true when this chat's account is walled off from other accounts
@@ -49,7 +50,29 @@ function ladderText(isolated: boolean): string {
   ].join('\n');
 }
 
-type Ruled = Pick<InstructionsInput, 'chat' | 'task' | 'mayPublish' | 'rulesText'>;
+const LOCAL_FIRST_RULE =
+  'Small jobs (one to three files, with a check to run or a line to quote): try a local model first (accounts with provider: "local" in list_chats), including for the coder of a small task, when one can run. ' +
+  'Reuse an open local chat, or open_chat with that account, one clear job and the check to run; check the result yourself, and after two failed checks use a frontier model.';
+
+const LADDER_LOCAL_FIRST = [
+  'When you have work to give away, take the cheapest way that still works.',
+  '1. A few steps: do it yourself.',
+  '2. Something a chat in list_chats knows: ask that chat; it has the context, and can use subagents of its own. But when it is cold with a large context (it reads all of it again) and your question is small, take a subagent.',
+  '3. Small jobs (one to three files, with a check to run or a line to quote): the user\'s rule is to try a local model first (accounts with provider: "local" in list_chats), including for the coder of a small task, when one can run. ' +
+    'Reuse an open local chat, or open_chat with that account, one clear job and the check to run; check the result yourself, and after two failed checks use a frontier model. ' +
+    'Otherwise, for reading, research, a check or a review where only the result matters to you: a subagent of your own, on a lighter model when it only reads or searches.',
+  '4. open_chat for a local account on a small job (point 3), or for what a subagent of yours cannot give: another provider or account, the coder of a task, or a helper that the user or other chats must reach or that must outlive your turn. A new chat pays its whole start again, so first reuse one that is open.',
+  'The chat that does the work chooses its own subagents: forbid them in a message only when the user did. When there is nothing to decide, write to the chat that does the work and not to its lead. ' +
+    'Leave model and effort out to take the user\'s defaults; go lower for reading, listing and mechanical work, and pick a provider: "local" account over a small cloud model when the job is small. ' +
+    'On another provider, leave model out to take its default, or name a model from list_chats.',
+].join('\n');
+
+function ladder(localFirst?: boolean, isolated?: boolean): string {
+  if (localFirst && !isolated) return LADDER_LOCAL_FIRST;
+  return ladderText(isolated === true);
+}
+
+type Ruled = Pick<InstructionsInput, 'chat' | 'task' | 'mayPublish' | 'localFirst' | 'rulesText'>;
 
 // Who brings a task's branch out. With the switch on it is the app that says so, in the user's name: a permission that a lead
 // passes on is refused by a coder whose card forbids it.
@@ -78,15 +101,16 @@ function publishRule({ chat, task, mayPublish }: Ruled): string {
 
 // What the user's rules say to this chat, to compare with what it was told before; '' when they say nothing.
 export function ruleLines(i: Ruled): string {
-  return [i.mayPublish ? publishRule(i) : '', i.rulesText.trim()].filter(Boolean).join('\n\n');
+  return [i.mayPublish ? publishRule(i) : '', i.localFirst ? LOCAL_FIRST_RULE : '', i.rulesText.trim()].filter(Boolean).join('\n\n');
 }
 
 // The same for a chat that was told something else before.
 export function rulesNote(i: Ruled): string {
   const text = i.rulesText.trim();
   const before = 'what you were told of them before, in your instructions too';
-  if (!i.mayPublish && !text) return `The user has set no rules for the app's chats now: ${before}, no longer holds.\n${publishRule(i)}`;
-  return `These are the user's rules for the app's chats now. They replace ${before}: what is not here any more no longer holds.\n${publishRule(i)}${text ? `\n${text}` : ''}`;
+  if (!i.mayPublish && !i.localFirst && !text) return `The user has set no rules for the app's chats now: ${before}, no longer holds.\n${publishRule(i)}`;
+  const extra = [i.localFirst ? LOCAL_FIRST_RULE : '', text].filter(Boolean).join('\n');
+  return `These are the user's rules for the app's chats now. They replace ${before}: what is not here any more no longer holds.\n${publishRule(i)}${extra ? `\n${extra}` : ''}`;
 }
 
 export function buildInstructions(i: InstructionsInput): string {
@@ -109,7 +133,7 @@ export function buildInstructions(i: InstructionsInput): string {
     i.account.provider === 'gemini' && i.account.configDir && i.realHome
       ? `The user's real home directory is ${i.realHome}: use absolute paths under ${i.realHome} rather than ~ in file tools (shell commands run with HOME=${i.realHome}, except inside the sandbox where HOME is the account folder).`
       : '',
-    ladderText(i.isolated === true),
+    ladder(i.localFirst, i.isolated),
     'A chat the user stopped starts again only on the user\'s word: when they write to it, or when they tell you to use it, and you then ask or tell it.',
     'When you cannot go on without the user\'s own word or act (a permission your card keeps for them, a merge, a sign-in), call need_user, also in a turn another chat started: ' +
       'the user does not see your answer to that chat as a question to them. Say in the answer what is missing. When a chat you asked has called it, do not call it again for the same thing.',

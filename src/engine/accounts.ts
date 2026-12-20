@@ -5,7 +5,8 @@
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, Provider, RemovedAccount } from '../shared/protocol.js';
+import type { Account, LocalAccountConfig, Provider, RemovedAccount } from '../shared/protocol.js';
+import { DEFAULT_LOCAL_CONTEXT_WINDOW, DEFAULT_OLLAMA_CONCURRENT, DEFAULT_SERVER_CONCURRENT, validateLocalBaseUrl } from '../shared/local.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { GEMINI_HOOK_DIRS, GEMINI_RULE_DIRS, GEMINI_TOOL_DIRS, readManagedManifestState, syncSecondaryGeminiConfig, writeAtomic0600, writeManagedManifest } from './adapters/gemini-common.js';
 import { nameKey } from './letters.js';
@@ -19,11 +20,37 @@ export const CLAUDE_SETTINGS_ITEMS = ['settings.json', 'hooks', 'CLAUDE.md'] as 
 export const CLAUDE_TOOLS_ITEMS = ['skills', 'agents', 'plugins'] as const;
 export const CLAUDE_SHARED_ITEMS = [...CLAUDE_SETTINGS_ITEMS, ...CLAUDE_TOOLS_ITEMS] as const;
 
+export const LOCAL_ACCOUNT_MARKER = '.orchestrator-local';
+
 export interface AccountEntry {
   name: string;
   provider: Provider;
   configDir: string | null;
   look: Account['look'];
+  local?: LocalAccountConfig;
+}
+
+export function normalizeLocalConfig(raw: unknown): LocalAccountConfig {
+  if (!raw || typeof raw !== 'object') throw new Error('Local account settings are required.');
+  const obj = raw as Record<string, unknown>;
+  const kind = obj.kind === 'server' ? 'server' : obj.kind === 'ollama' ? 'ollama' : null;
+  if (!kind) throw new Error('Local account kind must be "ollama" or "server".');
+  const checked = validateLocalBaseUrl(typeof obj.baseUrl === 'string' ? obj.baseUrl : '');
+  if (!checked.ok) throw new Error(checked.error);
+  const defaultModel = typeof obj.defaultModel === 'string' ? obj.defaultModel.trim() : '';
+  const ctxRaw = typeof obj.contextWindow === 'number' && Number.isFinite(obj.contextWindow) ? Math.round(obj.contextWindow) : DEFAULT_LOCAL_CONTEXT_WINDOW;
+  const contextWindow = Math.max(2_048, Math.min(2_000_000, ctxRaw));
+  const concDefault = kind === 'ollama' ? DEFAULT_OLLAMA_CONCURRENT : DEFAULT_SERVER_CONCURRENT;
+  const concRaw = typeof obj.maxConcurrent === 'number' && Number.isFinite(obj.maxConcurrent) ? Math.round(obj.maxConcurrent) : concDefault;
+  const maxConcurrent = Math.max(1, Math.min(64, concRaw));
+  return {
+    kind,
+    baseUrl: checked.baseUrl,
+    defaultModel,
+    contextWindow,
+    maxConcurrent,
+    auth: { mode: 'none' },
+  };
 }
 
 const isDir = (p: string): boolean => {
@@ -57,6 +84,12 @@ const cliFound = (bin: string, home: string, pathEnv: string): boolean =>
 // An account's look when accounts.json gives none: by provider and folder, so an account keeps its look
 // whatever else the file lists.
 export function defaultLook(provider: Provider, configDir: string | null): Account['look'] {
+  if (provider === 'local') {
+    const base = path.basename(configDir ?? '').toLowerCase();
+    const others: Account['look']['color'][] = ['teal', 'purple', 'gray', 'blue'];
+    const hash = base ? [...base].reduce((n, ch) => n + ch.charCodeAt(0), 0) : 0;
+    return { color: others[hash % others.length]!, icon: 'server' };
+  }
   if (provider === 'gemini') {
     if (!configDir) return { color: 'green', icon: 'star' };
     const base = path.basename(configDir).toLowerCase();
@@ -84,9 +117,11 @@ export function pickNewAccountLook(
   const used = new Set(existing.map((a) => a.look.color));
   if (!used.has(base.color)) return base;
   const palette: Account['look']['color'][] =
-    provider === 'gemini'
-      ? ['teal', 'purple', 'orange', 'blue', 'green', 'gray']
-      : ['orange', 'purple', 'teal', 'blue', 'green', 'gray'];
+    provider === 'local'
+      ? ['teal', 'purple', 'gray', 'blue', 'orange', 'green']
+      : provider === 'gemini'
+        ? ['teal', 'purple', 'orange', 'blue', 'green', 'gray']
+        : ['orange', 'purple', 'teal', 'blue', 'green', 'gray'];
   const free = palette.find((c) => !used.has(c));
   return free ? { ...base, color: free } : base;
 }
@@ -103,7 +138,7 @@ export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
   for (const name of names) {
     const m = /^\.claude-(.+)$/.exec(name);
     const dir = path.join(home, name);
-    if (!m || !isDir(dir) || !holdsClaudeConfig(dir)) continue;
+    if (!m || !isDir(dir) || existsSync(path.join(dir, LOCAL_ACCOUNT_MARKER)) || !holdsClaudeConfig(dir)) continue;
     const label = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
     found.push({ name: `Claude ${label}`, provider: 'claude', configDir: dir });
   }
@@ -125,6 +160,9 @@ export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>):
 // Canonical key for matching an account regardless of "~", trailing slashes, symlinks, or macOS letter case.
 export function normalizedAccountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): string {
   const full = entry.configDir ? realPath(path.resolve(expandHome(entry.configDir, home))) : null;
+  if (entry.provider === 'local') {
+    return `local:${full ?? ''}`;
+  }
   if (entry.provider === 'gemini') {
     const norm = full === realPath(path.resolve(home)) ? null : full;
     return `gemini:${norm ?? ''}`;
@@ -161,7 +199,7 @@ export function parseRemovedAccounts(raw: string | undefined): RemovedAccount[] 
         typeof a === 'object' &&
         typeof a.id === 'string' &&
         typeof a.name === 'string' &&
-        (a.provider === 'claude' || a.provider === 'gemini') &&
+        (a.provider === 'claude' || a.provider === 'gemini' || a.provider === 'local') &&
         (a.configDir === null || typeof a.configDir === 'string') &&
         !!a.look &&
         typeof a.look.color === 'string' &&
@@ -331,6 +369,44 @@ export function createGeminiAccountFolder(
   return { created: true, configDir: full };
 }
 
+// Creates an isolated config folder for a local model account (0700, with projects/ and no sign-in or settings.json).
+export function createLocalAccountFolder(
+  dir: string,
+  home: string,
+  ops: { mkdir?: typeof mkdirSync } = {},
+): { created: boolean; configDir: string } {
+  const mkdir = ops.mkdir ?? mkdirSync;
+  const full = path.resolve(expandHome(dir, home));
+  const label = full.startsWith(home + path.sep) ? `~/${full.slice(home.length + 1)}` : full;
+  let exists = false;
+  try {
+    lstatSync(full);
+    exists = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (exists) {
+    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
+    if (!existsSync(path.join(full, LOCAL_ACCOUNT_MARKER))) {
+      throw new Error(`${label} already exists and is not a local model folder.`);
+    }
+    return { created: false, configDir: realPath(full) };
+  }
+  mkdir(full, { mode: 0o700 });
+  try {
+    mkdir(path.join(full, 'projects'), { mode: 0o700 });
+    writeFileSync(path.join(full, LOCAL_ACCOUNT_MARKER), 'orchestrator-local\n', { mode: 0o600 });
+  } catch (err) {
+    try {
+      rmSync(full, { recursive: true, force: true });
+    } catch {
+      // keep the original error
+    }
+    throw err;
+  }
+  return { created: true, configDir: full };
+}
+
 // Reads accounts.json and adds the accounts found on this Mac that it does not list yet (and writes it back if it
 // added any, or if there was none). Entries and fields the user wrote stay as they are; hiddenKeys keeps removed
 // accounts from being re-added by detection.
@@ -341,14 +417,18 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
   const defaultGeminiDot = realPath(path.join(home, '.gemini'));
   const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
-    if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
-      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude" or "gemini")`);
+    if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini' && a.provider !== 'local')) {
+      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude", "gemini", or "local")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;
     if (a.provider === 'gemini' && configDir && realPath(path.resolve(expandHome(configDir, home))) === defaultGeminiDot) {
       throw new Error(
         `${file}: entry ${i} ("${a.name}") sets configDir to ~/.gemini. For Gemini, configDir is agy's HOME folder: use null for the default account or "~/.gemini-<name>" for another account.`,
       );
+    }
+    if (a.provider === 'local') {
+      const local = normalizeLocalConfig(a.local);
+      return { name: a.name, provider: 'local', configDir, look: a.look ?? defaultLook('local', configDir), local };
     }
     return { name: a.name, provider: a.provider, configDir, look: a.look ?? defaultLook(a.provider, configDir) };
   });
@@ -409,7 +489,7 @@ export function updateAccountEntry(dataDir: string, entry: AccountEntry): void {
   const k = accountKey(entry);
   const i = list.findIndex((a) => a.provider === entry.provider && accountKey({ provider: entry.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }) === k);
   if (i < 0) list.push(entry);
-  else list[i] = { ...list[i], name: entry.name, look: entry.look };
+  else list[i] = { ...list[i], name: entry.name, look: entry.look, ...(entry.local ? { local: entry.local } : {}) };
   writeJson(file, list);
 }
 
@@ -420,7 +500,9 @@ export function addAccountEntry(dataDir: string, entry: AccountEntry, home: stri
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
   const list = raw as Partial<AccountEntry>[];
   const exists = list.some(
-    (a) => (a.provider === 'claude' || a.provider === 'gemini') && sameAccount({ provider: a.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }, entry, home),
+    (a) =>
+      (a.provider === 'claude' || a.provider === 'gemini' || a.provider === 'local') &&
+      sameAccount({ provider: a.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }, entry, home),
   );
   if (!exists) {
     list.push(entry);

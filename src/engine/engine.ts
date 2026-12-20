@@ -6,6 +6,14 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  DEFAULT_LOCAL_CONTEXT_WINDOW,
+  LOCAL_CONTEXT_BLOCK_PCT,
+  LOCAL_CONTEXT_WARN_PCT,
+  LOCAL_MAX_TURN_REFUSALS,
+  contextPct,
+  permissionRank,
+} from '../shared/local.js';
+import {
   PROTOCOL_VERSION,
   GIVE_WORK,
   GO_ON,
@@ -27,6 +35,7 @@ import {
   type ImportChatItem,
   type ImportChatsResult,
   type IsoTime,
+  type LocalAccountConfig,
   type MergeCommits, MergeState,
   type Id,
   type ImageRef,
@@ -91,7 +100,7 @@ import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, claudeModelKey, earliestReset, isAccountFull, isModelFull, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
-import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
+import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug } from '../shared/slug.js';
 import {
@@ -334,6 +343,9 @@ interface Runtime {
   aside: boolean; // a CLI without a screen went on by itself: no turn of the engine's
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
   quietTold: Set<Id>; // who knows of this quiet period: chats that wait on it, or 'user'
+  turnRefusals: number; // refused permission prompts in the current turn (local accounts stop after 3)
+  refusalStopped: boolean; // current turn was stopped after hitting the refusal cap
+  contextWarned75: boolean; // 75% local context warning already posted for the current session
   nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
   live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
 }
@@ -407,7 +419,7 @@ function effortUpTo(level: Effort, account: Account, model: string): Effort | nu
 
 const short = (id: string): string => id.slice(0, 8);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'teal', 'purple', 'gray'];
-const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle'];
+const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 
 export class Engine {
   private readonly store: Store;
@@ -484,6 +496,9 @@ export class Engine {
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private readonly loopMessages: number;
+  // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
+  private readonly localActive = new Map<Id, Set<Id>>();
+  private readonly localQueue = new Map<Id, Id[]>();
   // What two chats sent each other since the user's last word to either, or their last "go on"; no: the user said no. By
   // pairKey. Only in memory: a quit stops every chat, and after it none goes on before the user writes.
   private readonly loops = new Map<string, { sent: number; no: boolean }>();
@@ -537,20 +552,14 @@ export class Engine {
         abortAccountWork: (id) => this.abortAccountWork(id),
         clearAccountLimits: (id) => this.clearAccountLimitsState(id),
         onSignedIn: (a) => this.dropStaleIdleProcesses(a.id),
-        addManagedAccount: (entry) => {
-          const normKey = normalizedAccountKey(entry, this.home);
-          this.unhideAccount(normKey);
-          this.addAccountFile(entry);
-          const account = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
-          this.emit({ type: 'account', account });
-          return account;
-        },
+        addManagedAccount: (entry) => this.registerManagedAccount(entry),
         restoreManagedAccount: (removed, overrides) => {
           const entry: AccountEntry = {
             name: overrides?.name ?? removed.name,
             provider: removed.provider,
             configDir: removed.configDir,
             look: removed.look,
+            ...((overrides?.local ?? removed.local) ? { local: overrides?.local ?? removed.local! } : {}),
           };
           this.removedAccounts.delete(removed.id);
           this.hiddenAccounts.delete(normalizedAccountKey(removed, this.home));
@@ -563,6 +572,8 @@ export class Engine {
         removeManagedAccount: (account) => {
           this.probeGen.set(account.id, (this.probeGen.get(account.id) ?? 0) + 1);
           void this.abortAccountWork(account.id);
+          this.localActive.delete(account.id);
+          this.localQueue.delete(account.id);
           this.accounts.delete(account.id);
           this.removeAccountFile({ provider: account.provider, configDir: account.configDir });
           const removed: RemovedAccount = {
@@ -571,6 +582,7 @@ export class Engine {
             provider: account.provider,
             configDir: account.configDir,
             look: account.look,
+            ...(account.local ? { local: account.local } : {}),
             removedAt: this.iso(),
           };
           this.removedAccounts.set(removed.id, removed);
@@ -583,7 +595,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
-    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off' };
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
     this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
@@ -628,7 +640,7 @@ export class Engine {
       const project = this.projects.get(t.projectId);
       (this.removedProjects.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
-    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, handover: r.handover ?? null }); // stored before these fields
+    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     for (const chat of this.store.listChats()) {
@@ -817,7 +829,7 @@ export class Engine {
     const id = preferredId ?? this.store.accountIdForKey(key);
     const known = id ? this.accounts.get(id) : undefined;
     if (known) {
-      Object.assign(known, { name: entry.name, look: entry.look });
+      Object.assign(known, { name: entry.name, look: entry.look, ...(entry.local ? { local: entry.local } : {}) });
       return null;
     }
     const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
@@ -837,6 +849,7 @@ export class Engine {
       auth: null,
       ...(isSecGem ? { shareSettings: gemAudit!.shareSettings } : {}),
       securityWarning: gemAudit?.warning ?? null,
+      ...(entry.local ? { local: entry.local } : {}),
       models: [],
       cliVersion: null,
       testedVersion: null,
@@ -1000,6 +1013,15 @@ export class Engine {
     }
   }
 
+  private registerManagedAccount(entry: AccountEntry): Account {
+    const normKey = normalizedAccountKey(entry, this.home);
+    this.unhideAccount(normKey);
+    this.addAccountFile(entry);
+    const account = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
+    this.emit({ type: 'account', account });
+    return account;
+  }
+
   private resolvePlanTarget(target: SharingPlanTarget): { account: PlanSharingAccount; existing: Account | null; isNew: boolean } {
     if (target.accountId) {
       const existing = this.accounts.get(target.accountId);
@@ -1011,6 +1033,7 @@ export class Engine {
       };
     }
     if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
+    if (target.newAccount.provider === 'local') throw new Error('Local accounts are added directly, not queued for sharing.');
     const name = target.newAccount.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const bad = nameProblem(name);
@@ -1025,11 +1048,21 @@ export class Engine {
     };
   }
 
+  private appHandoverIncludes(accountId: Id): boolean {
+    const h = this.rules.get('app')?.handover;
+    return !!h && h.mode !== 'off' && h.accounts.includes(accountId);
+  }
+
   private planSharingTargets(targets: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
     const cross = chatsCrossAccount ?? this.chatsCrossAccount;
     return targets.map((t) => {
-      const { account, isNew } = this.resolvePlanTarget(t);
-      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew });
+      const { account, existing, isNew } = this.resolvePlanTarget(t);
+      const current = {
+        separate: existing ? this.isAccountSeparate(existing.id) : false,
+        handover: existing ? this.appHandoverIncludes(existing.id) : false,
+        chatsCrossAccount: this.chatsCrossAccount,
+      };
+      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew, current });
     });
   }
 
@@ -1072,7 +1105,12 @@ export class Engine {
     const cross = chatsCrossAccount ?? this.chatsCrossAccount;
     const resolved = requests.map((req) => {
       const info = this.resolvePlanTarget(req.target);
-      const fresh = planSharing(info.account, req.target.choices, this.home, { chatsCrossAccount: cross, isNew: info.isNew });
+      const current = {
+        separate: info.existing ? this.isAccountSeparate(info.existing.id) : false,
+        handover: info.existing ? this.appHandoverIncludes(info.existing.id) : false,
+        chatsCrossAccount: this.chatsCrossAccount,
+      };
+      const fresh = planSharing(info.account, req.target.choices, this.home, { chatsCrossAccount: cross, isNew: info.isNew, current });
       return { req, info, fresh };
     });
 
@@ -1155,10 +1193,7 @@ export class Engine {
           appliedPlans.push(outcome.plan);
           const look = pickNewAccountLook(info.account.provider, dir, [...this.accounts.values()]);
           const entry: AccountEntry = { name, provider: info.account.provider, configDir: dir, look };
-          this.unhideAccount(normalizedAccountKey(entry, this.home));
-          this.addAccountFile(entry);
-          const created = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
-          this.emit({ type: 'account', account: created });
+          const created = this.registerManagedAccount(entry);
           createdAccounts.push(created);
           this.sharingConsent = recordAccountConsent(this.sharingConsent, created, this.home, req.target.choices, cross, this.iso(), APP_VERSION);
           this.store.putSetting('sharingConsent', serializeSharingConsent(this.sharingConsent));
@@ -1237,6 +1272,17 @@ export class Engine {
           loginExpiresAt: probe.loginExpiresAt ?? null,
           ...(probe.shareSettings !== undefined ? { shareSettings: probe.shareSettings } : {}),
           securityWarning: probe.securityWarning ?? null,
+          ...(probe.localStatus !== undefined
+            ? {
+                localStatus: probe.localStatus
+                  ? {
+                      ...probe.localStatus,
+                      activeTurns: this.localActive.get(account.id)?.size ?? 0,
+                      queuedTurns: this.localQueue.get(account.id)?.length ?? 0,
+                    }
+                  : null,
+              }
+            : {}),
           models: probe.models,
           cliVersion: probe.cliVersion,
           testedVersion: probe.installed ? probe.testedVersion : null,
@@ -1628,6 +1674,9 @@ export class Engine {
         aside: false,
         lastSign: this.now(),
         quietTold: new Set(),
+        turnRefusals: 0,
+        refusalStopped: false,
+        contextWarned75: false,
         nudged: { turn: 0, knew: new Map() },
         live: new Map(),
       };
@@ -1742,8 +1791,10 @@ export class Engine {
   }
 
   private ruledFor(chat: Chat): Parameters<typeof ruleLines>[0] {
-    const { mayPublish, text } = this.rulesFor(chat.projectId, chat.taskId);
-    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish, rulesText: text };
+    const rules = this.rulesFor(chat.projectId, chat.taskId);
+    const canReachLocal = [...this.accounts.values()].some((a) => a.provider === 'local' && this.canChatsTalk(chat.accountId, a.id));
+    const localFirst = rules.localFirst && canReachLocal;
+    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, localFirst, rulesText: rules.text };
   }
 
   // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. From here until the
@@ -2015,6 +2066,7 @@ export class Engine {
             chat.state = 'asked_you';
             this.saveChat(chat);
           }
+          this.syncLocalSlotForTurn(chat, r);
           const first = event.item.questions[0]?.question ?? 'It waits for your answer.';
           this.notify(chat, `${chat.name} asked you`, first);
         } else if (event.item.type === 'tool_call' && chat.taskId && EDIT_TOOL.test(event.item.name)) {
@@ -2181,6 +2233,7 @@ export class Engine {
           void this.handoverAfterCut(chat, held);
           return;
         }
+        this.releaseLocalSlot(chat.id, chat.accountId);
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
@@ -2318,7 +2371,10 @@ export class Engine {
       }
     }
     chat.sessionId = sessionId;
-    if (!branched) r.nudged.knew.clear(); // nothing of it is in this session
+    if (!branched) {
+      r.nudged.knew.clear(); // nothing of it is in this session
+      r.contextWarned75 = false;
+    }
     this.saveChat(chat);
   }
 
@@ -2327,7 +2383,9 @@ export class Engine {
     if (!r.inTurn) return;
     r.inTurn = false;
     r.sendingBrief = false;
+    r.refusalStopped = false;
     r.cut = r.turn;
+    this.releaseLocalSlot(chat.id, chat.accountId);
     this.dropLive(chat.id);
     this.clearPermissions(r);
     this.clearStep(chat, r);
@@ -2344,7 +2402,10 @@ export class Engine {
     chat.permissionMode = mode;
     for (const asker of this.runtimes.values()) {
       for (const [id, p] of [...asker.pairs]) {
-        if (p.tool === GIVE_WORK && (p.from.permissionMode === 'auto' || this.chats.get(p.to)?.permissionMode === 'manual')) this.answerPair(asker, id, true, false);
+        const target = this.chats.get(p.to);
+        if (p.tool === GIVE_WORK && (!target || permissionRank(p.from.permissionMode) >= permissionRank(target.permissionMode))) {
+          this.answerPair(asker, id, true, false);
+        }
       }
     }
   }
@@ -2393,13 +2454,17 @@ export class Engine {
       return;
     }
     r.inTurn = false;
+    const refusalStopped = r.refusalStopped;
+    r.refusalStopped = false;
+    r.turnRefusals = 0;
+    this.releaseLocalSlot(chat.id, chat.accountId);
     if (error) {
       this.log(`${this.who(chat.id)}: its turn broke off: ${factsIn(error, 'in the chat')}`);
       r.cut = r.turn;
       r.failed = new Set([...(r.given ?? []), ...r.sentNow.map((d) => d.messageId)]);
       if (isAuthError(error)) this.auth.onAuthError(chat);
     }
-    if (error || r.interrupting) {
+    if (error || r.interrupting || refusalStopped) {
       r.given = null;
       r.sendingBrief = false;
     } else this.tookUp(chat, r);
@@ -2413,6 +2478,20 @@ export class Engine {
       chat.contextWindow = contextWindow;
       const account = this.accountOf(chat);
       if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
+    }
+    const localCtx = this.localContextState(chat);
+    if (localCtx && localCtx.pct >= LOCAL_CONTEXT_WARN_PCT) {
+      if (!r.contextWarned75) {
+        r.contextWarned75 = true;
+        const usedK = Math.round(localCtx.tokens / 1000);
+        const capK = Math.round(localCtx.window / 1000);
+        this.transcript(chat.id, {
+          type: 'note',
+          text: `Context is at ${localCtx.pct}% (${usedK}k / ${capK}k). Start fresh with a summary soon; from ${LOCAL_CONTEXT_BLOCK_PCT}% other chats will stop sending new work here.`,
+        });
+      }
+    } else if (localCtx && localCtx.pct < LOCAL_CONTEXT_WARN_PCT) {
+      r.contextWarned75 = false;
     }
     // Only a turn for the user (or a top-level chat going on with its own job) is news for the user.
     const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && !chat.parentId);
@@ -2436,7 +2515,13 @@ export class Engine {
     if (goesOn) this.betweenTurns(chat, r, forUser && !waiting);
     else if (r.over) this.settleSoon(chat, r);
     // A turn with no text gives the asker a note from the app, not an empty answer.
-    const answer = resultText.trim() ? resultText : error ? `${chat.name}'s turn ended with an error: ${error}` : this.noReplyText(chat, r);
+    const answer = resultText.trim()
+      ? resultText
+      : refusalStopped
+        ? `Stopped this turn after ${LOCAL_MAX_TURN_REFUSALS} refused requests.`
+        : error
+          ? `${chat.name}'s turn ended with an error: ${error}`
+          : this.noReplyText(chat, r);
     // A message read during the turn can come after the turn's own answer: the askers get both texts.
     const whole = quoteMarkers([earlierText, resultText].filter((t) => t?.trim()).join('\n\n') || answer);
     r.lastStep = null;
@@ -2621,6 +2706,7 @@ export class Engine {
     r.needsPermission = true;
     chat.state = 'needs_permission';
     this.saveChat(chat);
+    this.syncLocalSlotForTurn(chat, r);
     this.notify(chat, `${chat.name} needs permission`, what);
   }
 
@@ -2702,6 +2788,7 @@ export class Engine {
       this.saveChat(chat);
       if (!r.inTurn) this.betweenTurns(chat, r);
     }
+    this.syncLocalSlotForTurn(chat, r);
   }
 
   // Sends the user's answer to an open question. Null answers skip it (`note`: why, or the user's own words).
@@ -2772,6 +2859,7 @@ export class Engine {
   private clearStep(chat: Chat, r: Runtime): void {
     r.calls.clear();
     r.quietTold.clear();
+    if (!r.inTurn && this.isLocalQueued(chat.id)) return;
     if (!chat.step && !chat.quietSince) return;
     chat.quietSince = null;
     this.showStep(chat, null);
@@ -2885,7 +2973,7 @@ export class Engine {
     const caller = this.caller(chatId);
     const { turn } = this.runtime(caller.id);
     const target = this.findChat(caller, args.chat);
-    if (target.id === caller.id) throw new ToolError('That is you.');
+    if (target.id === caller.id) throw new ToolError('That is you: answer from what you know.');
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot interrupt that chat because ${wall}.`);
     const name = target.name;
@@ -3913,12 +4001,16 @@ export class Engine {
       }
 
       const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, this.rulesFor(chat.projectId, chat.taskId));
+      const nextPermissionMode: PermissionMode =
+        freshTo.provider === 'local' && chat.permissionMode === 'auto' ? (chat.isCoder ? 'accept_edits' : 'manual') : chat.permissionMode;
+      this.releaseLocalSlot(chat.id, fromAccount.id);
       this.store.atomic(() => {
         this.saveHandoff(chat.id, { ...(nextHandoff ?? {}), ...(nextLeft.length ? { geminiLeft: nextLeft } : {}) });
         chat.accountId = freshTo.id;
         chat.sessionId = nextSessionId;
         chat.model = mapped.model;
         chat.effort = mapped.effort;
+        chat.permissionMode = nextPermissionMode;
         chat.warmUntil = null;
         chat.commands = [];
         r.refusedCommands = new Map();
@@ -3926,6 +4018,7 @@ export class Engine {
         if (mode === 'brief') {
           chat.contextTokens = null;
           chat.contextWindow = mapped.contextWindow;
+          r.contextWarned75 = false;
           r.nudged.knew.clear();
         } else {
           chat.contextWindow = mapped.contextWindow ?? (mapped.model === oldModel ? chat.contextWindow : null);
@@ -3990,10 +4083,273 @@ export class Engine {
 
   // Where a previous session's full history lives on disk, only if the file actually exists.
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
-    if (!sessionId) return null;
+    if (!sessionId || account.provider === 'local') return null;
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
     const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
+  }
+
+  // Starts an idle or stopped chat fresh on the same account with a factual summary of its transcript.
+  private async startFreshChat(chat: Chat): Promise<Chat> {
+    if (this.moving.has(chat.id)) throw new Error(`"${chat.name}" is already moving.`);
+    if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    const done = this.doneText(chat);
+    if (done) throw new Error(done);
+    const r = this.runtime(chat.id);
+    if (r.inTurn || r.starting || r.interrupting || r.heldHandover) throw new Error(`"${chat.name}" is busy: wait for its turn to finish first.`);
+    const account = this.accountOf(chat);
+    const wasStopped = chat.state === 'stopped';
+    this.moving.add(chat.id);
+    try {
+      this.releaseLocalSlot(chat.id, account.id);
+      const proc = r.proc;
+      const start = r.startPromise;
+      r.startGen++;
+      r.starting = false;
+      r.startPromise = null;
+      this.letGo(chat, r);
+      if (proc || start) {
+        r.oldToken = r.token;
+        r.token = newToken();
+        const started = proc ? Promise.resolve(proc) : start!;
+        r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
+      }
+      await r.killed;
+      const transcript = this.store.lastTranscriptEvents(chat.id, 120);
+      const hasHistory = !!chat.sessionId || transcript.length > 0 || !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst);
+      const nameOf = (id: Id) => this.chats.get(id)?.name ?? this.removed.get(id)?.name ?? id;
+      const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
+      for (const a of r.outgoing.filter((x) => !x.done)) {
+        const m = this.store.getMessage(a.messageId);
+        openAsks.push({ direction: 'outgoing', peerName: nameOf(a.to), text: m?.text ?? '' });
+      }
+      const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
+      for (const a of incoming) {
+        const m = this.store.getMessage(a.messageId);
+        openAsks.push({ direction: 'incoming', peerName: nameOf(a.from), text: m?.text ?? '' });
+      }
+      const recentMessages = this.store.recentMessagesOf(chat.id, 6).map((m) => ({
+        from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
+        kind: m.kind,
+        text: m.text,
+        at: m.at,
+      }));
+      const brief = hasHistory
+        ? buildHandoverBrief(
+            {
+              chat,
+              fromAccount: account,
+              toAccount: account,
+              project: this.projects.get(chat.projectId),
+              task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
+              parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
+              children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
+              openAsks,
+              recentMessages,
+              transcript,
+              historyPath: this.historyFileOf(account, chat.sessionId, chat.cwd),
+              why: 'user',
+            },
+            nameOf,
+          )
+        : '';
+      const defaultCtx =
+        account.models.find((m) => m.id === chat.model)?.contextWindow ??
+        (account.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
+      this.store.atomic(() => {
+        this.saveHandoff(chat.id, hasHistory && brief ? { brief } : null);
+        chat.sessionId = null;
+        chat.contextTokens = null;
+        chat.contextWindow = defaultCtx;
+        chat.warmUntil = null;
+        r.contextWarned75 = false;
+        r.nudged.knew.clear();
+        if (!wasStopped) {
+          chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
+        }
+        this.saveChat(chat);
+        this.transcript(chat.id, { type: 'note', text: hasHistory ? 'Started fresh with a summary.' : 'Started a fresh session.' });
+      });
+      this.log(`${this.who(chat.id)} started fresh with a summary`);
+    } finally {
+      this.moving.delete(chat.id);
+    }
+    return { ...chat };
+  }
+
+  private localContextState(chat: Chat): { pct: number; tokens: number; window: number } | null {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || account.provider !== 'local') return null;
+    const window = chat.contextWindow ?? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW;
+    const pct = contextPct(chat.contextTokens, window);
+    if (pct === null || chat.contextTokens === null) return null;
+    return { pct, tokens: chat.contextTokens, window };
+  }
+
+  private localContextRefusal(
+    caller: Chat,
+    target: Chat,
+    kind: 'ask' | 'tell',
+    args: { message: string; reason: string; summary?: string | null },
+  ): ToolResult | null {
+    const ctx = this.localContextState(target);
+    if (!ctx || ctx.pct < LOCAL_CONTEXT_BLOCK_PCT) return null;
+    const usedK = Math.round(ctx.tokens / 1000);
+    const capK = Math.round(ctx.window / 1000);
+    const reason = `"${target.name}" is at ${ctx.pct}% of its local context window (${usedK}k / ${capK}k) and is not taking new work from other chats. Open a fresh chat, or ask the user to start "${target.name}" fresh with a summary.`;
+    this.newMessage({
+      from: caller.id,
+      to: target.id,
+      kind,
+      text: args.message,
+      summary: args.summary,
+      status: 'failed',
+      reason: args.reason,
+      statusReason: reason,
+    });
+    return { text: `Not sent: ${reason}`, isError: true };
+  }
+
+  private isLocalQueued(chatId: Id): boolean {
+    const chat = this.chats.get(chatId);
+    if (!chat) return false;
+    return this.localQueue.get(chat.accountId)?.includes(chatId) ?? false;
+  }
+
+  // True while a running turn is paused waiting on a live ask/ask_many call or on the owner.
+  private isTurnWaiting(r: Runtime): boolean {
+    return (
+      r.needsPermission ||
+      r.userQuestions.size > 0 ||
+      r.permissionRequests.size > 0 ||
+      this.heldCalls(r).length > 0 ||
+      r.outgoing.some((a) => a.call !== null)
+    );
+  }
+
+  // Holds a local concurrency slot only while the model can actually be working: releases it while waiting on a
+  // live ask/ask_many or on the owner, and re-claims it immediately when the wait ends (even briefly above maxConcurrent).
+  private syncLocalSlotForTurn(chat: Chat, r: Runtime): void {
+    if (!r.inTurn) return;
+    const account = this.accounts.get(chat.accountId);
+    if (!account || account.provider !== 'local') return;
+    if (this.isTurnWaiting(r)) {
+      const active = this.localActive.get(account.id);
+      if (active?.delete(chat.id)) {
+        this.syncLocalLoad(account.id);
+        this.drainLocalQueue(account.id);
+      }
+      return;
+    }
+    let active = this.localActive.get(account.id);
+    if (!active) {
+      active = new Set();
+      this.localActive.set(account.id, active);
+    }
+    if (!active.has(chat.id)) {
+      active.add(chat.id);
+      this.syncLocalLoad(account.id);
+    }
+  }
+
+  private syncLocalLoad(accountId: Id): void {
+    const account = this.accounts.get(accountId);
+    if (!account || account.provider !== 'local') return;
+    const active = this.localActive.get(accountId)?.size ?? 0;
+    const queue = this.localQueue.get(accountId) ?? [];
+    const prev = account.localStatus;
+    if (!prev || prev.activeTurns !== active || prev.queuedTurns !== queue.length) {
+      account.localStatus = {
+        reachable: prev?.reachable ?? true,
+        ...(prev?.loadedModels ? { loadedModels: prev.loadedModels } : {}),
+        ...(prev?.error !== undefined ? { error: prev.error } : {}),
+        activeTurns: active,
+        queuedTurns: queue.length,
+      };
+      this.emit({ type: 'account', account });
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const waitingChat = this.chats.get(queue[i]!);
+      if (!waitingChat) continue;
+      const ahead = Math.max(1, active + i);
+      const text = `Waiting for ${account.name} (${ahead} ahead)`;
+      if (waitingChat.step?.text !== text) {
+        this.showStep(waitingChat, { text, since: waitingChat.step?.since ?? this.iso() });
+      }
+    }
+  }
+
+  private acquireLocalSlot(chat: Chat): boolean {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || account.provider !== 'local') return true;
+    const max = Math.max(1, account.local?.maxConcurrent ?? 1);
+    let active = this.localActive.get(account.id);
+    if (!active) {
+      active = new Set();
+      this.localActive.set(account.id, active);
+    }
+    if (active.has(chat.id)) return true;
+    let queue = this.localQueue.get(account.id);
+    if (!queue) {
+      queue = [];
+      this.localQueue.set(account.id, queue);
+    }
+    if (active.size < max && (queue.length === 0 || queue[0] === chat.id)) {
+      if (queue[0] === chat.id) queue.shift();
+      active.add(chat.id);
+      this.syncLocalLoad(account.id);
+      return true;
+    }
+    if (!queue.includes(chat.id)) queue.push(chat.id);
+    this.syncLocalLoad(account.id);
+    return false;
+  }
+
+  private releaseLocalSlot(chatId: Id, accountId?: Id): void {
+    const affected = new Set<Id>();
+    const ids = accountId ? [accountId] : [...new Set([...this.localActive.keys(), ...this.localQueue.keys()])];
+    for (const aid of ids) {
+      const active = this.localActive.get(aid);
+      if (active?.delete(chatId)) affected.add(aid);
+      const queue = this.localQueue.get(aid);
+      if (queue) {
+        const idx = queue.indexOf(chatId);
+        if (idx >= 0) {
+          queue.splice(idx, 1);
+          affected.add(aid);
+        }
+      }
+    }
+    for (const aid of affected) {
+      this.syncLocalLoad(aid);
+      this.drainLocalQueue(aid);
+    }
+  }
+
+  private drainLocalQueue(accountId: Id): void {
+    if (this.closing) return;
+    const account = this.accounts.get(accountId);
+    if (!account || account.provider !== 'local') return;
+    const max = Math.max(1, account.local?.maxConcurrent ?? 1);
+    while (!this.closing) {
+      const active = this.localActive.get(accountId)?.size ?? 0;
+      const queue = this.localQueue.get(accountId);
+      if (!queue?.length || active >= max) break;
+      const nextId = queue[0]!;
+      const nextChat = this.chats.get(nextId);
+      const r = nextChat ? this.runtimes.get(nextId) : undefined;
+      if (!nextChat || nextChat.accountId !== accountId || nextChat.state === 'stopped' || !r?.queue.some((d) => !d.restored)) {
+        queue.shift();
+        if (nextChat && r && !r.inTurn && nextChat.step?.text.startsWith('Waiting for ')) this.showStep(nextChat, null);
+        this.syncLocalLoad(accountId);
+        continue;
+      }
+      if (!r.proc || r.inTurn || r.starting || r.interrupting || this.heldByMerge(nextChat) || this.moving.has(nextId)) break;
+      const before = active;
+      this.drainNow(nextId);
+      const after = this.localActive.get(accountId)?.size ?? 0;
+      if (after <= before && queue[0] === nextId) break;
+    }
   }
 
   // The session cost total to hand Claude on resume/fork so the next turn reports only what it adds.
@@ -4048,6 +4404,7 @@ export class Engine {
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
     if (i < 0) return;
+    if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
     if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
     if (i < 0) i = command;
@@ -4098,6 +4455,8 @@ export class Engine {
     r.inTurn = true;
     r.aside = false;
     r.turn++;
+    r.turnRefusals = 0;
+    r.refusalStopped = false;
     // A slash command is the whole prompt: what waits stays for the turn after it. What came after a command that waits too
     // goes after that one.
     const command = !!slashName(d.text);
@@ -4167,6 +4526,7 @@ export class Engine {
       const reason = `"${chat.name}" could not take the message: ${err instanceof Error ? err.message : String(err)}`;
       r.inTurn = false;
       r.sendingBrief = false;
+      this.releaseLocalSlot(chat.id, chat.accountId);
       chat.step = null;
       this.log(`${this.who(chat.id)} could not take a message: ${factsIn(String(err), 'in the chat')}`);
       this.transcript(chat.id, { type: 'error', text: reason });
@@ -4269,6 +4629,7 @@ export class Engine {
     const open = r.outgoing.filter((a) => !a.done && !a.parked);
     const between = !r.inTurn && (['idle', 'finished_unread', 'waiting_for_chat'].includes(chat.state) || (chat.state === 'working' && !!r.over));
     const target = (open.filter((a) => a.call).at(-1) ?? (between ? open.at(-1) : undefined))?.to ?? null;
+    this.syncLocalSlotForTurn(chat, r);
     if (target === chat.waitingFor) return;
     chat.waitingFor = target;
     if (r.needsPermission) chat.state = 'needs_permission';
@@ -4631,7 +4992,7 @@ export class Engine {
   // The checks every ask and tell pass: the target is visible to the caller, can be written to and is not the caller.
   private async reachable(caller: Chat, ref: string): Promise<Chat> {
     const target = this.findChat(caller, ref);
-    if (target.id === caller.id) throw new ToolError('That is you.');
+    if (target.id === caller.id) throw new ToolError('That is you: answer from what you know.');
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
     const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
@@ -4662,7 +5023,7 @@ export class Engine {
     const loop = this.loops.get(pairKey(caller.id, target.id));
     if (loop?.no) throw this.loopRefused(target);
     if (this.loopBrake && loop && loop.sent >= this.loopMessages) return GO_ON;
-    return caller.permissionMode === 'manual' && target.permissionMode === 'auto' && !caller.givesWorkTo?.includes(target.id) ? GIVE_WORK : null;
+    return permissionRank(caller.permissionMode) < permissionRank(target.permissionMode) && !caller.givesWorkTo?.includes(target.id) ? GIVE_WORK : null;
   }
 
   private loopRefused(target: Chat): ToolError {
@@ -4722,12 +5083,14 @@ export class Engine {
         answer: (said: boolean | 'later' | 'closed') => {
           clearTimeout(timer);
           waiting.delete(call);
+          this.syncLocalSlotForTurn(caller, r);
           resolve(said);
         },
       };
       const timer = setTimeout(() => call.answer('later'), this.callWaitMs(caller) - (Date.now() - since));
       signal?.addEventListener('abort', () => call.answer('later'), { once: true });
       waiting.add(call);
+      this.syncLocalSlotForTurn(caller, r);
     });
     if (said === true) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
     if (said === 'closed') throw new ToolError(`Nothing was sent to "${target.name}": the user has not answered, and the request is closed.`);
@@ -4771,6 +5134,25 @@ export class Engine {
     }
   }
 
+  private runnableLocalAccounts(rules: MergedRules, callerAccountId?: Id): Account[] {
+    return [...this.accounts.values()].filter(
+      (a) =>
+        a.provider === 'local' &&
+        (!callerAccountId || this.canChatsTalk(callerAccountId, a.id)) &&
+        !this.cannotRun(a) &&
+        !accountRefusal(rules, a) &&
+        (a.models.length > 0 || !!a.local?.defaultModel),
+    );
+  }
+
+  private localFirstHint(rules: MergedRules, callerAccountId?: Id): string | null {
+    if (!rules.localFirst) return null;
+    const local = this.runnableLocalAccounts(rules, callerAccountId);
+    if (!local.length) return null;
+    const names = local.map((a) => a.name).join(', ');
+    return `User rule: for small jobs (1–3 files, with a check or line quote, including a small task's coder), try a local account first (${names}).`;
+  }
+
   toolListChats(chatId: Id): ToolResult {
     const caller = this.caller(chatId);
     const rules = this.rulesFor(caller.projectId, caller.taskId);
@@ -4797,8 +5179,22 @@ export class Engine {
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
           master: master?.name ?? null,
           coder: c.isCoder,
-          cache: account?.provider === 'gemini' ? 'unknown' : this.isWarm(c) ? 'warm' : 'cold',
+          cache: account?.provider === 'claude' ? (this.isWarm(c) ? 'warm' : 'cold') : 'unknown',
           ...(c.contextTokens ? { contextTokens: c.contextTokens } : {}),
+          ...(c.contextWindow ? { contextWindow: c.contextWindow } : {}),
+          ...(() => {
+            const pct = contextPct(c.contextTokens, c.contextWindow ?? (account?.provider === 'local' ? account.local?.contextWindow : null));
+            if (pct === null) return {};
+            const localCtx = account?.provider === 'local' ? this.localContextState(c) : null;
+            return {
+              contextPct: pct,
+              ...(localCtx && localCtx.pct >= LOCAL_CONTEXT_BLOCK_PCT
+                ? { contextStatus: `full (${localCtx.pct}%) — not taking new work from other chats` }
+                : localCtx && localCtx.pct >= LOCAL_CONTEXT_WARN_PCT
+                  ? { contextStatus: `near full (${localCtx.pct}%)` }
+                  : {}),
+            };
+          })(),
           lastTurnAt: c.lastTurnAt,
           readOnly: c.openElsewhere,
           card: c.card,
@@ -4810,10 +5206,20 @@ export class Engine {
     const visibleAccounts = [...this.accounts.values()].filter((a) => this.canChatsTalk(caller.accountId, a.id));
     const usable = visibleAccounts.filter((a) => !this.cannotRun(a));
     const limitsLeft = usable.map((a) => {
+      const models = Object.fromEntries(a.models.map((m) => [m.id, m.efforts.join(', ') || 'no levels']));
+      if (a.provider === 'local') {
+        return {
+          account: a.name,
+          provider: a.provider,
+          kind: a.local?.kind ?? 'ollama',
+          contextWindow: a.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW,
+          maxConcurrent: a.local?.maxConcurrent ?? 1,
+          models,
+        };
+      }
       const l = this.limits.get(a.id);
       const left = (w: AccountLimits['fiveHour'] | undefined) =>
         w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : l ? 'not reported' : 'not known yet';
-      const models = Object.fromEntries(a.models.map((m) => [m.id, m.efforts.join(', ') || 'no levels']));
       return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), models };
     });
     const unusable = visibleAccounts.filter((a) => !usable.includes(a));
@@ -4833,7 +5239,8 @@ export class Engine {
           coder: visibleCoder,
         };
       });
-    return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
+    const localHint = this.localFirstHint(rules, caller.accountId);
+    return { text: JSON.stringify({ chats, limitsLeft, ...(localHint ? { smallJobsRule: localHint } : {}), ...cannotRun, tasks }, null, 1) };
   }
 
   private isWarm(chat: Chat): boolean {
@@ -4903,6 +5310,7 @@ export class Engine {
     const limited = chat.state === 'account_limit' || (!!r?.limit && r.limit.until > this.now());
     if (chat.state === 'stopped' || chat.openElsewhere || chat.screenWaits || r?.needsPermission || r?.userQuestions.size || limited || this.doneText(chat)) return false;
     if (this.waitsOn(chat.id, caller.id) || r?.outgoing.some((a) => a.to === caller.id && !a.done)) return false;
+    if ((this.localContextState(chat)?.pct ?? 0) >= LOCAL_CONTEXT_BLOCK_PCT) return false;
     if (this.hiddenReason(rules, chat)) return false;
     const account = this.accountOf(chat);
     return !accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) && !this.cannotRun(account);
@@ -4970,6 +5378,9 @@ export class Engine {
       this.endIfAsked(self, asked, rec);
       return result;
     }
+
+    const ctxRefused = this.localContextRefusal(caller, target, 'ask', args);
+    if (ctxRefused) return ctxRefused;
 
     const message = this.newMessage({
       from: caller.id,
@@ -5282,6 +5693,8 @@ export class Engine {
         text: `Not sent: "${target.name}" asked you, and the reply you end this turn with goes back to it as the answer. Put everything in that reply.`,
       };
     }
+    const ctxRefused = this.localContextRefusal(caller, target, 'tell', args);
+    if (ctxRefused) return ctxRefused;
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
     this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
@@ -5344,7 +5757,20 @@ export class Engine {
       if (wall) throw new ToolError(`Refused: cannot open a chat on that account because ${wall}.`);
     } else {
       account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
-      if (!account) throw new ToolError(`Name an account: the rules set no default account. Accounts: ${names}.`);
+      if (!account) {
+        const localHint = this.localFirstHint(rules, caller.accountId);
+        if (localHint) {
+          const localIds = new Set(this.runnableLocalAccounts(rules, caller.accountId).map((a) => a.id));
+          const ordered = [
+            ...visibleAccounts.filter((a) => localIds.has(a.id)),
+            ...visibleAccounts.filter((a) => !localIds.has(a.id)),
+          ]
+            .map((a) => a.name)
+            .join(', ');
+          throw new ToolError(`Name an account: the rules set no default account. ${localHint} Accounts: ${ordered}.`);
+        }
+        throw new ToolError(`Name an account: the rules set no default account. Accounts: ${names}.`);
+      }
       const defaultWall = this.chatWallReason(caller.accountId, account.id);
       if (defaultWall) throw new ToolError(`Refused: cannot open a chat on the default account because ${defaultWall}.`);
       // When the default account (or its default model) is full and handover is on, open the new chat on an eligible takeover account instead.
@@ -5391,17 +5817,29 @@ export class Engine {
     let modelNote = '';
     if (!model) {
       if (listed.length) {
-        model = listed.some((m) => m.id === rules.defaults.model) ? rules.defaults.model! : listed[0]!.id;
+        const localDefault = account.provider === 'local' && account.local?.defaultModel ? listed.find((m) => m.id === account.local!.defaultModel)?.id : undefined;
+        model = listed.some((m) => m.id === rules.defaults.model) ? rules.defaults.model! : (localDefault ?? listed[0]!.id);
       } else {
-        model = rules.defaults.model ?? 'default';
+        model = (account.provider === 'local' ? account.local?.defaultModel : null) || rules.defaults.model || 'default';
         modelNote = ` (no model list for ${account.name} yet, so "${model}" was used)`;
       }
     }
     const modelInfo = listed.find((m) => m.id === model);
-    // The user's default is also the most a chat can give.
+    // The user's default is also the most a chat can give. Local accounts never take effort.
     const most = rules.defaults.effort;
-    const tooMuch = !!args.effort && !!most && isAbove(args.effort, most);
-    const effort = args.effort && !tooMuch ? args.effort : most && (effortUpTo(most, account, model) ?? (tooMuch ? most : null));
+    const tooMuch = account.provider !== 'local' && !!args.effort && !!most && isAbove(args.effort, most);
+    const effort =
+      account.provider === 'local'
+        ? null
+        : args.effort && !tooMuch
+          ? args.effort
+          : most && (effortUpTo(most, account, model) ?? (tooMuch ? most : null));
+    const permissionMode: PermissionMode =
+      account.provider === 'local' && caller.permissionMode === 'auto'
+        ? args.coder
+          ? 'accept_edits'
+          : 'manual'
+        : caller.permissionMode;
     const card: ChatCard = { knows: args.purpose, sendMe: args.sendMe ?? '', asksUserFirst: args.asksUserFirst ?? '' };
     const chat = this.createChat({
       name: args.name.trim(),
@@ -5412,7 +5850,7 @@ export class Engine {
       isCoder: !!args.coder,
       model,
       effort,
-      permissionMode: caller.permissionMode,
+      permissionMode,
       // Chats in a task work in its worktree: the coder writes there, the others read it. Others work in the project.
       cwd: task ? task.worktreePath! : this.projects.get(caller.projectId)!.repoPath,
       sessionId: null,
@@ -6135,6 +6573,10 @@ export class Engine {
       openElsewhere?: boolean;
     },
   ): Chat {
+    const account = this.accounts.get(c.accountId);
+    const modelCtx = account?.models.find((m) => m.id === c.model)?.contextWindow ?? null;
+    const initialContextWindow =
+      modelCtx ?? (account?.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
     const chat: Chat = {
       ...c,
       id: randomUUID(),
@@ -6143,14 +6585,14 @@ export class Engine {
       step: null,
       quietSince: null,
       contextTokens: null,
-      contextWindow: null,
+      contextWindow: initialContextWindow,
       lastTurnAt: null,
       warmUntil: null,
       openElsewhere: c.openElsewhere ?? false,
       limitResetsAt: null,
       unread: false,
       commands: [],
-      imageInput: this.accounts.get(c.accountId)?.provider === 'claude' ? true : null,
+      imageInput: account?.provider === 'claude' ? true : null,
       createdAt: this.iso(),
       removedAt: null,
     };
@@ -6378,6 +6820,7 @@ export class Engine {
     r.stopping = true;
     r.hitLimit = null;
     r.moveAfterMerge = false;
+    this.releaseLocalSlot(chat.id, chat.accountId);
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
     chat.state = 'stopped';
     chat.stoppedAt = this.iso();
@@ -6720,16 +7163,24 @@ export class Engine {
     const oldLimitModel = wasModelLimit ? chat.limitModel! : null;
     const wasCut = wasModelLimit && !!r.limit?.cut;
     let done: void | 'restart';
+    const acc = this.accounts.get(chat.accountId);
     if (cmd.type === 'set_model') {
       done = await r.proc?.setModel(cmd.model);
       chat.model = cmd.model;
+      if (acc?.provider === 'local') {
+        const modelCtx = acc.models.find((m) => m.id === cmd.model)?.contextWindow;
+        chat.contextWindow = modelCtx ?? acc.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW;
+      }
     } else if (cmd.type === 'set_effort') {
+      if (acc?.provider === 'local') throw new Error(`${acc.name} does not offer effort levels.`);
       done = await r.proc?.setEffort(cmd.effort);
       chat.effort = cmd.effort;
       if (!byRules) chat.effortByUser = true;
     } else {
       if (cmd.mode === 'auto') {
-        const acc = this.accounts.get(chat.accountId);
+        if (acc?.provider === 'local') {
+          throw new Error(`${acc.name} does not support Auto mode. Choose Accept edits or Ask first.`);
+        }
         if (acc?.provider === 'gemini' && isSecondaryGemini(acc, this.home) && inspectSecondaryGemini(acc, this.home).hooksWeaker) {
           throw new Error(`Cannot switch to Auto mode on ${acc.name}: its hooks.json is weaker than ~/.gemini's.`);
         }
@@ -6822,6 +7273,7 @@ export class Engine {
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows);
         return null;
       case 'set_own_screen':
+        if (cmd.provider === 'local') return null;
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
@@ -6973,6 +7425,9 @@ export class Engine {
           if (!task) throw new Error('Only a chat in a task can answer for the code.');
           this.assertCanCode(task);
         }
+        if (account.provider === 'local' && cmd.permissionMode === 'auto') {
+          throw new Error(`${account.name} does not support Auto mode. Choose Accept edits or Ask first.`);
+        }
         const chat = this.createChat({
           name: cmd.name.trim(),
           accountId: cmd.accountId,
@@ -6981,7 +7436,7 @@ export class Engine {
           parentId: cmd.parentId,
           isCoder: !!cmd.coder,
           model: cmd.model,
-          effort: cmd.effort,
+          effort: account.provider === 'local' ? null : cmd.effort,
           permissionMode: cmd.permissionMode,
           cwd: task?.worktreePath ?? project.repoPath,
           sessionId: null,
@@ -7021,7 +7476,19 @@ export class Engine {
         r.proc.answerPermission(cmd.requestId, cmd.allow);
         answered();
         r.permissionRequests.delete(cmd.requestId);
-        this.afterAnswer(this.chat(cmd.chatId), r); // another request may still wait for the user
+        const chat = this.chat(cmd.chatId);
+        this.afterAnswer(chat, r); // another request may still wait for the user
+        if (!cmd.allow && r.inTurn && this.accounts.get(chat.accountId)?.provider === 'local') {
+          r.turnRefusals++;
+          if (r.turnRefusals >= LOCAL_MAX_TURN_REFUSALS && !r.refusalStopped) {
+            r.refusalStopped = true;
+            this.transcript(chat.id, {
+              type: 'note',
+              text: `Stopped this turn after ${LOCAL_MAX_TURN_REFUSALS} refused requests.`,
+            });
+            void r.proc.interrupt().catch(() => {});
+          }
+        }
         return null;
       }
       case 'answer_question': {
@@ -7045,6 +7512,11 @@ export class Engine {
       }
       case 'rescan_accounts':
         return this.rescanAccounts();
+      case 'probe_local_url': {
+        const adapter = this.adapters.local;
+        if (!adapter?.probeUrl) throw new Error('No local adapter is available.');
+        return adapter.probeUrl(cmd.kind, cmd.baseUrl);
+      }
       case 'add_account': {
         const added = await this.auth.addAccount(cmd);
         this.emitSetup();
@@ -7114,6 +7586,10 @@ export class Engine {
         if (!account) throw new Error(`No account ${cmd.accountId}`);
         return this.moveChatAccount(chat, account, { why: 'user' });
       }
+      case 'start_fresh_chat': {
+        const chat = this.chat(cmd.chatId);
+        return this.startFreshChat(chat);
+      }
       case 'hand_over_master':
         this.store.atomic(() => this.handOverMaster(this.chat(cmd.fromChatId), this.chat(cmd.toChatId)));
         return null;
@@ -7143,11 +7619,31 @@ export class Engine {
           account.shareSettings = audit.shareSettings;
           account.securityWarning = audit.warning;
         }
-        this.saveAccount({ name, provider: account.provider, configDir: account.configDir, look: { color: cmd.look.color, icon: cmd.look.icon } });
+        let nextLocal: LocalAccountConfig | undefined = account.local ?? undefined;
+        let localUrlChanged = false;
+        let localConcurrencyChanged = false;
+        if (account.provider === 'local' && cmd.local) {
+          nextLocal = normalizeLocalConfig(cmd.local);
+          localUrlChanged = nextLocal.baseUrl !== account.local?.baseUrl || nextLocal.kind !== account.local?.kind;
+          localConcurrencyChanged = nextLocal.maxConcurrent !== account.local?.maxConcurrent;
+        }
+        this.saveAccount({
+          name,
+          provider: account.provider,
+          configDir: account.configDir,
+          look: { color: cmd.look.color, icon: cmd.look.icon },
+          ...(nextLocal ? { local: nextLocal } : {}),
+        });
         account.name = name;
         account.look = { color: cmd.look.color, icon: cmd.look.icon };
+        if (nextLocal) account.local = nextLocal;
         this.store.putAccount(accountKey(account), { ...account, auth: null });
         this.emit({ type: 'account', account });
+        if (localUrlChanged) void this.probeAccount(account);
+        if (localConcurrencyChanged) {
+          this.syncLocalLoad(account.id);
+          this.drainLocalQueue(account.id);
+        }
         return account;
       }
       case 'get_transcript':
@@ -7179,7 +7675,12 @@ export class Engine {
           }
           handover = { ...handover, accounts: merged };
         }
-        const rules = { ...cmd.rules, mayPublish: cmd.rules.mayPublish ?? null, handover };
+        const rules = {
+          ...cmd.rules,
+          mayPublish: cmd.rules.mayPublish ?? null,
+          localFirst: typeof cmd.rules.localFirst === 'boolean' ? cmd.rules.localFirst : null,
+          handover,
+        };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
         if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
         const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;

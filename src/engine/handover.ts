@@ -200,6 +200,9 @@ export interface MappedSettings {
 }
 
 function sameModelFamily(from: Account, fromModel: string, to: Account, toModel: string): boolean {
+  if (from.provider === 'local' || to.provider === 'local') {
+    return from.provider === to.provider && fromModel.toLowerCase() === toModel.toLowerCase();
+  }
   const a = claudeModelKey(fromModel, from.models);
   const b = claudeModelKey(toModel, to.models);
   if (a && b) return a === b;
@@ -235,15 +238,17 @@ export function mapModelAndEffort(
   let targetModel: string;
 
   if (list.length === 0) {
-    targetModel = from.provider === to.provider ? model : 'default';
+    targetModel = to.provider === 'local' ? to.local?.defaultModel || model : from.provider === to.provider ? model : 'default';
   } else if (from.provider === to.provider) {
     picked = matchInList(model, list) ?? (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ?? list[0];
     targetModel = picked!.id;
   } else {
     const claudeMatch = to.provider === 'claude' && claudeFamily(model) ? matchInList(model, list) : undefined;
+    const localDefault = to.provider === 'local' && to.local?.defaultModel ? list.find((m) => m.id === to.local!.defaultModel) : undefined;
     picked =
       (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ??
       claudeMatch ??
+      localDefault ??
       list[0];
     targetModel = picked!.id;
   }
@@ -252,7 +257,11 @@ export function mapModelAndEffort(
   const targetEffort: Effort | null =
     effort === null || offered.length === 0 ? null : (nearest(effort, offered) ?? offered[0] ?? null);
 
-  return { model: targetModel, effort: targetEffort, contextWindow: picked?.contextWindow ?? null };
+  return {
+    model: targetModel,
+    effort: targetEffort,
+    contextWindow: picked?.contextWindow ?? (to.provider === 'local' ? to.local?.contextWindow ?? null : null),
+  };
 }
 
 export interface HandoverBriefInput {

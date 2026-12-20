@@ -15,7 +15,7 @@ import type {
 } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
 import { Model, shortPath } from '../model';
-import { AccountSignInRow, AddAccountForm } from './accounts';
+import { AccountSignInRow, AddAccountForm, AddLocalAccountForm } from './accounts';
 import type { Run } from './chat';
 import { Own } from './icons';
 
@@ -43,6 +43,7 @@ function defaultFolderFor(provider: Provider, name: string): string {
 
 function accountRealFolder(a: Pick<Account, 'provider' | 'configDir'>, sharing?: AccountSharingState): string {
   if (sharing?.folder) return sharing.folder;
+  if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');
   return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : shortPath(a.configDir ?? '~/.gemini');
 }
 
@@ -54,14 +55,15 @@ function appHandoverIncludes(model: Model, accountId: Id): boolean {
 
 function initialChoicesForAccount(a: Account, model: Model): AccountSharingChoices {
   const s = model.app.setup?.accounts[a.id];
-  const isSecondary = s ? s.isSecondary : a.configDir !== null;
+  const isLocal = a.provider === 'local';
+  const isSecondary = !isLocal && (s ? s.isSecondary : a.configDir !== null);
   const separate = s?.separate === true;
   return {
     settings: !separate && isSecondary ? (s ? s.settings.on : a.shareSettings === true) : false,
     tools: !separate && isSecondary ? (s ? s.tools.on : a.shareSettings === true) : false,
     sessions: !separate && isSecondary && a.provider === 'claude' ? (s ? s.sessions.on : false) : false,
     separate,
-    handover: !separate && appHandoverIncludes(model, a.id),
+    ...(isLocal ? {} : { handover: !separate && appHandoverIncludes(model, a.id) }),
   };
 }
 
@@ -75,14 +77,24 @@ function initialChoicesForQueued(): AccountSharingChoices {
   };
 }
 
-function PlanReviewList({ plans }: { plans: SharingPlan[] }) {
+function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; omitLocal?: boolean }) {
+  const shown = omitLocal ? plans.filter((p) => p.provider !== 'local') : plans;
+  if (shown.length === 0) {
+    return (
+      <p className="note" style={{ margin: '4px 0 0' }}>
+        No files on disk will change.
+      </p>
+    );
+  }
   return (
     <div className="sg-plans">
-      {plans.map((p) => (
+      {shown.map((p) => (
         <section key={p.accountId ?? `new:${p.provider}:${p.accountName}`} className="sg-card">
           <div className="sg-card-head">
-            <strong>{p.accountName}</strong>
-            <code>{p.folder}</code>
+            <div>
+              <strong>{p.accountName}</strong>
+              <code title={p.configDir ?? p.folder}>{p.folder}</code>
+            </div>
           </div>
           {p.ops.length > 0 ? (
             <ul className="sg-ops">
@@ -307,7 +319,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
         name: a.name,
         provider: a.provider,
         folder: accountRealFolder(a, model.app.setup?.accounts[a.id]),
-        isSecondary: model.app.setup?.accounts[a.id]?.isSecondary ?? a.configDir !== null,
+        isSecondary: a.provider !== 'local' && (model.app.setup?.accounts[a.id]?.isSecondary ?? a.configDir !== null),
         sharing: model.app.setup?.accounts[a.id],
         isQueued: false,
       })),
@@ -352,7 +364,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
       <div className="sg-body">
         {step === 0 && (
           <>
-            <p className="note" style={{ marginTop: 0 }}>
+            <p className="note sg-intro">
               Read-only check of the accounts and config folders found on this Mac. Nothing changes on disk until you press Apply and start.
             </p>
             {model.accounts.length === 0 ? (
@@ -381,8 +393,8 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
         {step === 1 && (
           <>
-            <p className="note" style={{ marginTop: 0 }}>
-              Sign into any signed-out account, or queue a new Claude or Gemini folder. Queued folders are created only when you apply in step 4; pressing Sign in creates a bare, unlinked folder first.
+            <p className="note sg-intro">
+              Sign into any signed-out account, queue a new Claude or Gemini folder, or add a local model. Queued folders wait for step 4 (pressing Sign in creates a bare, unlinked folder first); a local model is added right away because its folder is the app's own and holds none of your files.
             </p>
             <div className="sg-list">
               {model.accounts.map((a) => (
@@ -428,7 +440,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
               ))}
             </div>
             <div className="acct-add" style={{ marginTop: 12 }}>
-              {adding ? (
+              {adding === 'local' ? (
+                <AddLocalAccountForm model={model} run={run} onClose={() => setAdding('')} />
+              ) : adding ? (
                 <AddAccountForm provider={adding} model={model} run={run} onQueue={queueAccount} onClose={() => setAdding('')} />
               ) : (
                 <div className="acct-acts">
@@ -437,6 +451,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                   </button>
                   <button type="button" className="btn" onClick={() => setAdding('gemini')}>
                     + Add Gemini account
+                  </button>
+                  <button type="button" className="btn" onClick={() => setAdding('local')}>
+                    + Add local model
                   </button>
                 </div>
               )}
@@ -470,8 +487,8 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                   <section key={item.key} className="sg-card">
                     <div className="sg-card-head">
                       <div>
-                        {item.account ? <Own account={item.account} full /> : <strong>{item.name}</strong>}{' '}
-                        <code>{item.folder}</code>
+                        {item.account ? <Own account={item.account} full /> : <strong>{item.name}</strong>}
+                        <code title={item.account?.configDir ?? item.folder}>{item.folder}</code>
                       </div>
                       <label className="sg-sep">
                         <input
@@ -484,10 +501,16 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                     </div>
                     <p className="note" style={{ margin: '4px 0 8px' }}>
                       {c.separate
-                        ? 'Keep this account\'s files, chats and handovers apart from other accounts.'
-                        : item.isSecondary
-                          ? `Current choices reflect what is on disk in ${item.folder}.`
-                          : `Main ${item.provider === 'claude' ? 'Claude' : 'Gemini'} folder. Other ${item.provider === 'claude' ? 'Claude' : 'Gemini'} folders can link to it.`}
+                        ? item.provider === 'local'
+                          ? 'Keep this local model apart from other accounts (no cross-account messages, moves or small-jobs suggestions).'
+                          : 'Keep this account\'s files, chats and handovers apart from other accounts.'
+                        : item.provider === 'local'
+                          ? 'Local accounts use their own app folder and share no files with ~/.claude or ~/.gemini.'
+                          : item.isSecondary
+                            ? `Current choices reflect what is on disk in ${item.folder}.`
+                            : item.provider === 'gemini'
+                              ? 'Main Gemini folder. Other Gemini folders can link or sync from it.'
+                              : 'Main Claude folder. Other Claude folders can link to it.'}
                     </p>
 
                     {item.isSecondary && (
@@ -503,10 +526,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                             <strong>Settings and rules</strong>
                             {item.sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
                             <small className="note">
-                              Share rules, hooks and instructions with {primaryLabel}.{' '}
                               {item.provider === 'claude'
-                                ? 'Links settings.json, hooks and CLAUDE.md.'
-                                : 'Syncs allow rules, AGENTS.md and rules folders. Safety blocks, sandbox and hooks from ~/.gemini always stay on.'}
+                                ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
+                                : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks from ~/.gemini always stay on.`}
                             </small>
                           </span>
                         </label>
@@ -522,10 +544,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                             <strong>Skills, plugins and tools</strong>
                             {item.sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
                             <small className="note">
-                              Share skills, subagents, plugins and MCP servers with {primaryLabel}.{' '}
                               {item.provider === 'claude'
-                                ? 'Links skills, agents and plugins.'
-                                : 'Syncs mcp_config.json and links plugins, skills and workflows folders.'}
+                                ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
+                                : `Writes mcp_config.json and links plugins, skills and workflows folders from ${primaryLabel}.`}
                             </small>
                           </span>
                         </label>
@@ -550,20 +571,22 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                       </div>
                     )}
 
-                    <div className="sg-opts" style={{ marginTop: item.isSecondary ? 6 : 0 }}>
-                      <label className="sg-chk">
-                        <input
-                          type="checkbox"
-                          disabled={c.separate}
-                          checked={!c.separate && c.handover === true}
-                          onChange={(e) => setChoice(item.key, { handover: e.target.checked })}
-                        />
-                        <span>
-                          <strong>Move chats at a limit</strong>
-                          <small className="note">Continue a limited chat on another ticked account via session copy or summary.</small>
-                        </span>
-                      </label>
-                    </div>
+                    {item.provider !== 'local' && (
+                      <div className="sg-opts" style={{ marginTop: item.isSecondary ? 6 : 0 }}>
+                        <label className="sg-chk">
+                          <input
+                            type="checkbox"
+                            disabled={c.separate}
+                            checked={!c.separate && c.handover === true}
+                            onChange={(e) => setChoice(item.key, { handover: e.target.checked })}
+                          />
+                          <span>
+                            <strong>Move chats at a limit</strong>
+                            <small className="note">Continue a limited chat on another ticked account via session copy or summary.</small>
+                          </span>
+                        </label>
+                      </div>
+                    )}
                   </section>
                 );
               })}
@@ -573,7 +596,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
         {step === 3 && (
           <>
-            <p className="note" style={{ marginTop: 0 }}>
+            <p className="note sg-intro">
               Nothing has been written yet. Pressing Apply and start makes only the changes listed below.
             </p>
             {staleNote && (
@@ -584,7 +607,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
             {planLoading ? (
               <p className="note">Checking folders…</p>
             ) : plans ? (
-              <PlanReviewList plans={plans} />
+              <PlanReviewList plans={plans} omitLocal />
             ) : null}
           </>
         )}
@@ -635,7 +658,8 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
 export function AccountSharingEditor({ a, model, run }: { a: Account; model: Model; run: Run }) {
   const sharing = model.app.setup?.accounts[a.id];
-  const isSecondary = sharing ? sharing.isSecondary : a.configDir !== null;
+  const isLocal = a.provider === 'local';
+  const isSecondary = !isLocal && (sharing ? sharing.isSecondary : a.configDir !== null);
   const primaryLabel = a.provider === 'claude' ? '~/.claude' : '~/.gemini';
   const [choices, setChoices] = useState<AccountSharingChoices>(() => initialChoicesForAccount(a, model));
   const [plan, setPlan] = useState<SharingPlan | null>(null);
@@ -757,8 +781,8 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
               {sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
               <small className="note">
                 {a.provider === 'claude'
-                  ? `settings.json, hooks and CLAUDE.md from ${primaryLabel}.`
-                  : `allow rules, AGENTS.md and rules folders from ${primaryLabel}. Safety blocks, sandbox and hooks stay on.`}
+                  ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
+                  : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks stay on.`}
               </small>
             </span>
           </label>
@@ -775,8 +799,8 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
               {sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
               <small className="note">
                 {a.provider === 'claude'
-                  ? `skills, agents and plugins from ${primaryLabel}.`
-                  : `mcp_config.json, plugins, skills and workflows from ${primaryLabel}.`}
+                  ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
+                  : `Writes mcp_config.json and links plugins, skills and workflows from ${primaryLabel}.`}
               </small>
             </span>
           </label>
@@ -799,20 +823,22 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
         </div>
       )}
 
-      <div className="sg-opts" style={{ marginTop: isSecondary ? 4 : 0 }}>
-        <label className="sg-chk">
-          <input
-            type="checkbox"
-            disabled={choices.separate}
-            checked={!choices.separate && choices.handover === true}
-            onChange={(e) => update({ handover: e.target.checked })}
-          />
-          <span>
-            Move chats at a limit
-            <small className="note">Continue a limited chat on another ticked account.</small>
-          </span>
-        </label>
-      </div>
+      {!isLocal && (
+        <div className="sg-opts" style={{ marginTop: isSecondary ? 4 : 0 }}>
+          <label className="sg-chk">
+            <input
+              type="checkbox"
+              disabled={choices.separate}
+              checked={!choices.separate && choices.handover === true}
+              onChange={(e) => update({ handover: e.target.checked })}
+            />
+            <span>
+              Move chats at a limit
+              <small className="note">Continue a limited chat on another ticked account.</small>
+            </span>
+          </label>
+        </div>
+      )}
 
       {plan && (
         <div style={{ marginTop: 8 }}>

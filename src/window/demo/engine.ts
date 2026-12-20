@@ -2,7 +2,7 @@
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
-import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
+import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
@@ -556,15 +556,56 @@ export class DemoEngine implements Connection {
           name: body.name.trim(),
           look: body.look,
           ...(a.provider === 'gemini' && a.configDir && typeof body.shareSettings === 'boolean' ? { shareSettings: body.shareSettings } : {}),
+          ...(a.provider === 'local' && body.local ? { local: body.local } : {}),
         };
         this.emit({ type: 'account', account });
         return account;
+      }
+      case 'probe_local_url':
+        return {
+          reachable: true,
+          models: [
+            { id: 'qwen3.5:4b', label: 'qwen3.5:4b', efforts: [], contextWindow: 65_536, sizeBytes: 2_800_000_000 },
+            { id: 'lfm3:1.7b', label: 'lfm3:1.7b', efforts: [], contextWindow: 65_536, sizeBytes: 1_100_000_000 },
+          ],
+          loadedModels: [{ name: 'qwen3.5:4b', contextLength: 65_536 }],
+          error: null,
+        };
+      case 'start_fresh_chat': {
+        const c = this.app.chats.find((x) => x.id === body.chatId);
+        if (!c) throw new Error(`No chat ${body.chatId}`);
+        const chat = { ...c, contextTokens: null };
+        this.emit({ type: 'chat', chat });
+        return chat;
       }
       case 'add_account': {
         const name = body.name.trim();
         if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
         if (this.app.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
           throw new Error(`Another account is already called "${name}".`);
+        }
+        if (body.provider === 'local') {
+          const dir = `/Users/demo/.claude-local-${localAccountSlug(name)}`;
+          const account: Account = {
+            id: `acc-${Date.now()}`,
+            name,
+            provider: 'local',
+            configDir: dir,
+            look: { color: 'teal', icon: 'server' },
+            installed: true,
+            signedIn: null,
+            plan: body.local?.kind === 'server' ? 'Server' : 'Ollama',
+            email: null,
+            orgName: null,
+            loginExpiresAt: null,
+            local: body.local ?? null,
+            localStatus: { reachable: true, loadedModels: [], activeTurns: 0, queuedTurns: 0 },
+            models: [{ id: body.local?.defaultModel || 'qwen3.5:4b', label: body.local?.defaultModel || 'qwen3.5:4b', efforts: [], contextWindow: body.local?.contextWindow ?? 65_536 }],
+            cliVersion: '2.1.353',
+            testedVersion: true,
+          };
+          this.emit({ type: 'account', account });
+          return account;
         }
         const removed = this.app.removedAccounts ?? [];
         const isGemini = body.provider === 'gemini';
@@ -843,12 +884,13 @@ export class DemoEngine implements Connection {
     const accounts: Record<Id, AccountSharingState> = { ...(cur?.accounts ?? {}) };
     for (const a of this.app.accounts) {
       if (!accounts[a.id]) {
-        const isSecondary = a.configDir !== null;
+        const isLocal = a.provider === 'local';
+        const isSecondary = !isLocal && a.configDir !== null;
         accounts[a.id] = {
           accountId: a.id,
           isSecondary,
-          folder: a.configDir ?? (a.provider === 'claude' ? '~/.claude' : '~/.gemini'),
-          primaryFolder: a.provider === 'claude' ? '~/.claude' : '~/.gemini',
+          folder: a.configDir ?? (isLocal ? '~/.claude-local' : a.provider === 'claude' ? '~/.claude' : '~/.gemini'),
+          primaryFolder: isLocal ? '' : a.provider === 'claude' ? '~/.claude' : '~/.gemini',
           settings: { on: false, linkedAlready: false },
           tools: { on: false, linkedAlready: false },
           sessions: { on: false, linkedAlready: false },
@@ -882,11 +924,11 @@ export class DemoEngine implements Connection {
         : provider === 'gemini'
           ? `~/.gemini-${geminiAccountSlug(name)}`
           : `~/.claude-${claudeAccountSlug(name)}`;
-      const isSecondary = isNew || existing!.configDir !== null;
+      const isSecondary = provider !== 'local' && (isNew || existing!.configDir !== null);
       const prev = existing ? setup.accounts[existing.id] : undefined;
       const separate = t.choices.separate === true;
-      const settings = !separate && t.choices.settings;
-      const tools = !separate && t.choices.tools;
+      const settings = !separate && provider !== 'local' && t.choices.settings;
+      const tools = !separate && provider !== 'local' && t.choices.tools;
       const sessions = !separate && provider === 'claude' && t.choices.sessions;
       const ops: SharingPlanOp[] = [];
       const primary = provider === 'claude' ? '~/.claude' : '~/.gemini';
@@ -936,11 +978,28 @@ export class DemoEngine implements Connection {
         }
       }
 
+      const prevSeparate = prev?.separate === true;
+      const appHandover = this.app.rules.find((r) => r.scope.level === 'app')?.handover;
+      const prevHandover = !!existing && !!appHandover && appHandover.mode !== 'off' && appHandover.accounts.includes(existing.id);
       const ruleNotes: string[] = [];
-      if (separate) ruleNotes.push('Keep separate: files, messages, opening chats and handover are walled off from other accounts.');
-      else {
-        if (!cross) ruleNotes.push('Chats talking across accounts: off for the whole app.');
-        if (t.choices.handover === true) ruleNotes.push('Move chats at a limit: included in automatic handover.');
+      if (separate !== prevSeparate) {
+        ruleNotes.push(
+          separate
+            ? provider === 'local'
+              ? 'Keep separate: messages, opening chats, moving chats and the small-jobs rule are walled off from other accounts.'
+              : 'Keep separate: files, messages, opening chats and handover are walled off from other accounts.'
+            : 'Keep separate: off (account can talk to other non-separate accounts).',
+        );
+      }
+      if (chatsCrossAccount !== undefined && cross !== setup.chatsCrossAccount) {
+        ruleNotes.push(cross ? 'Chats talking across accounts: on for the whole app.' : 'Chats talking across accounts: off for the whole app.');
+      }
+      if (provider !== 'local' && t.choices.handover !== undefined) {
+        const nextHandover = separate ? false : t.choices.handover;
+        if (nextHandover !== prevHandover) {
+          if (nextHandover) ruleNotes.push('Move chats at a limit: included in automatic handover.');
+          else if (!separate) ruleNotes.push('Move chats at a limit: excluded from automatic handover.');
+        }
       }
       if (isSecondary && provider === 'gemini') {
         ruleNotes.push('Before each chat the safety rules, hooks, .zshenv and .gitconfig are brought up to date from ~/.gemini.');

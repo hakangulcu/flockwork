@@ -252,7 +252,8 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .acct-add{margin:10px 0}
 .acct-removed{margin:12px 0;padding-top:8px;border-top:1px solid var(--line)}.acct-removed h3{margin:0 0 6px}.acct-rem-row{padding:6px 0}
 .auth-box{margin-top:8px;padding:8px 10px;border:1px solid var(--line2);border-radius:6px;background:var(--side)}.auth-box p{margin:0 0 6px;font-size:12.5px}
-.auth-box .chk,.acct-edit .chk{display:flex;flex-direction:row;align-items:flex-start;gap:6px;font-size:12.5px}.auth-box .chk input,.acct-edit .chk input{width:auto;flex:none;margin-top:2px}
+.auth-box .chk,.acct-edit .chk{display:flex;flex-direction:row;align-items:flex-start;gap:6px;font-size:12.5px;color:var(--ink)}.auth-box .chk input,.acct-edit .chk input{width:auto;height:auto;padding:0;flex:none;margin:2px 0 0}
+.auth-box label>div{margin-top:3px;align-items:center}.auth-box label>div input{margin-top:0;min-width:0}
 .auth-term{margin-top:8px;height:200px;overflow:hidden;border-radius:4px;background:#121212;padding:6px 4px 6px 8px}
 .permit pre.writes .add,.permit details.writes .add{color:var(--ok)}.permit pre.writes .del,.permit details.writes .del{color:var(--bad)}
 
@@ -421,6 +422,8 @@ dialog.pal::backdrop{background:rgb(0 0 0/.35)}
 .acct-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .acct-top{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
 .acct-top .own{flex:0 1 auto;min-width:0;overflow:hidden}.acct-plan{flex:0 10 auto;min-width:0;font-size:11.5px;color:var(--soft);overflow:hidden;text-overflow:ellipsis}
+.acct-folder{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--soft)}
+.sg-card .acct-top .own{flex:none;overflow:visible}
 .acct-meta{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;font-size:12px;color:var(--soft);white-space:nowrap}
 .acct-mail,.acct-status{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .acct-lim{flex:none;font-variant-numeric:tabular-nums}.acct-lim .low{color:var(--need)}.acct-lim .out{color:var(--bad)}
@@ -457,16 +460,22 @@ dialog.setup-guide{width:min(660px,calc(100vw - 32px));max-height:min(82vh,720px
 .sg-steps li.active button{border-color:var(--accent);background:var(--pick);color:var(--ink);font-weight:600}
 .sg-steps li.done button{border-color:var(--line2);color:var(--ink)}
 .sg-steps button:disabled{opacity:.55;cursor:default}
-.sg-body{flex:1 1 auto;overflow:auto;padding:14px 18px}
+.sg-body{flex:1 1 auto;overflow-x:hidden;overflow-y:auto;padding:14px 18px}
+.sg-intro{margin:0 0 10px}
 .sg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;border-top:1px solid var(--line);background:var(--side)}
 .sg-list,.sg-plans{display:flex;flex-direction:column;gap:10px}
-.sg-card{padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+.sg-card{padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);min-width:0}
 .sg-global{margin-bottom:12px;background:var(--side)}
-.sg-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.sg-sep{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer}
+.sg-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.sg-card-head>div{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
+.sg-card-head .own,.sg-card-head strong{flex:none;white-space:nowrap}
+.sg-card-head code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--soft)}
+.sg-queued .sg-card-head>div{display:block}
+.sg-sep{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;flex:none;white-space:nowrap}
 .sg-opts{display:flex;flex-direction:column;gap:7px}
-.sg-chk{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;cursor:pointer}
-.sg-chk input{margin-top:3px;flex:none}
+.sg-chk{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--ink);cursor:pointer}
+.sg-chk input,.sg-sep input{width:auto;height:auto;padding:0;margin:3px 0 0;flex:none}
+.sg-sep input{margin:0}
 .sg-chk span{flex:1;min-width:0}
 .sg-chk small{display:block;margin-top:1px}
 .sg-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:600;background:var(--pick);color:var(--accent);vertical-align:middle}
