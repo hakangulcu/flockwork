@@ -168,6 +168,23 @@ export async function remoteBranches(repo: string, remote: string, timeoutMs = L
   return r.out.split('\n').flatMap((l) => l.split('\trefs/heads/')[1] ?? []);
 }
 
+// Fetches the base branch when the remote's has moved; without a remote there is nothing to do. Throws when the remote does
+// not answer. Nothing it runs asks for a password, and it leaves no trace but the fetched branch.
+export async function refreshBase(repo: string, base: string, signal?: AbortSignal): Promise<void> {
+  const remote = await remoteOf(repo, base);
+  if (!remote) return;
+  const env = await quietSsh(repo);
+  const ref = `refs/heads/${base}`;
+  const tracking = `refs/remotes/${remote}/${base}`;
+  const r = await git(repo, ['ls-remote', '--end-of-options', remote, ref], { env, signal, limitMs: LS_REMOTE_TIMEOUT_MS });
+  if (!r.ok) throw new Error(r.err);
+  const tip = r.out.split('\n').find((l) => l.endsWith(`\t${ref}`))?.split('\t')[0];
+  if (!tip || tip === (await git(repo, ['rev-parse', '--verify', '--quiet', tracking])).out) return;
+  const quiet = ['--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules'];
+  const f = await git(repo, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', ...quiet, '--end-of-options', remote, `+${ref}:${tracking}`], { env, signal, limitMs: GIT_LIMITS.fetch });
+  if (!f.ok) throw new Error(f.err);
+}
+
 // Null when `repo` has the branch `base`, locally or on its remote (or is no git repository: repoProblem says
 // so); otherwise why not, with the branches it has.
 export async function baseBranchProblem(repo: string, base: string): Promise<string | null> {
@@ -252,13 +269,18 @@ export interface MadeWorktree {
   notes: { level: 'info' | 'warning'; text: string }[];
 }
 
+// One name for a repository, whichever of its worktrees the path is.
+export async function repoKey(repoPath: string): Promise<string> {
+  const common = await git(repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  return common.ok ? real(common.out) : repoPath;
+}
+
 // Fetches, then makes branch task/<slug> from the newest <remote>/<base> (the local base without a remote)
 // in <root>/<project>/<task>. A taken branch or folder gets a numeric suffix. A missing base throws before
 // anything is made, and a failure after that takes back what this call made. One at a time per repository, whatever
 // projects are in it: a name found free stays free.
 export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
-  const common = await git(spec.repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  const key = common.ok ? real(common.out) : spec.repoPath;
+  const key = await repoKey(spec.repoPath);
   const run = (making.get(key) ?? Promise.resolve()).then(() => makeNext(spec));
   const settled = run.catch(() => {}).then(() => {
     if (making.get(key) === settled) making.delete(key);
@@ -791,25 +813,28 @@ async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Pro
 // Whether `base` has everything that the commits of `head` changed: it holds `head` itself, or merging `head` into it, or
 // into one of its earlier commits, would change nothing. So it also knows a squash or a rebase merge, and one that was
 // edited further or reverted later. Compares whole files: work that differs in a space has not landed.
-export async function landed(repo: string, head: string, base: string, limitMs = GIT_LIMITS.read): Promise<boolean> {
+// `signal` ends it with its reason: half an answer is none.
+export async function landed(repo: string, head: string, base: string, limitMs = GIT_LIMITS.read, signal?: AbortSignal): Promise<boolean> {
   if ((await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', head, base])).ok) return true;
   const fork = (await git(repo, ['merge-base', '--end-of-options', head, base])).out;
   if (!fork) return false;
   // The user's merge drivers could throw `head`'s side away ("ours"): each of them counts as a conflict here.
   const drivers = (await git(repo, ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'])).out.split('\0').filter(Boolean);
   const merge = [...drivers.flatMap((d) => ['-c', `${d}=false`]), 'merge-tree', '--write-tree', '--no-messages'];
-  const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', fork, head], { limitMs })).raw.split('\0').filter(Boolean);
-  const commits = ['log', '--first-parent', '--format=%H %T'];
+  const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', fork, head], { limitMs, signal })).raw.split('\0').filter(Boolean);
+  const commits = ['log', '--first-parent', '--no-show-signature', '--format=%H %T'];
   const now = await git(repo, [...commits, '-n1', '--end-of-options', base]);
   // The commits of the base since then that touched the same files; the newest 200 are enough to look at.
   const before = files.length > 1_000 ? commits : ['--literal-pathspecs', ...commits];
-  const since = await git(repo, [...before, '-n200', `^${head}`, base, '--', ...(files.length > 1_000 ? [] : files)], { limitMs });
+  const since = await git(repo, [...before, '-n200', `^${head}`, base, '--', ...(files.length > 1_000 ? [] : files)], { limitMs, signal });
   for (const line of new Set([...now.out.split('\n'), ...since.out.split('\n')])) {
     const [commit, tree] = line.split(' ');
     if (!commit || !tree) continue;
-    const merged = await git(repo, [...merge, commit, head], { limitMs });
+    signal?.throwIfAborted();
+    const merged = await git(repo, [...merge, commit, head], { limitMs, signal });
     if (merged.ok && merged.out === tree) return true;
   }
+  signal?.throwIfAborted();
   return false;
 }
 

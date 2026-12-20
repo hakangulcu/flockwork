@@ -82,7 +82,7 @@ export class DemoEngine implements Connection {
         ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }
         : t.projectId === 'p-billing'
           ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/retry.ts'] }
-          : { ...shared, way: 'merge', base: 'main', step: 'ready', behind: true };
+          : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : 'ready', behind: !t.merged };
     return this.merges.get(taskId) ?? first;
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
@@ -202,6 +202,7 @@ export class DemoEngine implements Connection {
         if (!c) throw new Error('No such chat.');
         if (c.openElsewhere) throw new Error('This chat is open elsewhere and read only here.');
         this.addTranscript(c.id, { type: 'user_text', text: body.text, from: 'user' });
+        this.updateChat(c.id, { needs: [] });
         if (!HOLD.includes(c.state) || c.state === 'asked_you') this.updateChat(c.id, { state: 'working', unread: false });
         setTimeout(() => {
           this.write(c.id, 'Got it. I am changing course and will report back here.');
@@ -219,14 +220,17 @@ export class DemoEngine implements Connection {
         this.shellOver(body.chatId, 'This is the demo: no command runs here.', 'You ended it');
         return null;
       case 'stop_chat':
-        this.updateChat(body.chatId, { state: 'stopped', waitingFor: null });
+        this.updateChat(body.chatId, { state: 'stopped', waitingFor: null, needs: [] });
+        return null;
+      case 'close_need':
+        this.updateChat(body.chatId, { needs: this.chat(body.chatId)?.needs?.filter((n) => n.id !== body.needId) });
         return null;
       case 'remove_chat': {
         const c = this.chat(body.chatId);
         if (!c) throw new Error('No such chat.');
         for (const k of this.app.chats.filter((x) => x.parentId === c.id)) this.updateChat(k.id, { parentId: c.parentId });
         for (const t of this.app.tasks.filter((x) => x.coderChatId === c.id)) this.emit({ type: 'task', task: { ...t, coderChatId: null } });
-        this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, removedAt: now });
+        this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, needs: [], removedAt: now });
         return null;
       }
       case 'restart_chat': {

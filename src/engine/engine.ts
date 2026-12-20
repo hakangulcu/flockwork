@@ -30,6 +30,7 @@ import {
   type RuleSet,
   type Task,
   type TaskLogEntry,
+  type UserNeed,
   type UserQuestion,
   type TranscriptItem,
   type WindowCommand,
@@ -63,7 +64,7 @@ import { scopeKey, type ChatPid, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type TaskBranch } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -75,6 +76,9 @@ import {
   makeWorktree,
   nestedWorktrees,
   real,
+  refreshBase,
+  remoteOf,
+  repoKey,
   repoProblem,
   runSetup,
   worktreesRoot,
@@ -101,6 +105,11 @@ const words = (text: string) => new Set((text.match(/[\p{L}\p{N}]{2,}/gu) ?? [])
 const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,3}(?![\p{L}\p{N}])/gu, (w) => (/\p{Lu}/u.test(w) && w === w.toUpperCase() ? w : ' ')));
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
+const NEED_CHARS = 300;
+// How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
+// merge; any other one; and at most after looks that failed.
+const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
+const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
 export interface ToolResult {
@@ -276,6 +285,7 @@ export interface EngineOptions {
   accountsFile?: string | null; // shown in Setup
   // How often chats open elsewhere are checked again, so one closed outside the app becomes writable (default 10 s).
   openElsewhereCheckMs?: number;
+  mergeLook?: typeof MERGE_LOOK;
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
@@ -362,6 +372,12 @@ export class Engine {
   // Tasks whose branch is being merged or pushed now. Meanwhile a merge holds back the coder's next turn.
   private readonly landing = new Map<Id, { what: 'merge' | 'push'; stop: AbortController; done: Promise<void> }>();
   private readonly codeChecks = new Map<Id, Promise<void>>(); // one code-branch check at a time per task
+  private readonly making = new Set<Id>(); // projects where git makes a worktree now
+  private readonly mergeLook: typeof MERGE_LOOK;
+  private readonly mergeTimers: NodeJS.Timeout[];
+  private readonly looks = new Map<string, { at: number; fails: number }>(); // the last one per project and base branch
+  private readonly repoKeys = new Map<string, string>(); // repoKey, by path
+  private looking: { stop: AbortController; done: Promise<void> } | null = null; // one at a time, in all projects
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
   private readonly rescan: (() => AccountEntry[]) | null;
@@ -403,6 +419,9 @@ export class Engine {
     this.quietChecked = this.now();
     this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
     this.quietTimer.unref();
+    this.mergeLook = options.mergeLook ?? MERGE_LOOK;
+    this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
+    for (const t of this.mergeTimers) t.unref();
 
     for (const entry of options.accounts) this.addAccount(entry);
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
@@ -708,6 +727,7 @@ export class Engine {
     this.closing = true;
     clearInterval(this.elsewhereTimer);
     clearInterval(this.quietTimer);
+    for (const t of this.mergeTimers) clearInterval(t);
     const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed')]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
@@ -2190,7 +2210,7 @@ export class Engine {
       text = `[Note from the app] ${news}\n\n${text}`;
       if (!shown(r.telling)) this.transcript(chat.id, { type: 'note', text: news });
     }
-    for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.from, ...(q.images ? { images: q.images.refs } : {}) });
+    for (const q of [...restored, d]) if (q.text && !q.shell && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
     this.saveChat(chat);
     try {
@@ -2360,7 +2380,8 @@ export class Engine {
   }
 
   private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null } = {}): void {
-    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text, opts));
+    const needs = by.needs?.length ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${n.what}"`).join(', ')}. Do not ask them again for it.` : '';
+    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, opts));
   }
 
   private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null }): void {
@@ -2677,6 +2698,7 @@ export class Engine {
   private userWord(chat: Chat, r: Runtime, text = ''): void {
     const starts = !!text && !r.inTurn && !r.interrupting && !slashName(text);
     chat.userSpokeAt = this.iso();
+    if (!slashName(text)) chat.needs = []; // no model reads a command, so the chat could not ask again
     for (const key of this.loops.keys()) if (key.split('|').includes(chat.id)) this.loops.delete(key);
     this.letGoOn((p) => p.from.id === chat.id || p.to === chat.id, { to: chat, starts });
   }
@@ -2785,6 +2807,7 @@ export class Engine {
           effort: c.effort,
           state: c.state,
           ...(c.screenWaits ? { waitsForTheUser: c.screenWaits } : c.step ? { doing: `${c.step.text}, for ${span(now - Date.parse(c.step.since))}` } : {}),
+          ...(c.needs?.length ? { needsUser: c.needs.map((n) => n.what) } : {}),
           ...(c.quietSince ? { noSignSince: c.quietSince } : {}),
           project: this.projects.get(c.projectId)?.name ?? 'unknown',
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
@@ -2819,6 +2842,7 @@ export class Engine {
         name: t.name,
         status: this.finishing.has(t.id) ? 'finishing' : t.status,
         branch: t.branch,
+        ...(t.merged ? { merged: true } : {}),
         coder: t.coderChatId ? (this.chats.get(t.coderChatId)?.name ?? null) : null,
       }));
     return { text: JSON.stringify({ chats, limitsLeft, ...cannotRun, tasks }, null, 1) };
@@ -3373,13 +3397,42 @@ export class Engine {
 
   // A task of the caller's project, by id or name, that chats can be opened in.
   private taskOf(caller: Chat, ref: string): Task {
+    const task = this.findTask(caller, ref);
+    if (task.status !== 'open') throw new ToolError(`Task "${task.name}" is ${task.status}: open chats in an open task.`);
+    return task;
+  }
+
+  private findTask(caller: Chat, ref: string): Task {
     const wanted = nameKey(ref);
     const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId);
     const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => nameKey(t.name) === wanted);
     if (!task) throw new ToolError(`No task "${ref}" in your project. list_chats lists the tasks.`);
     if (task.status === 'suggested') throw new ToolError(`Task "${task.name}" is not started yet: the user starts it from the map.`);
-    if (task.status !== 'open') throw new ToolError(`Task "${task.name}" is ${task.status}: open chats in an open task.`);
     return task;
+  }
+
+  // Shows the user what the chat waits for. Nothing in the chat waits on it: their next message to the chat closes it.
+  async toolNeedUser(chatId: Id, args: { what: string; mergeOf?: string }): Promise<ToolResult> {
+    const what = args.what.replace(/\s+/g, ' ').trim().slice(0, NEED_CHARS);
+    if (!what) throw new ToolError('Say in one line what the user has to do or allow.');
+    const task = args.mergeOf ? this.findTask(this.caller(chatId), args.mergeOf) : null;
+    if (task) {
+      await this.noteMerge(task);
+      if (task.merged) return { text: `${task.branch} is in ${task.baseBranch} already, so the user was not asked for it. Go on.` };
+      if (task.status !== 'open' || !task.branch) throw new ToolError(`Task "${task.name}" is ${task.status}, so the app does not look whether its branch is merged. Call need_user without mergeOf.`);
+    }
+    const caller = this.caller(chatId); // asked again: the user may have stopped it meanwhile
+    const same = (n: UserNeed) => n.what === what || (!!task && n.mergeOf === task.id);
+    const shown = caller.needs?.some((n) => n.what === what);
+    caller.needs = [...(caller.needs ?? []).filter((n) => !same(n)), { id: randomUUID(), what, mergeOf: task?.id ?? null, at: this.iso() }];
+    this.saveChat(caller);
+    if (!shown) this.notify(caller, `${caller.name} needs you`, what);
+    return {
+      text:
+        `The user sees now that you need them: "${what}". Finish what you can without it, say in your answer what is missing, and end your turn. ` +
+        (task ? `When ${task.branch} is merged into ${task.baseBranch}, the app starts your next turn with that news. ` : '') +
+        'A message from the user to you closes this: if you still wait for something then, call need_user again.',
+    };
   }
 
   // A suggestion the user starts from the map; with startNow, started at once when the user asked for it in this turn.
@@ -3513,6 +3566,7 @@ export class Engine {
       ...[...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)),
       this.within(Promise.all(this.worktreeQueues.values())),
       this.within(Promise.all([...this.landing.values()].map((l) => l.done))),
+      this.within(this.endLook()),
     ]);
   }
 
@@ -3556,6 +3610,8 @@ export class Engine {
   private startTask(task: Task): Promise<Task> {
     const run = (this.worktreeQueues.get(task.projectId) ?? Promise.resolve()).then(async () => {
       const project = this.project(task.projectId);
+      this.making.add(project.id);
+      await this.endLook();
       const made = await makeWorktree({
         repoPath: project.repoPath,
         projectName: project.name,
@@ -3563,7 +3619,7 @@ export class Engine {
         baseBranch: task.baseBranch,
         root: this.worktreesDir,
         signal: this.quitting.signal,
-      });
+      }).finally(() => this.making.delete(project.id));
       task.status = 'open';
       task.worktreePath = made.path;
       task.branch = made.branch;
@@ -3681,14 +3737,20 @@ export class Engine {
       // Checked again: a chat may have written something until it stopped.
       const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
+      await this.noteMerge(task); // Finish has fetched: who waits for the merge goes on, if it is there
       const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
       if (out?.removed) {
         task.worktreePath = null;
         task.codeWorktreePath = null;
       }
-      task.status = 'done';
-      this.taskLog(task, 'info', text);
-      this.saveTask(task);
+      this.store.atomic(() => {
+        task.status = 'done';
+        this.taskLog(task, 'info', text);
+        this.saveTask(task);
+        for (const { chat } of this.closeMergeNeeds(task)) {
+          this.newMessage({ from: 'app', to: chat.id, kind: 'note', text: `The user finished the task "${task.name}". As far as the app knows, ${task.branch} was not merged into ${task.baseBranch}; you waited for that merge.`, status: 'queued' });
+        }
+      });
       return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
       this.checking.delete(task.id);
@@ -3701,6 +3763,7 @@ export class Engine {
     await this.codeChecks.get(task.id);
     const project = this.project(task.projectId);
     if (!task.worktreePath) return { removed: false, text: 'The task had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
+    await this.endLook();
     const out = await finishWorktree({
       repoPath: project.repoPath,
       worktreePath: task.worktreePath,
@@ -3769,11 +3832,144 @@ export class Engine {
     await this.codeChecks.get(task.id);
     const state = await mergeState(this.branchOf(task));
     state.running = this.landing.get(task.id)?.what ?? null;
+    if (!state.running) await this.noteMerge(task);
+    if (state.step === 'empty' && task.merged) state.step = 'landed';
     const busy = this.coderBusy(task) ?? (this.setups.has(task.id) ? 'the setup command still runs' : null);
     if (busy && ['ready', 'conflict', 'blocked'].includes(state.step)) {
       return { ...state, step: 'blocked', blocker: { text: busy, items: [], fix: 'This goes on once it is done.', ask: null } };
     }
     return state;
+  }
+
+  // Asks git again whether the base has the task's work, as far as it is known here, and tells who has to know. True: there
+  // is work of its own that the base does not have. Throws when `signal` ends it.
+  private async noteMerge(task: Task, signal?: AbortSignal): Promise<boolean> {
+    if (task.status !== 'open' || !task.worktreePath || !task.branch) return false;
+    const branch = this.branchOf(task);
+    const { work, merged } = await mergedWork(branch, signal);
+    const { merged: was, toldMerge } = task;
+    const told = !!work && !!toldMerge && (await holds(branch.repoPath, toldMerge, work));
+    if (!work || this.closing || this.tasks.get(task.id) !== task || task.merged !== was) return false;
+    if (merged && !told) this.store.atomic(() => this.tellMerged(task, work));
+    else if (merged && !was) {
+      // What came after that merge was dropped: no news, and not what a chat may wait for since.
+      task.merged = { head: work, at: this.iso() };
+      this.saveTask(task);
+    } else if (!merged && was && !told) {
+      task.merged = null; // it went on since
+      this.saveTask(task);
+    }
+    return !merged;
+  }
+
+  // The chats that wait for this merge go on now; the coder and its lead read it with their next turn. Kept with the task
+  // first, so each merge is told once.
+  private tellMerged(task: Task, head: string): void {
+    const said = `${task.branch} was merged into ${task.baseBranch}.`;
+    task.merged = { head, at: this.iso() };
+    task.toldMerge = head;
+    this.taskLog(task, 'info', said);
+    this.saveTask(task);
+    const waited = this.closeMergeNeeds(task);
+    for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
+    const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
+    for (const id of [coder?.id, coder?.parentId]) {
+      if (id && this.chats.has(id) && !waited.some((w) => w.chat.id === id)) this.newMessage({ from: 'app', to: id, kind: 'note', text: said, status: 'queued' });
+    }
+  }
+
+  private closeMergeNeeds(task: Task): { chat: Chat; what: string }[] {
+    return [...this.chats.values()].flatMap((chat) => {
+      const need = chat.needs?.find((n) => n.mergeOf === task.id);
+      if (!need) return [];
+      chat.needs = chat.needs!.filter((n) => n !== need);
+      this.saveChat(chat);
+      return [{ chat, what: need.what }];
+    });
+  }
+
+  // Looks for tasks whose branch was merged elsewhere, on the remote or by hand. The user's own actions go first: a look
+  // ends for them (endLook), and none starts where one runs.
+  private lookForMerges(): void {
+    if (this.looking || this.closing) return;
+    const stop = new AbortController();
+    const done = this.lookAtBases(stop.signal)
+      .catch((err: unknown) => void (stop.signal.aborted || this.log(`looking for merges failed: ${appError(err)}`)))
+      .finally(() => (this.looking = null));
+    this.looking = { stop, done };
+  }
+
+  private async endLook(): Promise<void> {
+    this.looking?.stop.abort(new Error('something else goes first'));
+    await this.looking?.done;
+  }
+
+  // One that is ended leaves nothing behind: the next look takes it up.
+  private async lookAtBases(signal: AbortSignal): Promise<void> {
+    const repos = new Map<Id, string>(); // several projects may be in one repository
+    for (const p of this.projects.values()) repos.set(p.id, await this.repoOf(p.repoPath));
+    const groups = new Map<string, Task[]>();
+    for (const t of this.tasks.values()) {
+      if (t.status !== 'open' || !t.worktreePath || !t.branch || !repos.has(t.projectId)) continue;
+      const key = `${repos.get(t.projectId)} ${t.baseBranch}`;
+      groups.set(key, [...(groups.get(key) ?? []), t]);
+    }
+    for (const [key, tasks] of groups) {
+      signal.throwIfAborted();
+      const { projectId, baseBranch } = tasks[0]!;
+      const repo = this.projects.get(projectId)?.repoPath;
+      const acting = [...this.tasks.values()].filter((t) => [this.landing, this.checking, this.finishing].some((x) => x.has(t.id))).map((t) => t.projectId);
+      if (!repo || [...this.making, ...acting].some((id) => repos.get(id) === repos.get(projectId))) continue;
+      const last = this.looks.get(key) ?? { at: -Infinity, fails: 0 };
+      const waitedFor = [...this.chats.values()].some((c) => c.needs?.some((n) => tasks.some((t) => t.id === n.mergeOf)));
+      const every = waitedFor ? this.mergeLook.waitingMs : this.mergeLook.usualMs;
+      const due = last.at + Math.max(every, Math.min(MERGE_LOOK_MAX_MS, every * 2 ** last.fails));
+      if (this.now() < due - this.mergeLook.waitingMs / 2) continue; // the timer is never quite on time
+
+      const open: Task[] = []; // only with such a task is the remote asked
+      for (const t of tasks) if (await this.noteMerge(t, signal)) open.push(t);
+      let { fails } = last;
+      if (open.length && (await remoteOf(repo, baseBranch))) {
+        try {
+          await refreshBase(repo, baseBranch, signal);
+          fails = 0;
+        } catch (err) {
+          signal.throwIfAborted();
+          if (!fails++) {
+            this.log(`the remote of project ${short(projectId)} could not be asked whether tasks were merged; trying less often: ${factsIn(String(err), 'kept nowhere')}`);
+          }
+        }
+        signal.throwIfAborted();
+        if (!fails) for (const t of open) await this.noteMerge(t, signal);
+      }
+      this.looks.set(key, { at: this.now(), fails });
+    }
+  }
+
+  private async repoOf(repoPath: string): Promise<string> {
+    const known = this.repoKeys.get(repoPath) ?? (await repoKey(repoPath));
+    if (known !== repoPath) this.repoKeys.set(repoPath, known); // else git could not say
+    return known;
+  }
+
+  // Starts a turn of the chat on something the user did in the app or on the remote. One that cannot run now (stopped, at
+  // its limit, its task done, its account banned or signed out) reads it on its next turn instead.
+  private wake(chat: Chat, text: string): void {
+    const account = this.accountOf(chat);
+    const cannot =
+      chat.state === 'stopped' ||
+      chat.openElsewhere ||
+      this.doneText(chat) ||
+      this.limitText(chat) ||
+      accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) ||
+      this.cannotRun(account) ||
+      (!this.runtime(chat.id).proc && !existsSync(chat.cwd));
+    if (cannot) {
+      this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, status: 'queued' });
+      return;
+    }
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', byApp: true });
+    this.deliver(chat, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id, byApp: true });
   }
 
   // Runs a merge, a push or the end of a merge, one at a time per task and one merge at a time per project. Where the
@@ -3789,6 +3985,8 @@ export class Engine {
     let failure: Error | null = null;
     let said: string | null = null;
     try {
+      await this.endLook();
+      stop.signal.throwIfAborted();
       said = await run(branch, stop.signal);
     } catch (err) {
       failure = err instanceof Error ? err : new Error(String(err));
@@ -3824,7 +4022,9 @@ export class Engine {
       if (changed) return changed;
       signal.throwIfAborted();
       await mergeTask(branch, state.at, { signal });
-      return `Merged ${branch.branch} into ${branch.baseBranch}.`;
+      // Said here, as git alone could not tell it of work that only came in from another branch.
+      if (!this.closing) this.store.atomic(() => this.tellMerged(task, state.at.head));
+      return null;
     });
   }
 
@@ -4026,7 +4226,7 @@ export class Engine {
   private saidInTurn(chat: Chat, r: Runtime, d: Delivery): void {
     this.transcript(chat.id, { type: 'user_text', text: d.text, from: 'user', ...(d.images ? { images: d.images.refs } : {}) });
     r.turnFor = 'user';
-    this.userSpoke(chat, r);
+    this.userSpoke(chat, r, d.text);
   }
 
   // A CLI takes a message only between tool calls: the asks it waits on become tickets, so it reads the message now.
@@ -4051,9 +4251,9 @@ export class Engine {
   }
 
   // The user said something that its running turn reads.
-  private userSpoke(chat: Chat, r: Runtime): void {
+  private userSpoke(chat: Chat, r: Runtime, text = ''): void {
     r.userSpokeLast = true;
-    this.userWord(chat, r);
+    this.userWord(chat, r, text);
     this.saveChat(chat);
   }
 
@@ -4096,6 +4296,7 @@ export class Engine {
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
     chat.state = 'stopped';
     chat.stoppedAt = this.iso();
+    chat.needs = [];
     this.store.atomic(() => {
       this.leaveAsks(chat, r, 'stopped');
       this.failPending(chat.id, why);
@@ -4335,6 +4536,15 @@ export class Engine {
     }
     this.updateWaiting(from.id);
 
+    // The heir goes on with the job, so it hears the merges the old master waits for. What else that needs is its own.
+    const merges = (from.needs ?? []).filter((n) => n.mergeOf);
+    if (merges.length) {
+      from.needs = from.needs!.filter((n) => !n.mergeOf);
+      this.saveChat(from);
+      to.needs = [...(to.needs ?? []), ...merges.filter((n) => !to.needs?.some((o) => o.mergeOf === n.mergeOf))];
+      this.saveChat(to);
+    }
+
     const names = team.map((c) => `"${c.name}"`).join(', ');
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
     const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
@@ -4354,13 +4564,13 @@ export class Engine {
     // The job goes with the role: what the user asked the old master from the message whose turn formed this team (its
     // last message before the first child), and everything after (else its last few messages); and its last report.
     const teamSince = team.map((c) => c.createdAt).sort()[0];
-    const asked = this.store.lastMessagesTo(from.id, 'user', 5);
+    const asked = this.store.lastMessagesTo(from.id, 'user', 5).filter((m) => !m.byApp);
     // (at <=: the first child can be made in the same millisecond as the message.)
     const formed = teamSince ? asked.map((m) => m.at <= teamSince).lastIndexOf(true) : -1;
     const sinceTeam = teamSince ? asked.slice(Math.max(formed, 0)) : [];
     const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
     const report = this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
-    if (team.length || job.length || others.length) {
+    if (team.length || job.length || others.length || merges.length) {
       this.newMessage({
         from: 'app',
         to: to.id,
@@ -4375,6 +4585,7 @@ export class Engine {
               ]
             : []),
           ...(others.length ? [`"${from.name}" also asked chats that it does not manage:\n${others.map(line).join('\n')}`] : []),
+          ...(merges.length ? [`You wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.`] : []),
           ...(job.length ? [`The user asked "${from.name}":\n${job.join('\n')}`] : []),
           ...(report ? [`Its last report: ${quote(report, 1000)}`] : []),
           `Texts cut with … are whole in "${from.name}"'s chat. Continue the job from here.`,
@@ -4390,7 +4601,7 @@ export class Engine {
       }
       const now = `[Note from the app] ${text}`;
       const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text });
-      this.transcript(c.id, { type: 'user_text', text: now, from: 'user' });
+      this.transcript(c.id, { type: 'user_text', text: now, from: 'app' });
       r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
       r.proc.sendNow(now);
       return true;
@@ -4557,26 +4768,12 @@ export class Engine {
           const started = await this.startTask({ ...task, log: [...task.log] });
           const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
           if (by) {
-            // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it. A chat that
-            // cannot run now (stopped, at its limit, its task done, its account banned or signed out) reads it on its
-            // next turn instead.
-            const text =
+            // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it.
+            this.wake(
+              by,
               `The user started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
-              'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.';
-            const r = this.runtime(by.id);
-            const blocked =
-              by.state === 'stopped' ||
-              this.doneText(by) ||
-              this.limitText(by) ||
-              accountRefusal(this.rulesFor(by.projectId, by.taskId), this.accountOf(by)) ||
-              this.cannotRun(this.accountOf(by)) ||
-              (!r.proc && !existsSync(by.cwd));
-            if (blocked) {
-              this.newMessage({ from: 'app', to: by.id, kind: 'note', text, status: 'queued' });
-            } else {
-              const message = this.newMessage({ from: 'user', to: by.id, kind: 'user', text, status: 'queued', byApp: true });
-              this.deliver(by, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id, byApp: true });
-            }
+                'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
+            );
           }
           return { ...started };
         } finally {
@@ -4723,6 +4920,12 @@ export class Engine {
       case 'stop_task': {
         this.task(cmd.taskId); // throws when it is not in the app
         await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId).map((c) => this.stopChat(c)));
+        return null;
+      }
+      case 'close_need': {
+        const chat = this.chat(cmd.chatId);
+        chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
+        this.saveChat(chat);
         return null;
       }
       case 'set_model':

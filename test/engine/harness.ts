@@ -11,7 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
 import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
-import { Engine } from '../../src/engine/engine.js';
+import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
 
@@ -339,6 +339,8 @@ export async function startHarness(
     interruptMs?: number;
     limitRetryMs?: number;
     loopMessages?: number;
+    mergeLook?: EngineOptions['mergeLook'];
+    log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
@@ -375,6 +377,8 @@ export async function startHarness(
     interruptMs: opts.interruptMs,
     limitRetryMs: opts.limitRetryMs,
     loopMessages: opts.loopMessages,
+    mergeLook: opts.mergeLook,
+    log: opts.log,
     now: opts.now,
     worktreesDir: worktrees,
     home: dataDir,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../shared/protocol';
-import { exchanges, gist, readIncoming } from './exchanges';
+import { appWords, exchanges, gist, readIncoming, senderOf } from './exchanges';
 
 const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message> = {}): Message => ({
   id,
@@ -16,6 +16,11 @@ const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message>
 });
 
 describe('exchanges', () => {
+  it('a message that the app wrote in the name of the user is from the app', () => {
+    expect([senderOf(msg('m', 'user', 1, { from: 'user' })), senderOf(msg('m', 'user', 1, { from: 'user', byApp: true })), senderOf(msg('q', 'ask', 1))]).toEqual(['user', 'app', 'a']);
+    expect(appWords('[From the app] x was merged.')).toBe('x was merged.');
+  });
+
   it('an ask and its answer are one entry, placed by the last thing that happened', () => {
     const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' }), msg('n', 'note', 6, { status: 'dropped' })]);
     expect(list.map((e) => [e.id, e.ask?.id, e.answer?.id, e.state])).toEqual([

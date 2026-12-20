@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
-import { readIncoming } from '../exchanges';
+import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, inputText, knowsParts, shortPath, wantsTo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
@@ -115,6 +115,18 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
 }
 
 // Instead of an empty transcript: what the chat was given while its CLI still starts.
+// What the chat said it waits for. A message to it closes these too; Done closes one without a word to the chat.
+export function Needs({ c, run }: { c: Chat; run: Run }) {
+  return c.needs?.map((n) => (
+    <div key={n.id} className="ro" role="status">
+      <button className="mini" title="Takes this away. The chat gets no message: write to it when it should go on." onClick={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
+        Done
+      </button>
+      Needs you: {n.what}
+    </div>
+  ));
+}
+
 export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loading?: boolean }) {
   if (c.lastTurnAt) return <p className="note">{loading ? 'Loading the chat…' : 'No messages yet.'}</p>;
   const given = model.messages.filter((m) => m.to === c.id && (m.kind === 'user' || m.kind === 'ask' || m.kind === 'tell'));
@@ -122,9 +134,9 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
   return (
     <>
       {given.map((m) => (
-        <div key={m.id} className={m.from === 'user' ? 'row you' : 'row in'}>
+        <div key={m.id} className={senderOf(m) === 'user' ? 'row you' : 'row in'}>
           <div className="who">
-            <b>{m.from === 'user' ? 'You' : (model.named(m.from)?.name ?? 'A closed chat')}</b>
+            <b>{senderOf(m) === 'user' ? 'You' : m.byApp ? 'App' : (model.named(m.from)?.name ?? 'A closed chat')}</b>
           </div>
           <div className="txt">{m.text}</div>
         </div>
@@ -590,7 +602,7 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
 export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c: Chat; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
   const a = f && model.account(f.accountId);
-  const m = useMemo(() => readIncoming(text, f?.name), [text, f?.name]);
+  const m = useMemo(() => readIncoming(from === 'app' ? appWords(text) : text, f?.name), [text, from, f?.name]);
   return (
     <div className="row in" style={{ '--c': a && accColor(a) } as React.CSSProperties}>
       <div className="who">
@@ -604,7 +616,7 @@ export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c
             {f.name}
           </button>
         ) : (
-          <b>{f?.name ?? 'A closed chat'}</b>
+          <b>{f?.name ?? (from === 'app' ? 'App' : 'A closed chat')}</b>
         )}
         <span>
           {m.how === 'answer' ? 'answered' : 'wrote'}

@@ -3,7 +3,7 @@ import { mapLines, workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { Icon, Own, accColor } from '../components/icons';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, inputText, isQuiet, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
+import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, tok, writePreview, type Pending, isWorking } from '../model';
 import { mapRoom } from '../state/sizes';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 
@@ -359,6 +359,11 @@ export function MapView(props: MapProps) {
               </span>
             )}
           </span>
+          {task.merged && (
+            <button className="mini merged" title={`Its work is in ${task.baseBranch}. Open the task to finish it.`} onClick={guard(() => props.onPickTask(r.t))}>
+              Merged
+            </button>
+          )}
           <span className="tok" title="Tokens in context now">
             {tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}
           </span>
@@ -548,7 +553,7 @@ function ChatNode(props: {
   const info = model.infoOf(c);
   const k = model.kids(c.id).filter((x) => model.live(x)).length;
   const bad = c.state === 'crashed' || c.state === 'account_limit';
-  const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) || restsOnYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}

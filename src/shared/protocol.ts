@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 18;
 
 /* ---------- basics ---------- */
 
@@ -122,6 +122,9 @@ export interface Task {
   reason: string | null; // for status 'suggested': why
   log: TaskLogEntry[]; // oldest first
   createdAt: IsoTime;
+  // Its work is in the base branch: up to `head`, the last commit of its own. Null or missing: not, or not any more as it went on.
+  merged?: { head: string; at: IsoTime } | null;
+  toldMerge?: string; // the last `head` whose merge the chats heard of: it is told once, also when the mark comes back
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -210,6 +213,15 @@ export interface ChatCard {
   asksUserFirst: string; // what it never does without the user, whatever another chat says
 }
 
+// Something a chat waits for that only the user can do or allow (need_user). It stands beside the chat's state, until the
+// user writes to the chat, closes it, or stops the chat.
+export interface UserNeed {
+  id: Id;
+  what: string; // one line, in the chat's words
+  mergeOf: Id | null; // the task whose branch it waits to see merged: the app then wakes the chat
+  at: IsoTime;
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -245,6 +257,7 @@ export interface Chat {
   // What the user has to do on that screen before the CLI starts or a message can go in, e.g. answer whether the folder
   // is trusted. Null or missing: nothing.
   screenWaits?: string | null;
+  needs?: UserNeed[]; // oldest first. Missing: none
   card: ChatCard;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -309,7 +322,7 @@ export interface Message {
   // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
   summary?: string | null;
   images?: ImageRef[]; // from the user: pasted with it
-  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click)
+  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   at: IsoTime;
 }
 
@@ -333,7 +346,7 @@ export interface PairCount {
 /* ---------- transcript: side panel and full-size chat view ---------- */
 
 export type TranscriptItem =
-  | { type: 'user_text'; text: string; from: Id | 'user'; images?: ImageRef[] }
+  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[] }
   | { type: 'assistant_text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
@@ -556,6 +569,7 @@ export type WindowCommandBody =
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
+  | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
   // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
   // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
@@ -588,5 +602,5 @@ export interface EngineReady {
 
 /* ---------- the tools every chat gets from the app's MCP server ---------- */
 
-export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task'] as const;
+export const CHAT_TOOLS = ['list_chats', 'ask', 'ask_many', 'tell', 'interrupt', 'open_chat', 'new_task', 'need_user'] as const;
 export type ChatTool = (typeof CHAT_TOOLS)[number];

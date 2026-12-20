@@ -79,7 +79,7 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
   }
   switch (m.step) {
     case 'empty':
-      return <Box title={`Nothing to ${m.way} yet`} text={`${m.branch} has no commit of its own.`} />;
+      return <Box title={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} />;
     case 'blocked':
       return (
         <Box kept title={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix}>
@@ -105,7 +105,7 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
         </Box>
       );
     case 'landed':
-      return <Box title={`${m.branch} is in ${m.base}`} text="Finish the task when you are done with it." />;
+      return <Box title={`${m.branch} is in ${m.base}`} text="Finish task, below, closes it when you are done with it." />;
     case 'ready':
     case 'pushed': {
       const push = m.way === 'push';

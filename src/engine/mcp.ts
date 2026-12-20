@@ -22,7 +22,7 @@ const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 // Claude's CLI (2.1.352) runs the MCP calls of one step one after another, unless a tool says it only reads: then they run
 // side by side. Without the mark a chat that asks two chats at once starts the second only when the first has answered,
 // and cannot answer a question that comes between. None of the marked tools changes files; the order of the others matters.
-const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'ask_many', 'tell'];
+const SIDE_BY_SIDE: readonly ChatTool[] = ['list_chats', 'ask', 'ask_many', 'tell', 'need_user'];
 
 const askArgs = z.object({
   chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),
@@ -38,9 +38,9 @@ const TOOLS = {
   list_chats: {
     description:
       'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
-      'whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
+      'what it waits for the user to do (needsUser), whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
       '("not known yet" until the account has run a turn), the accounts that cannot run chats now and why, ' +
-      'and the tasks of your project (id, name, status, branch, coder): open_chat with taskId opens a chat in one.',
+      'and the tasks of your project (id, name, status, branch, whether it is merged, coder): open_chat with taskId opens a chat in one.',
     schema: z.object({}),
   },
   ask: {
@@ -109,6 +109,16 @@ const TOOLS = {
         .describe("Start it at once instead of suggesting it; honoured only when the last message you got is the user's own"),
     }),
   },
+  need_user: {
+    description:
+      'Show the user that you cannot go on without them: a permission only they can give, a merge, a sign-in, a decision. They see it on the map and get a notification; ' +
+      'your answer to another chat does not reach them. It returns at once, so finish what you can and end your turn. ' +
+      'With mergeOf the app looks for the merge by itself and starts your next turn when it is there: never wait or check for it yourself.',
+    schema: z.object({
+      what: z.string().min(1).describe('One short line for the user, in the language they write in, on what they have to do or allow, e.g. "Merge the pull request of the parser task"'),
+      mergeOf: z.string().min(1).optional().describe('When you wait for the branch of a task of your project to be merged: that task, by id or name from list_chats'),
+    }),
+  },
 } satisfies Record<ChatTool, { description: string; schema: z.ZodObject }>;
 
 // The schema a call is checked with: a summary that is missing or odd becomes null, and the window falls back to the
@@ -156,6 +166,8 @@ async function runTool(engine: Engine, chatId: string, token: string, name: stri
         return engine.toolOpenChat(chatId, args);
       case 'new_task':
         return await engine.toolNewTask(chatId, args);
+      case 'need_user':
+        return await engine.toolNeedUser(chatId, args);
     }
   } catch (err) {
     if (err instanceof ToolError) return { text: err.message, isError: true };
