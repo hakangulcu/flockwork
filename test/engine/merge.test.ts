@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
+import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
 import { makeWorktree } from '../../src/engine/worktrees.js';
-import { git, makeRepo } from './harness.js';
+import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
 vi.setConfig({ testTimeout: 60_000 }); // each test runs many git commands, slow ones on a busy machine
 
@@ -281,6 +281,66 @@ describe('without a remote', () => {
     hook('post-merge', 'sleep 30'); // the base has moved by then
     await merge({ limits: { write: 1_000 } });
     expect([(await mergeState(t)).step, clean(repo)]).toEqual(['landed', true]);
+  });
+});
+
+describe('whether the work of the branch is merged', () => {
+  const baseWentOn = () => {
+    pushFromElsewhere(origin, root, 'base.txt');
+    git(t.worktreePath, 'fetch', '-q', 'origin', 'main');
+  };
+  const squashed = () => {
+    const there = mkdtempSync(path.join(root, 'github-'));
+    git(there, 'clone', '-q', origin, '.');
+    git(there, 'fetch', '-q', repo, t.branch);
+    git(there, 'merge', '-q', '--squash', 'FETCH_HEAD');
+    git(there, 'commit', '-q', '-m', 'the task (#1)');
+    git(there, 'push', '-q', 'origin', 'HEAD:main');
+    git(t.worktreePath, 'fetch', '-q', 'origin');
+  };
+  const revert = () => git(t.worktreePath, 'revert', '--no-edit', 'HEAD');
+
+  it.each<[string, () => unknown]>([
+    ['an empty commit', () => git(t.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'start')],
+    ['a commit and its revert, also around a merge of the base', () => (commit(t.worktreePath, 'a.txt'), baseWentOn(), git(t.worktreePath, 'merge', '-q', '--no-edit', 'FETCH_HEAD'), git(t.worktreePath, 'rm', '-q', 'a.txt'), git(t.worktreePath, 'commit', '-q', '-m', 'drop it'))],
+    ['the base by FETCH_HEAD', () => (baseWentOn(), git(t.worktreePath, 'merge', '-q', 'FETCH_HEAD'))],
+    ['the base by its upstream', () => (baseWentOn(), git(t.worktreePath, 'branch', '-q', '-u', 'origin/main'), git(t.worktreePath, 'pull', '-q', '--ff-only'))],
+    ['the base in a merge commit', () => (baseWentOn(), git(t.worktreePath, 'merge', '-q', '--no-ff', '--no-edit', 'FETCH_HEAD'))],
+  ])('no: there is only %s', async (_name, act) => {
+    await start('x', true);
+    act();
+    expect((await mergedWork(t)).merged).toBe(false);
+    expect(['empty', 'ready']).toContain((await mergeState(t)).step);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['the branch was reset to the base', () => git(t.worktreePath, 'reset', '-q', '--hard', 'origin/main')],
+    ['the branch took the base in', () => git(t.worktreePath, 'merge', '-q', '--no-edit', 'origin/main')],
+    ['what came after it was reverted', () => (commit(t.worktreePath, 'b.txt'), revert())],
+  ])('yes, seen late too, once it was squashed and %s; the branch log shows signatures', async (_name, act) => {
+    await start('x', true);
+    const signer = path.join(root, 'signer');
+    writeFileSync(signer, '#!/bin/sh\ncat >/dev/null\necho "[GNUPG:] SIG_CREATED " >&2\necho signed\n', { mode: 0o755 });
+    for (const [k, v] of [['gpg.program', signer], ['commit.gpgSign', 'true'], ['log.showSignature', 'true']]) git(repo, 'config', k!, v!);
+    commit(t.worktreePath, 'a.txt');
+    const work = at(t.branch);
+    expect(await mergedWork(t)).toEqual({ work, merged: false });
+    squashed();
+    act();
+    expect(await mergedWork(t)).toEqual({ work, merged: true });
+  });
+
+  it('a commit that was dropped before the merge does not hide it', async () => {
+    await start('x', true);
+    commit(t.worktreePath, 'a.txt');
+    const work = at(t.branch);
+    commit(t.worktreePath, 'b.txt');
+    git(t.worktreePath, 'reset', '-q', '--hard', 'HEAD~1');
+    expect(await mergedWork(t)).toEqual({ work, merged: false });
+    squashed();
+    // Ended half way, it says nothing, and remembers nothing.
+    await expect(mergedWork(t, AbortSignal.abort(new Error('the user goes first')))).rejects.toThrow('the user goes first');
+    expect(await mergedWork(t)).toEqual({ work, merged: true });
   });
 });
 

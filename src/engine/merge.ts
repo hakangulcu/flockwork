@@ -34,7 +34,7 @@ const tail = (said: string) =>
     .join('\n');
 
 const commitOf = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).out;
-const holds = async (repo: string, ref: string, commit: string) => (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', commit, ref])).ok;
+export const holds = async (repo: string, ref: string, commit: string) => (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', commit, ref])).ok;
 
 // What a merge of two commits gives, without touching anything: its tree when it is clean, the files in conflict, or why
 // git could not say (one before 2.38 cannot).
@@ -138,37 +138,76 @@ export function compareLink(remoteUrl: string, base: string, branch: string): st
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();
-async function hasLanded(repo: string, { head, base }: MergeCommits): Promise<boolean> {
+async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
   const key = `${head} ${base}`;
-  if (!landedBefore.has(key)) landedBefore.set(key, await landed(repo, head, base, GIT_LIMITS.write));
+  if (!landedBefore.has(key)) landedBefore.set(key, await landed(repo, head, base, GIT_LIMITS.write, signal));
   return landedBefore.get(key)!;
 }
 
-// The last commit of the branch's own, by the branch's log; null when it has none: it was only made, reset, or moved along
-// with its base. (A branch that took the base's commits is in the base too, and no work of it was merged.)
-async function ownWork(t: TaskBranch, base: string): Promise<string | null> {
-  const log = (await git(t.repoPath, ['log', '-g', '--format=%H %gs', `refs/heads/${t.branch}`])).out.split('\n');
-  const bases = [t.baseBranch, base, `refs/heads/${t.baseBranch}`, `refs/remotes/${base}`];
-  const own = log.slice(0, -1).find((line) => {
-    const [, commit, how] = /^(\w+) ?(.*)$/.exec(line)!;
-    if (/^(reset|branch): /.test(how!)) return false;
-    const onto = /\(finish\).* onto (\w+)$/.exec(how!); // a rebase that left nothing of the branch's own
-    if (onto) return onto[1] !== commit;
-    const from = /^(?:merge|pull) ([^:]*):/.exec(how!);
-    return !from?.[1]!.split(' ').some((word) => bases.includes(word));
-  });
-  return own?.split(' ')[0] ?? null;
+// How a commit came onto the branch, by the branch's log: made there, or (null) moved to, as by a fast-forward or a reset.
+// `onto` is what a merge took in or a rebase went onto. A line git does not write like this counts as moved to.
+interface Step {
+  commit: string;
+  tree: string;
+  made: { onto: string | null } | null;
 }
 
-// Whether the base has the branch's own work, and up to which commit. What is uncommitted in the worktree says nothing
-// here. Reads only, and asks no remote.
-export async function mergedWork(t: TaskBranch): Promise<{ work: string | null; merged: boolean }> {
-  const { base, baseRef } = await baseOf(t);
-  const at = { head: await commitOf(t.repoPath, `refs/heads/${t.branch}`), base: await commitOf(t.repoPath, baseRef) };
-  const work = at.head && at.base ? await ownWork(t, base) : null;
-  // Also the work itself: a reset may have dropped it from the branch.
-  const merged = !!work && (await hasLanded(t.repoPath, at)) && (work === at.head || (await hasLanded(t.repoPath, { ...at, head: work })));
-  return { work, merged };
+function stepOf(line: string): Step {
+  const [commit = '', tree = '', parents = '', how = ''] = line.split('\t');
+  const rebased = /^(?:rebase|pull)\b.*(?:\(finish\)|finished): .* onto (\w+)$/.exec(how);
+  if (rebased) return { commit, tree, made: { onto: rebased[1]! } };
+  const made = /^commit(?: \([\w -]+\))?: |^(?:cherry-pick|revert|am): (?!fast-forward$)|^(?:merge|pull)\b.*: Merge made by /.test(how);
+  return { commit, tree, made: made ? { onto: parents.split(' ')[1] ?? null } : null };
+}
+
+const DROPPED = 5; // commits that are not on the branch any more, asked whether the base has them
+
+// The branch's own work: the last commit made on it that changes something, and whether the base has it. Commits that add up
+// to nothing on top of what they were made on are no work, and neither is what the branch was only moved to: the base's
+// commits, or those of another branch. Null when there is none, or none that counts any more. What is uncommitted in the
+// worktree says nothing here. Reads only, and asks no remote. Throws when `signal` ends it.
+export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<{ work: string | null; merged: boolean }> {
+  const repo = t.repoPath;
+  const { baseRef } = await baseOf(t);
+  const at = { head: await commitOf(repo, `refs/heads/${t.branch}`), base: await commitOf(repo, baseRef) };
+  if (!at.head || !at.base) return { work: null, merged: false };
+  const log = (await git(repo, ['log', '-g', '--no-show-signature', '--format=%H%x09%T%x09%P%x09%gs', `refs/heads/${t.branch}`], { signal })).out;
+  signal?.throwIfAborted();
+  const steps = log.split('\n').map(stepOf); // the last one is where the branch began
+  const all = await hasLanded(repo, at, signal);
+  const treeOf = async (commit: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}^{tree}`])).out;
+  let dropped = 0;
+  for (let i = 0; i < steps.length - 1; ) {
+    signal?.throwIfAborted();
+    if (!steps[i]!.made) {
+      i++;
+      continue;
+    }
+    // Down to what these commits were made on: what the last merge or rebase brought, or where the branch was moved to.
+    let end = i;
+    while (!steps[end]!.made!.onto && end + 1 < steps.length - 1 && steps[end + 1]!.made) end++;
+    const { tree } = steps[i]!;
+    const { onto } = steps[end]!.made!;
+    if (tree === (onto ? await treeOf(onto) : steps[end + 1]!.tree)) {
+      i = end + 1;
+      continue;
+    }
+    // Without what changes nothing at the end: an empty commit, or one with its revert.
+    let work = steps[i]!.commit;
+    for (let k = end; k > i; k--) {
+      const s = steps[k]!;
+      if (s.tree !== tree || !(await holds(repo, at.head, s.commit))) continue;
+      work = s.commit;
+      break;
+    }
+    const kept = await holds(repo, at.head, work);
+    if (kept && !all) return { work, merged: false };
+    // One that a reset or a rebase took off the branch counts if the base has it.
+    if ((kept || ++dropped <= DROPPED) && all && (await hasLanded(repo, { ...at, head: work }, signal))) return { work, merged: true };
+    if (kept) return { work, merged: false };
+    i++;
+  }
+  return { work: null, merged: false };
 }
 
 // The base as it counts here: with a remote it is the remote's, as last fetched.

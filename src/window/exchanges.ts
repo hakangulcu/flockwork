@@ -54,6 +54,11 @@ export interface Incoming {
 
 const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|Answer to your ask, ticket [^\]\n]*\] From chat "[^\n]*)\n/;
 
+// Who wrote it: the app also writes some in the name of the user.
+export const senderOf = (m: Message): Id | 'user' | 'app' => (m.byApp ? 'app' : m.from);
+// Its words without its name, which stands beside them.
+export const appWords = (text: string): string => text.replace(/^\[(?:From|Note from) the app\] /, '');
+
 // sender: the name of the chat it is from. A first header with another name belongs to a message of another chat that an
 // older version joined in front: then all of it shows as it was written.
 export function readIncoming(text: string, sender?: string): Incoming {

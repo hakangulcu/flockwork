@@ -99,9 +99,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   account. The app sends nothing anywhere else and has no telemetry.
 - Each chat gets the app's tools (list_chats, ask, ask_many, tell, interrupt, open_chat, new_task, need_user) from the
   engine as an MCP server on 127.0.0.1.
-- For tasks whose branch is on the remote the app asks that remote, with your own git, where the base branch stands, and
-  fetches that branch when it moved: every 5 minutes, every minute while a chat waits for a merge, less often while the
-  remote does not answer. It uses git only, not GitHub's API, and never asks for a password.
+- For open tasks with work that is not merged yet the app asks the project's remote, with your own git, where the base
+  branch stands, and fetches that branch when it moved: every 5 minutes, every minute while a chat waits for a merge, less
+  often while the remote does not answer. It uses git only, not GitHub's API, and never asks for a password.
 - Chats load your own setup like a terminal chat does: your CLAUDE.md files, agents, skills, hooks and MCP servers, and
   agy's own settings. Claude chats on a screen get hooks and a status line of the app's on top, with `--settings` for that
   process only; they report to the engine on 127.0.0.1. Your own hooks and status line keep running. Gemini chats on a screen
@@ -204,10 +204,11 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **Chats that need you.** The tabs, the **need you** button and the Dock icon count the chats that wait for your answer,
   and those that crashed, were cut off by a quit or give no sign, until you have opened them. A chat that cannot go on
   without you says what it waits for (`need_user`), also in a turn another chat started: its card shows it, and you get a
-  notification. Writing to the chat, stopping it or **Done** in its view takes that away.
+  notification. Writing to the chat (not a `/command`), stopping it or **Done** in its view takes that away.
 - **Merged elsewhere.** When a task's branch is in its base, merged on GitHub (squashed too) or by hand, the task shows
   **Merged**, and the chat that waited for that merge goes on by itself. Its coder and the chat that manages it read it with
-  their next turn. The task stays open until you finish it.
+  their next turn. The task stays open until you finish it. Only commits made on the task's branch count: work that came in
+  by a fast-forward from another local branch is not seen once merged elsewhere.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them. Watch the map and use Stop.
   The status bar shows each Claude account's limits once its CLI reports them.
 - **Two chats that go in circles.** When two chats have written to each other 20 times without a word from you, the next

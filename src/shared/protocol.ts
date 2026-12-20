@@ -122,9 +122,9 @@ export interface Task {
   reason: string | null; // for status 'suggested': why
   log: TaskLogEntry[]; // oldest first
   createdAt: IsoTime;
-  onRemote?: boolean; // its branch is on the project's remote, or was: only then can a merge be found there
   // Its work is in the base branch: up to `head`, the last commit of its own. Null or missing: not, or not any more as it went on.
   merged?: { head: string; at: IsoTime } | null;
+  toldMerge?: string; // the last `head` whose merge the chats heard of: it is told once, also when the mark comes back
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -322,7 +322,7 @@ export interface Message {
   // What the sender wants, in one plain line for the user; missing on older messages and when the chat left it out.
   summary?: string | null;
   images?: ImageRef[]; // from the user: pasted with it
-  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click)
+  byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   at: IsoTime;
 }
 
@@ -346,7 +346,7 @@ export interface PairCount {
 /* ---------- transcript: side panel and full-size chat view ---------- */
 
 export type TranscriptItem =
-  | { type: 'user_text'; text: string; from: Id | 'user'; images?: ImageRef[] }
+  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[] }
   | { type: 'assistant_text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }

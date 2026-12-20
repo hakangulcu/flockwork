@@ -352,6 +352,7 @@ export function makeDemo(now = Date.now()): DemoData {
       status: 'delivered',
     }),
     msg('user', 'c-cli', 'user', 'Why does the CLI skip empty config files?', 15),
+    msg('user', 'c-schema', 'user', 'task/new-order-schema was merged into main. "Merge the schema task" is done: go on.', 2, { byApp: true }),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   const pair = (a: Id, b: Id, roundTrips: number): PairCount => (a < b ? { a, b, roundTrips } : { a: b, b: a, roundTrips });

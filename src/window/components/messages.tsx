@@ -2,7 +2,7 @@
 // side panel that shows one exchange as a short conversation.
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
-import { gist, type Exchange, type ExchangeState } from '../exchanges';
+import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
 import type { Limits } from '../state/sizes';
@@ -49,7 +49,7 @@ function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
 function Title({ model, m, view }: { model: Model; m: Message; view?: string }) {
   return (
     <>
-      <Who model={model} id={m.from} view={view} />
+      <Who model={model} id={senderOf(m)} view={view} />
       <span className="verb">{VERB[m.kind]}</span>
       {m.kind !== 'new_task' && <Who model={model} id={m.to} view={view} />}
     </>
@@ -233,9 +233,9 @@ function Said({ model, m, fold }: { model: Model; m: Message; fold: number }) {
   const c = model.named(m.from);
   const color = c ? accColor(model.account(c.accountId)) : undefined;
   return (
-    <section className={'said-by' + (m.from === 'user' ? ' me' : '')} style={{ '--c': color } as React.CSSProperties}>
+    <section className={'said-by' + (senderOf(m) === 'user' ? ' me' : '')} style={{ '--c': color } as React.CSSProperties}>
       <div className="who">
-        <Who model={model} id={m.from} />
+        <Who model={model} id={senderOf(m)} />
         <span>{m.kind === 'answer' ? 'answered' : m.kind === 'ask' ? 'asked' : ''}</span>
         <time dateTime={m.at}>{clock(m.at)}</time>
       </div>

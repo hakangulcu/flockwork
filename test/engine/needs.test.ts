@@ -1,5 +1,5 @@
 // Who waits for the user shows it, and a merge the user made on the remote is noticed and told.
-import { mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Id, MergeState, Task } from '../../src/shared/protocol.js';
@@ -148,7 +148,7 @@ describe('a merge on the remote', () => {
     await h.waitFor(() => task(id).merged, 'merged again');
   });
 
-  it('is not seen in a branch without work of its own, or in one whose work was dropped', async () => {
+  it('is not seen in a branch without work of its own, nor told again when later work is dropped', async () => {
     const { projectId, id, dir } = await pushedTask({ mergeLook: OFTEN });
     const follow = await h.cmd<Task>({ type: 'create_task', projectId, name: 'follows' });
     mergeThere(task(id).branch!, 'merge');
@@ -158,10 +158,90 @@ describe('a merge on the remote', () => {
     push(follow.worktreePath!, follow.branch!);
     const step = async (t: Id) => (await h.cmd<MergeState>({ type: 'get_merge', taskId: t })).step;
     expect([await step(follow.id), task(follow.id).merged ?? null]).toEqual(['empty', null]);
+    commitIn(follow.worktreePath!, 'undone.txt');
+    git(follow.worktreePath!, 'revert', '--no-edit', 'HEAD');
+    expect(await turn('Other', waits('Merge it', 'follows'))).toContain('The user sees now');
     commitIn(dir, 'dropped.txt');
     expect([await step(id), task(id).merged]).toEqual(['ready', null]);
+    await turn('Other', waits('Merge it', id));
+    const turns = h.turns.length;
     git(dir, 'reset', '--quiet', '--hard', 'origin/main');
-    expect([await step(id), task(id).merged]).toEqual(['empty', null]);
+    expect([await step(id), !!task(id).merged]).toEqual(['landed', true]);
+    expect([needs('Other'), h.turns.length, task(id).log.filter((l) => l.text.includes('was merged')).length]).toEqual([['Merge it'], turns, 1]);
+  });
+
+  // A clone of one branch keeps nothing of the others, so the repository does not know that the coder pushed.
+  it('reaches a chat the user gave slash commands meanwhile, as a word of the app, also in a clone of one branch', async () => {
+    h = await startHarness({ mergeLook: OFTEN });
+    const { projectId, taskId } = await h.setup({ Lead: 'Claude Work' }, { task: true });
+    const { worktreePath, branch } = task(taskId!);
+    git(h.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Other', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.waitFor(() => h.chat('Other')?.state === 'idle', 'chat started');
+    commitIn(worktreePath!, 'work.txt');
+    git(worktreePath!, 'push', '--quiet', 'origin', branch!);
+    await turn('Other', waits('Merge it', 'fix-import'));
+    h.scripts.set('Other', () => 'ok');
+    await h.cmd({ type: 'send', chatId: h.chat('Other').id, text: '/compact' });
+    await h.waitFor(() => turnsOf('Other')[1]?.result, 'the command ran');
+    h.proc('Other').emit({ type: 'typed', text: '/context' });
+    expect(needs('Other')).toEqual(['Merge it']);
+    h.proc('Other').emit({ type: 'turn_end', resultText: '', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, contextTokens: 1, contextWindow: 1 } } as never);
+
+    mergeThere(branch!, 'merge');
+    const said = `${branch} was merged into main. "Merge it" is done: go on.`;
+    await h.waitFor(() => turnsOf('Other').some((t) => t.prompt.includes(said)), 'it goes on');
+    const items = h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === h.chat('Other').id ? [e.event.item] : []));
+    expect(items.filter((i) => i.type === 'user_text' && i.text.includes(said))).toMatchObject([{ from: 'app' }]);
+    expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Lead').id && m.text.includes(said))).toEqual([]);
+  });
+
+  it('reaches the heir of the chat that waited; its other needs stay', async () => {
+    const { projectId, id, branch } = await pushedTask({ mergeLook: NEVER });
+    await h.cmd({ type: 'open_chat', projectId, taskId: id, parentId: null, name: 'Heir', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.waitFor(() => h.chat('Heir').state === 'idle', 'heir started');
+    await turn('Lead', waits('Allow the deploy'));
+    h.scripts.set('Lead', waits('Merge it', id));
+    const asks = h.turns.length;
+    h.proc('Lead').emit({ type: 'typed', text: '/again' }); // keeps the first need
+    await h.engine.toolNeedUser(h.chat('Lead').id, { what: 'Merge it', mergeOf: id });
+    expect(needs('Lead')).toEqual(['Allow the deploy', 'Merge it']);
+    h.proc('Lead').emit({ type: 'turn_end', resultText: '', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, contextTokens: 1, contextWindow: 1 } } as never);
+    const notified = () => h.events.filter((e) => e.type === 'notify').length;
+    const before = notified();
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Lead').id, toChatId: h.chat('Heir').id });
+    expect([needs('Lead'), needs('Heir'), notified()]).toEqual([['Allow the deploy'], ['Merge it'], before]);
+    mergeThere(branch, 'merge');
+    git(h.repo, 'fetch', '--quiet', 'origin');
+    await h.cmd({ type: 'get_merge', taskId: id });
+    const { prompt } = await h.waitFor(() => turnsOf('Heir')[0], 'the heir goes on');
+    expect(prompt).toMatch(/You wait now for what it waited for: "Merge it"[^]*\[From the app\] .* was merged into main\. "Merge it" is done: go on\.$/);
+    expect(h.turns.slice(asks).map((t) => t.chat)).toEqual(['Heir']);
+  });
+
+  it('is not looked for beside a push in the same repository, and a look that runs ends for it', async () => {
+    h = await startHarness({ mergeLook: NEVER });
+    const { taskId } = await h.setup({}, { task: true });
+    const side = path.join(h.dataDir, 'side');
+    git(h.repo, 'worktree', 'add', '--quiet', '-b', 'side', side, 'main');
+    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'B', repoPath: side, baseBranch: 'main' });
+    const beside = await h.cmd<Task>({ type: 'create_task', projectId: other.id, name: 'beside' });
+    commitIn(beside.worktreePath!, 'b.txt');
+    commitIn(task(taskId!).worktreePath!, 'a.txt');
+    const log = path.join(h.dataDir, 'log');
+    const script = (file: string, text: string) => (writeFileSync(file, `#!/bin/sh\n${text}\n`), chmodSync(file, 0o755), file);
+    // The remote never answers a look; a push is asked through another program.
+    git(h.repo, 'config', 'remote.origin.uploadpack', script(path.join(h.dataDir, 'hang.sh'), `echo $$ >> ${log}; exec sleep 300`));
+    script(path.join(h.repo, '.git/hooks/pre-push'), `for p in $(cat ${log}); do kill -0 $p 2>/dev/null && echo beside >> ${log}; done; echo push >> ${log}; sleep 1; echo pushed >> ${log}`);
+    const { at } = await h.cmd<MergeState>({ type: 'get_merge', taskId: taskId! });
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir, mergeLook: OFTEN });
+    await h.waitFor(() => existsSync(log), 'a look hangs');
+    await h.cmd({ type: 'push_task', taskId: taskId!, at });
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    expect(lines.filter((l) => l === 'beside')).toEqual([]);
+    expect(lines.slice(lines.indexOf('push') + 1, lines.indexOf('pushed'))).toEqual([]);
   });
 
   it('that is there already is said at once, and nothing waits for it', async () => {

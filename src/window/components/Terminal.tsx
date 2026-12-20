@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
-import { readIncoming } from '../exchanges';
+import { appWords, readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, mainArg, onlyLooks, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
@@ -212,7 +212,7 @@ function Out({ children, bad }: { children: React.ReactNode; bad?: boolean }) {
 function From({ model, from, text, id, onOpen }: { model: Model; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
   const a = f && model.account(f.accountId);
-  const m = useMemo(() => readIncoming(text, f?.name), [text, f?.name]);
+  const m = useMemo(() => readIncoming(from === 'app' ? appWords(text) : text, f?.name), [text, from, f?.name]);
   return (
     <div className="ln1 from" style={{ '--c': a && accColor(a) } as React.CSSProperties}>
       <span className="sign">
@@ -221,7 +221,7 @@ function From({ model, from, text, id, onOpen }: { model: Model; from: Id; text:
             {f.name}
           </button>
         ) : (
-          (f?.name ?? 'A closed chat')
+          (f?.name ?? (from === 'app' ? 'App' : 'A closed chat'))
         )}{' '}
         &gt;
       </span>
