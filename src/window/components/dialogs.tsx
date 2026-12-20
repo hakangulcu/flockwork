@@ -136,7 +136,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
       >
         <label className="w">
           What is it for?
-          <input autoFocus required maxLength={40} placeholder="Payments questions" value={name} onChange={(e) => setName(e.target.value)} />
+          <input autoFocus required maxLength={40} placeholder="Codebase questions" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="w">
           Where
@@ -696,7 +696,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
       >
         <label className="w">
           What is the job?
-          <input autoFocus required maxLength={60} placeholder="Fix the checkout totals" value={name} onChange={(e) => setName(e.target.value)} />
+          <input autoFocus required maxLength={60} placeholder="Add dark mode" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
         <p className="note w">
@@ -856,7 +856,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
         ) : (
           <label className="w">
             Another folder
-            <input placeholder="/Users/you/code/shop" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
+            <input placeholder="/Users/you/code/web-app" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
           </label>
         )}
         <label>

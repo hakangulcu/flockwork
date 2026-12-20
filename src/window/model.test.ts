@@ -9,16 +9,16 @@ const NOW = Date.parse('2026-12-17T12:00:00Z');
 const at = '2026-12-17T12:00:00Z';
 const ask = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: { command: `run ${requestId}` } });
 
-// The demo's coder chat 'c-code' waits on perm-1.
+// The demo's coder chat 'c-tcode' waits on perm-1.
 const start = () => makeDemo(NOW).events.reduce(reduce, initialState);
 const add = (s: ClientState, ...items: TranscriptItem[]) =>
-  items.reduce((x, item) => reduce(x, { type: 'transcript', event: { chatId: 'c-code', seq: x.transcripts['c-code']!.at(-1)!.seq + 1, at, item } }), s);
+  items.reduce((x, item) => reduce(x, { type: 'transcript', event: { chatId: 'c-tcode', seq: x.transcripts['c-tcode']!.at(-1)!.seq + 1, at, item } }), s);
 const setState = (s: ClientState, state: ChatState) => {
-  const chat = s.app!.chats.find((c) => c.id === 'c-code')!;
+  const chat = s.app!.chats.find((c) => c.id === 'c-tcode')!;
   return reduce(s, { type: 'chat', chat: { ...chat, state } });
 };
-const answer = (s: ClientState, requestId: string) => reduce(s, { type: 'permission_answered', chatId: 'c-code', requestId });
-const info = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered).infoOf(s.app!.chats.find((c) => c.id === 'c-code')!);
+const answer = (s: ClientState, requestId: string) => reduce(s, { type: 'permission_answered', chatId: 'c-tcode', requestId });
+const info = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered).infoOf(s.app!.chats.find((c) => c.id === 'c-tcode')!);
 const open = (s: ClientState) => info(s).open.map((p) => p.requestId);
 
 describe('open permission requests', () => {
@@ -47,7 +47,7 @@ describe('open permission requests', () => {
     [GO_ON, 'go on writing to another chat'],
   ])("keeps the app's own request %s over the turns until the engine says it is closed", (tool, wants) => {
     const pair: TranscriptItem = { type: 'permission_request', requestId: 'pair-1', tool, input: { question: 'Let X give Y work?' } };
-    const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, openRequests: ids.map((requestId) => ({ requestId, question: 'Let X give Y work?' })) } });
+    const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-tcode')!, openRequests: ids.map((requestId) => ({ requestId, question: 'Let X give Y work?' })) } });
     const s = add(openRequests(start(), ['pair-1']), pair, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, { type: 'user_text', text: 'go on', from: 'user' });
     expect(open(s)).toEqual(['pair-1']);
     expect(info(s).doing).toBe(`Needs you: wants to ${wants}`);
@@ -58,7 +58,7 @@ describe('open permission requests', () => {
 describe('messages that wait for the next turn', () => {
   it('show on the card of a chat that does not run; the app\'s own notes do not count', () => {
     const wait = (id: string, from: string) => (s: ClientState) =>
-      reduce(s, { type: 'message', message: { id, from, to: 'c-code', kind: from === 'app' ? 'note' : 'tell', text: 'x', replyTo: null, status: 'queued', reason: null, at } });
+      reduce(s, { type: 'message', message: { id, from, to: 'c-tcode', kind: from === 'app' ? 'note' : 'tell', text: 'x', replyTo: null, status: 'queued', reason: null, at } });
     const one = wait('w1', 'user')(wait('w0', 'app')(start()));
     expect(info(setState(one, 'stopped')).doing).toMatch(/^1 message waits · Stopped/);
     expect(info(setState(wait('w2', 'user')(one), 'account_limit')).doing).toMatch(/^2 messages wait · Account limit/);
@@ -82,7 +82,7 @@ describe('what a working chat does', () => {
   const min = (n: number) => new Date(NOW - n * 60_000).toISOString();
   const working = (chat: Partial<Chat>, ...items: TranscriptItem[]) => {
     const s = add(setState(start(), 'working'), ...items);
-    const c = { ...s.app!.chats.find((x) => x.id === 'c-code')!, ...chat };
+    const c = { ...s.app!.chats.find((x) => x.id === 'c-tcode')!, ...chat };
     return info(reduce(s, { type: 'chat', chat: c })).doing;
   };
   const call: TranscriptItem = { type: 'tool_call', callId: 'n1', name: 'run_command', input: { CommandLine: 'node --test' }, subagentOf: null };
@@ -167,16 +167,16 @@ describe('a chat card after a restart', () => {
 
 describe('chats that need the user', () => {
   const quitNote: TranscriptItem = { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' };
-  const quiet = (s: ClientState, quietSince: string | null) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-code')!, quietSince } });
+  const quiet = (s: ClientState, quietSince: string | null) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-tcode')!, quietSince } });
   const needs = (s: ClientState, seen: readonly string[] = [], offline = false) => {
     const m = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, offline, seen);
-    return m.needsYou(m.chat('c-code')!);
+    return m.needsYou(m.chat('c-tcode')!);
   };
   const look = (s: ClientState, at: string | null, seen: readonly string[] = []) => seenNow(seen, s.app!.chats, at);
 
   it('are those that said what they wait for: shown in place of a rest, and behind the work of one that works', () => {
     const need = (what: string) => ({ id: what, what, mergeOf: null, at });
-    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-code')!;
+    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-tcode')!;
     const with_ = (state: ChatState, ...whats: string[]) => reduce(start(), { type: 'chat', chat: { ...coder(start()), state, needs: whats.map(need) } });
     const shown = (s: ClientState) => {
       const m = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
@@ -192,9 +192,9 @@ describe('chats that need the user', () => {
   it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {
     expect(needs(setState(start(), 'needs_permission'))).toBe(true);
     const idle = setState(start(), 'idle');
-    const waits = reduce(idle, { type: 'chat', chat: { ...idle.app!.chats.find((c) => c.id === 'c-code')!, screenWaits: 'A menu is open on its screen.' } });
+    const waits = reduce(idle, { type: 'chat', chat: { ...idle.app!.chats.find((c) => c.id === 'c-tcode')!, screenWaits: 'A menu is open on its screen.' } });
     expect([needs(idle), needs(waits), info(waits).doing]).toEqual([false, true, 'Needs you: A menu is open on its screen.']);
-    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-code')!;
+    const coder = (s: ClientState) => s.app!.chats.find((c) => c.id === 'c-tcode')!;
     expect([isWorking(coder(setState(idle, 'working'))), isWorking(coder(setState(waits, 'working')))]).toEqual([true, false]);
     expect(needs(setState(start(), 'asked_you'))).toBe(true);
     expect(needs(setState(start(), 'crashed'))).toBe(true);
@@ -210,13 +210,13 @@ describe('chats that need the user', () => {
   it('stop counting once the user has looked, until it happens again', () => {
     const crashed = setState(start(), 'crashed');
     expect(needs(crashed, look(crashed, 'c-cli'))).toBe(true); // they look at another chat
-    const seen = look(crashed, 'c-code');
+    const seen = look(crashed, 'c-tcode');
     expect(needs(crashed, seen)).toBe(false);
     expect(needs(crashed, look(crashed, null, seen))).toBe(false); // still seen after they look away
     expect(needs(crashed, look(setState(crashed, 'working'), null, seen))).toBe(true); // it ran, and crashed again
 
     const silent = quiet(setState(start(), 'working'), at);
-    const seenSilent = look(silent, 'c-code');
+    const seenSilent = look(silent, 'c-tcode');
     expect(needs(silent, seenSilent)).toBe(false);
     expect(needs(quiet(silent, new Date(NOW + 600_000).toISOString()), seenSilent)).toBe(true); // a new silence
   });
@@ -230,11 +230,11 @@ describe('rules for a new chat', () => {
   const gemini = app.accounts.find((a) => a.provider === 'gemini')!;
 
   it('merge as the engine does: the lower level wins, and the dialog says why an account is left out', () => {
-    const rules = [set({ level: 'app' }, { allowedProviders: ['claude'] }), set({ level: 'project', projectId: 'p-shop' }, { allowedProviders: ['claude', 'gemini'] })];
-    expect(accountBlocked(effectiveRules(rules, 'p-shop', null), gemini)).toBeNull();
+    const rules = [set({ level: 'app' }, { allowedProviders: ['claude'] }), set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude', 'gemini'] })];
+    expect(accountBlocked(effectiveRules(rules, 'p-web', null), gemini)).toBeNull();
     expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by the app rules');
-    const project = [set({ level: 'project', projectId: 'p-shop' }, { allowedProviders: ['claude'] })];
-    expect(accountBlocked(effectiveRules(project, 'p-shop', null), gemini)).toBe('Gemini is not allowed in this project');
+    const project = [set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude'] })];
+    expect(accountBlocked(effectiveRules(project, 'p-web', null), gemini)).toBe('Gemini is not allowed in this project');
   });
 });
 
@@ -243,7 +243,7 @@ describe('the window', () => {
   const chats = s.app!.chats;
 
   it('says Idle on an open task whose chats only finished, Stopped when the user stopped them all', () => {
-    const idle = chats.filter((c) => c.taskId === 't-totals').map((c) => ({ ...c, state: 'finished_unread' as const }));
+    const idle = chats.filter((c) => c.taskId === 't-dark').map((c) => ({ ...c, state: 'finished_unread' as const }));
     expect(taskRun(idle)).toBe('Idle');
     expect(taskRun(idle.map((c) => ({ ...c, state: 'stopped' as const })))).toBe('Stopped');
     expect(taskRun([{ ...idle[0]!, state: 'working' }])).toBe('Stop');
@@ -253,32 +253,32 @@ describe('the window', () => {
     const done = chats.map((c) => (c.id === 'c-cli' ? { ...c, state: 'finished_unread' as const, unread: true } : c));
     expect(readNow(done, 'c-cli', true)).toEqual(['c-cli']);
     expect(readNow(done, 'c-cli', false)).toEqual([]);
-    expect(readNow(done, 'c-fix', true)).toEqual([]);
+    expect(readNow(done, 'c-tlead', true)).toEqual([]);
   });
 
   it('without a project nothing of it is left but names, and a chat one of its chats managed elsewhere moves up', () => {
-    const coder = chats.find((c) => c.id === 'c-code')!;
+    const coder = chats.find((c) => c.id === 'c-tcode')!;
     const elsewhere = chats.find((c) => c.projectId !== coder.projectId && !c.parentId)!;
-    const under = reduce(s, { type: 'chat', chat: { ...elsewhere, parentId: 'c-code' } });
+    const under = reduce(s, { type: 'chat', chat: { ...elsewhere, parentId: 'c-tcode' } });
     const m = new Model(withoutProject(under.app!, coder.projectId), {});
     expect([...m.projects.map((p) => p.id), ...m.tasks.map((t) => t.projectId), ...m.chats.map((c) => c.projectId)]).not.toContain(coder.projectId);
     expect(m.chat(elsewhere.id)!.parentId).toBeNull();
-    expect(m.named('c-code')?.name).toBe('Coder');
+    expect(m.named('c-tcode')?.name).toBe('Coder');
   });
 
   it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {
-    const under = reduce(s, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-data')!, parentId: 'c-code' } });
-    const removed = reduce(under, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: at } });
-    for (const m of [new Model(under.app!, {}, new Set(['c-code']), NOW), new Model(removed.app!, {}, new Set(), NOW)]) {
-      expect(m.chats.map((c) => c.id)).not.toContain('c-code');
-      expect(m.chat('c-code')).toBeUndefined();
-      expect(m.named('c-code')?.name).toBe('Coder');
+    const under = reduce(s, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-traces')!, parentId: 'c-tcode' } });
+    const removed = reduce(under, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-tcode')!, removedAt: at } });
+    for (const m of [new Model(under.app!, {}, new Set(['c-tcode']), NOW), new Model(removed.app!, {}, new Set(), NOW)]) {
+      expect(m.chats.map((c) => c.id)).not.toContain('c-tcode');
+      expect(m.chat('c-tcode')).toBeUndefined();
+      expect(m.named('c-tcode')?.name).toBe('Coder');
     }
-    expect(new Model(under.app!, {}, new Set(['c-code']), NOW).kids('c-fix').map((c) => c.id)).toContain('c-data');
+    expect(new Model(under.app!, {}, new Set(['c-tcode']), NOW).kids('c-tlead').map((c) => c.id)).toContain('c-traces');
     // Brought back, it is an ordinary chat again.
-    const back = reduce(removed, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-code')!, removedAt: null } });
+    const back = reduce(removed, { type: 'chat', chat: { ...chats.find((c) => c.id === 'c-tcode')!, removedAt: null } });
     expect(back.app!.removedChats).toEqual([]);
-    expect(new Model(back.app!, {}, new Set(), NOW).chat('c-code')).toBeDefined();
+    expect(new Model(back.app!, {}, new Set(), NOW).chat('c-tcode')).toBeDefined();
   });
 
   it('counts the jobs masters hand out, not every ask between chats', () => {
@@ -288,15 +288,15 @@ describe('the window', () => {
       ...s.app!,
       messages: [
         // A1: a master opens two chats, gives each its first job, then a follow-up each.
-        msg('c-fix', 'c-code', 'open_chat'),
-        msg('c-fix', 'c-data', 'open_chat'),
-        msg('c-fix', 'c-code', 'ask'), // the new chat's first job: counted as a new chat already
-        msg('c-fix', 'c-data', 'tell'),
-        msg('c-fix', 'c-code', 'ask'), // a follow-up to a chat that knows the work
-        msg('c-fix', 'c-data', 'ask'),
-        msg('c-code', 'c-fix', 'ask'), // a helper asking its master: no job handed out
-        msg('c-data', 'c-style', 'ask'), // two chats that manage none: peers
-        msg('user', 'c-fix', 'user'),
+        msg('c-tlead', 'c-tcode', 'open_chat'),
+        msg('c-tlead', 'c-traces', 'open_chat'),
+        msg('c-tlead', 'c-tcode', 'ask'), // the new chat's first job: counted as a new chat already
+        msg('c-tlead', 'c-traces', 'tell'),
+        msg('c-tlead', 'c-tcode', 'ask'), // a follow-up to a chat that knows the work
+        msg('c-tlead', 'c-traces', 'ask'),
+        msg('c-tcode', 'c-tlead', 'ask'), // a helper asking its master: no job handed out
+        msg('c-traces', 'c-style', 'ask'), // two chats that manage none: peers
+        msg('user', 'c-tlead', 'user'),
       ],
     };
     expect(new Model(app, {}, new Set(), NOW).handedOut()).toEqual({ same: 2, fresh: 2 });

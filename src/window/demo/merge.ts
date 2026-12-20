@@ -2,9 +2,9 @@
 import type { FileDiff, MergeChanges, MergeFile } from '../../shared/protocol';
 
 const few: MergeFile[] = [
-  { path: 'src/checkout/totals.ts', kind: 'changed', from: null, lines: { added: 2, removed: 1 } },
-  { path: 'src/checkout/rounding rules.ts', kind: 'new', from: null, lines: { added: 3, removed: 0 } },
-  { path: 'assets/receipt.png', kind: 'new', from: null, lines: null },
+  { path: 'src/theme.ts', kind: 'changed', from: null, lines: { added: 2, removed: 1 } },
+  { path: 'src/theme tokens.ts', kind: 'new', from: null, lines: { added: 3, removed: 0 } },
+  { path: 'assets/dark-preview.png', kind: 'new', from: null, lines: null },
 ];
 const KINDS: MergeFile['kind'][] = ['changed', 'changed', 'new', 'renamed', 'deleted'];
 const many: MergeFile[] = Array.from({ length: 80 }, (_, i) => {
@@ -17,7 +17,7 @@ const filesOf = (branch: string) => (branch === 'task/settings-redesign' ? many 
 
 export function demoChanges(branch: string): MergeChanges {
   const files = filesOf(branch);
-  const commits = ['Show the rounded total on the receipt', 'Keep the amount in cents', 'Round once per order'];
+  const commits = ['Fix disabled button contrast in dark mode', 'Wire theme toggle to localStorage', 'Add dark mode colour tokens'];
   if (files === many) commits.push('Move the sections into their own folders', 'Start the new settings screen');
   const sum = (side: 'added' | 'removed') => files.reduce((n, f) => n + (f.lines?.[side] ?? 0), 0);
   return { commits, commitCount: files === many ? 17 : 3, files, fileCount: files.length, added: sum('added'), removed: sum('removed') };
@@ -27,8 +27,8 @@ export function demoDiff(branch: string, path: string): FileDiff {
   const file = filesOf(branch).find((f) => f.path === path);
   if (!file?.lines) throw new Error(`${path} has no lines to show.`);
   const { added, removed } = file.lines;
-  const line = (sign: string) => (_: unknown, i: number) => `${sign}  const total${i + 1} = ${sign === '-' ? 'amount * 100' : 'toCents(amount)'};`;
+  const line = (sign: string) => (_: unknown, i: number) => `${sign}  const tone${i + 1} = ${sign === '-' ? "'#6b7280'" : 'tokens.disabledText'};`;
   const lines = [...Array.from({ length: removed }, line('-')), ...Array.from({ length: added }, line('+'))];
-  if (file.kind === 'changed') lines.unshift(' export function total(amount: number) {');
+  if (file.kind === 'changed') lines.unshift(' export function buttonTheme(mode: ThemeMode) {');
   return { path, created: file.kind === 'new', hunks: [{ oldStart: 1, newStart: 1, lines }], truncated: false };
 }

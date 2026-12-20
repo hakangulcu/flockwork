@@ -6,7 +6,7 @@ const form: NewChatForm = {
   projectId: 'p1',
   where: '+',
   underTaskId: null,
-  name: 'Refunds',
+  name: 'Dark mode',
   accountId: 'a1',
   model: 'm1',
   effort: 'high',

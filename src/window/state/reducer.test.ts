@@ -9,7 +9,7 @@ const start = (): ClientState => demo().events.reduce(reduce, initialState);
 const apply = (s: ClientState, ...actions: ClientAction[]) => actions.reduce(reduce, s);
 const app = (s: ClientState): AppState => s.app!;
 const msg = (id: string, at: string, x: Partial<Message> = {}): Message => ({
-  id, from: 'c-fix', to: 'c-code', kind: 'tell', text: 'Hi.', replyTo: null, status: 'delivered', reason: null, at, ...x,
+  id, from: 'c-tlead', to: 'c-tcode', kind: 'tell', text: 'Hi.', replyTo: null, status: 'delivered', reason: null, at, ...x,
 });
 
 describe('reduce', () => {
@@ -33,7 +33,7 @@ describe('reduce', () => {
       { type: 'chat', chat: newChat },
       { type: 'pair', pair: { ...a.pairs[0]!, roundTrips: 9 } },
       { type: 'rules', rules: { ...a.rules[0]!, text: 'New text' } },
-      { type: 'rules', rules: { ...a.rules[0]!, scope: { level: 'project', projectId: 'p-shop' } } },
+      { type: 'rules', rules: { ...a.rules[0]!, scope: { level: 'project', projectId: 'p-web' } } },
     );
     const b = app(s);
     expect(b.accounts[0]!.signedIn).toBe(false);
@@ -84,13 +84,13 @@ describe('reduce', () => {
   });
 
   it('remembers which permission requests the user answered', () => {
-    const s = apply(start(), { type: 'permission_answered', chatId: 'c-code', requestId: 'perm-1' });
-    expect(s.answered['c-code']!.map((a) => a.requestId)).toEqual(['perm-1']);
+    const s = apply(start(), { type: 'permission_answered', chatId: 'c-tcode', requestId: 'perm-1' });
+    expect(s.answered['c-tcode']!.map((a) => a.requestId)).toEqual(['perm-1']);
   });
 
   it('shows a chat that starts as starting until it works, not idle in between', () => {
     const s0 = start();
-    const c = app(s0).chats.find((x) => x.id === 'c-data')!;
+    const c = app(s0).chats.find((x) => x.id === 'c-traces')!;
     const state = (s: ClientState) => app(s).chats.find((x) => x.id === c.id)!.state;
     const as = (st: ChatState): ClientAction => ({ type: 'chat', chat: { ...c, state: st } });
     const blip = apply(s0, as('starting'), as('idle'));
@@ -124,12 +124,12 @@ describe('reduce', () => {
 
   it('keeps transcripts of chats that survive a new snapshot and leaves state alone on notify and reply', () => {
     const s0 = start();
-    const kept = s0.transcripts['c-fix'];
+    const kept = s0.transcripts['c-tlead'];
     expect(kept?.length).toBeGreaterThan(0);
-    const again = reduce(s0, { type: 'snapshot', state: { ...snapshot(), chats: snapshot().chats.filter((c) => c.id !== 'c-code') } });
-    expect(again.transcripts['c-fix']).toBe(kept);
-    expect(again.transcripts['c-code']).toBeUndefined();
-    expect(reduce(again, { type: 'notify', chatId: 'c-fix', title: 't', body: 'b' })).toBe(again);
+    const again = reduce(s0, { type: 'snapshot', state: { ...snapshot(), chats: snapshot().chats.filter((c) => c.id !== 'c-tcode') } });
+    expect(again.transcripts['c-tlead']).toBe(kept);
+    expect(again.transcripts['c-tcode']).toBeUndefined();
+    expect(reduce(again, { type: 'notify', chatId: 'c-tlead', title: 't', body: 'b' })).toBe(again);
     expect(reduce(again, { type: 'reply', id: 'w1', ok: true, data: null })).toBe(again);
   });
 

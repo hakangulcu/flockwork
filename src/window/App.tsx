@@ -238,16 +238,16 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
   }, [bridge, needs]);
 
-  // First view: the project with the most chats.
+  // First view: the first project in demo mode, otherwise the project with the most chats.
   useEffect(() => {
     if (!app) return;
     if (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view))) {
       const done = new Set(app.tasks.filter((t) => t.status === 'done').map((t) => t.id));
       const count = (p: Id) => app.chats.filter((c) => c.projectId === p && !(c.taskId && done.has(c.taskId))).length;
-      const best = [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
+      const best = demo !== null ? app.projects[0] : [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
       setView(best?.id ?? 'all');
     }
-  }, [app, view]);
+  }, [app, view, demo]);
 
   const open = useCallback(
     (id: Id) => {

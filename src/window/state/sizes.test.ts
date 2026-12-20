@@ -82,7 +82,7 @@ describe('panel sizes', () => {
     const model = new Model(state.app!, state.transcripts, new Set(), now);
     const items = buildPaletteItems({
       model,
-      view: 'p-shop',
+      view: 'p-web',
       shut: false,
       hasFolded: false,
       hasUnfolded: true,
@@ -90,8 +90,8 @@ describe('panel sizes', () => {
     });
     // Safety: no palette item ever approves a permission; selecting a permission-waiting chat only opens it.
     expect(items.every((x) => !x.label.toLowerCase().startsWith('allow'))).toBe(true);
-    const coder = items.find((x) => x.id === 'chat:c-code');
-    expect(coder?.action).toEqual({ type: 'chat', chatId: 'c-code' });
+    const coder = items.find((x) => x.id === 'chat:c-tcode');
+    expect(coder?.action).toEqual({ type: 'chat', chatId: 'c-tcode' });
 
     // Empty query puts chats needing you first.
     const empty = filterPalette(items, '');
@@ -99,9 +99,9 @@ describe('panel sizes', () => {
     expect(empty[0]?.needs).toBe(true);
 
     // Cross-project search finds chats/tasks/projects outside the active view, ranking prefix matches first.
-    const found = filterPalette(items, 'billing');
-    expect(found[0]).toMatchObject({ kind: 'chat', label: 'Billing lead' });
-    expect(found.some((x) => x.id === 'proj:p-billing')).toBe(true);
+    const found = filterPalette(items, 'doc');
+    expect(found[0]).toMatchObject({ kind: 'chat', label: 'Docs lead' });
+    expect(found.some((x) => x.id === 'proj:p-docs')).toBe(true);
 
     // Exact label match beats substring match and actions are findable.
     const rules = filterPalette(items, 'rules');
@@ -174,7 +174,7 @@ describe('panel sizes', () => {
     const now = Date.parse('2026-12-17T12:00:00Z');
     const state = makeDemo(now).events.reduce(reduce, initialState);
     const model = new Model(state.app!, state.transcripts, new Set(), now);
-    const detail = needsDetail(model, model.chat('c-code')!);
+    const detail = needsDetail(model, model.chat('c-tcode')!);
     expect(detail.pending).not.toBeNull();
     expect(detail.pending!.requestId).toBe('perm-1');
   });
@@ -183,24 +183,24 @@ describe('panel sizes', () => {
     const now = Date.parse('2026-12-17T12:00:00Z');
     const state = makeDemo(now).events.reduce(reduce, initialState);
     const m = new Model(state.app!, state.transcripts, new Set(), now);
-    // t-totals has Coder (needs_permission) and Reviewer (account_limit): both show in alerts, waiting first.
-    const totals = taskSummary(m, m.chats.filter((c) => c.taskId === 't-totals'));
-    expect(totals.dot).toBe('waiting');
-    expect(totals.border).toBe('waiting');
-    expect(totals.alerts.map((c) => c.id)).toEqual(['c-code', 'c-review']);
+    // t-tokens has Coder (needs_permission) and Skeptic (account_limit): both show in alerts, waiting first.
+    const tokens = taskSummary(m, m.chats.filter((c) => c.taskId === 't-tokens'));
+    expect(tokens.dot).toBe('waiting');
+    expect(tokens.border).toBe('waiting');
+    expect(tokens.alerts.map((c) => c.id)).toEqual(['c-tcode', 'c-tskep']);
     // Even if only an account_limit chat or an already-seen crashed chat remains, bad border/dot and alert still show.
-    const onlyLimit = taskSummary(m, [m.chat('c-review')!]);
+    const onlyLimit = taskSummary(m, [m.chat('c-tskep')!]);
     expect(onlyLimit.dot).toBe('limit');
     expect(onlyLimit.border).toBe('bad');
-    expect(onlyLimit.alerts.map((c) => c.id)).toEqual(['c-review']);
-    const seenCrash = new Model(state.app!, state.transcripts, new Set(), now, {}, false, ['c-deploy crashed']);
-    const onlyCrash = taskSummary(seenCrash, [seenCrash.chat('c-deploy')!]);
+    expect(onlyLimit.alerts.map((c) => c.id)).toEqual(['c-tskep']);
+    const seenCrash = new Model(state.app!, state.transcripts, new Set(), now, {}, false, ['c-dedit crashed']);
+    const onlyCrash = taskSummary(seenCrash, [seenCrash.chat('c-dedit')!]);
     expect(onlyCrash.dot).toBe('crashed');
     expect(onlyCrash.border).toBe('bad');
-    expect(onlyCrash.alerts.map((c) => c.id)).toEqual(['c-deploy']);
+    expect(onlyCrash.alerts.map((c) => c.id)).toEqual(['c-dedit']);
     expect(chatsText(1)).toBe('1 chat');
     expect(chatsText(8)).toBe('8 chats');
-    expect(chatsTitle(m.chats.filter((c) => c.taskId === 't-totals'), 'in this task')).toBe('3 chats in this task, 1 working');
+    expect(chatsTitle(m.chats.filter((c) => c.taskId === 't-tokens'), 'in this task')).toBe('4 chats in this task, 1 working');
     expect(chatsTitle([], 'in this project')).toBe('0 chats in this project');
   });
 });

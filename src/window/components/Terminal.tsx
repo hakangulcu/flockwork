@@ -208,7 +208,7 @@ function Out({ children, bad }: { children: React.ReactNode; bad?: boolean }) {
   return <div className={bad ? 'got bad' : 'got'}>{children}</div>;
 }
 
-// "Payments lead > ...", in its account's colour: what it wrote for the user first, the letter to the chat folded.
+// "Lead > ...", in its account's colour: what it wrote for the user first, the letter to the chat folded.
 function From({ model, from, text, id, onOpen }: { model: Model; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
   const a = f && model.account(f.accountId);
