@@ -10,7 +10,7 @@ import { buildInstructions } from '../instructions.js';
 import { emptyRuleSet, mergeRules } from '../rules.js';
 import { applicableCapabilities, inspectAccountSharing, isSecondaryAccount, planSharing } from '../sharing.js';
 import { Store } from '../store.js';
-import { OLLAMA_TOOLS, buildLocalSettings, createLocalAdapter, localEnv, readRepoClaudeMd, rewritePermissionRule, type LocalAdapterOptions } from './local.js';
+import { AI_CLI_DENY, OLLAMA_TOOLS, buildLocalSettings, createLocalAdapter, localEnv, readRepoClaudeMd, rewritePermissionRule, type LocalAdapterOptions } from './local.js';
 import { EventHub } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { createFakeOllama } from './__fixtures__/fake-ollama.js';
@@ -160,7 +160,9 @@ describe('local model isolation and adapter', () => {
       expect(args[args.indexOf('--permission-mode') + 1]).toBe('acceptEdits');
       expect(args[args.indexOf('--tools') + 1]).toBe(OLLAMA_TOOLS);
       expect(args).toContain('--disallowedTools');
-      expect(args[args.indexOf('--allowedTools') + 1]).toBe('mcp__orch__*');
+      // None of the app's tools: a local model only answers.
+      expect(args).not.toContain('--mcp-config');
+      expect(args).not.toContain('--allowedTools');
       expect(args).not.toContain('--effort');
 
       // --settings carries owner + repo deny, ask, PreToolUse hooks (never owner SessionStart, env, allow, or apiKeyHelper),
@@ -179,7 +181,8 @@ describe('local model isolation and adapter', () => {
       });
       expect(startedRec.settings.apiKeyHelper).toBeUndefined();
       expect(startedRec.settings.permissions.allow).toBeUndefined();
-      expect(startedRec.settings.permissions.deny).toEqual(['Read(~/.ssh/*)', 'Bash(rm -rf *)', 'Read(.env)']);
+      expect(startedRec.settings.permissions.deny).toEqual(['Read(~/.ssh/*)', 'Bash(rm -rf *)', 'Read(.env)', ...AI_CLI_DENY]);
+      expect(AI_CLI_DENY).toEqual(expect.arrayContaining(['Bash(claude:*)', 'Bash(*/bin/agy *)', 'Bash(codex:*)']));
       expect(startedRec.settings.permissions.ask).toEqual(['Bash(aws *)', 'Bash(git push *)']);
       expect(startedRec.settings.hooks.PreToolUse).toHaveLength(2);
       expect(startedRec.settings.hooks.PreToolUse[0].hooks[0].command).toBe('$HOME/guard.sh');
@@ -571,45 +574,6 @@ describe('engine local model behaviour', () => {
     const accDone = engine.snapshot().accounts.find((a) => a.id === localAcc.id)!;
     expect(accDone.localStatus?.activeTurns).toBe(0);
     expect(accDone.localStatus?.queuedTurns).toBe(0);
-  });
-
-  it('releases the local slot while a chat waits on a live ask to another chat on the same account (no deadlock)', async () => {
-    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 1 });
-    await engine.probeAccounts();
-    const localAcc = engine.snapshot().accounts.find((a) => a.provider === 'local')!;
-    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
-
-    const asker = (await cmd({
-      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Asker',
-      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
-    })) as Chat;
-    const keeper = (await cmd({
-      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Keeper',
-      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
-    })) as Chat;
-    await tick(30);
-    const [pAsker, pKeeper] = procs.get(localAcc.id)!;
-
-    await cmd({ type: 'send', chatId: asker.id, text: 'ask keeper' });
-    await tick(20);
-    expect(pAsker!.prompts).toEqual(['ask keeper']);
-
-    // Asker calls ask(Keeper) while holding the only slot -> Asker yields the slot so Keeper runs immediately.
-    const askP = engine.toolAsk(asker.id, { chat: 'Keeper', message: 'what is the codeword?', reason: 'need it', summary: 'codeword' });
-    await tick(30);
-    expect(pKeeper!.prompts).toHaveLength(1);
-    expect(pKeeper!.prompts[0]).toContain('what is the codeword?');
-    expect(engine.snapshot().chats.find((c) => c.id === keeper.id)!.step?.text).not.toContain('Waiting for');
-
-    // Keeper finishes -> Asker receives the answer and re-claims its active slot without waiting.
-    pKeeper!.finishTurn('blue-whale');
-    const answer = await askP;
-    expect(answer.text).toContain('blue-whale');
-    expect(engine.snapshot().accounts.find((a) => a.id === localAcc.id)!.localStatus?.activeTurns).toBe(1);
-
-    pAsker!.finishTurn('got blue-whale');
-    await tick(20);
-    expect(engine.snapshot().accounts.find((a) => a.id === localAcc.id)!.localStatus?.activeTurns).toBe(0);
   });
 
   it('releases the local slot while waiting on a permission and lets the turn resume at once even if another chat took the slot', async () => {
@@ -1065,11 +1029,10 @@ describe('engine local model behaviour', () => {
     expect(freshProc.prompts.some((p) => p.includes('must not hang'))).toBe(true);
   });
 
-  it('keeps local slot held when an app card is left open from an earlier turn, and refuses/clamps accept_edits on Gemini (#9)', async () => {
-    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 1 });
+  it('refuses/clamps accept_edits on Gemini (#9)', async () => {
+    const { engine, cmd, repo } = makeFakeEngine();
     await engine.probeAccounts();
     const snap = engine.snapshot();
-    const claudeAcc = snap.accounts.find((a) => a.provider === 'claude')!;
     const geminiAcc = snap.accounts.find((a) => a.provider === 'gemini')!;
     const localAcc = snap.accounts.find((a) => a.provider === 'local')!;
     const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
@@ -1088,39 +1051,5 @@ describe('engine local model behaviour', () => {
     })) as Chat;
     const moved = (await cmd({ type: 'move_chat_account', chatId: localChat.id, accountId: geminiAcc.id })) as Chat;
     expect(moved.permissionMode).toBe('manual');
-
-    // Stale app GIVE_WORK card left open from an earlier turn must NOT cause isTurnWaiting to release the local slot on the next turn.
-    const autoTarget = (await cmd({
-      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Auto Peer',
-      accountId: claudeAcc.id, model: 'opus', effort: 'high', permissionMode: 'auto', firstMessage: null,
-    })) as Chat;
-    const c1 = (await cmd({
-      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local A',
-      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
-    })) as Chat;
-    const c2 = (await cmd({
-      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local B',
-      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
-    })) as Chat;
-    await tick(30);
-    const localProcs = procs.get(localAcc.id)!.slice(-2);
-    const [pA, pB] = localProcs;
-
-    // Turn 1 of c1 opens a GIVE_WORK pair card, then ends without answering it (leaving the app card open).
-    await cmd({ type: 'send', chatId: c1.id, text: 'turn 1' });
-    await tick(20);
-    const askBlocked = engine.toolAsk(c1.id, { chat: autoTarget.name, message: 'do work', reason: 'test', summary: 'work' }).catch(() => {});
-    await tick(20);
-    pA!.finishTurn('turn 1 ended with card open');
-    await askBlocked;
-    await tick(20);
-    expect(engine.snapshot().chats.find((c) => c.id === c1.id)!.openRequests?.length).toBe(1);
-
-    // Turn 2 of c1 runs while the earlier-turn app card is still open -> c2 MUST wait (slot held by c1!).
-    await cmd({ type: 'send', chatId: c1.id, text: 'turn 2' });
-    await cmd({ type: 'send', chatId: c2.id, text: 'must wait' });
-    await tick(30);
-    expect(pA!.prompts).toContain('turn 2');
-    expect(pB!.prompts).toEqual([]);
   });
 });

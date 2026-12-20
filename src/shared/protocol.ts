@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 28;
 
 /* ---------- basics ---------- */
 
@@ -377,6 +377,7 @@ export interface Chat {
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
   moved?: ChatMoved | null;
+  ranLocal?: boolean; // it left a local model: what it wrote there is material to check for other chats
   // Set when imported as a fork or brief copy of an outside session, so the original counts as in the app.
   importedFrom?: { accountId: Id; sessionId: string } | null;
 }
@@ -429,6 +430,7 @@ export interface Message {
   summary?: string | null;
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
+  byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }

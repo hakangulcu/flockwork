@@ -9,6 +9,7 @@
 //   carried over into `--settings` (fail-closed if unreadable; never `env`, `allow` or helper commands)
 // - `--tools "Bash,Read,Edit,Write,Glob,Grep"` on Ollama accounts to keep small-model context lean (servers keep all)
 // - repo `CLAUDE.md` appended to instructions (cut at ~2,000 words with a note where the rest is)
+// - none of the app's MCP tools, and the CLIs of other AI tools denied: a local model gives no work to others
 // - read-only HTTP probes only: never starts Ollama or downloads models.
 
 import { spawn } from 'node:child_process';
@@ -19,7 +20,7 @@ import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
-import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, hasTranscript, num, writeMcpConfig, type Json } from './claude-common.js';
+import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, hasTranscript, num, type Json } from './claude-common.js';
 import { expandHome, findCli, parseVersion, runCommand } from './common.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
@@ -27,6 +28,9 @@ export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LA
 export const OLLAMA_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
 export const MAX_REPO_CLAUDE_MD_WORDS = 2_000;
 const PROBE_TIMEOUT_MS = 2_500;
+// A local model gives no work to others (shared/ranks.ts), so it does not start their CLIs either, by name or by a path in
+// a bin folder. No sandbox: a script can still do it.
+export const AI_CLI_DENY = ['claude', 'agy', 'codex', 'gemini', 'grok', 'orch'].flatMap((cli) => [`Bash(${cli}:*)`, `Bash(*/bin/${cli})`, `Bash(*/bin/${cli} *)`]);
 
 export interface LocalAdapterOptions {
   command?: string;
@@ -262,6 +266,8 @@ export function buildLocalSettings(
     }
   }
 
+  addRules(deny, AI_CLI_DENY, [resolvedCwd]);
+
   // Subagents are disabled on Ollama accounts via --tools, so the reader SubagentStart hook is only needed on servers.
   if (readOnly && local.kind !== 'ollama') {
     addHooks('SubagentStart', [{ hooks: [READER_SUBAGENT_HOOK] }]);
@@ -272,12 +278,7 @@ export function buildLocalSettings(
     skipWebFetchPreflight: true,
     env: localPinnedEnv(checked.baseUrl, localAuthToken(local), model),
   };
-  if (deny.length || ask.length) {
-    out.permissions = {
-      ...(deny.length ? { deny } : {}),
-      ...(ask.length ? { ask } : {}),
-    };
-  }
+  out.permissions = { deny, ...(ask.length ? { ask } : {}) };
   if (Object.keys(hooks).length) {
     out.hooks = hooks;
   }
@@ -548,13 +549,12 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       const dir = newDir();
       const cleanup = () => rmSync(dir, { recursive: true, force: true });
       try {
-        const mcpFile = writeMcpConfig(startOptions, dir);
         const settingsFile = path.join(dir, 'settings.json');
         writeFileSync(settingsFile, JSON.stringify(settingsObj), { mode: 0o600, flag: 'wx' });
         const args = [
           ...commandArgs,
           ...STREAM_ARGS,
-          ...claudeArgs(startOptions, sessionId, mcpFile),
+          ...claudeArgs(startOptions, sessionId, null),
           ...(local.kind === 'ollama' ? ['--tools', OLLAMA_TOOLS] : []),
           '--setting-sources', 'user',
           '--settings', settingsFile,
