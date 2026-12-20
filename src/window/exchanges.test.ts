@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../shared/protocol';
+import { asMaterial } from '../engine/ranks';
 import { appWords, exchanges, gist, readIncoming, senderOf } from './exchanges';
 
 const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message> = {}): Message => ({
@@ -55,6 +56,7 @@ describe('a message as a chat got it', () => {
     expect(readIncoming(`${head}For the user: Check the parser\nRead it.\n\nThen report.`)).toEqual({ how: 'message', notes: '', summary: 'Check the parser', text: 'Read it.\n\nThen report.' });
     expect(readIncoming(`[Note from the app] You have a new master.\n\n${head}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
     expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
+    expect(readIncoming(`[Answer to your ask, ticket 1a2b] From chat "Qwen", project Demo, account Ollama\n${asMaterial('Qwen', 'Two errors.\n\nBoth old.')}`)).toMatchObject({ text: 'Two errors.\n\nBoth old.' });
   });
 
   it('leaves a message that only quotes such a header as it is', () => {

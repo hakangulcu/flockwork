@@ -44,14 +44,13 @@ export function writeMcpConfig(options: StartOptions, dir: string): string {
   return file;
 }
 
-// What a chat's CLI is told on its command line, with a screen or without.
-export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string): string[] {
+// What a chat's CLI is told on its command line, with a screen or without. No config file: it gets none of the app's tools.
+export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string | null): string[] {
   const args = [
     '--model', options.model,
     '--permission-mode', cliPermissionMode(options.permissionMode),
     // Never --strict-mcp-config: the chat's own MCP servers stay loaded next to the app's.
-    '--mcp-config', mcpConfigFile,
-    '--allowedTools', `mcp__${options.mcp.name}__*`,
+    ...(mcpConfigFile ? ['--mcp-config', mcpConfigFile, '--allowedTools', `mcp__${options.mcp.name}__*`] : []),
   ];
   // The CLI's screen warns of a name it does not know, and the versions with the hooks a screen needs have no MultiEdit.
   if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit').join(','));

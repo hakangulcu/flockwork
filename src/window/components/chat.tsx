@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT, permissionLabel } from '../../shared/local';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { onlyAnswers } from '../../shared/ranks';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, accountBlocked, alternateModel, effectiveRules, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
@@ -31,7 +32,9 @@ export const ACCEPT_EDITS_NOTE = 'Accept edits lets Claude Code edit files and r
 function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
   const a = model.account(c.accountId);
   const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
-  const allowed = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
+  const offered = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
+  const manages = model.kids(c.id).some((k) => model.live(k));
+  const allowed = offered.filter((x) => !manages || !onlyAnswers(x));
   const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
   const busy = isWorking(c) || c.state === 'asked_you';
   const others = accounts.filter((x) => x.id !== a.id);
@@ -78,6 +81,7 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
         </select>
       </label>
       {accountHint && <p className="hintw">{accountHint}</p>}
+      {allowed.length < offered.length && <p className="hintw">It manages chats, so it cannot move to a local model: hand over its master role first.</p>}
       <label>
         Model
         <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
@@ -718,7 +722,7 @@ function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   const k = model.kids(c.id).filter((x) => model.live(x));
   if (!k.length) return null;
   const heirs = model.chats.filter(
-    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped' && x.state !== 'crashed',
+    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped' && x.state !== 'crashed' && !onlyAnswers(model.account(x.accountId)),
   );
   return (
     <div className="row2 w">
