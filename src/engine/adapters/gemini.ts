@@ -46,7 +46,8 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
-import { geminiSubagentIds, readGeminiTranscript } from './gemini-log.js';
+import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
+import { geminiOpenElsewhereIds, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
@@ -73,6 +74,7 @@ export interface GeminiAdapterOptions {
   configDir?: string; // a folder of this adapter's own for the files of the chats; emptied when the adapter is made
   timeoutMs?: number; // opening a chat or listing chats gives up after this (default 30 s)
   stopGraceMs?: number; // stop(): how long agy may take to end by itself before it is killed (default 1 s)
+  presence?: GeminiPresenceOptions; // optional test overrides for lock / recent-write detection
 }
 
 type Json = Record<string, any>;
@@ -117,7 +119,11 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     let models = modelsByAccount.get(o.account.id) ?? [];
     if (!models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
     const dir = newChatDir();
-    const onExit = () => fs.rmSync(dir, { recursive: true, force: true });
+    let ptyPid: number | null = null;
+    const onExit = () => {
+      if (ptyPid !== null) ownGeminiPids.delete(ptyPid);
+      fs.rmSync(dir, { recursive: true, force: true });
+    };
     try {
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
@@ -126,6 +132,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
       const env = { ...envFor(o.account, true), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
       const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
+      ptyPid = pty.pid;
+      ownGeminiPids.add(ptyPid);
       const brain = geminiBrainDir(o.account, home);
       return new GeminiScreen({
         pty,
@@ -325,7 +333,18 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         }),
         geminiSubagentIds(brain),
       ]);
-      return chats.filter((c) => !subagents.has(c.sessionId));
+      const filtered = chats.filter((c) => !subagents.has(c.sessionId));
+      const openIds = await geminiOpenElsewhereIds(account, home, filtered.map((c) => c.sessionId), options.presence);
+      return filtered.map((c) => (openIds.has(c.sessionId) ? { ...c, openElsewhere: true } : c));
+    },
+
+    openElsewhereIds(account, sessionIds, opts) {
+      return geminiOpenElsewhereIds(account, home, sessionIds, { ...options.presence, ...opts });
+    },
+
+    sessionFile(account, sessionId) {
+      if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..') return null;
+      return logOf(geminiBrainDir(account, home), sessionId);
     },
 
     readTranscript(account, sessionId) {
@@ -368,6 +387,11 @@ async function spawnAcp(
     child.once('spawn', resolve);
     child.once('error', reject);
   });
+  if (child.pid) {
+    const pid = child.pid;
+    ownGeminiPids.add(pid);
+    child.once('exit', () => ownGeminiPids.delete(pid));
+  }
   child.on('error', () => {}); // later errors (a failed kill) show up as the exit event
   return child;
 }

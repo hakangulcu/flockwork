@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 29;
+export const PROTOCOL_VERSION = 30;
 
 /* ---------- basics ---------- */
 
@@ -352,6 +352,7 @@ export interface Chat {
   // is trusted. Null or missing: nothing.
   screenWaits?: string | null;
   needs?: UserNeed[]; // oldest first. Missing: none
+  called?: CalledChat[]; // chats outside the app that this outside chat called: the user can add them. Missing: none
   card: ChatCard;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -558,11 +559,19 @@ export interface RuleSet {
 
 /* ---------- chats that already exist on this Mac ---------- */
 
+// A CLI session that a chat's command started or went on with.
+export interface CalledChat {
+  accountId: Id;
+  sessionId: string;
+  title: string;
+}
+
 export interface ExistingChat {
   accountId: Id;
   sessionId: string;
   cwd: string;
   title: string; // the CLI's title, else the start of the first message
+  name?: string; // what the app calls it when the user types no name
   model: string | null;
   lastUsedAt: IsoTime;
   openElsewhere: boolean;
@@ -759,6 +768,8 @@ export type WindowCommandBody =
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
   | { type: 'list_existing_chats'; accountId?: Id } // omitted: all accounts; reply data: ExistingChat[]
+  // Takes a chat off `called` for good. Adding it: import_chats.
+  | { type: 'ignore_called'; chatId: Id; sessionId: string }
   | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
   // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
   // Reply data: ImportChatsResult.

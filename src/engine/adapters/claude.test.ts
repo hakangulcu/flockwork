@@ -794,6 +794,15 @@ describe('claude adapter', () => {
     const byId = Object.fromEntries(chats.map((c) => [c.sessionId, c]));
     expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'untitled']);
     expect(byId.reused!.openElsewhere).toBe(false);
+
+    // Which of some sessions are open, and what the CLI of one says of itself: read anew each time.
+    expect([...(await adapter.openElsewhereIds!(account('claude'), ['named', 'reused', 'big']))]).toEqual(['named']);
+    expect(await adapter.outsideStatus!('named')).toBeNull(); // an older CLI
+    const says = (x: object) => fs.writeFileSync(path.join(sessions, '1.json'), JSON.stringify({ pid: process.pid, procStart, sessionId: 'named', ...x }));
+    says({ status: 'shell', statusUpdatedAt: 1_766_000_000_000 });
+    expect(await adapter.outsideStatus!('named')).toEqual({ state: 'shell', at: 1_766_000_000_000 });
+    says({ status: 'idle', statusUpdatedAt: 1_766_000_005_000 });
+    expect(await adapter.outsideStatus!('named')).toEqual({ state: 'idle', at: 1_766_000_005_000 });
     expect(byId.named).toMatchObject({ accountId: 'claude-account', cwd: '/tmp/a', title: 'My title', model: 'claude-sonnet-5-5', openElsewhere: true });
     expect(byId.untitled!.title).toBe(long.slice(0, 79) + '…');
     expect(byId.untitled).toMatchObject({ model: 'claude-haiku-5-5', openElsewhere: false });

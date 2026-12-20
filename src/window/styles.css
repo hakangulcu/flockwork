@@ -147,6 +147,7 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .permit code{display:block;font:11.5px var(--mono);margin-bottom:8px;overflow-wrap:anywhere}.permit div{display:flex;gap:6px}
 .row.tool{font:11.5px var(--mono);color:var(--soft);margin-bottom:6px}.row.err{color:var(--bad)}.row.think{color:var(--soft);font-style:italic}
 .ro .mini{float:right;margin:-2px 0 0 8px;color:var(--ink)}.ro{padding:8px 14px;background:var(--needbg);color:var(--need);font-size:12px;border-bottom:1px solid var(--line)}
+.ro.live{background:none;color:var(--soft)}
 .ro.lim-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ro.lim-bar .mini{float:none;margin:0}
 .status .lim{display:inline-flex;gap:6px;align-items:center;height:23px;padding:0 4px;margin:0 -4px;border-radius:3px;color:inherit;font:inherit}.status button.lim:hover{background:var(--hover)}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
@@ -295,6 +296,7 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .term .one{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.term .one:hover{text-decoration:underline}.ln1.tool b{font-weight:600}
 .ln1.tool.ok>.sign{color:var(--ok)}.ln1.tool.failed>.sign{color:var(--bad)}.ln1.tool.running>.sign{color:var(--personal)}.ln1.busy,.ln1.busy>.sign{color:var(--personal)}
 .got{position:relative;padding-left:26px;color:var(--soft)}.got:before{content:"⎿";position:absolute;left:6px}.got .ln1.tool b{color:var(--ink)}
+.todo{display:flex;gap:8px}.todo.in_progress{color:var(--ink);font-weight:600}.todo.completed{text-decoration:line-through}.todo.completed span{text-decoration:none;display:inline-block}
 .term .more{margin:0;color:var(--soft)}.term .more:hover{color:var(--accent)}.term .diff{margin:4px 0;font-size:12px}.term .imgs{margin-left:0}.term .permit{max-width:900px}
 .row.sh{font:12px/1.55 var(--mono)}.row.sh .cmd{color:var(--shell);white-space:pre-wrap}.row.sh pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.row.sh .bad{color:var(--bad)}.term .row{margin-bottom:0}.term .row.sh{font-size:12.5px}
 .say .told{color:var(--soft)}.say.shell .in,.say.shell .in:focus-within{border-color:var(--shell)}.say.shell p.where{color:var(--shell)}

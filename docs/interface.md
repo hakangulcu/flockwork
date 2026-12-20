@@ -40,6 +40,9 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
 - A chat placed in **Shared** keeps its own folder. A chat placed into a task works in the task's worktree: Claude copies and forks the session there, while Gemini starts fresh with a summary of what was said.
 - For a Claude chat still open in a terminal, you can **copy** it so you can write right away, or **link** it read-only until you close it in the terminal.
+- A chat that is open in a terminal, or that a script runs with `agy -p`, is **live and read only** here: the Terminal view shows each step as the CLI writes it, and what it does now in the last line. Text that is still being typed or streamed is not in its files, so it is not shown.
+- This works each time the chat is opened outside again, also after it went on in the app: the app ends its own idle CLI then, and sends what waits once the chat is closed there. When it is opened outside in the middle of a turn of the app, that turn ends first.
+- When an outside chat calls a Claude or Gemini chat that is not in the app, by its session id, its panel offers to **Add** it.
 - Original outside session files are never modified or deleted.
 
 ## Triage and chats that need you

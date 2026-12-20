@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { shortName } from './components/icons';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
@@ -248,6 +248,9 @@ describe('the window', () => {
     expect(taskRun(idle)).toBe('Idle');
     expect(taskRun(idle.map((c) => ({ ...c, state: 'stopped' as const })))).toBe('Stopped');
     expect(taskRun([{ ...idle[0]!, state: 'working' }])).toBe('Stop');
+    const outsideWorking = { ...idle[0]!, openElsewhere: true, state: 'working' as const, step: { text: 'Running vitest', since: at } };
+    expect([isWorking(outsideWorking), isRunning(outsideWorking), taskRun([outsideWorking])]).toEqual([true, false, 'Idle']);
+    expect(new Model({ ...s.app!, chats: [outsideWorking] }, {}, new Set(), NOW).infoOf(outsideWorking).doing).toBe('Running vitest');
   });
 
   it('marks read a chat that finishes while its panel is open, and only while the window shows', () => {

@@ -10,7 +10,7 @@ import { rulesEqual, scopeLabel } from '../rulesHelper';
 import { chatUrgency } from '../taskFold';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
-import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
+import { Called, ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
 import { ExchangePanel } from './messages';
 import { MergeBox } from './MergeBox';
 import { Markdown } from './Markdown';
@@ -20,7 +20,7 @@ import { BranchPicker } from './BranchPicker';
 import { OrchRow } from './OrchRow';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
-import { Screen, hasScreen } from './Screen';
+import { Screen, hasScreen, useFollowed } from './Screen';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 
 export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
@@ -99,7 +99,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
+  const stoppable = !c.openElsewhere && c.state !== 'stopped' && c.state !== 'crashed';
   const taskFolded = !!c.taskId && props.folded.has(c.taskId) && model.task(c.taskId)?.status === 'open';
 
   // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
@@ -107,9 +107,12 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const waiting = info.open.length + info.asks.length > 0 ? items.findIndex(({ item }) => isOpen(info, item)) : -1;
   const first = Math.max(0, Math.min(items.length - count, waiting < 0 ? Infinity : waiting));
   const below = useRef<number | null>(null); // how far the view was from the end when older items were asked for
+  const end = useRef({ view: '', stick: true }); // at the end: new items keep it there
   useLayoutEffect(() => {
     const b = scroll.current;
-    if (!b) return;
+    const view = `${term} ${agentId}`;
+    if (end.current.view !== view) end.current = { view, stick: true };
+    if (!b || (below.current === null && !end.current.stick)) return;
     b.scrollTop = b.scrollHeight - (below.current ?? 0);
     // Still near the top: most of the items drew nothing. More of them, from the same place.
     if (first > 0 && b.scrollTop < b.clientHeight) setCount((items.length - first) * 2);
@@ -117,6 +120,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   }, [items.length, first, term, agentId]);
   const older = () => {
     const b = scroll.current!;
+    end.current.stick = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
     if (first === 0 || below.current !== null || b.scrollTop > b.clientHeight) return;
     below.current = b.scrollHeight - b.scrollTop;
     setCount(items.length - first + ITEMS);
@@ -127,6 +131,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
     void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
 
+  const rests = useFollowed(model, c);
   const terminal = <Terminal model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={onOpenChat} onApp={onApp} />;
   return (
     <>
@@ -166,13 +171,14 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {c.isCoder ? ', answers for the code' : ', reads only'}
         </p>
       </header>
-      {c.openElsewhere && <div className="ro">Open in another window. Read only here until you close it there.</div>}
+      {c.openElsewhere && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={agentId} onAgent={props.agents.onAgent} />
       ) : term && hasScreen(model, c) ? (
-        <Screen key={c.id} model={model} c={c} run={run} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered}>
+        <Screen key={c.id} model={model} c={c} run={run} rests={rests} draft={drafted} onDrafted={onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>
       ) : term ? (

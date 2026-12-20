@@ -280,6 +280,9 @@ export class DemoEngine implements Connection {
       case 'stop_chat':
         this.updateChat(body.chatId, { state: 'stopped', waitingFor: null, needs: [] });
         return null;
+      case 'ignore_called':
+        this.updateChat(body.chatId, { called: this.chat(body.chatId)?.called?.filter((x) => x.sessionId !== body.sessionId) });
+        return null;
       case 'close_need':
         this.updateChat(body.chatId, { needs: this.chat(body.chatId)?.needs?.filter((n) => n.id !== body.needId) });
         return null;

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, AuthProcess, ChatProcess, ChatProcessEvent, ChatScreen, PromptImage, SignInMethod, StartOptions, TurnUsage, ImportedTranscript } from '../../src/engine/adapters/types.js';
+import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, ChatProcessEvent, ChatScreen, PromptImage, SignInMethod, StartOptions, TurnUsage, ImportedTranscript } from '../../src/engine/adapters/types.js';
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
@@ -246,6 +246,11 @@ export class FakeAdapter implements Adapter {
   onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
   onSignOut?: (account: Account) => Promise<void>;
   onReadTranscript?: (account: Account, sessionId: string) => Promise<ImportedTranscript | null>;
+  onSessionFile?: (account: Account, sessionId: string, cwd: string) => string | null;
+  status: OutsideStatus | null = null; // what a CLI outside the app says of itself
+  async outsideStatus(): Promise<OutsideStatus | null> {
+    return this.status;
+  }
   readonly signOutCalls: Account[] = [];
 
   async probe(account: Account): Promise<AccountProbe> {
@@ -288,6 +293,10 @@ export class FakeAdapter implements Adapter {
 
   async listExisting(account: Account) {
     return this.existing.filter((e) => e.accountId === account.id);
+  }
+
+  sessionFile(account: Account, sessionId: string, cwd: string): string | null {
+    return this.onSessionFile ? this.onSessionFile(account, sessionId, cwd) : null;
   }
 
   async readTranscript(account: Account, sessionId: string) {
@@ -388,6 +397,7 @@ export async function startHarness(
     geminiAskWaitMs?: number;
     askProgressMs?: number;
     openElsewhereCheckMs?: number;
+    followPollMs?: number;
     stopTimeoutMs?: number;
     quietMs?: number;
     quietCheckMs?: number;
@@ -434,6 +444,7 @@ export async function startHarness(
     geminiAskWaitMs: opts.geminiAskWaitMs,
     askProgressMs: opts.askProgressMs,
     openElsewhereCheckMs: opts.openElsewhereCheckMs,
+    followPollMs: opts.followPollMs,
     stopTimeoutMs: opts.stopTimeoutMs,
     quietMs: opts.quietMs,
     quietCheckMs: opts.quietCheckMs,
