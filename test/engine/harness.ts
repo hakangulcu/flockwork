@@ -222,6 +222,7 @@ export class FakeAdapter implements Adapter {
   probeAs: Record<string, Partial<AccountProbe>> = {};
   // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
   probeFails = new Set<string>();
+  readLimits?: Adapter['readLimits'];
 
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
@@ -338,6 +339,8 @@ export async function startHarness(
     quietCheckMs?: number;
     interruptMs?: number;
     limitRetryMs?: number;
+    limitsPoll?: EngineOptions['limitsPoll'];
+    geminiLimits?: Adapter['readLimits'];
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
     log?: (line: string) => void;
@@ -362,6 +365,7 @@ export async function startHarness(
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
   const gemini = new FakeAdapter('gemini', scripts, turns);
+  if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
     store,
     adapters: { claude, gemini },
@@ -376,6 +380,7 @@ export async function startHarness(
     quietCheckMs: opts.quietCheckMs,
     interruptMs: opts.interruptMs,
     limitRetryMs: opts.limitRetryMs,
+    limitsPoll: opts.limitsPoll,
     loopMessages: opts.loopMessages,
     mergeLook: opts.mergeLook,
     log: opts.log,

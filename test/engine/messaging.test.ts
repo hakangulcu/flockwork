@@ -1651,6 +1651,164 @@ describe('account limits', () => {
     const items = await h.cmd<unknown[]>({ type: 'get_transcript', chatId: h.chat('Quiet').id, afterSeq: 0 });
     expect(items).toEqual([]);
   });
+
+  it('polls Gemini limits after start, periodically, and coalesced after turns, one at a time, and stops cleanly on quit', async () => {
+    let calls = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let hold: ReturnType<typeof gate> | null = null;
+    let aborted = false;
+    h = await startHarness({
+      limitsPoll: { intervalMs: 120, afterTurnMs: 40, timeoutMs: 500 },
+      geminiLimits: async (_a, opts) => {
+        calls++;
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        opts?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          hold?.open();
+        });
+        try {
+          if (hold) await hold.promise;
+          return { fiveHour: { usedPct: calls * 5, resetsAt: '2026-12-20T18:20:25Z' }, weekly: { usedPct: 27, resetsAt: '2026-12-21T16:06:10Z' } };
+        } finally {
+          inFlight--;
+        }
+      },
+    });
+    // Soon after start, without any chat, Gemini limits are populated.
+    const geminiId = h.account('Gemini').id;
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === geminiId)?.fiveHour?.usedPct === 5, 'initial Gemini limits');
+    // Periodic poll refreshes without any chat.
+    await h.waitFor(() => (h.engine.snapshot().limits.find((l) => l.accountId === geminiId)?.fiveHour?.usedPct ?? 0) >= 10, 'periodic Gemini limits');
+
+    // Burst of Gemini turns ending together triggers one coalesced read, not one per turn.
+    await h.setup({ G1: 'Gemini', G2: 'Gemini', G3: 'Gemini' });
+    const beforeBurst = calls;
+    await Promise.all([say('G1', 'a'), say('G2', 'b'), say('G3', 'c')]);
+    await h.waitFor(() => resultOf('G1')() && resultOf('G2')() && resultOf('G3')(), 'burst turns ended');
+    await h.waitFor(() => calls >= beforeBurst + 1, 'coalesced post-turn read');
+    expect(calls).toBe(beforeBurst + 1);
+
+    // One question at a time: a turn ending mid-read waits and triggers one rerun after, never overlapping; quit aborts an in-flight read.
+    hold = gate();
+    await say('G1', 'during-read');
+    await h.waitFor(() => inFlight === 1, 'read in flight');
+    await say('G2', 'mid-flight');
+    await h.waitFor(() => resultOf('G2', 1)(), 'second turn ended mid-read');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(maxInFlight).toBe(1);
+    const held = hold;
+    hold = gate(); // hold the queued rerun so quit aborts it
+    held.open();
+    await h.waitFor(() => inFlight === 1 && calls >= beforeBurst + 2, 'queued rerun started');
+    expect(maxInFlight).toBe(1);
+    await h.engine.shutdown();
+    expect(aborted).toBe(true);
+    const afterQuit = calls;
+    await new Promise((r) => setTimeout(r, 150));
+    expect(calls).toBe(afterQuit);
+  });
+
+  it('keeps the last Gemini reading silently on failure, and only marks limits not reported when the CLI cannot report them', async () => {
+    const logs: string[] = [];
+    let mode: 'ok' | 'null' | 'throw' | 'unsupported' = 'ok';
+    let calls = 0;
+    let clock = Date.parse('2026-12-20T12:00:00Z');
+    h = await startHarness({
+      log: (line) => logs.push(line),
+      now: () => clock,
+      limitsPoll: { intervalMs: 40, afterTurnMs: 20, timeoutMs: 500 },
+      geminiLimits: async () => {
+        calls++;
+        if (mode === 'ok') return { fiveHour: { usedPct: 15, resetsAt: null }, weekly: { usedPct: 27, resetsAt: '2026-12-21T16:06:10Z' } };
+        if (mode === 'throw') throw new Error('timed out');
+        if (mode === 'unsupported') return 'unsupported';
+        return null;
+      },
+    });
+    const geminiId = h.account('Gemini').id;
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === geminiId)?.weekly?.usedPct === 27, 'first reading');
+    const savedAt = h.engine.snapshot().limits.find((l) => l.accountId === geminiId)!.updatedAt;
+
+    // Failed and throwing polls keep the last reading with its original "as of" time and add no log lines.
+    const logsBefore = logs.length;
+    clock += 30 * 60_000;
+    mode = 'null';
+    const c1 = calls;
+    await h.waitFor(() => calls >= c1 + 2, 'null polls');
+    mode = 'throw';
+    const c2 = calls;
+    await h.waitFor(() => calls >= c2 + 2, 'throwing polls');
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === geminiId)).toMatchObject({ weekly: { usedPct: 27 }, updatedAt: savedAt, reported: true });
+    expect(logs.length).toBe(logsBefore);
+    await h.close();
+
+    // Fresh start with an agy that cannot report limits: before answer -> not known yet; after 'unsupported' -> not reported, stops polling, recovers on rescan.
+    const first = gate();
+    let uCalls = 0;
+    let uMode: 'unsupported' | 'ok' = 'unsupported';
+    h = await startHarness({
+      limitsPoll: { intervalMs: 30, afterTurnMs: 20, timeoutMs: 500 },
+      geminiLimits: async () => {
+        uCalls++;
+        await first.promise;
+        return uMode === 'unsupported' ? 'unsupported' : { fiveHour: { usedPct: 10, resetsAt: null }, weekly: null };
+      },
+    });
+    await h.setup({ Lead: 'Claude Work' });
+    const before = JSON.parse(h.engine.toolListChats(h.chat('Lead').id).text);
+    expect(before.limitsLeft.find((l: { account: string }) => l.account === 'Gemini')).toMatchObject({ fiveHour: 'not known yet', weekly: 'not known yet' });
+    first.open();
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Gemini').id)?.reported === false, 'unsupported marked');
+    const afterUnsupported = JSON.parse(h.engine.toolListChats(h.chat('Lead').id).text);
+    expect(afterUnsupported.limitsLeft.find((l: { account: string }) => l.account === 'Gemini')).toMatchObject({ fiveHour: 'not reported', weekly: 'not reported' });
+    const stoppedAt = uCalls;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(uCalls).toBe(stoppedAt);
+    uMode = 'ok';
+    await h.cmd({ type: 'rescan_accounts' });
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Gemini').id)?.fiveHour?.usedPct === 10, 'recovered after rescan');
+  });
+
+  it('uses the exhausted window reset time when a Gemini chat hits a limit without saying until when', async () => {
+    const fiveReset = '2026-12-20T18:20:25.000Z';
+    const weekReset = '2026-12-21T16:06:10.000Z';
+    const current = { fiveHour: { usedPct: 100, resetsAt: fiveReset }, weekly: { usedPct: 100, resetsAt: weekReset } };
+    h = await startHarness({
+      now: () => Date.parse('2026-12-20T14:00:00.000Z'),
+      limitsPoll: { intervalMs: 60_000, afterTurnMs: 60_000, timeoutMs: 500 },
+      geminiLimits: async () => current,
+    });
+    const geminiId = h.account('Gemini').id;
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === geminiId)?.fiveHour?.usedPct === 100, 'exhausted limits known');
+    await h.setup({ Gem: 'Gemini' });
+    h.scripts.set('Gem', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: null }), ''));
+    await say('Gem', 'go');
+    // Both 5h and weekly are exhausted -> picks the later reset time, and the notification names it.
+    await h.waitFor(() => h.chat('Gem').state === 'account_limit', 'Gem at limit');
+    expect(h.chat('Gem').limitResetsAt).toBe(weekReset);
+    const note = h.events.find((e) => e.type === 'notify' && e.title === 'Gem hit the account limit');
+    expect(note?.type === 'notify' && note.body).toContain('until ');
+    await h.close();
+
+    // When the cached reading was still below 100% at the moment of the limit, an immediate refresh fills in the reset time.
+    let phase: 'before' | 'hit' = 'before';
+    h = await startHarness({
+      now: () => Date.parse('2026-12-20T14:00:00.000Z'),
+      limitsPoll: { intervalMs: 60_000, afterTurnMs: 60_000, timeoutMs: 500 },
+      geminiLimits: async () =>
+        phase === 'before'
+          ? { fiveHour: { usedPct: 95, resetsAt: fiveReset }, weekly: { usedPct: 20, resetsAt: weekReset } }
+          : { fiveHour: { usedPct: 100, resetsAt: fiveReset }, weekly: { usedPct: 20, resetsAt: weekReset } },
+    });
+    await h.waitFor(() => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Gemini').id)?.fiveHour?.usedPct === 95, 'initial 95%');
+    await h.setup({ Gem: 'Gemini' });
+    phase = 'hit';
+    h.scripts.set('Gem', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: null }), ''));
+    await say('Gem', 'go');
+    await h.waitFor(() => h.chat('Gem').limitResetsAt === fiveReset, 'reset time filled from immediate refresh');
+  });
 });
 
 const card = (name: string) =>
@@ -2851,7 +3009,7 @@ describe('a message that waits', () => {
 });
 
 describe('after a restart', () => {
-  it('limits are kept with their time, and Gemini says it reports none', async () => {
+  it('limits are kept with their time, and Gemini waits for a reading instead of saying none', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });
     await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: 'go' });
@@ -2861,7 +3019,7 @@ describe('after a restart', () => {
     h = await startHarness({ dataDir });
     const limits = h.engine.snapshot().limits;
     expect(limits.find((l) => l.accountId === h.account('Claude Work').id)).toMatchObject({ fiveHour: { usedPct: 12 }, reported: true });
-    expect(limits.find((l) => l.accountId === h.account('Gemini').id)).toMatchObject({ fiveHour: null, weekly: null, reported: false });
+    expect(limits.find((l) => l.accountId === h.account('Gemini').id)).toBeUndefined();
   });
 
   it('a summary goes through a restart, and messages joined into one turn each keep their sender', async () => {

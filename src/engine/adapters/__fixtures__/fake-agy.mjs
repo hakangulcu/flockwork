@@ -1,8 +1,8 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, promptCapabilities?, sessionCapabilities?, afterOpen?, turns: [[step, ...], ...] }
-// modelsFail: `models` prints this to stderr and exits 1.
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, usage?, usageFail?, usageDelayMs?, promptCapabilities?, sessionCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// modelsFail: `models` prints this to stderr and exits 1. usage/usageFail/usageDelayMs: for `usage --json`.
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
@@ -31,6 +31,16 @@ if (args[0] === 'models') {
     process.exit(1);
   }
   process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n');
+  process.exit(0);
+}
+if (args[0] === 'usage') {
+  if (scenario.usageDelayMs) await new Promise((r) => setTimeout(r, scenario.usageDelayMs));
+  if (scenario.usageFail) {
+    process.stderr.write(scenario.usageFail + '\n');
+    process.exit(1);
+  }
+  const out = typeof scenario.usage === 'string' ? scenario.usage : JSON.stringify(scenario.usage ?? {});
+  process.stdout.write(out + '\n');
   process.exit(0);
 }
 if (scenario.crash) {

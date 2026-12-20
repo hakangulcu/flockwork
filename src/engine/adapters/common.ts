@@ -75,19 +75,19 @@ export function findCli(command: string, home: string = os.homedir(), pathEnv: s
   return null;
 }
 
-// Runs a short CLI command and returns its stdout. Rejects on a non-zero exit or a timeout.
+// Runs a short CLI command and returns its stdout. Rejects on a non-zero exit, abort or timeout.
 export function runCommand(
   command: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       command,
       args,
-      { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 4 * 1024 * 1024 },
+      { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 4 * 1024 * 1024, signal: options.signal },
       (error, stdout, stderr) => {
-        if (error) reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || error.message}`));
+        if (error) reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: ${stderr || stdout || error.message}`));
         else resolve(stdout);
       },
     );
