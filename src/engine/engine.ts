@@ -61,6 +61,7 @@ import {
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
+import { readClaudeSessionCost } from './adapters/claude-history.js';
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, slashName } from './adapters/common.js';
 import { buildHandoverBrief, earliestReset, isAccountFull, mapModelAndEffort, pickHandoverAccount } from './handover.js';
@@ -70,7 +71,7 @@ import { Screens, type Viewer } from './screens.js';
 import { accountKey, type AccountEntry } from './accounts.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
-import { scopeKey, type ChatPid, type Store } from './store.js';
+import { scopeKey, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
@@ -1167,7 +1168,6 @@ export class Engine {
       if (!chat.sessionId && !fork) this.setTold(chat, instructed);
       else if (instructed !== this.toldRules(chat)) this.store.putToldRules(chat.id, RULES_UNSURE);
       Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
-      const costSessionId = fork ? fork.sourceSessionId : chat.sessionId;
       const start = adapter.start({
         account,
         cwd: chat.cwd,
@@ -1175,7 +1175,7 @@ export class Engine {
         readOnly: !chat.isCoder,
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true } : {}),
-        sessionCostUsd: costSessionId ? this.store.sessionCost(costSessionId) : undefined,
+        sessionCostUsd: this.sessionCostFor(account, chat, fork),
         instructions: this.instructionsFor(chat),
         screen: startsOnScreen(this.ownScreen, account.provider, chat, this.projects.get(chat.projectId)) ? this.screens.size : null,
         mcp: {
@@ -2923,6 +2923,24 @@ export class Engine {
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
     const p = logOf(path.join(this.home, '.gemini', 'antigravity-cli', 'brain'), sessionId);
     return existsSync(p) ? p : null;
+  }
+
+  // The session cost total to hand Claude on resume/fork so the next turn reports only what it adds.
+  // For a Claude session, also reads the last cost-state of the file that is actually resumed (so an outside session
+  // that ran further after import, or a staged copy frozen earlier, uses the right baseline).
+  private sessionCostFor(account: Account, chat: Chat, fork: ForkHandoff | undefined): number | undefined {
+    const costSessionId = fork ? fork.sourceSessionId : chat.sessionId;
+    const stored = costSessionId ? this.store.sessionCost(costSessionId) : undefined;
+    if (account.provider !== 'claude') return stored;
+    const file = fork
+      ? (fork.stagedPath ?? fork.sourcePath)
+      : chat.sessionId
+        ? (findTranscript(claudeConfigRoot(account, this.home), chat.sessionId, chat.cwd)?.file ?? null)
+        : null;
+    const fileCost = file ? readClaudeSessionCost(file) : null;
+    if (fileCost === null) return stored;
+    if (fork?.stagedPath) return fileCost;
+    return stored !== undefined ? Math.max(stored, fileCost) : fileCost;
   }
 
   // Starts the next queued delivery soon, outside the adapter's event listener: an adapter may still be
@@ -6134,6 +6152,9 @@ export class Engine {
           if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
           else if (brief) this.store.putHandoff(chat.id, { brief });
           else this.store.dropHandoff(chat.id);
+          if (typeof transcript?.costUsd === 'number' && Number.isFinite(transcript.costUsd) && transcript.costUsd >= 0) {
+            this.store.putSessionCost(existing.sessionId, Math.max(this.store.sessionCost(existing.sessionId) ?? 0, transcript.costUsd));
+          }
           if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
         });
         return chat;
@@ -6220,6 +6241,9 @@ export class Engine {
         if (resolved.note) this.transcript(chat.id, { type: 'note', text: resolved.note });
         if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
         else if (brief) this.store.putHandoff(chat.id, { brief });
+        if (typeof transcript?.costUsd === 'number' && Number.isFinite(transcript.costUsd) && transcript.costUsd >= 0) {
+          this.store.putSessionCost(existing.sessionId, transcript.costUsd);
+        }
         if (target.note) this.transcript(chat.id, { type: 'note', text: target.note });
       });
       return chat;

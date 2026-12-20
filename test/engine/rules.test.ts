@@ -908,6 +908,105 @@ describe('existing chats', () => {
     expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBeNull();
     expect(fs.existsSync(path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', wtFolder, 'ext-fail.jsonl'))).toBe(false);
   });
+
+  it('imported Claude chat subtracts its outside cost-state total on its first turn, and follows growth of the resumed file', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const personal = h.account('Claude Personal').id;
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    const copiedFile = path.join(srcDir, 'ext-cost-copy.jsonl');
+    fs.writeFileSync(
+      copiedFile,
+      [
+        JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'work' } }),
+        JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-copy', totalCostUSD: 1.2002920000000001 }),
+      ].join('\n') + '\n',
+    );
+    const linkedFile = path.join(srcDir, 'ext-cost-link.jsonl');
+    fs.writeFileSync(
+      linkedFile,
+      [
+        JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'link' } }),
+        JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-link', totalCostUSD: 1.2002920000000001 }),
+      ].join('\n') + '\n',
+    );
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-cost-copy', cwd: h.repo, title: 'Copied cost', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-cost-link', cwd: h.repo, title: 'Linked cost', model: 'sonnet', lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+    ];
+    h.claude.transcripts.set('ext-cost-copy', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.2002920000000001 });
+    h.claude.transcripts.set('ext-cost-link', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.2002920000000001 });
+
+    // Simulate Claude's cumulative total_cost_usd reporting (1.2251788 -> delta = newTotal - sessionCostUsd).
+    const origStart = h.claude.start.bind(h.claude);
+    h.claude.start = async (opts) => {
+      const base = opts.sessionCostUsd ?? 0;
+      const reported = opts.resumeSessionId === 'ext-cost-link' ? 1.9 : 1.2251788;
+      h.claude.turnUsage = { costUsd: reported >= base ? reported - base : reported, sessionCostUsd: reported };
+      return origStart(opts);
+    };
+
+    const copiedRes = await h.cmd<{ imported: { id: string }[] }>({
+      type: 'import_chats', projectId, taskId, items: [{ accountId: work, sessionId: 'ext-cost-copy' }],
+    });
+    const linkedRes = await h.cmd<{ imported: { id: string }[] }>({
+      type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: 'ext-cost-link' }],
+    });
+
+    // Outside chats keep running after import: copied chat's staged file stays frozen at 1.200292,
+    // while linked chat's resumed file grows to 1.85.
+    fs.appendFileSync(copiedFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-copy', totalCostUSD: 2.5 }) + '\n');
+    fs.appendFileSync(linkedFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-link', totalCostUSD: 1.85 }) + '\n');
+
+    await h.cmd({ type: 'send', chatId: copiedRes.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Copied cost'), 'copied turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(1.200292, 6);
+    const copiedEnd = (await h.cmd<{ item: { type: string; costUsd?: number | null } }[]>({ type: 'get_transcript', chatId: copiedRes.imported[0]!.id, afterSeq: 0 }))
+      .find((e) => e.item.type === 'turn_end')!.item;
+    expect(copiedEnd.costUsd).toBeCloseTo(1.2251788 - 1.200292, 6);
+
+    await h.cmd({ type: 'send', chatId: linkedRes.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Linked cost'), 'linked turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(1.85, 6);
+    const linkedEnd = (await h.cmd<{ item: { type: string; costUsd?: number | null } }[]>({ type: 'get_transcript', chatId: linkedRes.imported[0]!.id, afterSeq: 0 }))
+      .find((e) => e.item.type === 'turn_end')!.item;
+    expect(linkedEnd.costUsd).toBeCloseTo(0.05, 6);
+
+    // Moving a staged copy to another account re-stages from the updated source (now 2.50).
+    const restageFile = path.join(srcDir, 'ext-restage.jsonl');
+    fs.writeFileSync(restageFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-restage', totalCostUSD: 1.0 }) + '\n');
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-restage', cwd: h.repo, title: 'Restage', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false });
+    h.claude.transcripts.set('ext-restage', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.0 });
+    const restaged = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId, items: [{ accountId: work, sessionId: 'ext-restage' }] });
+    fs.appendFileSync(restageFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-restage', totalCostUSD: 2.5 }) + '\n');
+    await h.cmd({ type: 'move_chat_account', chatId: restaged.imported[0]!.id, accountId: personal });
+    await h.cmd({ type: 'send', chatId: restaged.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Restage'), 'restaged turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(2.5, 6);
+  });
+
+  it('imported Claude file without a cost-state line leaves sessionCostUsd unset', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'ext-nocost.jsonl'), JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'hi' } }) + '\n');
+    h.claude.existing = [{ accountId: work, sessionId: 'ext-nocost', cwd: h.repo, title: 'No cost', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false }];
+    h.claude.transcripts.set('ext-nocost', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: null });
+    const res = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: 'ext-nocost' }] });
+    await h.cmd({ type: 'send', chatId: res.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'No cost'), 'no-cost turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeUndefined();
+  });
 });
 
 describe('account models', () => {

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
-import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
+import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
@@ -777,22 +777,45 @@ describe('claude adapter', () => {
       // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
       // while readClaudeTranscript's 2 MB tail still recovers it.
       JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
+      // Earlier valid cost-state, newer valid cost-state, then invalid ones that must be ignored.
+      JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 0.42 }),
+      JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 1.2002920000000001 }),
+      JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: -5 }),
+      JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 'bad' }),
     ];
-    fs.writeFileSync(path.join(projects, 'main-1.jsonl'), bigLines.join('\n') + '\n');
+    const mainFile = path.join(projects, 'main-1.jsonl');
+    fs.writeFileSync(mainFile, bigLines.join('\n') + '\n');
+    // File without a cost-state line stays null.
+    const noCostFile = path.join(projects, 'no-cost.jsonl');
+    fs.writeFileSync(noCostFile, JSON.stringify({ type: 'user', cwd: '/work/app', message: { role: 'user', content: 'plain' } }) + '\n');
     // A staged copy in another project folder must not duplicate main-1 in listClaudeChats.
     const stagedDir = path.join(home, '.claude', 'projects', '-work-wt');
     fs.mkdirSync(stagedDir, { recursive: true });
-    fs.copyFileSync(path.join(projects, 'main-1.jsonl'), path.join(stagedDir, 'main-1.jsonl'));
+    fs.copyFileSync(mainFile, path.join(stagedDir, 'main-1.jsonl'));
 
     const acc = account('claude');
     const listed = await listClaudeChats(acc, home, new Set());
-    expect(listed.map((c) => c.sessionId)).toEqual(['main-1']);
-    expect(listed[0]!.model).toBeNull();
+    expect(listed.map((c) => c.sessionId).sort()).toEqual(['main-1', 'no-cost']);
+    expect(listed.find((c) => c.sessionId === 'main-1')!.model).toBeNull();
 
     const tr = await readClaudeTranscript(acc, home, 'main-1');
     expect(tr).not.toBeNull();
     expect(tr!.truncated).toBe(true);
     expect(tr!.model).toBe('claude-sonnet-5-5');
+    expect(tr!.costUsd).toBeCloseTo(1.200292, 6);
+    expect(readClaudeSessionCost(mainFile)).toBeCloseTo(1.200292, 6);
+    expect((await readClaudeTranscript(acc, home, 'no-cost'))!.costUsd).toBeNull();
+    expect(readClaudeSessionCost(noCostFile)).toBeNull();
+    // Cost-state buried behind >256 KB of trailing progress lines is still found by the 2 MB fallback.
+    const buriedFile = path.join(projects, 'buried-cost.jsonl');
+    fs.writeFileSync(
+      buriedFile,
+      [
+        JSON.stringify({ type: 'cost-state', sessionId: 'buried-cost', totalCostUSD: 0.75 }),
+        JSON.stringify({ type: 'progress', pad: 'q'.repeat(300_000) }),
+      ].join('\n') + '\n',
+    );
+    expect(readClaudeSessionCost(buriedFile)).toBeCloseTo(0.75, 6);
     expect(tr!.userPrompts).toEqual(['fix token refresh']);
     expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
     const result = tr!.entries[3]!.item;

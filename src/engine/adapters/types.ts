@@ -167,6 +167,7 @@ export interface ImportedTranscript {
   truncated: boolean; // earlier part of the session was left out
   userPrompts: string[]; // real user prompts in order, for the default card
   model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
+  costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
 }
 
 export type LimitsRead = { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | 'unsupported' | null;
