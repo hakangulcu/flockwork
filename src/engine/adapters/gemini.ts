@@ -338,8 +338,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return filtered.map((c) => (openIds.has(c.sessionId) ? { ...c, openElsewhere: true } : c));
     },
 
-    openElsewhereIds(account, sessionIds) {
-      return geminiOpenElsewhereIds(account, home, sessionIds, options.presence);
+    openElsewhereIds(account, sessionIds, opts) {
+      return geminiOpenElsewhereIds(account, home, sessionIds, { ...options.presence, ...opts });
     },
 
     sessionFile(account, sessionId) {

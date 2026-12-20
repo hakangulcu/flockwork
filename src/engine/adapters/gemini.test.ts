@@ -1341,6 +1341,12 @@ describe('gemini adapter', () => {
         'nolock-old': false,
       });
 
+      // A look may answer from the last one, but sees the holder go at once.
+      expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1'], { look: true }))]).toEqual(['held-1']);
+      expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1'], { look: true }))]).toEqual(['held-1']);
+      // What the app itself wrote is no sign of somebody else.
+      expect([...(await adapter.openElsewhereIds!(acc, ['nolock-recent'], { ownUntil: new Map([['nolock-recent', Date.now()]]) }))]).toEqual([]);
+
       // Orchestrator's own agy PID is never reported as open elsewhere.
       ownGeminiPids.add(holder.pid!);
       try {
@@ -1353,6 +1359,7 @@ describe('gemini adapter', () => {
       holder.stdin.end();
       await new Promise<void>((resolve) => holder.once('exit', () => resolve()));
       expect(fs.existsSync(heldLock)).toBe(true);
+      expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1'], { look: true }))]).toEqual([]);
       expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1']))]).toEqual([]);
 
       // When lsof cannot run, falls back to recent writes on the session's files.

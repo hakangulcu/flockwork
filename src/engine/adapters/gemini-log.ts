@@ -70,6 +70,7 @@ export interface GeminiParseState {
   inTurn: boolean;
   step: { text: string; since: string } | null;
   calls: NonNullable<FollowCursor['geminiCalls']>;
+  tasks: NonNullable<FollowCursor['tasks']>;
   seenKeys: string[];
 }
 
@@ -82,12 +83,17 @@ export interface GeminiParseResult {
 }
 
 // Parses complete Gemini transcript_full.jsonl lines incrementally, sharing formatting between import and live tailing.
+// agy writes a line when its step is done, with the time the step began in it: a step ends when the next one begins, the
+// last one at `writtenAt`, the time of the file.
+// A turn is over with a word of the model that calls nothing, unless a command or a subagent of it runs on behind it: agy
+// goes on by itself when that one's message comes (SYSTEM_MESSAGE).
 export function parseGeminiLines(
   lines: readonly string[],
   sessionId: string,
   initial: GeminiParseState,
   mode: 'append' | 'replace',
   server = 'orchestrator',
+  writtenAt: string | null = null,
 ): GeminiParseResult {
   const parsed: { l: Json; key: string }[] = [];
   for (const raw of lines) {
@@ -110,7 +116,12 @@ export function parseGeminiLines(
   let step: { text: string; since: string } | null = mode === 'replace' ? null : initial.step ? { ...initial.step } : null;
   const pending: NonNullable<FollowCursor['geminiCalls']> =
     mode === 'replace' ? [] : initial.calls.map((c) => ({ ...c }));
+  let tasks = mode === 'replace' ? [] : [...initial.tasks];
   const rawArgsInBatch = new Map<string, Json>();
+  const doneAt = (i: number, at: string): string => {
+    const next = parsed[i + 1] ? Date.parse(String(parsed[i + 1]!.l.created_at)) : Date.parse(String(writtenAt));
+    return next > Date.parse(at) ? new Date(next).toISOString() : at;
+  };
 
   const entries: ImportedTranscriptEntry[] = [];
   const userPrompts: string[] = [];
@@ -137,6 +148,7 @@ export function parseGeminiLines(
       if (!words) continue;
       inTurn = true;
       pending.length = 0;
+      tasks = [];
       step = { text: 'Thinking', since: at };
       if (emit) {
         userPrompts.push(words);
@@ -157,6 +169,7 @@ export function parseGeminiLines(
         entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
       }
       const calls = callsIn(l, sessionId, server);
+      const since = doneAt(i, at); // the call starts once the model has made it
       for (const call of calls) {
         const stepText = describeTool(call.name, call.args).slice(0, 200);
         rawArgsInBatch.set(call.callId, call.args);
@@ -164,12 +177,12 @@ export function parseGeminiLines(
           callId: call.callId,
           name: call.name,
           stepText,
-          since: at,
+          since,
           args: sanitizeValue(call.args, TEXT_MAX) as Record<string, unknown>,
         });
         if (emit) {
           entries.push({
-            at,
+            at: since,
             key,
             item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null },
           });
@@ -189,12 +202,25 @@ export function parseGeminiLines(
       if (!call) continue;
       const args = rawArgsInBatch.get(call.callId) ?? call.args;
       rawArgsInBatch.delete(call.callId);
+      const ended = doneAt(i, at);
+      const behind =
+        call.name === 'invoke_subagent' ? /"conversationId"\s*:\s*"([\w-]+)"/.exec(String(l.content ?? ''))?.[1] : l.status === 'RUNNING' ? /task id: ([\w/-]+)/.exec(String(l.content ?? ''))?.[1] : undefined;
+      if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
       if (emit) {
         const res = resultOf({ callId: call.callId, name: call.name, args }, l);
-        entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+        entries.push({ at: ended, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
       }
       inTurn = true;
-      step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: at };
+      step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
+    } else if (l.type === 'SYSTEM_MESSAGE') {
+      const said = String(l.content ?? '');
+      const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(said)?.[1];
+      const from = canceled ?? / sender=([\w/-]+) /.exec(said)?.[1];
+      if (!tasks.some((t) => t.id === from)) continue;
+      tasks = tasks.filter((t) => t.id !== from);
+      if (canceled) continue;
+      inTurn = true; // the model reads it now
+      step = { text: 'Thinking', since: at };
     }
   }
 
@@ -208,6 +234,7 @@ export function parseGeminiLines(
       inTurn,
       step,
       calls: pending,
+      tasks,
       seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
     },
   };
@@ -235,10 +262,11 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
       inTurn: state.inTurn,
       step: state.step,
       geminiCalls: state.calls,
+      tasks: state.tasks,
       lastActivityMs: mtimeMs,
     });
     if (size === 0) {
-      const empty: GeminiParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
+      const empty: GeminiParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
       return { entries: [], truncated: false, userPrompts: [], cursor: baseCursor(0, empty) };
     }
     let truncated = size > TRANSCRIPT_MAX_BYTES;
@@ -256,9 +284,10 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
     const parsed = parseGeminiLines(
       lines,
       sessionId,
-      { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] },
+      { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] },
       'replace',
       server,
+      mtime.toISOString(),
     );
     const entries = parsed.entries;
     if (entries.length > TRANSCRIPT_MAX_ITEMS) {

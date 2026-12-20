@@ -15,7 +15,7 @@ import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, encodeClaudeFolder, num, toolResult } from './claude-common.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, sanitizeValue } from './common.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OutsideStatus } from './types.js';
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -30,9 +30,29 @@ const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
 type Json = Record<string, any>;
 
 // Fast per-account check of which Claude session ids are running in an outside process (reads only sessions/*.json + ps).
-export function claudeRunningSessions(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<Set<string>> {
+export function claudeRunningSessions(account: Account, home: string, ownPids: ReadonlySet<number>, only?: ReadonlySet<string>): Promise<Set<string>> {
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
-  return runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids);
+  return runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids, only);
+}
+
+const recordOf = new Map<string, string>(); // session -> the record of the process that has it open
+
+// The CLI keeps in its record what it does: busy, idle, or shell when its turn is over and a command of it runs on. It
+// changes without a line in the session file. Older versions do not write it.
+export async function claudeOutsideStatus(sessionId: string): Promise<OutsideStatus | null> {
+  const file = recordOf.get(sessionId);
+  if (!file) return null;
+  try {
+    const [text, { mtimeMs }] = await Promise.all([fs.promises.readFile(file, 'utf8'), fs.promises.stat(file)]);
+    const r = JSON.parse(text) as Json;
+    if (r.sessionId !== sessionId) return null;
+    const said = r.statusUpdatedAt ?? r.updatedAt;
+    const at = typeof said === 'number' ? said : Date.parse(String(said));
+    const state = r.waitingFor || r.status === 'waiting' ? 'waiting' : r.status;
+    return ['busy', 'idle', 'shell', 'waiting'].includes(state) ? { state, at: Number.isFinite(at) ? at : mtimeMs } : null;
+  } catch {
+    return null; // gone, or half written
+  }
 }
 
 export async function listClaudeChats(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<ExistingChat[]> {
@@ -89,7 +109,10 @@ async function sessionFiles(projectsDir: string): Promise<string[]> {
   return lists.flat();
 }
 
-async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>): Promise<Set<string>> {
+const CHECKED_MS = 60_000;
+const checked = new Map<string, number>(); // pid and start time that ps confirmed, and when: no ps at every look
+
+async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>, only?: ReadonlySet<string>): Promise<Set<string>> {
   const seen = new Set<string>();
   const running = new Set<string>();
   const live: Json[] = [];
@@ -104,14 +127,22 @@ async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>): Pr
         .then((t) => JSON.parse(t) as Json)
         .catch(() => null);
       if (!entry || typeof entry.sessionId !== 'string' || typeof entry.pid !== 'number') continue;
-      if (!ownPids.has(entry.pid) && isPidAlive(entry.pid)) live.push(entry);
+      if (only && !only.has(entry.sessionId)) continue;
+      if (!ownPids.has(entry.pid) && isPidAlive(entry.pid)) live.push({ ...entry, file: path.join(real, name) });
     }
   }
-  const started = await processStartTimes(live.map((e) => e.pid));
+  const key = (e: Json) => `${e.pid} ${e.procStart}`;
+  const unsure = live.filter((e) => !(Date.now() - (checked.get(key(e)) ?? 0) < CHECKED_MS));
+  const started = await processStartTimes(unsure.map((e) => e.pid));
   for (const entry of live) {
-    const actual = started.get(entry.pid);
-    const recorded = typeof entry.procStart === 'string' ? squash(entry.procStart) : null;
-    if (!recorded || !actual || recorded === actual) running.add(entry.sessionId);
+    if (unsure.includes(entry)) {
+      const actual = started.get(entry.pid);
+      const recorded = typeof entry.procStart === 'string' ? squash(entry.procStart) : null;
+      if (recorded && actual && recorded !== actual) continue;
+      checked.set(key(entry), Date.now());
+    }
+    running.add(entry.sessionId);
+    recordOf.set(entry.sessionId, entry.file);
   }
   return running;
 }
@@ -252,6 +283,7 @@ export function parseClaudeLines(
   lines: readonly string[],
   initial: ClaudeParseState,
   mode: 'append' | 'replace',
+  agentOf: string | null = null, // the lines are of the subagent that this call started
 ): ClaudeParseResult {
   const parsed: { m: Json; key: string }[] = [];
   for (const raw of lines) {
@@ -295,7 +327,7 @@ export function parseClaudeLines(
       addedKeys.push(key);
     }
 
-    if (m.isSidechain) continue;
+    if (m.isSidechain && !agentOf) continue;
     if (m.type === 'cost-state') {
       const c = validCost(m.totalCostUSD);
       if (c !== null) costUsd = c;
@@ -307,7 +339,7 @@ export function parseClaudeLines(
     if (m.type === 'system') {
       if (m.subtype === 'compact_boundary') {
         compacted = true;
-        contextTokens = null;
+        contextTokens = num(m.compactMetadata?.postTokens);
       } else if (m.subtype === 'turn_duration' || m.subtype === 'stop_hook_summary') {
         inTurn = false;
         calls.length = 0;
@@ -368,7 +400,7 @@ export function parseClaudeLines(
             entries.push({
               at,
               key,
-              item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: null },
+              item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: agentOf },
             });
           }
         }
@@ -391,6 +423,7 @@ export function parseClaudeLines(
         inTurn = false;
         calls.length = 0;
         step = null;
+        if (emit) entries.push({ at, key, item: { type: 'note', text: 'Interrupted in its terminal.' } });
         continue;
       }
       const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];

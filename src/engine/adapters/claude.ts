@@ -37,7 +37,7 @@ import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
-import { claudeRunningSessions, listClaudeChats, readClaudeTranscript } from './claude-history.js';
+import { claudeOutsideStatus, claudeRunningSessions, listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
@@ -315,9 +315,11 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       return listClaudeChats(account, home, ownPids);
     },
 
-    openElsewhereIds(account) {
-      return claudeRunningSessions(account, home, ownPids);
+    openElsewhereIds(account, sessionIds) {
+      return claudeRunningSessions(account, home, ownPids, new Set(sessionIds));
     },
+
+    outsideStatus: claudeOutsideStatus,
 
     sessionFile(account, sessionId, cwd) {
       return findTranscript(configRootOf(account), sessionId, cwd)?.file ?? null;

@@ -1,20 +1,31 @@
-// Follows imported chats that are still running outside Orchestrator (Claude and Gemini).
-// Read only on every outside file: tails new complete JSONL lines from a persisted byte offset,
-// handles half-written lines, file shrinks/replacements and in-session compaction without duplicates,
-// updates card working/idle/step/quiet state, and unlocks chats automatically when they close outside.
+// Follows chats whose session is open outside the app (Claude and Gemini), as often as it is opened there.
+// - A look every two seconds says which sessions are open outside. Such a chat is read only here and its card shows what
+//   the CLI does; it is free again when the session closes there. A session that grew while nobody had it open is read too.
+// - Every outside file is only read: new complete lines from a persisted byte offset. Half-written lines, a file that shrank
+//   or was replaced, and a compaction lose and double nothing.
+// - The app's own turns are in the same file. They are in the transcript already, so the offset goes behind them when a turn
+//   of the app ends. What the app and an outside program write at the same time cannot be told apart: that is why the app
+//   asks before it starts or writes to a CLI (stillOpenElsewhere), and ends its own idle one when the session opens outside.
 
 import fs, { type FSWatcher } from 'node:fs';
+import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { parseGeminiLines } from './adapters/gemini-log.js';
-import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry } from './adapters/types.js';
+import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
-const DEFAULT_FOLLOW_POLL_MS = 1_500;
-const DEFAULT_RECHECK_MS = 10_000;
+const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
+const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
+const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
+const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
+const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
+export const WAITS_FOR_USER = 'Waiting for your answer in its terminal window';
+export const RUNS_BEHIND = 'A background command runs';
+const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question'];
 // If a single append burst exceeds this (e.g. long app downtime), jump to the last 2 MB tail.
 const MAX_APPEND_READ = 4 * 1024 * 1024;
 const SLEEP_GAP_MS = 30_000;
@@ -52,6 +63,11 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
       ...(Array.isArray(parsed.claudeCalls) ? { claudeCalls: parsed.claudeCalls } : {}),
       ...(Array.isArray(parsed.geminiCalls) ? { geminiCalls: parsed.geminiCalls } : {}),
       ...(typeof parsed.lastActivityMs === 'number' ? { lastActivityMs: parsed.lastActivityMs } : {}),
+      ...(Array.isArray(parsed.tasks) ? { tasks: parsed.tasks } : {}),
+      ...(parsed.agents && typeof parsed.agents === 'object' ? { agents: parsed.agents } : {}),
+      ...(parsed.own ? { own: true } : {}),
+      ...(typeof parsed.floor === 'string' ? { floor: parsed.floor } : {}),
+      ...(parsed.gate ? { gate: true } : {}),
     };
   } catch {
     return null;
@@ -60,10 +76,6 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
 
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
   store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
-}
-
-export function dropFollowCursor(store: Store, chatId: Id): void {
-  store.deleteSetting(`${FOLLOW_KEY_PREFIX}${chatId}`);
 }
 
 // Filters entries when bringing back a removed chat so already-stored lines are never appended twice.
@@ -180,10 +192,16 @@ export interface OutsideDeps {
   isDoneTask(taskId: Id | null): boolean;
   getAccount(id: Id): Account | undefined;
   getAdapter(provider: Provider): Adapter | undefined;
+  // The chat's own CLI in the app: none, one between turns, or one that works, starts or ends.
+  ownCli(chatId: Id): 'none' | 'idle' | 'busy';
+  endOwnCli(chat: Chat): void;
+  locked(chat: Chat): void; // it is open outside from now on
+  freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
+  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void; // new lines of an outside run
   log(line: string): void;
 }
 
@@ -203,22 +221,35 @@ interface WatchEntry {
   debounceTimer: NodeJS.Timeout | null;
   lastStatSize: number;
   lastSign: number;
+  status: OutsideStatus | null;
+  waits: boolean; // for the user, or for a command behind its turn: no silence to report
   caughtUp: boolean;
   inFlight: Promise<void> | null;
   rerun: boolean;
   rerunForce: boolean;
-  unlocking: Promise<void> | null;
+}
+
+// A chat that is not open outside: where its session file was when it was last read.
+interface Known {
+  sessionId: string;
+  file: string | null;
+  size: number;
+  mtimeMs: number;
+  retryAt: number;
 }
 
 export class OutsideFollower {
   private readonly followPollMs: number;
-  private readonly recheckMs: number;
+  private readonly lookMs: number;
   private readonly quietMs: number;
   private readonly debounceMs: number;
   private readonly watched = new Map<Id, WatchEntry>();
+  private readonly known = new Map<Id, Known>();
+  private readonly ownTurns = new Set<Id>(); // chats whose own turn began and is not marked as over
+  private readonly changing = new Map<Id, Promise<unknown>>(); // one change of a chat between open, free and caught up at a time
   private followTimer: NodeJS.Timeout | null = null;
-  private recheckTimer: NodeJS.Timeout | null = null;
-  private checkingElsewhere = false;
+  private lookTimer: NodeJS.Timeout | null = null;
+  private looking = false;
   private lastTickAt: number;
 
   constructor(
@@ -226,7 +257,7 @@ export class OutsideFollower {
     opts: OutsideOptions = {},
   ) {
     this.followPollMs = opts.followPollMs ?? DEFAULT_FOLLOW_POLL_MS;
-    this.recheckMs = opts.openElsewhereCheckMs ?? DEFAULT_RECHECK_MS;
+    this.lookMs = opts.openElsewhereCheckMs ?? DEFAULT_LOOK_MS;
     this.quietMs = opts.quietMs ?? QUIET_MS;
     this.debounceMs = opts.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.lastTickAt = deps.now();
@@ -236,44 +267,28 @@ export class OutsideFollower {
     return this.watched.size;
   }
 
-  // Starts watching every active openElsewhere chat loaded at startup, catching up from saved cursors.
+  // Takes up every chat that was open outside when the app closed, from its saved cursor, and begins to look.
   start(): void {
     if (this.deps.closing()) return;
     for (const chat of this.deps.allChats()) {
       if (this.shouldWatch(chat)) this.watch(chat, { catchUp: true });
     }
+    this.lookTimer ??= setInterval(() => void this.look(), this.lookMs);
+    this.lookTimer.unref();
   }
 
   watch(chat: Chat, opts: { cursor?: FollowCursor | null; catchUp?: boolean } = {}): void {
     if (!this.shouldWatch(chat)) return;
     this.stopWatching(chat.id);
-    const storedCursor = opts.cursor !== undefined ? opts.cursor : loadFollowCursor(this.deps.store, chat.id);
+    this.known.delete(chat.id);
     if (opts.cursor) saveFollowCursor(this.deps.store, chat.id, opts.cursor);
-    const file = storedCursor?.file ?? this.resolveFile(chat);
-    const now = this.deps.now();
-    const initialSign = storedCursor
-      ? Math.min(now, Math.max(Date.parse(storedCursor.lastAt) || 0, storedCursor.lastActivityMs ?? 0) || now)
-      : now;
-    const entry: WatchEntry = {
-      chatId: chat.id,
-      file,
-      cursor: storedCursor,
-      watcher: null,
-      watcherIno: storedCursor?.ino ?? null,
-      debounceTimer: null,
-      lastStatSize: storedCursor?.offset ?? -1,
-      lastSign: initialSign,
-      caughtUp: !opts.catchUp,
-      inFlight: null,
-      rerun: false,
-      rerunForce: false,
-      unlocking: null,
-    };
+    const entry = this.entryFor(chat, opts.cursor);
+    entry.caughtUp = !opts.catchUp;
     this.watched.set(chat.id, entry);
-    this.ensureTimers();
-    if (file) this.attachWatcher(entry, file);
-    if (storedCursor && !opts.catchUp) this.applyCardState(chat, entry, storedCursor);
-    if (opts.catchUp) void this.pollOne(chat.id);
+    this.ensureTimer();
+    if (entry.file) this.attachWatcher(entry, entry.file);
+    if (entry.cursor && !opts.catchUp) this.applyCardState(chat, entry, entry.cursor);
+    void this.pollOne(chat.id);
   }
 
   stopWatching(chatId: Id): void {
@@ -283,83 +298,95 @@ export class OutsideFollower {
     if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
     entry.debounceTimer = null;
     this.watched.delete(chatId);
-    if (this.watched.size === 0) this.clearTimers();
+    if (this.watched.size === 0) this.clearTimer();
   }
 
-  // Called once a chat runs inside the app so a later remove + re-import does not reuse a stale outside offset.
-  onInAppTurn(chatId: Id): void {
-    dropFollowCursor(this.deps.store, chatId);
+  // A turn of the app begins: what the session file gets from here on is the app's.
+  ownTurn(chat: Chat): void {
+    if (!this.canFollow(chat) || this.ownTurns.has(chat.id)) return;
+    this.ownTurns.add(chat.id);
+    const cursor = loadFollowCursor(this.deps.store, chat.id) ?? this.blankCursor();
+    if (!cursor.own) saveFollowCursor(this.deps.store, chat.id, { ...cursor, own: true });
   }
 
-  // Checks one chat right before a write/settings mutation; drains and unlocks it if it closed outside.
-  async stillOpenElsewhere(chat: Chat): Promise<boolean> {
-    if (!chat.openElsewhere) return false;
+  // It is over: what is in the file now is in the transcript already.
+  ownTurnOver(chat: Chat): void {
+    if (!this.ownTurns.has(chat.id) || this.deps.ownCli(chat.id) === 'busy') return;
+    this.ownTurns.delete(chat.id);
+    if (!this.canFollow(chat)) return;
+    this.known.delete(chat.id);
+    const file = this.resolveFile(chat);
+    let st: fs.Stats | null = null;
+    try {
+      st = file ? fs.statSync(file) : null;
+    } catch {
+      // not written yet
+    }
+    const at = new Date(this.deps.now()).toISOString();
+    const cursor: FollowCursor = { ...this.blankCursor(), ...(st && file ? { file, dev: st.dev, ino: st.ino, offset: st.size } : {}), lastAt: at, floor: at, gate: true };
+    saveFollowCursor(this.deps.store, chat.id, cursor);
+  }
+
+  // Asked right before the app starts this chat's CLI or writes to it: two programs must never write one session. Follows
+  // the chat when it is open outside; else the transcript has all that was written outside before this returns.
+  // starting: the app's own CLI does not run yet, though the chat counts as busy.
+  async stillOpenElsewhere(chat: Chat, starting = false): Promise<boolean> {
+    if (!chat.sessionId) return chat.openElsewhere;
+    if (!starting && this.deps.ownCli(chat.id) === 'busy') return false; // a turn of the app runs in it already
     const account = this.deps.getAccount(chat.accountId);
     const adapter = account ? this.deps.getAdapter(account.provider) : undefined;
-    if (!account || !adapter || !chat.sessionId) return true;
+    if (!account || !adapter || (!chat.openElsewhere && !this.canFollow(chat))) return chat.openElsewhere;
+    const sessionId = chat.sessionId;
+    let open: boolean;
     try {
-      if (adapter.openElsewhereIds) {
-        const open = await adapter.openElsewhereIds(account, [chat.sessionId]);
-        if (open.has(chat.sessionId)) return true;
-      } else {
-        const existing = await adapter.listExisting(account);
-        if (existing.find((e) => e.sessionId === chat.sessionId)?.openElsewhere) return true;
-      }
+      open = (await this.openIds(account, adapter, [chat], false)).has(sessionId);
     } catch {
-      return true;
+      return chat.openElsewhere;
     }
-    await this.unlock(chat);
-    return false;
+    if (chat.sessionId !== sessionId || this.deps.closing()) return chat.openElsewhere;
+    await this.settle(chat, open, starting).catch((err: unknown) => this.deps.log(`following a chat failed: ${appError(err)}`));
+    return chat.openElsewhere;
   }
 
-  // Batches open-elsewhere checks per account; does nothing when no chats are watched.
-  async recheckAll(): Promise<void> {
-    if (this.checkingElsewhere || this.deps.closing() || this.watched.size === 0) return;
-    this.checkingElsewhere = true;
+  // Which sessions are open outside now, one question per account.
+  async look(): Promise<void> {
+    if (this.looking || this.deps.closing()) return;
+    this.looking = true;
     try {
       const byAccount = new Map<Id, Chat[]>();
-      for (const chatId of [...this.watched.keys()]) {
-        const chat = this.deps.getChat(chatId);
-        if (!chat || !this.shouldWatch(chat)) {
-          this.stopWatching(chatId);
+      for (const chat of this.deps.allChats()) {
+        if (!this.canFollow(chat)) {
+          this.stopWatching(chat.id);
           continue;
         }
-        const list = byAccount.get(chat.accountId) ?? [];
-        list.push(chat);
-        byAccount.set(chat.accountId, list);
+        if (this.deps.ownCli(chat.id) === 'busy') continue;
+        this.ownTurnOver(chat); // a turn that was cut has no end of its own
+        byAccount.set(chat.accountId, [...(byAccount.get(chat.accountId) ?? []), chat]);
       }
-
       for (const [accountId, chats] of byAccount) {
-        if (this.deps.closing()) return;
         const account = this.deps.getAccount(accountId);
         const adapter = account ? this.deps.getAdapter(account.provider) : undefined;
         if (!account || !adapter) continue;
-        let openIds: ReadonlySet<string>;
+        const asked = new Map(chats.map((c) => [c.id, c.sessionId!]));
+        let open: ReadonlySet<string>;
         try {
-          if (adapter.openElsewhereIds) {
-            openIds = await adapter.openElsewhereIds(
-              account,
-              chats.map((c) => c.sessionId!).filter(Boolean),
-            );
-          } else {
-            const listed = await adapter.listExisting(account);
-            openIds = new Set(listed.filter((e) => e.openElsewhere).map((e) => e.sessionId));
-          }
+          open = await this.openIds(account, adapter, chats, true);
         } catch (err) {
           this.deps.log(`checking chats open elsewhere for ${account.name} failed: ${appError(err)}`);
           continue;
         }
         for (const chat of chats) {
-          if (this.deps.closing() || !chat.openElsewhere || !chat.sessionId) continue;
-          if (!openIds.has(chat.sessionId)) await this.unlock(chat);
+          if (this.deps.closing()) return;
+          if (chat.sessionId !== asked.get(chat.id) || !this.canFollow(chat)) continue;
+          await this.settle(chat, open.has(chat.sessionId!), false).catch((err: unknown) => this.deps.log(`following a chat failed: ${appError(err)}`));
         }
       }
     } finally {
-      this.checkingElsewhere = false;
+      this.looking = false;
     }
   }
 
-  // Forces a poll of one watched chat (used internally on unlock and available for deterministic checks).
+  // Polls one watched chat. force: also one that is about to be free.
   pollOne(chatId: Id, opts: { force?: boolean } = {}): Promise<void> {
     const entry = this.watched.get(chatId);
     if (!entry || this.deps.closing()) return Promise.resolve();
@@ -377,27 +404,139 @@ export class OutsideFollower {
         if (!entry.rerun || this.deps.closing() || !this.watched.has(chatId)) break;
         force = entry.rerunForce;
       }
-    })().finally(() => {
-      entry.inFlight = null;
-    });
+    })()
+      .catch((err: unknown) => this.deps.log(`reading an outside chat failed: ${appError(err)}`))
+      .finally(() => {
+        entry.inFlight = null;
+      });
     entry.inFlight = run;
     return run;
   }
 
   shutdown(): void {
-    this.clearTimers();
-    for (const entry of this.watched.values()) {
-      this.detachWatcher(entry);
-      if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
-      entry.debounceTimer = null;
-    }
-    this.watched.clear();
+    if (this.lookTimer) clearInterval(this.lookTimer);
+    this.lookTimer = null;
+    for (const id of [...this.watched.keys()]) this.stopWatching(id);
   }
 
-  /* ---------- internals ---------- */
+  /* ---------- open, free, caught up ---------- */
+
+  private canFollow(chat: Chat): boolean {
+    return !this.deps.closing() && !chat.removedAt && !!chat.sessionId && !this.deps.isDoneTask(chat.taskId) && this.deps.getAccount(chat.accountId)?.provider !== 'local';
+  }
 
   private shouldWatch(chat: Chat): boolean {
-    return !this.deps.closing() && chat.openElsewhere && !chat.removedAt && !!chat.sessionId && !this.deps.isDoneTask(chat.taskId);
+    return chat.openElsewhere && this.canFollow(chat);
+  }
+
+  private async openIds(account: Account, adapter: Adapter, chats: Chat[], look: boolean): Promise<ReadonlySet<string>> {
+    if (!adapter.openElsewhereIds) return new Set((await adapter.listExisting(account)).filter((e) => e.openElsewhere).map((e) => e.sessionId));
+    const ownUntil = new Map<string, number>();
+    for (const c of chats) {
+      const floor = loadFollowCursor(this.deps.store, c.id)?.floor;
+      if (floor) ownUntil.set(c.sessionId!, Date.parse(floor));
+    }
+    return adapter.openElsewhereIds(account, chats.map((c) => c.sessionId!), { look, ownUntil });
+  }
+
+  private settle(chat: Chat, open: boolean, starting: boolean): Promise<void> {
+    const run = (this.changing.get(chat.id) ?? Promise.resolve()).then(async () => {
+      if (this.deps.closing() || this.deps.getChat(chat.id) !== chat || !chat.sessionId) return;
+      if (!starting && this.deps.ownCli(chat.id) === 'busy') return;
+      if (open === chat.openElsewhere) return open ? undefined : this.catchUp(chat, starting);
+      return open ? this.lock(chat, starting) : this.unlock(chat);
+    });
+    const settled = run.catch(() => {}).finally(() => {
+      if (this.changing.get(chat.id) === settled) this.changing.delete(chat.id);
+    });
+    this.changing.set(chat.id, settled);
+    return run;
+  }
+
+  private async lock(chat: Chat, starting: boolean): Promise<void> {
+    if (!starting && this.deps.ownCli(chat.id) === 'idle') this.deps.endOwnCli(chat);
+    chat.openElsewhere = true;
+    this.deps.locked(chat);
+    this.deps.saveChat(chat);
+    this.watch(chat, { catchUp: true });
+    await this.pollOne(chat.id);
+  }
+
+  // Reads the last outside lines before the chat goes on in the app.
+  private async unlock(chat: Chat): Promise<void> {
+    await this.pollOne(chat.id, { force: true });
+    this.stopWatching(chat.id);
+    if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
+    this.atRest(chat);
+    chat.openElsewhere = false;
+    chat.step = null;
+    chat.quietSince = null;
+    this.deps.freed(chat);
+  }
+
+  // What a session got while it was open nowhere we know of: an outside run between two looks, or while the app was closed.
+  private async catchUp(chat: Chat, starting: boolean): Promise<void> {
+    let known = this.known.get(chat.id);
+    if (!known || known.sessionId !== chat.sessionId || (!known.file && Date.now() >= known.retryAt)) {
+      known = { sessionId: chat.sessionId!, file: this.resolveFile(chat), size: -1, mtimeMs: 0, retryAt: Date.now() + NO_FILE_MS };
+      this.known.set(chat.id, known);
+    }
+    if (!known.file) return;
+    const st = await fs.promises.stat(known.file).catch(() => null);
+    if (!st?.isFile()) {
+      known.file = null;
+      return;
+    }
+    if (st.size === known.size && st.mtimeMs === known.mtimeMs) return;
+    const entry = this.entryFor(chat);
+    entry.caughtUp = false;
+    if (!(await this.readMain(chat, entry, { starting }))) return;
+    this.atRest(chat);
+    Object.assign(known, { size: st.size, mtimeMs: st.mtimeMs });
+  }
+
+  // Nothing of a closed session runs on.
+  private atRest(chat: Chat): void {
+    const c = loadFollowCursor(this.deps.store, chat.id);
+    if (c && !c.own && (c.inTurn || c.step || c.tasks?.length)) saveFollowCursor(this.deps.store, chat.id, { ...c, inTurn: false, step: null, tasks: [] });
+  }
+
+  private entryFor(chat: Chat, given?: FollowCursor | null): WatchEntry {
+    const cursor = given !== undefined ? given : this.cursorOf(chat);
+    const now = this.deps.now();
+    return {
+      chatId: chat.id,
+      file: cursor?.file || this.resolveFile(chat),
+      cursor,
+      watcher: null,
+      watcherIno: cursor?.ino ?? null,
+      debounceTimer: null,
+      lastStatSize: cursor?.offset ?? -1,
+      lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
+      status: null,
+      waits: false,
+      caughtUp: true,
+      inFlight: null,
+      rerun: false,
+      rerunForce: false,
+    };
+  }
+
+  private blankCursor(): FollowCursor {
+    return { file: '', dev: 0, ino: 0, offset: 0, seenKeys: [], lastAt: new Date(0).toISOString(), inTurn: false, step: null };
+  }
+
+  // Where the app's copy of the session ends. Without an offset in this file, the time of its last line says it.
+  private cursorOf(chat: Chat): FollowCursor | null {
+    const cursor = loadFollowCursor(this.deps.store, chat.id);
+    if (cursor && !cursor.own && (cursor.file === this.resolveFile(chat) || (cursor.file && !this.resolveFile(chat)))) return cursor;
+    // The app's own: not marked as over because the app ended in it, in a session the chat went to later, or from before
+    // the app kept offsets.
+    const last = this.deps.store.lastTranscriptEvents(chat.id, 200).findLast((e) => !['note', 'shell', 'shell_end', 'error'].includes(e.item.type))?.at;
+    const floor = !cursor || cursor.own ? last : (cursor.floor ?? last);
+    const { gate: _gate, agents: _agents, ...rest } = cursor ?? this.blankCursor();
+    if (!floor) return null;
+    return { ...rest, ...(cursor?.own ? {} : { file: '', offset: 0 }), floor };
   }
 
   private resolveFile(chat: Chat): string | null {
@@ -407,27 +546,18 @@ export class OutsideFollower {
     return adapter?.sessionFile?.(account!, chat.sessionId, chat.cwd) ?? null;
   }
 
-  private ensureTimers(): void {
-    if (!this.followTimer) {
-      this.lastTickAt = this.deps.now();
-      this.followTimer = setInterval(() => this.onPollTick(), this.followPollMs);
-      this.followTimer.unref();
-    }
-    if (!this.recheckTimer) {
-      this.recheckTimer = setInterval(() => void this.recheckAll(), this.recheckMs);
-      this.recheckTimer.unref();
-    }
+  /* ---------- timers and file events ---------- */
+
+  private ensureTimer(): void {
+    if (this.followTimer) return;
+    this.lastTickAt = this.deps.now();
+    this.followTimer = setInterval(() => this.onPollTick(), this.followPollMs);
+    this.followTimer.unref();
   }
 
-  private clearTimers(): void {
-    if (this.followTimer) {
-      clearInterval(this.followTimer);
-      this.followTimer = null;
-    }
-    if (this.recheckTimer) {
-      clearInterval(this.recheckTimer);
-      this.recheckTimer = null;
-    }
+  private clearTimer(): void {
+    if (this.followTimer) clearInterval(this.followTimer);
+    this.followTimer = null;
   }
 
   private onPollTick(): void {
@@ -442,7 +572,6 @@ export class OutsideFollower {
         this.stopWatching(entry.chatId);
         continue;
       }
-      this.checkQuietOne(chat, entry, now);
       void this.pollOne(entry.chatId);
     }
   }
@@ -482,229 +611,203 @@ export class OutsideFollower {
     entry.debounceTimer.unref();
   }
 
+  /* ---------- reading ---------- */
+
   private async runPoll(entry: WatchEntry, force: boolean): Promise<void> {
     const chat = this.deps.getChat(entry.chatId);
-    if (!chat || this.deps.closing() || (!force && !this.shouldWatch(chat))) return;
+    if (!chat || this.deps.closing() || !chat.sessionId || (!force && !this.shouldWatch(chat))) return;
     const account = this.deps.getAccount(chat.accountId);
-    if (!account || !chat.sessionId) return;
+    if (!account) return;
+    await this.readMain(chat, entry, { force });
+    if (account.provider === 'claude') await this.readAgents(chat, entry);
+    entry.status = (await this.deps.getAdapter(account.provider)?.outsideStatus?.(chat.sessionId).catch(() => null)) ?? null;
+    if (entry.cursor && this.watched.get(chat.id) === entry && !this.deps.closing()) this.applyCardState(chat, entry, entry.cursor);
+  }
 
-    if (!entry.file) {
-      entry.file = this.resolveFile(chat);
-      if (!entry.file) return;
-    }
+  // Brings the transcript up to the end of the session file. False: not now.
+  private async readMain(chat: Chat, entry: WatchEntry, opts: { force?: boolean; starting?: boolean }): Promise<boolean> {
+    const followed = this.watched.get(chat.id) === entry;
+    const sessionId = chat.sessionId!;
+    const provider = this.deps.getAccount(chat.accountId)?.provider;
+    entry.file ??= this.resolveFile(chat);
     const file = entry.file;
+    if (!file || !provider) return false;
     const st = await fs.promises.stat(file).catch(() => null);
     if (!st || !st.isFile()) {
       this.detachWatcher(entry);
-      return;
+      return false;
     }
-    if (entry.watcherIno !== null && entry.watcherIno !== st.ino) {
-      this.detachWatcher(entry);
+    if (followed) {
+      if (entry.watcherIno !== null && entry.watcherIno !== st.ino) this.detachWatcher(entry);
+      entry.watcherIno = st.ino;
+      if (!entry.watcher) this.attachWatcher(entry, file);
     }
-    entry.watcherIno = st.ino;
-    if (!entry.watcher) this.attachWatcher(entry, file);
+    const caughtUp = entry.caughtUp;
 
     // Fast path when quiet: one stat, zero bytes read, zero SQLite writes.
-    if (!force && entry.cursor && st.dev === entry.cursor.dev && st.ino === entry.cursor.ino && st.size === entry.lastStatSize) {
-      if (!entry.caughtUp) {
-        entry.caughtUp = true;
-        this.applyCardState(chat, entry, entry.cursor);
-      } else {
-        this.checkQuietOne(chat, entry, this.deps.now());
-      }
-      return;
+    if (entry.cursor && st.dev === entry.cursor.dev && st.ino === entry.cursor.ino && st.size === entry.lastStatSize) {
+      entry.caughtUp = true;
+      return true;
     }
-
-    const read = await readNewLines(file, entry.cursor);
-    if (this.deps.closing() || (!force && !this.watched.has(entry.chatId))) return;
-
+    const prev = entry.cursor;
+    const read = await readNewLines(file, prev?.file ? prev : null);
+    if (this.deps.closing() || chat.sessionId !== sessionId || (followed && !opts.force && this.watched.get(chat.id) !== entry)) return false;
     if (read.status === 'missing') {
       this.detachWatcher(entry);
-      return;
+      return false;
     }
-    if (read.status === 'unchanged') {
+    if (read.status === 'unchanged' || read.status === 'partial') {
+      if (read.status === 'partial' && read.size !== entry.lastStatSize) entry.lastSign = caughtUp ? this.deps.now() : Math.min(this.deps.now(), read.mtimeMs);
       entry.lastStatSize = read.size;
-      if (!entry.caughtUp && entry.cursor) {
-        entry.caughtUp = true;
-        this.applyCardState(chat, entry, entry.cursor);
-      }
-      return;
-    }
-    if (read.status === 'partial') {
-      const grew = read.size !== entry.lastStatSize;
-      entry.lastStatSize = read.size;
-      if (grew) {
-        entry.lastSign = entry.caughtUp ? this.deps.now() : Math.min(this.deps.now(), read.mtimeMs);
-        if (chat.quietSince) {
-          chat.quietSince = null;
-          this.deps.emitChat(chat);
-        }
-      }
       entry.caughtUp = true;
-      return;
+      return true;
     }
 
     const mode = read.status === 'appended' ? 'append' : 'replace';
-    const prev = entry.cursor;
-    const baseLastAt = prev?.lastAt ?? new Date(read.mtimeMs).toISOString();
-    let newEntries: ImportedTranscriptEntry[];
-    let nextCursor: FollowCursor;
+    const state = { lastAt: prev?.file || prev?.floor ? prev.lastAt : new Date(read.mtimeMs).toISOString(), inTurn: prev?.inTurn ?? false, step: prev?.step ?? null, seenKeys: prev?.seenKeys ?? [] };
+    const place = { file, dev: read.dev, ino: read.ino, offset: read.offset, lastActivityMs: read.mtimeMs, ...(prev?.agents ? { agents: prev.agents } : {}) };
+    let parsed: { entries: ImportedTranscriptEntry[]; lastTurnAt: string | null };
+    let next: FollowCursor;
     let costUsd: number | null = null;
     let contextTokens: number | null | undefined = undefined;
     let compacted = false;
-    let lastTurnAt: string | null = null;
-
-    if (account.provider === 'claude') {
-      const parsed = parseClaudeLines(
-        read.lines,
-        {
-          lastAt: baseLastAt,
-          inTurn: prev?.inTurn ?? false,
-          step: prev?.step ?? null,
-          calls: prev?.claudeCalls ?? [],
-          seenKeys: prev?.seenKeys ?? [],
-        },
-        mode,
-      );
-      newEntries = parsed.entries;
-      costUsd = parsed.costUsd;
-      compacted = parsed.compacted;
-      if (parsed.contextTokens !== null) contextTokens = parsed.contextTokens;
-      else if (parsed.compacted) contextTokens = null;
-      lastTurnAt = parsed.lastTurnAt;
-      nextCursor = {
-        file,
-        dev: read.dev,
-        ino: read.ino,
-        offset: read.offset,
-        seenKeys: parsed.state.seenKeys,
-        lastAt: parsed.state.lastAt,
-        inTurn: parsed.state.inTurn,
-        step: parsed.state.step,
-        claudeCalls: parsed.state.calls,
-        lastActivityMs: read.mtimeMs,
-      };
+    if (provider === 'claude') {
+      const p = parseClaudeLines(read.lines, { ...state, calls: prev?.claudeCalls ?? [] }, mode);
+      const { calls, ...now } = p.state;
+      parsed = p;
+      next = { ...place, ...now, claudeCalls: calls };
+      ({ costUsd, compacted } = p);
+      if (p.contextTokens !== null || p.compacted) contextTokens = p.contextTokens;
     } else {
-      const parsed = parseGeminiLines(
-        read.lines,
-        chat.sessionId,
-        {
-          lastAt: baseLastAt,
-          inTurn: prev?.inTurn ?? false,
-          step: prev?.step ?? null,
-          calls: prev?.geminiCalls ?? [],
-          seenKeys: prev?.seenKeys ?? [],
-        },
-        mode,
-      );
-      newEntries = parsed.entries;
-      lastTurnAt = parsed.lastTurnAt;
-      nextCursor = {
-        file,
-        dev: read.dev,
-        ino: read.ino,
-        offset: read.offset,
-        seenKeys: parsed.state.seenKeys,
-        lastAt: parsed.state.lastAt,
-        inTurn: parsed.state.inTurn,
-        step: parsed.state.step,
-        geminiCalls: parsed.state.calls,
-        lastActivityMs: read.mtimeMs,
-      };
+      const p = parseGeminiLines(read.lines, sessionId, { ...state, calls: prev?.geminiCalls ?? [], tasks: prev?.tasks ?? [] }, mode, undefined, new Date(read.mtimeMs).toISOString());
+      const { calls, ...now } = p.state;
+      parsed = p;
+      next = { ...place, ...now, geminiCalls: calls };
     }
 
-    // Commit transcript additions, cost watermark, and cursor in one transaction so crashes never duplicate lines.
+    // Leaves out what the app wrote itself.
+    let fresh = parsed.entries;
+    if (prev?.floor) {
+      const { floor, gate } = prev;
+      const prompt = gate && mode === 'append' ? fresh.findIndex((e) => e.item.type === 'user_text') : -1;
+      if (gate || prev.own || mode === 'replace') fresh = fresh.filter((e, i) => e.at > floor || (prompt >= 0 && i >= prompt));
+      next.floor = floor;
+      if (gate && !fresh.length) next.gate = true;
+    }
+    if (!followed) {
+      const own = opts.starting ? 'none' : this.deps.ownCli(chat.id);
+      if (own === 'busy') return false; // a turn of the app began meanwhile
+      if (own === 'idle' && fresh.length) {
+        // The app's own CLI has the session open too. A prompt that is not the app's came from outside: that CLI does not
+        // know it and would go on from before it.
+        if (!fresh.some((e) => e.item.type === 'user_text')) fresh = [];
+        else if (chat.runs === 'screen' && Date.now() - read.mtimeMs < TYPED_MS) return false;
+        else this.deps.endOwnCli(chat);
+      }
+    }
+
+    // Transcript, cost and cursor in one transaction, so a crash never doubles a line.
     this.deps.store.atomic(() => {
-      if (read.truncated && read.status === 'appended') {
-        this.deps.appendTranscriptAt(chat.id, newEntries[0]?.at ?? nextCursor.lastAt, {
-          type: 'note',
-          text: 'Earlier messages from this outside chat were left out.',
-        });
+      if (read.truncated && fresh.length && (mode === 'append' || (prev?.floor && fresh.length === parsed.entries.length))) {
+        this.deps.appendTranscriptAt(chat.id, fresh[0]!.at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
       }
-      for (const e of newEntries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
-      if (costUsd !== null && chat.sessionId) {
-        this.deps.store.putSessionCost(chat.sessionId, Math.max(this.deps.store.sessionCost(chat.sessionId) ?? 0, costUsd));
-      }
+      for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+      if (costUsd !== null) this.deps.store.putSessionCost(sessionId, Math.max(this.deps.store.sessionCost(sessionId) ?? 0, costUsd));
       if (compacted) this.deps.markCompacted(chat.id);
-      saveFollowCursor(this.deps.store, chat.id, nextCursor);
+      saveFollowCursor(this.deps.store, chat.id, next);
     });
-
-    entry.cursor = nextCursor;
+    entry.cursor = next;
     entry.lastStatSize = read.size;
+    entry.caughtUp = true;
     const now = this.deps.now();
-    if (!entry.caughtUp) {
-      entry.caughtUp = true;
-      entry.lastSign = Math.min(now, Math.max(Date.parse(nextCursor.lastAt) || 0, read.mtimeMs) || now);
-    } else if (newEntries.length > 0 || read.lines.length > 0) {
-      entry.lastSign = now;
-    }
+    entry.lastSign = caughtUp ? now : Math.min(now, Math.max(Date.parse(next.lastAt) || 0, read.mtimeMs) || now);
 
-    this.applyCardState(chat, entry, nextCursor, { contextTokens, lastTurnAt });
+    const lastTurnAt = fresh.length ? parsed.lastTurnAt : null;
+    if ((contextTokens !== undefined && chat.contextTokens !== contextTokens) || (lastTurnAt && chat.lastTurnAt !== lastTurnAt)) {
+      if (contextTokens !== undefined) chat.contextTokens = contextTokens;
+      if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
+      this.deps.saveChat(chat);
+    }
+    if (fresh.length) this.deps.wrote(chat, fresh);
+    return true;
   }
 
-  private applyCardState(
-    chat: Chat,
-    entry: WatchEntry,
-    cursor: FollowCursor,
-    extra: { contextTokens?: number | null; lastTurnAt?: string | null } = {},
-  ): void {
+  // Claude writes what each subagent does into a file of its own, beside the session file. Those that were there when the
+  // chat came into the app are history.
+  private async readAgents(chat: Chat, entry: WatchEntry): Promise<void> {
+    const cursor = entry.cursor;
+    if (!cursor?.file) return;
+    const dir = path.join(cursor.file.replace(/\.jsonl$/, ''), 'subagents');
+    const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((n) => /^agent-.+\.jsonl$/.test(n));
+    if (cursor.agents && !names.length) return;
+    const agents = { ...cursor.agents };
+    const fresh: ImportedTranscriptEntry[] = [];
+    let changed = !cursor.agents;
+    for (const name of names) {
+      const file = path.join(dir, name);
+      const st = await fs.promises.stat(file).catch(() => null);
+      if (!st) continue;
+      if (!cursor.agents) {
+        agents[name] = st.size;
+        continue;
+      }
+      const offset = agents[name] ?? 0;
+      if (st.size <= offset) continue;
+      const callId = await fs.promises.readFile(file.replace(/\.jsonl$/, '.meta.json'), 'utf8').then((t) => (JSON.parse(t) as { toolUseId?: unknown }).toolUseId).catch(() => null);
+      if (typeof callId !== 'string') continue; // not written yet
+      const read = await readNewLines(file, { ...this.blankCursor(), file, dev: st.dev, ino: st.ino, offset });
+      if (read.status !== 'appended') continue;
+      const { entries } = parseClaudeLines(read.lines, { lastAt: st.mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'append', callId);
+      fresh.push(...entries.filter((e) => e.item.type === 'tool_call' || e.item.type === 'tool_result'));
+      agents[name] = read.offset;
+      changed = true;
+    }
+    if (!changed || this.deps.closing() || this.watched.get(chat.id) !== entry || entry.cursor !== cursor) return;
+    const next = { ...cursor, agents };
+    this.deps.store.atomic(() => {
+      for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+      saveFollowCursor(this.deps.store, chat.id, next);
+    });
+    entry.cursor = next;
+    if (fresh.length) entry.lastSign = this.deps.now();
+  }
+
+  /* ---------- the card ---------- */
+
+  private applyCardState(chat: Chat, entry: WatchEntry, cursor: FollowCursor): void {
     if (!chat.openElsewhere) return;
     const now = this.deps.now();
-    const nextState: Chat['state'] = cursor.inTurn ? 'working' : 'idle';
-    const nextStep: Chat['step'] = cursor.inTurn ? (cursor.step ?? { text: 'Thinking', since: cursor.lastAt }) : null;
-    const nextQuiet: IsoTime | null =
-      cursor.inTurn && now - entry.lastSign >= this.quietMs ? new Date(entry.lastSign).toISOString() : null;
+    const { status } = entry;
+    // The two are not written at the same moment: the newer one counts, and what the CLI says once the file rests.
+    const older = status ? Date.parse(cursor.lastAt) - status.at : 0;
+    const rests = now - entry.lastSign >= AGREE_MS;
+    const says = status && (older <= 0 || (rests && (status.state === 'busy' || !cursor.inTurn || older < 1_000))) ? status.state : null;
+    const since = status && new Date(status.at).toISOString();
+    const behind = cursor.tasks?.at(-1);
+    const asks = cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? [])].find((c) => ASKS.includes(c.name));
+    entry.waits = false;
+    let step: Chat['step'] = null;
+    if (says === 'waiting' || (asks && says !== 'idle')) {
+      entry.waits = true;
+      step = { text: WAITS_FOR_USER, since: says === 'waiting' ? since! : asks ? asks.since : cursor.lastAt };
+    } else if (says === 'shell') {
+      entry.waits = true;
+      step = { text: RUNS_BEHIND, since: since! };
+    } else if (says !== 'idle' && (cursor.inTurn || says === 'busy')) {
+      step = (cursor.inTurn && cursor.step) || { text: 'Thinking', since: cursor.inTurn ? cursor.lastAt : since! };
+    } else if (says !== 'idle' && behind) {
+      entry.waits = true;
+      step = { text: behind.text, since: behind.since };
+    }
+    const state: Chat['state'] = step ? 'working' : 'idle';
+    const quiet: IsoTime | null = step && !entry.waits && now - entry.lastSign >= this.quietMs ? new Date(entry.lastSign).toISOString() : null;
 
-    let persist = false;
-    let emit = false;
-    if (chat.state !== nextState) {
-      chat.state = nextState;
-      persist = true;
-    }
-    if (extra.contextTokens !== undefined && chat.contextTokens !== extra.contextTokens) {
-      chat.contextTokens = extra.contextTokens;
-      persist = true;
-    }
-    if (extra.lastTurnAt && chat.lastTurnAt !== extra.lastTurnAt) {
-      chat.lastTurnAt = extra.lastTurnAt;
-      persist = true;
-    }
-    if (chat.step?.text !== nextStep?.text || chat.step?.since !== nextStep?.since) {
-      chat.step = nextStep;
-      emit = true;
-    }
-    if (chat.quietSince !== nextQuiet) {
-      chat.quietSince = nextQuiet;
-      emit = true;
-    }
-    if (persist) this.deps.saveChat(chat);
-    else if (emit) this.deps.emitChat(chat);
-  }
-
-  private checkQuietOne(chat: Chat, entry: WatchEntry, now: number): void {
-    if (!chat.openElsewhere || chat.state !== 'working') return;
-    if (now - entry.lastSign < this.quietMs) return;
-    if (chat.quietSince) return;
-    chat.quietSince = new Date(entry.lastSign).toISOString();
-    this.deps.emitChat(chat);
-  }
-
-  // Drains any last outside lines before opening the chat for in-app use.
-  private unlock(chat: Chat): Promise<void> {
-    const entry = this.watched.get(chat.id);
-    if (entry?.unlocking) return entry.unlocking;
-    const run = (async () => {
-      if (entry) await this.pollOne(chat.id, { force: true }).catch(() => {});
-      this.stopWatching(chat.id);
-      const current = this.deps.getChat(chat.id);
-      if (!current || !current.openElsewhere || this.deps.closing()) return;
-      current.openElsewhere = false;
-      current.state = 'idle';
-      current.step = null;
-      current.quietSince = null;
-      this.deps.saveChat(current);
-    })();
-    if (entry) entry.unlocking = run;
-    return run;
+    const moved = chat.state !== state;
+    const changed = chat.step?.text !== step?.text || chat.step?.since !== step?.since || chat.quietSince !== quiet;
+    chat.state = state;
+    chat.step = step;
+    chat.quietSince = quiet;
+    if (moved) this.deps.saveChat(chat);
+    else if (changed) this.deps.emitChat(chat);
   }
 }

@@ -211,10 +211,6 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
-  deleteSetting(key: string): void {
-    this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
-  }
-
   /* projects, tasks, chats */
 
   listProjects(): Project[] {

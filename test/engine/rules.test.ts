@@ -1116,11 +1116,80 @@ describe('existing chats', () => {
     );
     expect((await itemsOf()).filter((i) => i.type === 'assistant_text' && i.text === 'All green.')).toHaveLength(1);
     expect((await itemsOf()).some((i) => i.text === 'Summary...')).toBe(false);
+    await h.waitFor(() => h.chat('Live Claude').state === 'working', 'working after the replacement');
+
+    // A compaction in the same file: the context bar follows at once, the summary is nobody's message.
+    fs.appendFileSync(
+      file,
+      line({ type: 'system', uuid: 's-cmp2', subtype: 'compact_boundary', timestamp: '2026-12-20T12:00:12Z', compactMetadata: { trigger: 'manual', preTokens: 90_000, postTokens: 4_000 } }) +
+        line({ type: 'user', uuid: 'u-sum2', isCompactSummary: true, timestamp: '2026-12-20T12:00:12Z', message: { role: 'user', content: 'Summary two' } }) +
+        line({ type: 'assistant', uuid: 'a5', timestamp: '2026-12-20T12:00:13Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Tests run behind.' }] } }) +
+        line({ type: 'system', uuid: 's3', subtype: 'turn_duration', timestamp: '2026-12-20T12:00:13Z', durationMs: 2000 }),
+    );
+    await h.waitFor(() => h.chat('Live Claude').state === 'idle', 'turn over after the compaction');
+    expect(h.chat('Live Claude').contextTokens).toBe(4_000);
+    expect((await itemsOf()).slice(-2).map((i) => i.text)).toEqual(['after compact', 'Tests run behind.']);
+
+    // What the CLI says of itself changes without a line in the file.
+    const says = (state: 'shell' | 'waiting' | 'busy' | 'idle') => {
+      clock += 2_000;
+      h.claude.status = { state, at: clock };
+    };
+    says('shell');
+    await h.waitFor(() => h.chat('Live Claude').step?.text === 'A background command runs', 'background command');
     expect(h.chat('Live Claude').state).toBe('working');
+    says('waiting');
+    await h.waitFor(() => h.chat('Live Claude').step?.text === 'Waiting for your answer in its terminal window', 'waits for the user');
+    says('idle');
+    await h.waitFor(() => h.chat('Live Claude').state === 'idle', 'at rest');
+  });
+
+  it('offers a Gemini chat that an outside chat called, adds it with one click, and not again after a no', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const gem = h.account('Gemini').id;
+    const file = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo), 'caller.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const write = (l: Record<string, unknown>) => fs.appendFileSync(file, JSON.stringify({ timestamp: new Date().toISOString(), ...l }) + '\n');
+    write({ type: 'user', uuid: 'q1', cwd: h.repo, message: { role: 'user', content: 'ask Gemini' } });
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    h.gemini.onSessionFile = (acc, id) => logOf(geminiBrainDir(acc, h.dataDir), id);
+    h.claude.existing = [{ accountId: work, sessionId: 'caller', cwd: h.repo, title: 'Caller', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true }];
+    const ids = ['aaaaaaaa-1111-4222-8333-444444444444', 'bbbbbbbb-1111-4222-8333-444444444444', 'cccccccc-1111-4222-8333-444444444444'] as const;
+    h.gemini.existing = ids.map((sessionId, i) => ({ accountId: gem, sessionId, cwd: h.repo, title: `Helper ${i + 1}`, model: 'gemini-neon', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: false }));
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: 'caller' }] });
+    const logs = ids.map((id) => logOf(geminiBrainDir({ configDir: null }, h.dataDir), id)) as [string, string, string];
+    for (const l of logs) fs.mkdirSync(path.dirname(l), { recursive: true });
+    fs.writeFileSync(logs[2], '{}\n');
+    fs.utimesSync(logs[2], new Date(0), new Date(0));
+
+    // The first id stands in the command, the second in what it printed. The third is only named: nobody wrote to it.
+    const call = (id: string, command: string) => write({ type: 'assistant', uuid: `u-${id}`, message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+    const offered = () => (h.chat('Caller').called ?? []).map((x) => x.title);
+    call('k1', `agy -r ${ids[0]} -p "not like ${ids[2]}"`);
+    call('k2', 'agy -p "start a new one"');
+    fs.writeFileSync(logs[0], '{}\n');
+    fs.writeFileSync(logs[1], '{}\n');
+    write({ type: 'user', uuid: 'q2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'k2', content: `conversation ${ids[1]}\nok` }] } });
+    await h.waitFor(() => offered().length === 2, 'both offered');
+    expect(offered().sort()).toEqual(['Helper 1', 'Helper 2']);
+
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: gem, sessionId: ids[0] }] });
+    expect(h.chat('Helper 1').projectId).toBe(projectId);
+    await h.cmd({ type: 'ignore_called', chatId: h.chat('Caller').id, sessionId: ids[1] });
+    expect(offered()).toEqual([]);
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Helper 1').id });
+    for (const i of [0, 1]) call(`k${i + 3}`, `agy -r ${ids[i]} -p again`);
+    fs.appendFileSync(logs[0], '{}\n');
+    fs.appendFileSync(logs[1], '{}\n');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(offered()).toEqual([]);
   });
 
   it('follows a live Gemini outside chat from transcript_full.jsonl, matching pending calls across ticks', async () => {
-    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 5_000 });
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});
     const gem = h.account('Gemini').id;
     const sid = 'live-gem-1';
@@ -1162,6 +1231,27 @@ describe('existing chats', () => {
     expect(items.map((i) => i.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
     expect(items[3]).toMatchObject({ type: 'tool_result', callId: `${sid}-1-0`, text: 'all passed' });
     expect(items[4]).toMatchObject({ type: 'assistant_text', text: 'Build is clean.' });
+
+    // Closed there, and then a next run of it.
+    h.gemini.existing[0]!.openElsewhere = false;
+    await h.waitFor(() => !h.chat('Live Gem').openElsewhere, 'closed outside');
+    h.gemini.existing[0]!.openElsewhere = true;
+    const write = (l: Record<string, unknown>) => fs.appendFileSync(file, JSON.stringify({ status: 'DONE', ...l }) + '\n');
+    write({ type: 'USER_INPUT', created_at: '2026-12-20T12:01:00Z', content: '<USER_REQUEST>\nserve it\n</USER_REQUEST>' });
+    await h.waitFor(() => h.chat('Live Gem').openElsewhere && h.chat('Live Gem').state === 'working', 'followed again');
+
+    // A command that goes on behind the turn: the model says that it waits, which is not the end, and goes on with its message.
+    const task = `${sid}/task-7`;
+    write({ type: 'PLANNER_RESPONSE', step_index: 4, created_at: '2026-12-20T12:01:01Z', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run e2e' } }] });
+    write({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-20T12:01:02Z', content: `Tool is running as a background task with task id: ${task}` });
+    write({ type: 'PLANNER_RESPONSE', step_index: 6, created_at: '2026-12-20T12:01:03Z', content: 'I wait for the tests.' });
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'I wait for the tests.'), 'the word between');
+    await h.waitFor(() => h.chat('Live Gem').step?.text === 'Running npm run e2e', 'the command that runs on');
+    expect(h.chat('Live Gem').state).toBe('working');
+    write({ type: 'SYSTEM_MESSAGE', created_at: '2026-12-20T12:01:20Z', content: `[Message] timestamp=2026-12-20T12:01:20Z sender=${task} priority=MESSAGE_PRIORITY_HIGH content=Task finished with exit code 0` });
+    await h.waitFor(() => h.chat('Live Gem').step?.text === 'Thinking', 'reads the result');
+    write({ type: 'PLANNER_RESPONSE', step_index: 8, created_at: '2026-12-20T12:01:22Z', content: 'All done.' });
+    await h.waitFor(() => h.chat('Live Gem').state === 'idle', 'over');
   });
 
   it('catches up across app restart without doubles, continues cleanly in-app once closed outside, and never watches closed/removed chats', async () => {
@@ -1271,6 +1361,90 @@ describe('existing chats', () => {
       .filter((e) => e.item.type === 'user_text')
       .map((e) => e.item.text);
     expect(reItems).toEqual(['one', 'two']);
+  });
+
+  it('follows a chat again each time it is opened outside, never writes while it is open there, and keeps what waits', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const sid = 'again-claude-1';
+    const file = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo), `${sid}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    let n = 0;
+    // As the CLI writes them: a prompt and its answer, at the time they happen.
+    const said = (prompt: string, answer: string) =>
+      [
+        { type: 'user', uuid: `ag-${++n}`, cwd: h.repo, timestamp: new Date().toISOString(), message: { role: 'user', content: prompt } },
+        { type: 'assistant', uuid: `ag-${++n}`, timestamp: new Date().toISOString(), message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: answer }] } },
+      ]
+        .map((l) => JSON.stringify(l) + '\n')
+        .join('');
+    fs.writeFileSync(file, said('p1', 'a1'));
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    const open = (openElsewhere: boolean) => {
+      h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Again', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere }];
+    };
+    open(false);
+    const chatId = (await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: sid }] })).imported[0]!.id;
+    const texts = async () =>
+      (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).filter((e) => ['user_text', 'assistant_text'].includes(e.item.type)).map((e) => e.item.text);
+
+    // A run that started and ended between two checks.
+    fs.appendFileSync(file, said('p2', 'a2'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'a2'), 'the run nobody saw');
+    expect(h.chat('Again')).toMatchObject({ openElsewhere: false, state: 'idle', unread: false });
+
+    // Opened outside: no message starts the CLI here, also right after it was opened.
+    open(true);
+    await expect(h.cmd({ type: 'send', chatId, text: 'too early' })).rejects.toThrow('open elsewhere');
+    expect(h.chat('Again').openElsewhere).toBe(true);
+    fs.appendFileSync(file, said('p3', 'a3'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'a3'), 'followed again');
+    expect(h.claude.started).toHaveLength(0);
+
+    // Closed there: it goes on in the app, which has its own turn in the same file then.
+    open(false);
+    h.scripts.set('Again', (p) => {
+      fs.appendFileSync(file, said(p, `app: ${p}`));
+      h.proc('Again').emit({ type: 'item', item: { type: 'assistant_text', text: `app: ${p}` } });
+      return `app: ${p}`;
+    });
+    await h.waitFor(() => !h.chat('Again').openElsewhere, 'free');
+    await h.cmd({ type: 'send', chatId, text: 'p4' });
+    await h.waitFor(() => h.turns.some((t) => t.prompt === 'p4' && t.result) && h.chat('Again').state !== 'working', 'turn in the app');
+
+    // Opened outside while the app's own CLI idles: that one ends, and the copy goes on in order.
+    open(true);
+    await h.waitFor(() => h.chat('Again').openElsewhere, 'noticed again');
+    expect(h.proc('Again').stopCalls).toBe(1);
+    fs.appendFileSync(file, said('p5', 'a5'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'a5'), 'followed after the turn in the app');
+    expect(await texts()).toEqual(['p1', 'a1', 'p2', 'a2', 'p3', 'a3', 'p4', 'app: p4', 'p5', 'a5']);
+
+    // Opened outside in the middle of a turn of the app: the turn ends, what waits behind it goes once it is closed there.
+    open(false);
+    await h.waitFor(() => !h.chat('Again').openElsewhere, 'free again');
+    const turn = gate();
+    h.scripts.set('Again', async (p) => {
+      await turn.promise;
+      fs.appendFileSync(file, said(p, `app: ${p}`));
+      h.proc('Again').emit({ type: 'item', item: { type: 'assistant_text', text: `app: ${p}` } });
+      return `app: ${p}`;
+    });
+    await h.cmd({ type: 'send', chatId, text: 'p6' });
+    await h.waitFor(() => h.turns.some((t) => t.prompt === 'p6'), 'p6 runs');
+    await h.cmd({ type: 'send', chatId, text: '/p7' });
+    open(true);
+    turn.open();
+    await h.waitFor(() => h.chat('Again').openElsewhere, 'read only after the turn');
+    fs.appendFileSync(file, said('p8', 'a8'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'a8'), 'outside goes on');
+    expect(h.turns.some((t) => t.prompt === '/p7')).toBe(false);
+    open(false);
+    await h.waitFor(() => h.turns.some((t) => t.prompt === '/p7' && t.result), 'what waited goes');
+    expect((await texts()).filter((t) => t !== '/p7').slice(-5)).toEqual(['p6', 'app: p6', 'p8', 'a8', 'app: /p7']);
+    expect((await texts()).filter((t) => t === '/p7')).toHaveLength(1);
   });
 });
 

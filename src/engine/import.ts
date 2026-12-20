@@ -3,7 +3,7 @@
 
 import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, Chat, ChatCard, Effort, ExistingChat, Id, Project, Task, TranscriptEvent } from '../shared/protocol.js';
+import type { Account, Chat, ChatCard, Effort, ExistingChat, Id, Project, Provider, Task, TranscriptEvent } from '../shared/protocol.js';
 import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
 import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
@@ -18,7 +18,25 @@ const CARD_KNOWS_MAX = 360;
 const inside = (child: string, parent: string): boolean =>
   parent === path.sep ? child.startsWith(path.sep) : child === parent || child.startsWith(parent + path.sep);
 
+const NAME_MAX = 60;
+const BRIEF_CHARS = 48; // a longer title is the start of a brief, not a name
+
+// What the app calls a chat when the user types no name. Antigravity names a chat after its first message, which is often a
+// long brief: the branch or the folder it works in says more then.
+export function defaultChatName(e: ExistingChat, provider: Provider | undefined, project: Pick<Project, 'repoPath' | 'baseBranch'> | undefined): string {
+  const title = plainName(e.title);
+  if (provider === 'gemini' && title.length > BRIEF_CHARS) {
+    const branch = e.branch?.split('/').at(-1);
+    if (branch && ![project?.baseBranch, 'main', 'master'].includes(e.branch!)) return branch.slice(0, NAME_MAX);
+    const folder = path.basename(e.worktreePath ?? e.cwd);
+    if (folder && folder !== path.basename(project?.repoPath ?? '')) return folder.slice(0, NAME_MAX);
+    return `${title.slice(0, BRIEF_CHARS).replace(/\s+\S*$/, '')}…`;
+  }
+  return title.slice(0, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
+}
+
 export interface AnnotateContext {
+  providerOf(accountId: Id): Provider | undefined;
   projects: Project[];
   openTasks: Task[];
   home: string;
@@ -75,14 +93,13 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
         projectId = projects.find((p) => inside(e.cwd, p.project.repoPath))?.project.id ?? null;
       }
 
+      const placed = { ...e, projectId, worktreePath: place?.worktreePath ?? null, branch: place?.branch ?? null };
       return {
-        ...e,
+        ...placed,
+        name: defaultChatName(placed, ctx.providerOf(e.accountId), ctx.projects.find((p) => p.id === projectId)),
         inAppChat: ctx.inAppChat(e.accountId, e.sessionId),
         removedProject: ctx.removedProject(e.accountId, e.sessionId),
         removedChat: ctx.removedChat(e.accountId, e.sessionId),
-        projectId,
-        worktreePath: place?.worktreePath ?? null,
-        branch: place?.branch ?? null,
         matchingTaskId: matchingTask?.id ?? null,
       };
     }),

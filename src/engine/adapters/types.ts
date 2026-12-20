@@ -212,6 +212,19 @@ export interface FollowCursor {
   claudeCalls?: { callId: string; name: string; stepText: string; since: IsoTime; edit?: boolean; input?: Record<string, unknown> }[];
   geminiCalls?: { callId: string; name: string; stepText: string; since: IsoTime; args: Record<string, unknown> }[];
   lastActivityMs?: number;
+  tasks?: { id: string; text: string; since: IsoTime }[]; // Gemini: what runs on behind its turn: commands and subagents
+  agents?: Record<string, number>; // Claude: the offset in the file of each subagent
+  // The app's own turns are in the same file. own: one runs, or the app ended in it. floor: up to this time the lines are in
+  // the transcript already; with `gate` they are up to the next prompt.
+  own?: boolean;
+  floor?: IsoTime | null;
+  gate?: boolean;
+}
+
+// What a CLI that runs outside the app says of itself, apart from its session file.
+export interface OutsideStatus {
+  state: 'busy' | 'idle' | 'shell' | 'waiting'; // shell: its turn is over, a command of it runs on; waiting: for the user
+  at: number; // since when, in ms
 }
 
 export interface ImportedTranscript {
@@ -243,8 +256,12 @@ export interface Adapter {
   start(options: StartOptions): Promise<ChatProcess>;
   // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
   listExisting(account: Account): Promise<ExistingChat[]>;
-  // Fast check of which of `sessionIds` are currently open outside the app (no full session scan).
-  openElsewhereIds?(account: Account, sessionIds: readonly string[]): Promise<ReadonlySet<string>>;
+  // Fast check of which of `sessionIds` are currently open outside the app (no full session scan). `look`: one of the
+  // regular looks, which may answer from what it knows as long as nothing changed on disk; else it is asked anew.
+  // ownUntil: when the app itself last wrote a session (ms).
+  openElsewhereIds?(account: Account, sessionIds: readonly string[], opts?: { look?: boolean; ownUntil?: ReadonlyMap<string, number> }): Promise<ReadonlySet<string>>;
+  // Of a session that is open outside. Null: the CLI does not say.
+  outsideStatus?(sessionId: string): Promise<OutsideStatus | null>;
   // Resolves the session transcript file path on disk (read only), if available.
   sessionFile?(account: Account, sessionId: string, cwd: string): string | null;
   // Reads recent transcript items of an existing session on disk (read only). Null when no session file is available.

@@ -416,9 +416,9 @@ export function appendSeenKeys(prev: readonly string[], added: readonly string[]
   return combined.length > SEEN_KEYS_MAX ? combined.slice(combined.length - SEEN_KEYS_MAX) : combined;
 }
 
-// Parses `lsof -n -P -w -F pn0` NUL-delimited output into real paths held open by non-own PIDs.
-export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): Set<string> {
-  const held = new Set<string>();
+// Parses `lsof -n -P -w -F pn0` NUL-delimited output into the real paths that other programs hold open, each with one that does.
+export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): Map<string, number> {
+  const held = new Map<string, number>();
   let currentPid: number | null = null;
   for (const raw of stdout.split('\0')) {
     const field = raw.startsWith('\n') ? raw.slice(1) : raw;
@@ -429,7 +429,7 @@ export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): S
       const pid = Number(value);
       currentPid = Number.isInteger(pid) && pid > 0 ? pid : null;
     } else if (tag === 'n' && currentPid !== null && !ownPids.has(currentPid) && value) {
-      held.add(realPath(value));
+      held.set(realPath(value), currentPid);
     }
   }
   return held;
@@ -439,7 +439,7 @@ export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): S
 export function checkOpenFilesWithLsof(
   target: { kind: 'files'; files: string[] } | { kind: 'dir'; dir: string },
   opts: { lsofCommand?: string; timeoutMs?: number; ownPids?: ReadonlySet<number> } = {},
-): Promise<Set<string> | null> {
+): Promise<Map<string, number> | null> {
   const bin = opts.lsofCommand ?? 'lsof';
   const ownPids = opts.ownPids ?? new Set<number>();
   const args =
@@ -472,7 +472,7 @@ export function checkOpenFilesWithLsof(
           resolve(null);
           return;
         }
-        resolve(new Set());
+        resolve(new Map());
       },
     );
   });

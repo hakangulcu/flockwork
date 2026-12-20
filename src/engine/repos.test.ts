@@ -167,6 +167,9 @@ describe('outside chat annotation and card', () => {
     const annotated = await annotateExistingChats(
       [
         { accountId: 'a1', sessionId: 's1', cwd: repo, title: 'Investigate auth', model: 'sonnet', lastUsedAt: '2026-12-01T10:00:00Z', openElsewhere: false },
+        { accountId: 'g1', sessionId: 'g-wt', cwd: wt, title: 'Read the auth module and tell me every place where a token', model: null, lastUsedAt: '2026-11-03T10:00:00Z', openElsewhere: false },
+        { accountId: 'g1', sessionId: 'g-dir', cwd: other, title: 'You are a reviewer. Read the whole diff and find every bug', model: null, lastUsedAt: '2026-11-02T10:00:00Z', openElsewhere: false },
+        { accountId: 'g1', sessionId: 'g-repo', cwd: repo, title: 'You are a reviewer. Read the whole diff and find every bug', model: null, lastUsedAt: '2026-11-01T10:00:00Z', openElsewhere: false },
         { accountId: 'a2', sessionId: 's2', cwd: wt, title: 'Fix token refresh', model: null, lastUsedAt: '2026-12-02T10:00:00Z', openElsewhere: false },
         { accountId: 'a1', sessionId: 's3', cwd: other, title: 'Scratch', model: null, lastUsedAt: '2026-12-03T10:00:00Z', openElsewhere: false },
       ],
@@ -174,12 +177,15 @@ describe('outside chat annotation and card', () => {
         projects: [{ id: 'p1', name: 'Shop', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [] }],
         openTasks: [{ id: 't1', projectId: 'p1', name: 'fix-auth', status: 'open', baseBranch: 'main', worktreePath: wt, branch: 'task/fix-auth', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' }],
         home,
+        providerOf: (id) => (id === 'g1' ? 'gemini' : 'claude'),
         inAppChat: () => null,
         removedProject: () => null,
         removedChat: (_a, s) => (s === 's1' ? 'Old Auth' : null),
       },
     );
-    expect(annotated.map((c) => [c.sessionId, c.projectId, c.branch, c.matchingTaskId, c.removedChat])).toEqual([
+    // A Gemini chat named after a long brief is called after its branch or folder.
+    expect(annotated.map((c) => c.name)).toEqual(['Scratch', 'Fix token refresh', 'Investigate auth', 'fix-auth', 'other', 'You are a reviewer. Read the whole diff and…']);
+    expect(annotated.slice(0, 3).map((c) => [c.sessionId, c.projectId, c.branch, c.matchingTaskId, c.removedChat])).toEqual([
       ['s3', null, null, null, null],
       ['s2', 'p1', 'task/fix-auth', 't1', null],
       ['s1', 'p1', 'main', null, 'Old Auth'],

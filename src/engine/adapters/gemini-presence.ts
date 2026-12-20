@@ -10,12 +10,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, realPath } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, realPath } from './common.js';
 import { geminiBrainDir, geminiCliDir, geminiConversationsDir } from './gemini-common.js';
 import { logOf } from './gemini-log.js';
 
 export const GEMINI_RECENT_WRITE_MS = 60_000;
 const LSOF_MAX_EXPLICIT = 64;
+const KNOWN_MS = 15_000; // a look asks lsof again after this, whatever the files say
 
 // Process ids of `agy` instances started by this app: they are not "open elsewhere".
 export const ownGeminiPids = new Set<number>();
@@ -26,6 +27,27 @@ export interface GeminiPresenceOptions {
   now?: () => number;
   recentWriteMs?: number;
   ownPids?: ReadonlySet<number>;
+  look?: boolean; // answer from `known` while a session's files stay as they were
+  ownUntil?: ReadonlyMap<string, number>;
+}
+
+// What lsof said last, by lock file. One call costs about 0.15 s of CPU, the stats next to nothing.
+const known = new Map<string, { sign: string; pid: number | null; at: number }>();
+
+async function signOf(files: string[]): Promise<string> {
+  const stats = await Promise.all(files.map((f) => fs.promises.stat(f).catch(() => null)));
+  return stats.map((st) => (st ? `${st.size}:${st.mtimeMs}` : '-')).join(' ');
+}
+
+function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
+  const brain = geminiBrainDir(account, realHome);
+  const convDir = geminiConversationsDir(account, realHome);
+  return [
+    logOf(brain, sessionId),
+    path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl'),
+    path.join(convDir, `${sessionId}.db`),
+    path.join(convDir, `${sessionId}.db-wal`),
+  ];
 }
 
 const isValidSessionId = (id: string): boolean =>
@@ -47,18 +69,11 @@ export async function hasRecentGeminiWrites(
   sessionId: string,
   nowMs = Date.now(),
   recentWriteMs = GEMINI_RECENT_WRITE_MS,
+  ownUntil = 0,
 ): Promise<boolean> {
   if (!isValidSessionId(sessionId)) return false;
-  const brain = geminiBrainDir(account, realHome);
-  const convDir = geminiConversationsDir(account, realHome);
-  const candidates = [
-    logOf(brain, sessionId),
-    path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl'),
-    path.join(convDir, `${sessionId}.db`),
-    path.join(convDir, `${sessionId}.db-wal`),
-  ];
-  const stats = await Promise.all(candidates.map((f) => fs.promises.stat(f).catch(() => null)));
-  return stats.some((st) => st !== null && nowMs - st.mtimeMs < recentWriteMs);
+  const stats = await Promise.all(filesOf(account, realHome, sessionId).map((f) => fs.promises.stat(f).catch(() => null)));
+  return stats.some((st) => st !== null && nowMs - st.mtimeMs < recentWriteMs && st.mtimeMs > ownUntil);
 }
 
 // Returns the subset of `sessionIds` currently open in an outside `agy` process.
@@ -81,8 +96,22 @@ export async function geminiOpenElsewhereIds(
     }),
   );
 
-  const withLock = checks.filter((c): c is { sessionId: string; lockPath: string; realLockPath: string } => c.lockPath !== null);
+  let withLock = checks.filter((c): c is { sessionId: string; lockPath: string; realLockPath: string } => c.lockPath !== null);
   const fallbackIds = checks.filter((c) => c.lockPath === null).map((c) => c.sessionId);
+
+  const signs = new Map<string, string>(); // taken before lsof looks: what changes after it counts for the next look
+  await Promise.all(withLock.map(async (c) => signs.set(c.realLockPath, await signOf([c.lockPath, ...filesOf(account, realHome, c.sessionId)]))));
+  if (opts.look) {
+    withLock = withLock.filter((c) => {
+      const k = known.get(c.realLockPath);
+      if (!k || Date.now() - k.at > KNOWN_MS) return true;
+      if (k.pid !== null && isPidAlive(k.pid)) {
+        open.add(c.sessionId);
+        return false;
+      }
+      return k.pid !== null || k.sign !== signs.get(c.realLockPath);
+    });
+  }
 
   if (withLock.length > 0) {
     const target =
@@ -92,7 +121,9 @@ export async function geminiOpenElsewhereIds(
     const held = await checkOpenFilesWithLsof(target, { ...opts, ownPids: opts.ownPids ?? ownGeminiPids });
     if (held !== null) {
       for (const c of withLock) {
-        if (held.has(c.realLockPath)) open.add(c.sessionId);
+        const pid = held.get(c.realLockPath) ?? null;
+        known.set(c.realLockPath, { sign: signs.get(c.realLockPath)!, pid, at: Date.now() });
+        if (pid !== null) open.add(c.sessionId);
       }
     } else {
       for (const c of withLock) fallbackIds.push(c.sessionId);
@@ -105,7 +136,7 @@ export async function geminiOpenElsewhereIds(
     const recent = await Promise.all(
       fallbackIds.map(async (sessionId) => ({
         sessionId,
-        active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs),
+        active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs, (opts.ownUntil?.get(sessionId) ?? -1_000) + 1_000),
       })),
     );
     for (const r of recent) if (r.active) open.add(r.sessionId);
