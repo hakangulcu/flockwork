@@ -1,7 +1,7 @@
 // Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, so that
 // the user can add them with one click. A chat counts as called only when there is no doubt: its full session id stands in
 // a command that runs agy or claude, or in what that command printed, exactly one account has that session, and its file
-// was written since the call. agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing.
+// was written since the call, and no wall between accounts (Keep separate) stands between the two chats. agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing.
 import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
@@ -21,6 +21,7 @@ export interface CalledDeps {
   accounts(): Account[];
   adapterOf(account: Account): Adapter | undefined;
   listExisting(accountId: Id): Promise<ExistingChat[]>; // annotated
+  canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
   saveChat(chat: Chat): void;
   log(line: string): void;
 }
@@ -79,6 +80,17 @@ export class CalledChats {
     this.drop(chat, sessionId);
   }
 
+  // A wall went up: what it stands between is offered no more.
+  prune(): void {
+    for (const chat of this.deps.chats()) {
+      const kept = chat.called?.filter((x) => this.deps.canTalk(chat.accountId, x.accountId));
+      if (kept && kept.length !== chat.called!.length) {
+        chat.called = kept;
+        this.deps.saveChat(chat);
+      }
+    }
+  }
+
   private drop(chat: Chat, sessionId: string | undefined): void {
     if (!chat.called?.some((x) => x.sessionId === sessionId)) return;
     chat.called = chat.called.filter((x) => x.sessionId !== sessionId);
@@ -119,6 +131,7 @@ export class CalledChats {
         if (owners.length !== 1) continue;
         this.pending.delete(key);
         const [owner] = owners;
+        if (!this.deps.canTalk(p.chat.accountId, owner!.id)) continue;
         const e = (await this.deps.listExisting(owner!.id)).find((x) => x.sessionId === p.sessionId);
         // removedChat, removedProject: the user took it out of the app.
         if (!e || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(p.chat, p.sessionId)) continue;

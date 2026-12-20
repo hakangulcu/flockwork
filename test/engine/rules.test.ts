@@ -1186,6 +1186,19 @@ describe('existing chats', () => {
     fs.appendFileSync(logs[1], '{}\n');
     await new Promise((r) => setTimeout(r, 300));
     expect(offered()).toEqual([]);
+
+    // A wall between the two accounts (Keep separate): what it stands between is not offered.
+    call('k5', `agy -r ${ids[2]} -p check`);
+    fs.appendFileSync(logs[2], '{}\n');
+    await h.waitFor(() => offered().length === 1, 'offered before the wall');
+    const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+    const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId: gem, choices }] });
+    expect(await h.cmd<{ ok: boolean }>({ type: 'apply_sharing', plans: [{ target: { accountId: gem, choices }, fingerprint: plan!.fingerprint }] })).toMatchObject({ ok: true });
+    expect(offered()).toEqual([]);
+    call('k6', `agy -r ${ids[2]} -p again`);
+    fs.appendFileSync(logs[2], '{}\n');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(offered()).toEqual([]);
   });
 
   it('follows a live Gemini outside chat from transcript_full.jsonl, matching pending calls across ticks', async () => {

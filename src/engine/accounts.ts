@@ -3,19 +3,22 @@
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
 // It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Account, LocalAccountConfig, Provider, RemovedAccount } from '../shared/protocol.js';
+import type { Account, LocalAccountConfig, Provider, RemovedAccount, UnusableAccountFolder } from '../shared/protocol.js';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, DEFAULT_OLLAMA_CONCURRENT, DEFAULT_SERVER_CONCURRENT, validateLocalBaseUrl } from '../shared/local.js';
 import { expandHome, realPath } from './adapters/common.js';
-import { GEMINI_HOOK_DIRS, GEMINI_SHARED_DIRS, readManagedManifestState, syncSecondaryGeminiConfig, writeManagedManifest } from './adapters/gemini-common.js';
+import { GEMINI_HOOK_DIRS, GEMINI_RULE_DIRS, GEMINI_TOOL_DIRS, readManagedManifestState, syncSecondaryGeminiConfig, writeAtomic0600, writeManagedManifest } from './adapters/gemini-common.js';
 import { nameKey } from './letters.js';
 
 export { realPath };
 
-// Shared items symlinked into ~/.claude when creating a new Claude account with "share settings" on.
+// Shared items symlinked into ~/.claude when creating a new Claude account with sharing on.
 // Never symlink projects/, history.jsonl, or .claude.json (auto-memory prompts and auth/trust desync).
-export const CLAUDE_SHARED_ITEMS = ['sessions', 'settings.json', 'skills', 'agents', 'hooks', 'plugins', 'CLAUDE.md'] as const;
+// `sessions` is never linked unless explicitly opted in.
+export const CLAUDE_SETTINGS_ITEMS = ['settings.json', 'hooks', 'CLAUDE.md'] as const;
+export const CLAUDE_TOOLS_ITEMS = ['skills', 'agents', 'plugins'] as const;
+export const CLAUDE_SHARED_ITEMS = [...CLAUDE_SETTINGS_ITEMS, ...CLAUDE_TOOLS_ITEMS] as const;
 
 export const LOCAL_ACCOUNT_MARKER = '.orchestrator-local';
 
@@ -150,6 +153,44 @@ export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
   return found.map((a) => ({ ...a, look: defaultLook(a.provider, a.configDir) }));
 }
 
+// A new account whose Apply was cut off before it was listed: the user never saw it succeed.
+function applyUnfinished(provider: Provider, dir: string): boolean {
+  try {
+    const file = path.join(dir, ...(provider === 'gemini' ? ['.gemini', 'config'] : []), '.orchestrator-managed.json');
+    return !!(JSON.parse(readFileSync(file, 'utf8')) as { pending?: unknown } | null)?.pending;
+  } catch {
+    return false;
+  }
+}
+
+// The folders named like an account's that detection leaves out although one may be in there. `known`: the keys of the
+// accounts the app has or the user removed.
+export function unusableAccountFolders(home: string, known: ReadonlySet<string>): UnusableAccountFolder[] {
+  let names: string[] = [];
+  try {
+    names = readdirSync(home).sort();
+  } catch {
+    return [];
+  }
+  return names.flatMap((name): UnusableAccountFolder[] => {
+    const m = /^\.(claude|gemini)-(.+)$/.exec(name);
+    const dir = path.join(home, name);
+    if (!m || !isDir(dir)) return [];
+    const provider = m[1] as 'claude' | 'gemini';
+    if (known.has(normalizedAccountKey({ provider, configDir: dir }, home))) return [];
+    const folder = `~/${name}`;
+    try {
+      accessSync(dir, constants.R_OK | constants.X_OK);
+      const inner = path.join(dir, '.gemini');
+      if (provider === 'gemini' && isDir(inner)) accessSync(inner, constants.R_OK | constants.X_OK);
+    } catch (err) {
+      return [{ provider, folder, reason: `${folder} looks like an account but cannot be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}).` }];
+    }
+    if (!applyUnfinished(provider, dir)) return [];
+    return [{ provider, folder, reason: `${folder} was not set up completely, so it is not an account yet. Add an account named "${m[2]}" to finish it.` }];
+  });
+}
+
 export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>): string {
   return `${entry.provider}:${entry.configDir ?? ''}`;
 }
@@ -214,7 +255,7 @@ export function parseRemovedAccounts(raw: string | undefined): RemovedAccount[] 
 export function createClaudeAccountFolder(
   dir: string,
   home: string,
-  shareSettings: boolean,
+  shareSettings: boolean | { settings?: boolean; tools?: boolean; sessions?: boolean },
   ops: { mkdir?: typeof mkdirSync; symlink?: typeof symlinkSync } = {},
 ): { created: boolean; configDir: string } {
   const mkdir = ops.mkdir ?? mkdirSync;
@@ -233,15 +274,35 @@ export function createClaudeAccountFolder(
     if (!holdsClaudeConfig(full)) throw new Error(`${label} already exists and is not a Claude config folder.`);
     return { created: false, configDir: realPath(full) };
   }
+  const choices =
+    typeof shareSettings === 'boolean'
+      ? { settings: shareSettings, tools: shareSettings, sessions: false }
+      : { settings: shareSettings.settings === true, tools: shareSettings.tools === true, sessions: shareSettings.sessions === true };
   mkdir(full, { mode: 0o700 });
   try {
     mkdir(path.join(full, 'projects'), { mode: 0o700 });
-    if (shareSettings) {
+    const items: string[] = [
+      ...(choices.settings ? CLAUDE_SETTINGS_ITEMS : []),
+      ...(choices.tools ? CLAUDE_TOOLS_ITEMS : []),
+      ...(choices.sessions ? ['sessions'] : []),
+    ];
+    const linked: string[] = [];
+    if (items.length > 0) {
       const sourceRoot = path.join(home, '.claude');
-      for (const item of CLAUDE_SHARED_ITEMS) {
+      for (const item of items) {
         const src = path.join(sourceRoot, item);
         const dst = path.join(full, item);
-        if (existsSync(src) && !existsSync(dst)) symlink(src, dst);
+        if (existsSync(src) && !existsSync(dst)) {
+          symlink(src, dst);
+          linked.push(item);
+        }
+      }
+      if (linked.length > 0 && !ops.mkdir && !ops.symlink) {
+        writeAtomic0600(
+          path.join(full, '.orchestrator-managed.json'),
+          JSON.stringify({ version: 1, choices, links: linked, setAside: [] }, null, 2) + '\n',
+          0o600,
+        );
       }
     }
   } catch (err) {
@@ -262,7 +323,7 @@ export function createClaudeAccountFolder(
 export function createGeminiAccountFolder(
   dir: string,
   home: string,
-  shareSettings: boolean,
+  shareSettings: boolean | { settings?: boolean; tools?: boolean },
   ops: { mkdir?: typeof mkdirSync; symlink?: typeof symlinkSync } = {},
 ): { created: boolean; configDir: string } {
   const mkdir = ops.mkdir ?? mkdirSync;
@@ -282,15 +343,23 @@ export function createGeminiAccountFolder(
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
+  const shareRules = typeof shareSettings === 'boolean' ? shareSettings : shareSettings.settings === true;
+  const shareTools = typeof shareSettings === 'boolean' ? shareSettings : shareSettings.tools === true;
+  const anyShare = shareRules || shareTools;
   if (exists) {
     if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
     if (!holdsGeminiConfig(full)) throw new Error(`${label} already exists and is not a Gemini config folder.`);
     const realDir = realPath(full);
     const existingManifest = readManagedManifestState(realDir);
     if (existingManifest.status === 'missing') {
-      writeManagedManifest(realDir, { shareSettings, hashes: {} });
-    } else if (existingManifest.status === 'ok' && existingManifest.manifest.shareSettings !== shareSettings) {
-      writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings });
+      writeManagedManifest(realDir, { shareSettings: anyShare, shareRules, shareTools, hashes: {} });
+    } else if (
+      existingManifest.status === 'ok' &&
+      (existingManifest.manifest.shareSettings !== anyShare ||
+        existingManifest.manifest.shareRules !== shareRules ||
+        existingManifest.manifest.shareTools !== shareTools)
+    ) {
+      writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings: anyShare, shareRules, shareTools });
     }
     return { created: false, configDir: realDir };
   }
@@ -302,19 +371,30 @@ export function createGeminiAccountFolder(
     mkdir(path.join(dotGemini, 'config'), { mode: 0o700 });
 
     const sourceRoot = path.join(home, '.gemini');
-    const linkDir = (rel: string) => {
+    const createdLinks: string[] = [];
+    const linkDir = (rel: string, track: boolean) => {
       const src = path.join(sourceRoot, rel);
       const dst = path.join(dotGemini, rel);
       if (!isDir(src) || existsSync(dst)) return;
       mkdir(path.dirname(dst), { recursive: true, mode: 0o700 });
       symlink(src, dst);
+      if (track) createdLinks.push(rel);
     };
-    // Hooks always apply regardless of shareSettings.
-    for (const rel of GEMINI_HOOK_DIRS) linkDir(rel);
-    if (shareSettings) {
-      for (const rel of GEMINI_SHARED_DIRS) linkDir(rel);
+    // Hooks always apply regardless of sharing choices.
+    for (const rel of GEMINI_HOOK_DIRS) linkDir(rel, false);
+    if (shareRules) {
+      for (const rel of GEMINI_RULE_DIRS) linkDir(rel, true);
     }
-    writeManagedManifest(full, { shareSettings, hashes: {} });
+    if (shareTools) {
+      for (const rel of GEMINI_TOOL_DIRS) linkDir(rel, true);
+    }
+    writeManagedManifest(full, {
+      shareSettings: anyShare,
+      shareRules,
+      shareTools,
+      hashes: {},
+      ...(createdLinks.length ? { links: createdLinks } : {}),
+    });
     syncSecondaryGeminiConfig({ configDir: full }, home);
   } catch (err) {
     try {
@@ -391,7 +471,7 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
     return { name: a.name, provider: a.provider, configDir, look: a.look ?? defaultLook(a.provider, configDir) };
   });
   const added = detectAccounts(home, pathEnv).filter(
-    (d) => !entries.some((e) => sameAccount(e, d, home)) && !hiddenKeys.has(normalizedAccountKey(d, home)),
+    (d) => !entries.some((e) => sameAccount(e, d, home)) && !hiddenKeys.has(normalizedAccountKey(d, home)) && !(d.configDir && applyUnfinished(d.provider, d.configDir)),
   );
   // A found account whose name is taken gets a number: names stay unique.
   for (const entry of added) {

@@ -1369,4 +1369,59 @@ describe('gemini adapter', () => {
       if (holder.exitCode === null) holder.kill();
     }
   });
+
+  it('toggles Gemini settings and tools independently while keeping safety blocks, sandbox and hooks always on', () => {
+    const home = tempDir();
+    const pGem = path.join(home, '.gemini');
+    fs.mkdirSync(path.join(pGem, 'config', 'hooks'), { recursive: true });
+    fs.mkdirSync(path.join(pGem, 'config', 'rules'), { recursive: true });
+    fs.mkdirSync(path.join(pGem, 'config', 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(pGem, 'antigravity-cli', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(pGem, 'config', 'hooks.json'), JSON.stringify({ PreToolUse: [{ command: 'echo guard' }] }, null, 2));
+    fs.writeFileSync(path.join(pGem, 'config', 'AGENTS.md'), '# Main rules\n');
+    fs.writeFileSync(path.join(pGem, 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { s1: { command: 'node', args: ['x.js'] } } }, null, 2));
+    fs.writeFileSync(
+      path.join(pGem, 'antigravity-cli', 'settings.json'),
+      JSON.stringify({
+        permissions: { deny: ['Bash(rm -rf *)'], ask: ['Bash(git push *)'], allow: ['read_file(*)'] },
+        enableTerminalSandbox: true,
+        allowNonWorkspaceAccess: false,
+      }),
+    );
+
+    // 1. Settings ON, Tools OFF
+    const secDir = path.join(home, '.gemini-split');
+    createGeminiAccountFolder(secDir, home, { settings: true, tools: false });
+    const secAcc = { ...account('gemini'), id: 'gem-split', name: 'Gemini Split', configDir: secDir };
+    const s1 = JSON.parse(fs.readFileSync(path.join(secDir, '.gemini/antigravity-cli/settings.json'), 'utf8'));
+    expect(s1.permissions.deny).toEqual(['Bash(rm -rf *)']);
+    expect(s1.permissions.ask).toEqual(['Bash(git push *)']);
+    expect(s1.permissions.allow).toEqual(['read_file(*)']);
+    expect(s1.enableTerminalSandbox).toBe(true);
+    expect(s1.allowNonWorkspaceAccess).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/hooks.json'))).toBe(true);
+    expect(fs.lstatSync(path.join(secDir, '.gemini/config/hooks')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/AGENTS.md'))).toBe(true);
+    expect(fs.lstatSync(path.join(secDir, '.gemini/config/rules')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/mcp_config.json'))).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/skills'))).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/antigravity-cli/workflows'))).toBe(false);
+
+    // 2. Flip to Settings OFF, Tools ON
+    const flipped = setSecondaryGeminiSharing(secAcc, home, { settings: false, tools: true });
+    expect(flipped.shareRules).toBe(false);
+    expect(flipped.shareTools).toBe(true);
+    const s2 = JSON.parse(fs.readFileSync(path.join(secDir, '.gemini/antigravity-cli/settings.json'), 'utf8'));
+    expect(s2.permissions.deny).toEqual(['Bash(rm -rf *)']);
+    expect(s2.permissions.ask).toEqual(['Bash(git push *)']);
+    expect(s2.permissions.allow).toBeUndefined();
+    expect(s2.enableTerminalSandbox).toBe(true);
+    expect(s2.allowNonWorkspaceAccess).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/hooks.json'))).toBe(true);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/AGENTS.md'))).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/rules'))).toBe(false);
+    expect(fs.existsSync(path.join(secDir, '.gemini/config/mcp_config.json'))).toBe(true);
+    expect(fs.lstatSync(path.join(secDir, '.gemini/config/skills')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(secDir, '.gemini/antigravity-cli/workflows')).isSymbolicLink()).toBe(true);
+  });
 });
