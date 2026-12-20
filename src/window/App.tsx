@@ -862,6 +862,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
                 `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`,
               )
             }
+            onSwitchModel={(id, modelId) => {
+              const chat = model.chat(id);
+              const label = chat ? (model.account(chat.accountId).models.find((m) => m.id === modelId)?.label ?? modelId) : modelId;
+              void run({ type: 'set_model', chatId: id, model: modelId, resume: true }, `Switched ${chat?.name ?? 'the chat'} to ${label}`);
+            }}
             onRules={(id) => {
               setSel(id);
               setPanel('rules');

@@ -211,7 +211,9 @@ offered for a new chat, and the app refuses to start chats on it.
   or quit, or when a chat or the app crashes, goes in front of the chat's next turn; nothing starts by itself, and the
   card says how many messages wait. A message sent into a turn that died comes again: rather twice than never.
 - **Account limits.** When a limit resets you get one notification that names the chats with work waiting. When a
-  reset time is not known, a chat with work waiting tries again every 5 minutes.
+  reset time is not known, a chat with work waiting tries again every 5 minutes. A single-model weekly limit (such as
+  Claude's Fable, Opus or Sonnet limit) blocks only that model on the account: chats on other models keep running there,
+  and the account is not shown as full.
 - **Moving a chat to another account.** Choose another allowed account in a chat's settings (while it is not in a turn) to
   move it in place: same place on the map, card, team, coder role, asks, needs and transcript. Moving a Claude chat to
   another Claude account copies its session file and forks it under a new session id, removing the staged copy once the
@@ -222,8 +224,11 @@ offered for a new chat, and the app refuses to start chats on it.
   limit left or in a fixed order. In "most weekly limit left", accounts with a fresh known weekly percentage always come
   before accounts whose limits have not been read or are stale (those are only tried when no account with known limits is
   free). When an account hits its limit, a cut turn moves at once and goes on without repeating finished work; idle chats
-  move lazily on their next turn, and stay on the new account after reset. If no allowed account has limit left, the chat
-  stops at the limit and tells you. Cards at a limit offer both **Move** and **Rules**.
+  move lazily on their next turn, and stay on the new account after reset. For a single-model limit, automatic handover
+  moves only to an allowed account where the same model still has room and never switches to another model silently; when
+  none has room, the chat stops, names the model, account and reset time, and offers one click to continue with another
+  model on the same account. If no allowed account has limit left, the chat stops at the limit and tells you. Cards at a
+  limit offer both **Move** and **Rules**.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI

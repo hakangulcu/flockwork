@@ -5,7 +5,7 @@ import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, awaitsAnswer, inputText, isQuiet, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
+import { Model, alternateModel, awaitsAnswer, inputText, isQuiet, modelLimitLabel, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
@@ -41,6 +41,7 @@ export interface MapProps {
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
   onMove(chatId: Id, accountId: Id): void; // moves a chat at its limit to another free account
+  onSwitchModel(chatId: Id, model: string): void; // switches a model-limited chat to another model on the same account and continues
   onRules(chatId: Id): void; // opens Rules to configure automatic handover
   onRemove(chatId: Id): void;
   onBlank(): void;
@@ -571,6 +572,7 @@ export function MapView(props: MapProps) {
           onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
           onRestart={() => !skip.current && props.onRestart(c.id)}
           onMove={(accountId) => !skip.current && props.onMove(c.id, accountId)}
+          onSwitchModel={(modelId) => !skip.current && props.onSwitchModel(c.id, modelId)}
           onRules={() => !skip.current && props.onRules(c.id)}
           onRemove={(id) => !skip.current && props.onRemove(id)}
         />,
@@ -682,6 +684,7 @@ function ChatNode(props: {
   onAnswer: (allow: boolean) => void;
   onRestart: () => void;
   onMove: (accountId: Id) => void;
+  onSwitchModel: (model: string) => void;
   onRules: () => void;
   onRemove: (id: Id) => void;
 }) {
@@ -715,7 +718,7 @@ function ChatNode(props: {
   const moved = c.moved && model.now - Date.parse(c.moved.at) < 24 * 60 * 60_000 ? c.moved : null;
   const movedFrom = moved ? model.account(moved.fromAccountId).name : null;
   const movedTitle = moved
-    ? `Moved from ${movedFrom} at ${clock(moved.at)} (${moved.why === 'limit' ? 'account limit' : 'moved by you'}, ${moved.mode === 'fork' ? 'session copied' : 'summary'})`
+    ? `Moved from ${movedFrom} at ${clock(moved.at)} (${moved.why === 'limit' ? 'limit reached' : 'moved by you'}, ${moved.mode === 'fork' ? 'session copied' : 'summary'})`
     : undefined;
   const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) || restsOnYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
@@ -797,6 +800,40 @@ function ChatNode(props: {
       ) : (
         c.state === 'account_limit' && (() => {
           const next = freeMoveAccount(model, c);
+          const alt = alternateModel(model, c);
+          if (c.limitModel) {
+            const label = modelLimitLabel(c.limitModel);
+            return (
+              <div className="ask" onClick={(e) => e.stopPropagation()}>
+                {!alt && (
+                  <code title={next ? `Move to ${next.name} (where ${label} still has room).` : `${label} is full on ${a.name}.`}>
+                    {next ? `Move to ${next.name}` : `${label} limit`}
+                  </code>
+                )}
+                {alt && (
+                  <button
+                    className="mini trim"
+                    title={`Continue with ${alt.label} on ${a.name}`}
+                    onClick={() => props.onSwitchModel(alt.id)}
+                  >
+                    Use {alt.label}
+                  </button>
+                )}
+                {next && (
+                  <button
+                    className="mini"
+                    title={`Move this chat to ${next.name} (where ${label} still has room)`}
+                    onClick={() => props.onMove(next.id)}
+                  >
+                    Move
+                  </button>
+                )}
+                <button className="mini" title="Turn on automatic handover in Rules" onClick={props.onRules}>
+                  Rules
+                </button>
+              </div>
+            );
+          }
           return (
             <div className="ask" onClick={(e) => e.stopPropagation()}>
               <code title={next ? `Move to ${next.name}, or set automatic handover in Rules.` : 'No other allowed account is free right now.'}>

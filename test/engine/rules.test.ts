@@ -1704,4 +1704,149 @@ describe('moving a chat to another account', () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(claudeReads).toBe(readsAfterPick); // turn limits kept standalone poll quiet
   });
+
+  it('treats a single-model limit as model-only: keeps other models on the account, moves only to accounts with room for the same model, avoids walling sibling chats, supports one-click model switch, and clears on reset or success', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    let now = Date.parse('2026-12-20T12:00:00Z');
+    h = await startHarness({ accounts, now: () => now });
+    const claudeModels = [
+      { id: 'default', label: 'Default (Opus 5.5)', efforts: ['low', 'medium', 'high'] as const, contextWindow: 1_000_000 },
+      { id: 'opus', label: 'Opus 5.5', efforts: ['low', 'medium', 'high'] as const, contextWindow: 1_000_000 },
+      { id: 'fable', label: 'Fable', efforts: ['low', 'medium', 'high'] as const, contextWindow: 200_000 },
+      { id: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'] as const, contextWindow: 200_000 },
+    ].map((m) => ({ ...m, efforts: [...m.efforts] }));
+    h.claude.probeAs['Claude Work'] = { models: claudeModels };
+    h.claude.probeAs['Claude Personal'] = { models: claudeModels };
+    await h.cmd({ type: 'rescan_accounts' });
+
+    await h.setup({ Master: 'Gemini' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+    const projectId = h.engine.snapshot().projects[0]!.id;
+
+    const open = (name: string, accountId: string, model: string) =>
+      h.cmd<{ id: string }>({
+        type: 'open_chat',
+        projectId,
+        taskId: null,
+        parentId: null,
+        name,
+        accountId,
+        model,
+        effort: 'high',
+        permissionMode: 'auto',
+        firstMessage: null,
+      });
+
+    await open('Fable1', workId, 'fable');
+    await open('Fable2', workId, 'fable');
+    await open('Sonnet1', workId, 'sonnet');
+
+    // Handover ON (most_weekly across Personal and Gemini). Gemini has 95% weekly left, Personal has 50% weekly left.
+    const future = new Date(now + 3 * 24 * 3600_000).toISOString();
+    h.claude.readLimits = async (acc) =>
+      acc.id === personalId
+        ? { fiveHour: { usedPct: 10, resetsAt: future }, weekly: { usedPct: 50, resetsAt: future }, models: { fable: { usedPct: 20, resetsAt: future } } }
+        : { fiveHour: { usedPct: 31, resetsAt: future }, weekly: { usedPct: 42, resetsAt: future } };
+    h.gemini.readLimits = async () => ({ fiveHour: { usedPct: 5, resetsAt: future }, weekly: { usedPct: 5, resetsAt: future } });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+
+    // 1) Fable1 hits Fable limit on Work (while 5h=31%, 7d=42%):
+    //    - Must move to Personal (same model 'fable'), NOT Gemini (even though Gemini has 95% weekly left!).
+    //    - Work must NOT have account-level blockedUntil set.
+    h.claude.silent = true;
+    h.scripts.set('Fable1', (p, ctx) => {
+      if (h.chat('Fable1').accountId === workId) {
+        ctx.emit({ type: 'limits', fiveHour: { usedPct: 31, resetsAt: future }, weekly: { usedPct: 42, resetsAt: future } });
+        ctx.emit({ type: 'account_limit', resetsAt: future, model: 'fable' });
+        return '';
+      }
+      return `fable1 on ${h.chat('Fable1').accountId}: ${p}`;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Fable1').id, text: 'write part 3' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable1' && t.result?.startsWith(`fable1 on ${personalId}`)), 'Fable1 moved to Personal');
+    expect(h.chat('Fable1').accountId).toBe(personalId);
+    expect(h.chat('Fable1').model).toBe('fable');
+    const workLim = h.engine.snapshot().limits.find((l) => l.accountId === workId);
+    expect(workLim?.blockedUntil ?? null).toBeNull();
+    expect(workLim?.models?.fable?.blockedUntil).toBe(future);
+
+    // 2) Req 1: Sonnet1 on Work continues on Work without moving!
+    h.claude.silent = false;
+    h.scripts.set('Sonnet1', () => 'sonnet still on work');
+    await h.cmd({ type: 'send', chatId: h.chat('Sonnet1').id, text: 'check types' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Sonnet1' && t.result === 'sonnet still on work'), 'Sonnet1 stayed on Work');
+    expect(h.chat('Sonnet1').accountId).toBe(workId);
+
+    // 3) Req 3: Fable2 (idle on Work, same model 'fable') moves lazily to Personal BEFORE hitting the wall on Work!
+    const fable2WorkTurns = () => h.turns.filter((t) => t.chat === 'Fable2' && h.chat('Fable2').accountId === workId).length;
+    h.scripts.set('Fable2', (p) => `fable2 ok: ${p}`);
+    await h.cmd({ type: 'send', chatId: h.chat('Fable2').id, text: 'lazy fable' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable2' && t.result === 'fable2 ok: lazy fable'), 'Fable2 moved lazily');
+    expect(h.chat('Fable2').accountId).toBe(personalId);
+    expect(fable2WorkTurns()).toBe(0);
+
+    // 4) Req 2 (no account with room for Fable): Personal ALSO hits Fable limit -> Fable1 stops (does NOT silently switch to Gemini!),
+    //    says Fable on Personal is full until reset, and one-click set_model({ resume: true }) switches to Opus on Personal and continues!
+    h.claude.silent = true;
+    let personalHits = 0;
+    h.scripts.set('Fable1', (p, ctx) => {
+      if (h.chat('Fable1').model === 'fable' && personalHits++ === 0) {
+        ctx.emit({ type: 'account_limit', resetsAt: future, model: 'fable' });
+        return '';
+      }
+      return `resumed on ${h.chat('Fable1').model}: ${p}`;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Fable1').id, text: 'needs fable or switch' });
+    await h.waitFor(() => h.chat('Fable1').state === 'account_limit', 'Fable1 stopped when no account has Fable');
+    expect(h.chat('Fable1').accountId).toBe(personalId);
+    expect(h.chat('Fable1').limitModel).toBe('fable');
+    expect(h.chat('Fable1').limitResetsAt).toBe(future);
+    expect(h.events.some((e) => e.type === 'notify' && e.chatId === h.chat('Fable1').id && /Fable/i.test(e.title + ' ' + e.body))).toBe(true);
+
+    // Sibling Fable2 (also on Personal, model 'fable'): asking it fails immediately without hitting the CLI wall, and a tell is not lost.
+    const turnsBeforeAsk = h.turns.length;
+    const askRes = await h.engine.toolAsk(h.chat('Master').id, { chat: 'Fable2', message: 'ping', reason: 'test' });
+    expect(askRes.isError).toBe(true);
+    expect(askRes.text).toMatch(/Fable/i);
+    expect(h.turns.length).toBe(turnsBeforeAsk);
+
+    // One-click switch to Opus on the same account clears account_limit and continues the cut message!
+    h.claude.silent = false;
+    await h.cmd({ type: 'set_model', chatId: h.chat('Fable1').id, model: 'opus', resume: true });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable1' && t.result?.startsWith('resumed on opus:')), 'Fable1 continued on Opus');
+    expect(h.chat('Fable1').accountId).toBe(personalId);
+    expect(h.chat('Fable1').model).toBe('opus');
+    expect(h.chat('Fable1').state).not.toBe('account_limit');
+    expect(h.chat('Fable1').limitModel ?? null).toBeNull();
+
+    // 5) Req 4 (early clear on successful turn with that model):
+    //    Fable2 is at account_limit (Fable on Personal). User retries Fable2 and the turn succeeds -> clears Personal's Fable block!
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'off', accounts: [] } }) });
+    h.scripts.set('Fable2', () => 'fable works again');
+    await h.cmd({ type: 'send', chatId: h.chat('Fable2').id, text: 'try fable again' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable2' && t.result === 'fable works again'), 'Fable2 succeeded early');
+    const persLimAfter = h.engine.snapshot().limits.find((l) => l.accountId === personalId);
+    expect(persLimAfter?.models?.fable?.blockedUntil ?? null).toBeNull();
+
+    // 6) Req 4 (auto-reset on time) & Req 5 (persists across engine restart):
+    //    Work still has models.fable blocked until `future`; persists across restart and clears once `now` passes `future`.
+    const dataDir = h.dataDir;
+    await h.close(true);
+    h = await startHarness({ accounts, dataDir, now: () => now });
+    const reloaded = h.engine.snapshot().limits.find((l) => l.accountId === workId);
+    expect(reloaded?.models?.fable?.blockedUntil).toBe(future);
+    now = Date.parse(future) + 5_000;
+    // After reset, Fable on Work is open again (no block).
+    await open('Fable3', workId, 'fable');
+    h.scripts.set('Fable3', () => 'after reset ok');
+    await h.cmd({ type: 'send', chatId: h.chat('Fable3').id, text: 'go after reset' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable3' && t.result === 'after reset ok'), 'Fable3 ran on Work after reset');
+    expect(h.chat('Fable3').accountId).toBe(workId);
+  });
 });
