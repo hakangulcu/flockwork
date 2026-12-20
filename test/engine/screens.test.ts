@@ -144,9 +144,12 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   await h.waitFor(() => h.chat('A').screenWaits?.includes('trust this folder'), 'the reason');
   expect(h.events.filter((e) => e.type === 'notify').at(-1)).toMatchObject({ title: 'A needs you' });
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+  expect(h.chat('A').step).toBeNull(); // it waits for the user, it does not think
+  const from = h.events.length;
   await keys('y');
   await answered('done: hello');
   expect(h.chat('A').screenWaits).toBeNull();
+  expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
 });
 
 it('a permission request and a question can be answered on the map and on the screen, and close on both', async () => {

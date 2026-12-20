@@ -343,11 +343,12 @@ function Working({ model, c }: { model: Model; c: Chat }) {
   const waits = c.waitingFor && model.chat(c.waitingFor);
   const what = c.quietSince ? model.longStep(c) : waits ? `Waiting for ${waits.name}` : (c.step?.text ?? 'Working');
   const shown = since && duration(since, new Date().toISOString()).replace(/\.\d/, '');
-  if (c.openElsewhere && c.state !== 'working') {
+  if ((c.openElsewhere && c.state !== 'working') || c.screenWaits) {
+    // It waits for the user on its screen, as its card says, and does nothing meanwhile.
     return (
       <div className="ln1 dim" role="status">
         <span className="sign">✻</span>
-        <div>At rest</div>
+        <div>{c.screenWaits ? model.infoOf(c).doing : 'At rest'}</div>
       </div>
     );
   }

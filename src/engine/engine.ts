@@ -2250,6 +2250,10 @@ export class Engine {
         if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
         else if (chat.screenWaits) this.log(`${this.who(chatId)} waits for the user no more`);
         chat.screenWaits = event.why;
+        // While the user has to act on its screen it does nothing else: no step, so nothing reads "Thinking". Once
+        // they did, what it does shows again.
+        if (event.why) chat.step = null;
+        else if (r.inTurn && chat.state === 'working' && !chat.step) chat.step = [...r.calls.values()].at(-1) ?? { text: 'Thinking', since: this.iso() };
         this.saveChat(chat);
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
@@ -3035,7 +3039,7 @@ export class Engine {
 
   // Shown only: the chat's other fields did not change, so nothing is written.
   private showStep(chat: Chat, step: Chat['step']): void {
-    chat.step = step;
+    chat.step = chat.screenWaits ? null : step; // see the 'waits' event
     this.emit({ type: 'chat', chat: { ...chat } });
   }
 
@@ -4771,7 +4775,7 @@ export class Engine {
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
     if (!typed || d.text) r.agents.nextMessage();
     chat.agents = r.agents.shown;
-    chat.step = { text: 'Thinking', since: this.iso() };
+    chat.step = chat.screenWaits ? null : { text: 'Thinking', since: this.iso() };
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
     const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
@@ -6057,6 +6061,14 @@ export class Engine {
     return [...r.turnWaiters, ...r.questions, ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)].find((a) => a.from === target.id && !a.done && !a.late);
   }
 
+  // The caller's own account for a chat it opens without naming one: allowed by the rules, not walled off from it, able
+  // to run and not at its limit. Else none.
+  private ownAccountToOpen(rules: MergedRules, caller: Chat): Account | undefined {
+    const own = this.accounts.get(caller.accountId);
+    if (!own || accountRefusal(rules, own) || this.cannotRun(own) || this.chatWallReason(caller.accountId, own.id)) return undefined;
+    return isAccountFull(this.limits.get(own.id), this.now()).full ? undefined : own;
+  }
+
   toolOpenChat(
     chatId: Id,
     args: {
@@ -6087,7 +6099,11 @@ export class Engine {
       const wall = this.chatWallReason(caller.accountId, account.id);
       if (wall) throw new ToolError(`Refused: cannot open a chat on that account because ${wall}.`);
     } else {
-      account = rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined;
+      // No default account in the rules: the caller's own, when it may be used where the new chat opens and can run now;
+      // not while the user's local-first rule wants it to weigh a local account, which the refusal below names.
+      account =
+        (rules.defaults.accountId ? this.accounts.get(rules.defaults.accountId) : undefined) ??
+        (this.localFirstHint(rules, caller.accountId) ? undefined : this.ownAccountToOpen(rules, caller));
       if (!account) {
         const localHint = this.localFirstHint(rules, caller.accountId);
         if (localHint) {

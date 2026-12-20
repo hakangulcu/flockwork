@@ -87,6 +87,22 @@ describe('rules for the app chats', () => {
     expect(h.chat('Gem')).toMatchObject({ model: 'gemini-neon', effort: 'high' });
   });
 
+  it("with no default account, a new chat opens on the caller's own account when the rules allow it", async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Master: 'Claude Work' });
+    const [opened] = await calls('Master', [['open_chat', { name: 'Logs', purpose: 'logs', reason: 'new job' }]]);
+    expect(opened!.isError).toBe(false);
+    expect(opened!.text).toContain('Claude Work');
+    expect(h.chat('Logs').accountId).toBe(h.account('Claude Work').id);
+
+    // Its own account not allowed where the chat would open: an account must be named, as before.
+    const task = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'other' });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'task', taskId: task.id }, allowedAccounts: [h.account('Claude Personal').id] }) });
+    const [refused] = await calls('Master', [['open_chat', { name: 'Logs2', purpose: 'logs', reason: 'new job', taskId: task.id }]]);
+    expect(refused!.isError).toBe(true);
+    expect(refused!.text).toContain('Claude Personal');
+  });
+
   it('a chat idle longer than the age limit is not listed or asked', async () => {
     let now = Date.parse('2026-12-17T10:00:00Z');
     h = await startHarness({ now: () => now });
