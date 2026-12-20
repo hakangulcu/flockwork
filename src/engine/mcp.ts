@@ -46,7 +46,7 @@ const TOOLS = {
   ask: {
     description:
       'Ask another chat in the app and get its answer back as the result of this call. Write a message that stands on its own. ' +
-      'A busy chat reads it in the middle of its turn and answers shortly, or leaves a bigger job for its next turn. If the answer takes long you get a ticket instead, ' +
+      'A busy chat reads it in the middle of its turn and answers shortly, or leaves a bigger job for its next turn (one on a local model always does). If the answer takes long you get a ticket instead, ' +
       'and the answer comes later as a new message. If the chat gives no sign for some minutes you are told, with what it was doing. It also starts a chat the user stopped, once the user has told you to use it.',
     schema: askArgs,
   },
@@ -146,6 +146,8 @@ function inputSchema(schema: z.ZodObject): Record<string, unknown> {
 async function runTool(engine: Engine, chatId: string, token: string, name: string, rawArgs: unknown, signal: AbortSignal): Promise<ToolResult> {
   if (engine.isOldCall(chatId, token)) return { text: STOPPED_YOU, isError: true };
   if (!(CHAT_TOOLS as readonly string[]).includes(name)) return { text: `Unknown tool ${name}.`, isError: true };
+  const refused = engine.toolRefusal(chatId);
+  if (refused) return { text: refused, isError: true };
   const tool = TOOLS[name as ChatTool];
   const parsed = lenient(tool.schema).safeParse(rawArgs ?? {});
   if (!parsed.success) return { text: `Invalid arguments: ${z.prettifyError(parsed.error)}`, isError: true };
@@ -179,7 +181,7 @@ async function runTool(engine: Engine, chatId: string, token: string, name: stri
 function buildServer(engine: Engine, chatId: string, token: string, signal: AbortSignal): Server {
   const server = new Server({ name: MCP_SERVER_NAME, version: '0.0.1' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: CHAT_TOOLS.map((name) => ({
+    tools: (engine.toolRefusal(chatId) ? [] : CHAT_TOOLS).map((name) => ({
       name,
       description: TOOLS[name].description,
       inputSchema: inputSchema(TOOLS[name].schema) as { type: 'object' },
