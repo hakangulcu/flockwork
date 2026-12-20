@@ -156,9 +156,14 @@ export interface ChatProcess {
   on(listener: (event: ChatProcessEvent) => void): () => void; // returns unsubscribe
 }
 
+export type LimitsRead = { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | 'unsupported' | null;
+
 export interface Adapter {
   readonly provider: Provider;
   probe(account: Account): Promise<AccountProbe>; // no model call, no tokens
+  // Reads the account's limits without a chat and without spending tokens, when this CLI can.
+  // 'unsupported': this CLI cannot report them at all; null: failed, slow, signed out or missing.
+  readLimits?(account: Account, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<LimitsRead>;
   start(options: StartOptions): Promise<ChatProcess>;
   // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
   listExisting(account: Account): Promise<ExistingChat[]>;

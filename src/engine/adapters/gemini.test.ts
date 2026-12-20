@@ -561,4 +561,55 @@ describe('gemini adapter', () => {
     for (const run of runs) expect(run.cwd).not.toBe(process.cwd());
     expect(records().some((r) => r.kind === 'request' && r.method === 'session/new')).toBe(false);
   });
+
+  it('reads Gemini limits from `agy usage --json` without a session, and distinguishes unsupported from failed/slow/signed-out', async () => {
+    const sample = {
+      status: 'SUCCESS',
+      response: '…',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.7284240126609802, reset_time: '2026-12-21T16:06:10Z' },
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 1 },
+              ],
+            },
+            {
+              name: 'Claude and GPT models',
+              buckets: [
+                { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.1 },
+                { id: '3p-5h', window: '5h', remaining_fraction: 0.2 },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const ok = setup({ usage: sample });
+    expect(await ok.adapter.readLimits!(account('gemini'))).toEqual({
+      fiveHour: { usedPct: 0, resetsAt: null },
+      weekly: { usedPct: 27, resetsAt: '2026-12-21T16:06:10Z' },
+    });
+    const run = ok.records().find((r) => r.kind === 'start');
+    expect(run?.args).toEqual(['usage', '--json']);
+    expect(run?.cwd).not.toBe(process.cwd());
+    expect(ok.records().some((r) => r.kind === 'request' && r.method === 'session/new')).toBe(false);
+
+    // Failed, signed-out, non-SUCCESS, slow, aborted, or missing CLI -> null (keeps last reading).
+    expect(await setup({ usageFail: 'You are not signed in.' }).adapter.readLimits!(account('gemini'))).toBeNull();
+    expect(await setup({ usage: { status: 'ERROR', response: 'boom' } }).adapter.readLimits!(account('gemini'))).toBeNull();
+    expect(await setup({ usage: 'not json at all' }).adapter.readLimits!(account('gemini'))).toBeNull();
+    expect(await setup({ usage: sample, usageDelayMs: 5_000 }).adapter.readLimits!(account('gemini'), { timeoutMs: 80 })).toBeNull();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 40);
+    expect(await setup({ usage: sample, usageDelayMs: 5_000 }).adapter.readLimits!(account('gemini'), { signal: ac.signal })).toBeNull();
+    expect(await createGeminiAdapter({ command: '/nonexistent/agy' }).readLimits!(account('gemini'))).toBeNull();
+
+    // Only an agy that does not know `usage` or `--json` returns 'unsupported'.
+    expect(await setup({ usageFail: "error: unknown command 'usage'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
+    expect(await setup({ usageFail: "error: unknown option '--json'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
+  });
 });

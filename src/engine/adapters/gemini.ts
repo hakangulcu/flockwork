@@ -40,12 +40,12 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { lineDiff } from './diff.js';
 import { writeChatFolder } from './gemini-config.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
-import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from './types.js';
+import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, LimitsRead, PromptImage, StartOptions, TurnUsage } from './types.js';
 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
@@ -54,6 +54,9 @@ export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
 // else that fails says nothing about the sign-in.
 const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
+// An agy that does not know `usage` or `--json` at all: distinct from transient failures or being signed out.
+const UNSUPPORTED_USAGE =
+  /(?:unknown|unrecognized|invalid|unexpected)\s+(?:sub)?(?:command|option|argument|flag)|not a (?:valid )?(?:sub)?command|flag provided but not defined|no such command/i;
 
 export interface GeminiAdapterOptions {
   command?: string; // default: `agy` on PATH, else ~/.local/bin/agy
@@ -141,6 +144,27 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
           cliVersion,
           testedVersion: cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion),
         } satisfies AccountProbe;
+      });
+    },
+
+    // `agy usage --json`, in an empty folder: no session, no tokens.
+    async readLimits(_account, opts): Promise<LimitsRead> {
+      const agy = command();
+      if (!agy) return null;
+      return withEmptyDir(async (dir) => {
+        try {
+          const out = await runCommand(agy, [...commandArgs, 'usage', '--json'], {
+            cwd: dir,
+            env: chatEnv(),
+            timeoutMs: opts?.timeoutMs ?? 15_000,
+            signal: opts?.signal,
+          });
+          return parseAgyUsageJson(out);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!opts?.signal?.aborted && UNSUPPORTED_USAGE.test(message)) return 'unsupported';
+          return null;
+        }
       });
     },
 
@@ -276,6 +300,40 @@ export function parseAgyUsage(text: string): { fiveHour: LimitWindow | null; wee
   const weekly = window('Weekly');
   const fiveHour = window('Five Hour');
   return weekly || fiveHour ? { fiveHour, weekly } : null;
+}
+
+// `agy usage --json` (1.6.1) prints one JSON object with `command.data.groups` holding Gemini quota buckets
+// (`gemini-5h`, `gemini-weekly`), each with `remaining_fraction` and optional `reset_time`. Null when the answer
+// failed, is not JSON, or carries no Gemini window: nothing is guessed.
+export function parseAgyUsageJson(text: string): { fiveHour: LimitWindow | null; weekly: LimitWindow | null } | null {
+  const trimmed = text.trim();
+  const parsed =
+    parseLine(trimmed) ??
+    (() => {
+      const start = trimmed.indexOf('{');
+      const end = trimmed.lastIndexOf('}');
+      return start >= 0 && end > start ? parseLine(trimmed.slice(start, end + 1)) : null;
+    })();
+  if (!parsed) return null;
+  if (typeof parsed.status === 'string' && parsed.status !== 'SUCCESS') return null;
+  const groups = parsed.command?.data?.groups;
+  if (!Array.isArray(groups)) {
+    return typeof parsed.response === 'string' ? parseAgyUsage(parsed.response) : null;
+  }
+  const allBuckets: Json[] = groups.flatMap((g: Json) => (Array.isArray(g?.buckets) ? g.buckets : []));
+  const geminiGroup = groups.find((g: Json) => typeof g?.name === 'string' && /gemini/i.test(g.name));
+  const geminiBuckets: Json[] = Array.isArray(geminiGroup?.buckets) ? geminiGroup.buckets : [];
+  const pick = (id: string, win: string): LimitWindow | null => {
+    const b = allBuckets.find((x) => x?.id === id) ?? geminiBuckets.find((x) => x?.window === win);
+    const left = num(b?.remaining_fraction);
+    if (left === null) return null;
+    const usedPct = Math.min(100, Math.max(0, Math.round((1 - left) * 100)));
+    const resetsAt = typeof b!.reset_time === 'string' && b!.reset_time ? b!.reset_time : null;
+    return { usedPct, resetsAt };
+  };
+  const fiveHour = pick('gemini-5h', '5h');
+  const weekly = pick('gemini-weekly', 'weekly');
+  return fiveHour || weekly ? { fiveHour, weekly } : null;
 }
 
 function contentText(blocks: unknown): string {
