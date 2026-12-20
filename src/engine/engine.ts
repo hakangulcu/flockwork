@@ -251,6 +251,7 @@ interface Runtime {
   // Stashed on account_limit until turn_end when automatic handover will take over the cut turn.
   hitLimit: { resetsAt: string | null; cut: boolean; given: Id[] | null } | null;
   heldHandover: HeldTurn | null; // waiters & unread messages held while an async cut-turn handover runs
+  moveAfterMerge: boolean; // a coder hit a limit while its task was being merged; move once the merge ends
   triedAccounts: Set<Id>; // accounts that rejected this chat since its last successful work or user send
   unsubscribe: (() => void) | null;
   inTurn: boolean;
@@ -945,6 +946,7 @@ export class Engine {
         limit: null,
         hitLimit: null,
         heldHandover: null,
+        moveAfterMerge: false,
         triedAccounts: new Set(),
         unsubscribe: null,
         inTurn: false,
@@ -1418,7 +1420,11 @@ export class Engine {
         }
         return;
       case 'limits': {
-        this.recordLimits(chat.accountId, event.fiveHour, event.weekly);
+        this.recordLimits(chat.accountId, event.fiveHour, event.weekly, this.now());
+        // Turn readings are the main source for Claude: push back the standalone poll timer when a turn reports limits.
+        if (this.adapters[this.accountOf(chat).provider]?.readLimits && !this.limitsUnsupported.has(chat.accountId)) {
+          this.armLimitsTimer(chat.accountId, 'poll', this.limitsPoll.intervalMs);
+        }
         return;
       }
       case 'account_limit': {
@@ -1429,16 +1435,22 @@ export class Engine {
           const account = this.accounts.get(chat.accountId);
           if (account) void this.refreshLimits(account);
         }
-        const mayMove =
-          r.inTurn &&
+        const canHandover =
           !r.stopping &&
           !r.interrupting &&
           chat.state !== 'stopped' &&
           !chat.openElsewhere &&
           !this.doneText(chat) &&
-          !this.heldByMerge(chat) &&
           this.handoverEnabled(chat);
-        if (mayMove) {
+        if (canHandover && this.heldByMerge(chat)) {
+          const msg = `The task is being merged: "${chat.name}" waits to move until the merge is done.`;
+          r.moveAfterMerge = true;
+          this.setLimit(chat, r, resetsAt, r.inTurn && !r.given, msg);
+          this.transcript(chatId, { type: 'note', text: 'The task is being merged; waiting to move to another account until the merge is done.' });
+          this.failPending(chatId, msg);
+          return;
+        }
+        if (r.inTurn && canHandover) {
           // Hold waiters until turn_end so automatic handover can move the chat without prematurely failing asks.
           r.hitLimit = { resetsAt, cut: !r.given, given: r.given ? [...r.given] : null };
           return;
@@ -1453,15 +1465,43 @@ export class Engine {
         this.letGo(chat, r);
         this.settleFork(chat);
         if (event.byUser && !r.stopping) {
+          r.hitLimit = null;
           this.transcript(chatId, { type: 'note', text: 'You ended it on its screen.' });
           void this.stopChat(chat, `The user ended "${chat.name}".`);
           return;
         }
+        const hitBeforeEnd = !r.stopping ? r.hitLimit : null;
+        r.hitLimit = null;
         r.inTurn = false;
         r.sendingBrief = false;
         r.lastStep = null;
         r.toolNames.clear();
         this.dropLive(chatId);
+        if (hitBeforeEnd) {
+          // The CLI exited between account_limit and turn_end: still hand over the cut turn cleanly instead of crashing.
+          this.clearPermissions(r);
+          this.clearStep(chat, r);
+          const activeJobs = r.jobs.filter((j) => j.active);
+          for (const j of activeJobs) j.active = false;
+          const held: HeldTurn = {
+            resetsAt: hitBeforeEnd.resetsAt,
+            cut: hitBeforeEnd.cut,
+            given: hitBeforeEnd.given,
+            turnWaiters: r.turnWaiters.splice(0),
+            questions: r.questions.splice(0),
+            during: r.during.splice(0),
+            sentNow: r.sentNow.splice(0),
+            activeJobs,
+            turnFor: r.turnFor,
+            fromAccountName: this.accountOf(chat).name,
+          };
+          r.given = null;
+          r.heldHandover = held;
+          this.saveChat(chat);
+          r.turnEnded?.();
+          void this.handoverAfterCut(chat, held);
+          return;
+        }
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
@@ -2205,26 +2245,41 @@ export class Engine {
 
   /* ---------- account limits ---------- */
 
-  private recordLimits(accountId: Id, fiveHour: LimitWindow | null, weekly: LimitWindow | null): void {
+  private recordLimits(accountId: Id, fiveHour: LimitWindow | null, weekly: LimitWindow | null, readAt = this.now()): void {
     this.limitsUnsupported.delete(accountId);
     const prev = this.limits.get(accountId);
     const now = this.now();
     const prevBlocked = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
+    const prevBlockedAt = prev?.blockedAt ?? null;
+    const blockedAtMs = prevBlockedAt ? Date.parse(prevBlockedAt) : prevBlocked ? Date.parse(prev!.updatedAt) : 0;
+    // A fresh reading started AFTER the rejection that shows room in both windows wins (handles early resets),
+    // while an in-flight reading started before the rejection must never reopen a blocked account.
+    const hasRoom = (fiveHour !== null || weekly !== null) && (!fiveHour || fiveHour.usedPct < 100) && (!weekly || weekly.usedPct < 100);
+    const clearsBlock = !!prevBlocked && hasRoom && readAt > blockedAtMs;
     const limits: AccountLimits = {
       accountId,
       fiveHour,
       weekly,
       updatedAt: this.iso(),
       reported: true,
-      ...(prevBlocked ? { blockedUntil: prevBlocked } : {}),
+      ...(prevBlocked && !clearsBlock ? { blockedUntil: prevBlocked, ...(prevBlockedAt ? { blockedAt: prevBlockedAt } : {}) } : {}),
     };
     this.limits.set(accountId, limits);
     const reset = this.knownLimitReset(accountId);
     if (reset && (!limits.blockedUntil || Date.parse(reset) > Date.parse(limits.blockedUntil))) {
       limits.blockedUntil = reset;
+      limits.blockedAt ??= this.iso();
     }
     this.store.putLimits(limits);
     this.emit({ type: 'limits', limits });
+    if (clearsBlock) {
+      for (const chat of this.chats.values()) {
+        if (chat.accountId !== accountId || chat.state !== 'account_limit') continue;
+        const r = this.runtimes.get(chat.id);
+        if (r) this.clearLimit(chat, r);
+      }
+      return;
+    }
     // If a chat on this account hit a limit without a reset time (agy ACP), fill it in once a used-up window is known.
     if (!reset) return;
     for (const chat of this.chats.values()) {
@@ -2244,9 +2299,10 @@ export class Engine {
     const prev = this.limits.get(accountId);
     const existing = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
     const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
+    const blockedAt = this.iso();
     const limits: AccountLimits = prev
-      ? { ...prev, blockedUntil }
-      : { accountId, fiveHour: null, weekly: null, updatedAt: this.iso(), blockedUntil };
+      ? { ...prev, blockedUntil, blockedAt }
+      : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, blockedUntil, blockedAt };
     this.limits.set(accountId, limits);
     this.store.putLimits(limits);
     this.emit({ type: 'limits', limits });
@@ -2282,11 +2338,12 @@ export class Engine {
     this.limitTimers.set(accountId, { timer, kind });
   }
 
-  // Coalesces post-turn limit refreshes: many Gemini turns ending together trigger one read after afterTurnMs.
+  // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
+  // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
   private scheduleLimitsRefresh(accountId: Id): void {
     if (this.closing || this.limitsUnsupported.has(accountId)) return;
     const account = this.accounts.get(accountId);
-    if (!account || !this.adapters[account.provider]?.readLimits) return;
+    if (!account || account.provider === 'claude' || !this.adapters[account.provider]?.readLimits) return;
     if (account.installed === false || account.signedIn === false) return;
     if (this.limitReads.has(accountId)) {
       this.limitRerun.add(accountId);
@@ -2305,6 +2362,7 @@ export class Engine {
     const running = this.limitReads.get(account.id);
     if (running) return running;
     this.clearLimitsTimer(account.id);
+    const startedAt = this.now();
     const run = (async () => {
       let result: LimitsRead;
       try {
@@ -2323,7 +2381,7 @@ export class Engine {
         return;
       }
       if (!result || (!result.fiveHour && !result.weekly)) return;
-      this.recordLimits(account.id, result.fiveHour, result.weekly);
+      this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt);
     })().finally(() => {
       this.limitReads.delete(account.id);
       if (this.closing || this.limitsUnsupported.has(account.id)) return;
@@ -2361,6 +2419,7 @@ export class Engine {
   }
 
   private clearLimit(chat: Chat, r: Runtime): void {
+    r.moveAfterMerge = false;
     if (!r.limit) return;
     clearTimeout(r.limit.timer);
     r.limit = null;
@@ -2486,7 +2545,10 @@ export class Engine {
         return true;
       }
       if (this.heldByMerge(chat)) {
-        const msg = this.stopAtNoLimit(chat, r, held.cut, held.resetsAt);
+        const msg = `The task is being merged: "${chat.name}" waits to move until the merge is done.`;
+        r.moveAfterMerge = true;
+        this.setLimit(chat, r, held.resetsAt, held.cut, msg);
+        this.transcript(chat.id, { type: 'note', text: 'The task is being merged; waiting to move to another account until the merge is done.' });
         failHeld(msg);
         return true;
       }
@@ -2507,8 +2569,14 @@ export class Engine {
       await this.moveChatAccount(chat, target, { why: 'limit', start: false });
     } catch (err) {
       if (r.heldHandover === held) {
-        const msg = err instanceof Error ? err.message : String(err);
-        failHeld(`"${chat.name}" could not move to ${target.name}: ${msg}`);
+        const why = err instanceof Error ? err.message : String(err);
+        const reason = `"${chat.name}" could not move to ${target.name}: ${why}`;
+        const live = this.chats.get(chat.id);
+        if (!this.closing && live === chat && live.state !== 'stopped' && !r.stopping && !this.doneText(chat)) {
+          this.setLimit(chat, r, held.resetsAt, held.cut, reason);
+          this.transcript(chat.id, { type: 'note', text: `Could not move to ${target.name}: ${why}` });
+        }
+        failHeld(reason);
       }
       return;
     }
@@ -2805,6 +2873,7 @@ export class Engine {
           r.limitTold = false;
           chat.limitResetsAt = null;
         }
+        r.moveAfterMerge = false;
         if (wasStopped) {
           chat.state = 'stopped';
           chat.stopping = false;
@@ -4835,7 +4904,18 @@ export class Engine {
     const text = failure?.message ?? said;
     if (text) this.taskLog(task, failure ? 'warning' : 'info', text);
     this.saveTask(task); // also when nothing was logged: the window then looks again
-    if (task.coderChatId && this.chats.has(task.coderChatId)) this.drain(task.coderChatId); // what it got meanwhile
+    if (task.coderChatId && this.chats.has(task.coderChatId)) {
+      const coder = this.chats.get(task.coderChatId)!;
+      const cr = this.runtime(coder.id);
+      if (cr.moveAfterMerge) {
+        cr.moveAfterMerge = false;
+        if (coder.state === 'account_limit' && !cr.stopping && !this.closing && this.handoverEnabled(coder)) {
+          void this.lazyHandoverAndRun(coder);
+        }
+      } else {
+        this.drain(task.coderChatId); // what it got meanwhile
+      }
+    }
     if (failure) throw failure;
     return this.lookAtMerge(task);
   }
@@ -5159,6 +5239,7 @@ export class Engine {
     const r = this.runtime(chat.id);
     r.stopping = true;
     r.hitLimit = null;
+    r.moveAfterMerge = false;
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
     chat.state = 'stopped';
     chat.stoppedAt = this.iso();

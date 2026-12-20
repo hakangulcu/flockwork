@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
+import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
@@ -916,5 +917,44 @@ describe('claude adapter', () => {
     await waitFor((e) => e.type === 'exit');
     expect(end.usage.costUsd).toBeCloseTo(0.01, 5);
     expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
+  });
+
+  it('reads account limits via /usage with no model call or session file, ignoring per-model lines and advice', async () => {
+    const usageText = [
+      'Current session: 4% used · 46m of 5h · resets Dec 20 at 7:20pm (Europe/Brussels)',
+      'Current week (all models): 49% used · day 5 of 7 · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Current week (Fable): 3% used · resets Dec 22 at 9pm (Europe/Brussels)',
+      'Tip: Your secret project repo could use shorter prompts.',
+    ].join('\n');
+    const { adapter, records } = setup({
+      usageStdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, num_turns: 0, result: usageText }),
+    });
+    expect(adapter.readLimits).toBeTypeOf('function');
+    const got = await adapter.readLimits!(account('claude', '~/.claude-personal'));
+    expect(got).toEqual({
+      fiveHour: { usedPct: 4, resetsAt: expect.stringMatching(/^\d{4}-12-20T18:20:00\.000Z$/) },
+      weekly: { usedPct: 49, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) },
+    });
+    const start = records().find((r) => r.kind === 'start');
+    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
+    const usage = records().find((r) => r.kind === 'usage');
+    expect(usage.stdin.trim()).toBe('/usage');
+
+    // Edge cases: Dec -> Jan year rollover, no active 5h session -> 0%, signed out -> null, unknown command -> 'unsupported', unknown tz -> null reset.
+    const dec29 = Date.parse('2026-12-29T12:00:00Z');
+    expect(parseClaudeReset('Jan 3 at 9pm (Europe/Brussels)', dec29)).toBe('2027-01-03T20:00:00.000Z');
+    expect(parseClaudeReset('Dec 20 at 7:20pm (Not/A_Zone)', dec29)).toBeNull();
+    expect(parseClaudeReset('Dec 20 at 7:20pm', dec29)).toBeNull();
+
+    const noFiveHour = parseClaudeUsageJson(
+      JSON.stringify({ result: 'Current week (all models): 100% used · resets Jan 3 at 9pm (Europe/Brussels)\nCurrent week (Fable): 3% used' }),
+      dec29,
+    );
+    expect(noFiveHour).toEqual({
+      fiveHour: { usedPct: 0, resetsAt: null },
+      weekly: { usedPct: 100, resetsAt: '2027-01-03T20:00:00.000Z' },
+    });
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
+    expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
   });
 });

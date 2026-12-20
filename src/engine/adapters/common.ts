@@ -79,10 +79,10 @@ export function findCli(command: string, home: string = os.homedir(), pathEnv: s
 export function runCommand(
   command: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; input?: string } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       command,
       args,
       { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 4 * 1024 * 1024, signal: options.signal },
@@ -91,6 +91,7 @@ export function runCommand(
         else resolve(stdout);
       },
     );
+    if (options.input !== undefined) child.stdin?.end(options.input);
   });
 }
 

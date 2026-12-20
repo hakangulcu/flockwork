@@ -39,6 +39,7 @@ import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeConf
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
+import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeUsageJson } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
@@ -46,6 +47,7 @@ import {
   type Adapter,
   type ChatProcess,
   type ChatProcessEvent,
+  type LimitsRead,
   type PromptImage,
   type StartOptions,
   type TurnUsage,
@@ -160,6 +162,28 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         cliVersion,
         testedVersion: cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion),
       } satisfies AccountProbe;
+    },
+
+    // Reads the account's limits via `/usage` in an empty folder: no model call, no session file.
+    // Never keeps or logs any advice text from the CLI's answer.
+    async readLimits(account, opts): Promise<LimitsRead> {
+      const command = findCommand();
+      if (!command) return null;
+      const env = claudeEnv(account, home);
+      return withEmptyDir(async (dir) => {
+        try {
+          const out = await runCommand(
+            command,
+            [...commandArgs, '-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'],
+            { cwd: dir, env, timeoutMs: opts?.timeoutMs ?? 15_000, signal: opts?.signal, input: '/usage\n' },
+          );
+          return parseClaudeUsageJson(out);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!opts?.signal?.aborted && UNSUPPORTED_CLAUDE_USAGE.test(message)) return 'unsupported';
+          return null;
+        }
+      });
     },
 
     async start(wanted) {

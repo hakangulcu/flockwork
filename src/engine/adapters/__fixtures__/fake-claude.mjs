@@ -33,6 +33,19 @@ if (args.includes('--version')) {
   process.stdout.write(`${scenario.version ?? '2.1.352'} (Claude Code)\n`);
   process.exit(0);
 }
+if (args.includes('--output-format') && args[args.indexOf('--output-format') + 1] === 'json') {
+  let stdin = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => (stdin += chunk));
+  process.stdin.on('end', () => {
+    record({ kind: 'usage', stdin });
+    if (scenario.usageStderr) process.stderr.write(scenario.usageStderr);
+    if (scenario.usageStdout !== undefined) process.stdout.write(scenario.usageStdout);
+    process.exit(scenario.usageExit ?? 0);
+  });
+  process.stdin.resume();
+  await new Promise(() => {});
+}
 if (scenario.stubborn) process.on('SIGTERM', () => record({ kind: 'sigterm' }));
 if (scenario.stubborn || scenario.leaves) {
   const child = spawn('sleep', ['60'], { stdio: 'ignore' });
