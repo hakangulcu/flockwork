@@ -20,6 +20,14 @@ export interface NewBuild {
 // Why macOS shows no notifications: they are off in System Settings, or this is the stock Electron, which may show none.
 export type NotesOff = 'settings' | 'stock';
 
+// The `orch` command for the user's terminals: where it is or would go, and why it cannot be installed there.
+export interface OrchCommand {
+  file: string | null;
+  state: 'none' | 'installed' | 'outdated'; // outdated: ours, but made by another version or for another folder of the app
+  problem: string | null;
+}
+export type OrchAction = 'look' | 'install' | 'remove';
+
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
@@ -33,6 +41,7 @@ export interface OrchestratorBridge {
   pickFolder(): Promise<string | null>; // a native folder picker: the folder's path; null when cancelled
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
+  orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 
@@ -49,4 +58,5 @@ export const CHANNELS = {
   pickFolder: 'orchestrator:pick-folder',
   newBuild: 'orchestrator:new-build',
   restart: 'orchestrator:restart',
+  orchCommand: 'orchestrator:orch-command',
 } as const;

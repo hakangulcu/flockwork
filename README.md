@@ -32,6 +32,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 - **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. A four-step guided setup previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
 - **One need-you queue**: permission requests, questions, crashes and quiet chats across projects collect in one queue with full commands and Allow/Deny buttons.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
+- **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Setup).
 - **Live rules**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
 - **Import outside chats**: bring terminal Claude or Gemini chats onto the map without modifying original session files.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.

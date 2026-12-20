@@ -13,6 +13,9 @@ import { PermissionCard, type Run } from './chat';
 export const hasScreen = (model: Model, c: Chat): boolean =>
   !c.openElsewhere && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
 
+const FONT = 13;
+const HINT_MS = 400;
+
 // A Gemini chat that ran outside while it is on show here may be one of many background runs of a script: a CLI of the app
 // between two of them would hold its session. It starts when the user wants it, or opens the chat the next time.
 export function useFollowed(model: Model, c: Chat): boolean {
@@ -94,28 +97,39 @@ export function Screen(props: {
 function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; onDrafted(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
+  const [other, setOther] = useState(false); // drawn for the size of another view
   useEffect(() => {
     const el = box.current!;
     const term = new Xterm({
       fontFamily: getComputedStyle(el).getPropertyValue('--mono'),
-      fontSize: 13,
+      fontSize: FONT,
       scrollback: 5_000,
       theme: THEME,
       macOptionClickForcesSelection: true, // Option and drag marks text while the CLI has the mouse
       linkHandler: { activate: () => {} }, // nothing on the screen opens anything
     });
     const send = (body: Parameters<Run>[0]) => void run(body, false).catch(() => {});
-    let size = { cols: 0, rows: 0 }; // of the CLI
+    let wish = { cols: 0, rows: 0 }; // what there is room for here; the engine says what the CLI draws at
+    let cell = { width: 0, height: 0 }; // of one sign at FONT
     let replaying = 0;
-    const fit = () => {
-      const cell = el.querySelector('.xterm-screen')?.getBoundingClientRect();
-      if (!cell?.width || !cell.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
-      const cols = Math.max(20, Math.floor((el.clientWidth - 24) / (cell.width / term.cols)));
-      const rows = Math.max(5, Math.floor((el.clientHeight - 12) / (cell.height / term.rows)));
-      if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
-      if (cols === size.cols && rows === size.rows) return;
-      size = { cols, rows };
-      send({ type: 'resize_screen', chatId: c.id, cols, rows });
+    let hint: ReturnType<typeof setTimeout> | undefined;
+    const fit = (focus = false) => {
+      const shown = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+      if (!shown?.width || !shown.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
+      if (term.options.fontSize === FONT) cell = { width: shown.width / term.cols, height: shown.height / term.rows };
+      const [width, height] = [el.clientWidth - 24, el.clientHeight - 12];
+      const cols = Math.max(20, Math.floor(width / cell.width));
+      const rows = Math.max(5, Math.floor(height / cell.height));
+      if (focus || cols !== wish.cols || rows !== wish.rows) {
+        wish = { cols, rows };
+        send({ type: 'resize_screen', chatId: c.id, cols, rows, ...(focus ? { focus } : {}) });
+      }
+      // Drawn for a larger view: smaller signs, so that all of it shows. What still does not fit is cut off.
+      const scale = Math.min(1, width / (term.cols * cell.width), height / (term.rows * cell.height));
+      const font = Math.max(4, Math.floor(FONT * scale * 2) / 2);
+      if (font !== term.options.fontSize) term.options.fontSize = font;
+      clearTimeout(hint);
+      hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
     };
     type.current = (data) => send({ type: 'type_screen', chatId: c.id, data });
     term.attachCustomKeyEventHandler((e) => {
@@ -127,13 +141,25 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     });
     term.open(el);
     const off = onScreen(c.id, (drawn) => {
-      if (!drawn) return send({ type: 'open_screen', chatId: c.id });
+      if (!drawn) {
+        wish = { cols: 0, rows: 0 }; // a new engine does not know it
+        send({ type: 'open_screen', chatId: c.id });
+        return fit();
+      }
+      if (drawn.size) {
+        const { cols, rows } = drawn.size;
+        // After what was drawn for the size before.
+        return term.write('', () => {
+          term.resize(cols, rows);
+          if (!replaying) fit();
+        });
+      }
       if (!drawn.start) return term.write(drawn.data);
       // All that was drawn before, at the size it was drawn for. Its questions to the terminal had their answers then.
-      size = drawn.start;
+      const { cols, rows } = drawn.start;
       replaying++;
       term.reset();
-      term.resize(size.cols, size.rows);
+      term.resize(cols, rows);
       term.write(drawn.data, () => {
         replaying--;
         fit();
@@ -152,6 +178,11 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       type.current('\x16');
     };
     el.addEventListener('paste', paste, true);
+    // The user turned to it: a click here, or back to the app while the cursor was here. Not that it opened with the cursor.
+    const turned = () => fit(true);
+    const back = () => el.contains(document.activeElement) && turned();
+    el.addEventListener('pointerdown', turned);
+    window.addEventListener('focus', back);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -163,9 +194,12 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     return () => {
       off();
       clearTimeout(timer);
+      clearTimeout(hint);
       seen.disconnect();
       el.removeEventListener('keydown', keys);
       el.removeEventListener('paste', paste, true);
+      el.removeEventListener('pointerdown', turned);
+      window.removeEventListener('focus', back);
       term.dispose();
       send({ type: 'close_screen', chatId: c.id });
     };
@@ -176,5 +210,14 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     type.current(`\x1b[200~${draft.replaceAll('\x1b', '')}\x1b[201~`); // no text can end its own paste
     onDrafted();
   }, [draft, onDrafted]);
-  return <div className="screen" ref={box} />;
+  return (
+    <div className="screen-box">
+      <div className="screen" ref={box} />
+      {other && (
+        <div className="screen-hint" role="status">
+          Shown at the size of your terminal window. Click the screen to use it at this size.
+        </div>
+      )}
+    </div>
+  );
 }
