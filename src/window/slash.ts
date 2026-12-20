@@ -55,19 +55,23 @@ export function appCommand(line: string, c: Chat, model: Model, info: ChatInfo):
       return pick(name, 'How hard should it think?', rest!, efforts.map((effort) => ({ value: effort, label: effort, now: effort === c.effort, body: { type: 'set_effort', chatId: c.id, effort }, done: `Effort is now ${effort}.` })));
     }
     case 'permissions': {
-      const isLocal = model.account(c.accountId).provider === 'local';
+      const provider = model.account(c.accountId).provider;
       const choices: Choice[] = [
-        ...(!isLocal
+        ...(provider !== 'local'
           ? [{ value: 'auto', label: 'Auto', note: 'it works on its own', now: c.permissionMode === 'auto', body: { type: 'set_permission_mode', chatId: c.id, mode: 'auto' } as WindowCommandBody, done: 'Permissions are now Auto.' }]
           : []),
-        {
-          value: 'accept_edits',
-          label: 'Accept edits',
-          note: 'edits files and runs simple file commands in the folder without asking',
-          now: c.permissionMode === 'accept_edits',
-          body: { type: 'set_permission_mode', chatId: c.id, mode: 'accept_edits' },
-          done: 'Permissions are now Accept edits.',
-        },
+        ...(provider !== 'gemini'
+          ? [
+              {
+                value: 'accept_edits',
+                label: 'Accept edits',
+                note: 'edits files and runs simple file commands in the folder without asking',
+                now: c.permissionMode === 'accept_edits',
+                body: { type: 'set_permission_mode', chatId: c.id, mode: 'accept_edits' } as WindowCommandBody,
+                done: 'Permissions are now Accept edits.',
+              },
+            ]
+          : []),
         { value: 'manual', label: 'Ask first', note: 'it asks before it changes something', now: c.permissionMode === 'manual', body: { type: 'set_permission_mode', chatId: c.id, mode: 'manual' }, done: 'It now asks first.' },
       ];
       return pick(name, 'What may it do without asking you?', rest!, choices);

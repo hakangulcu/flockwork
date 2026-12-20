@@ -78,6 +78,8 @@ export interface AuthProcess {
 export interface StartOptions {
   account: Account;
   cwd: string;
+  // Main repository checkout path when `cwd` is a task worktree (used to carry over gitignored repo settings).
+  repoPath?: string;
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;
