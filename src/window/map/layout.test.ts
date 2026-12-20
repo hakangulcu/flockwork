@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENTS_FOOT, CHIP_FOOT, chooseLayout, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { AGENTS_FOOT, CHIP_FOOT, FOLD_H, FOLD_W, chooseLayout, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
 const AREA = { width: 1194, height: 676 };
@@ -41,9 +41,20 @@ function expectClean(L: Layout, i: MapInput) {
     }
   const crossed = (pts: Pt[], own: string[]) =>
     boxes.filter(([k, b]) => !own.includes(k) && pts.slice(1).some((q, n) => cuts(pts[n]!, q, { ...b, h: b.h + (b.foot ?? 0) }))).map(([k]) => k);
+  const folded = new Set(i.folded ?? []);
+  const endOf = (c: MapChat) => (c.task && folded.has(c.task) ? 'task:' + c.task : c.id);
   const byId = new Map(i.chats.map((c) => [c.id, c]));
+  const seenBoss = new Set<string>();
   let n = 0;
-  for (const c of i.chats) if (c.parent && L.pos[c.parent]) expect(crossed(L.boss[n++]!, [c.id, c.parent]), `line ${c.parent} to ${c.id}`).toEqual([]);
+  for (const c of i.chats) {
+    const p = c.parent ? byId.get(c.parent) : undefined;
+    if (!p) continue;
+    const from = endOf(p);
+    const to = endOf(c);
+    if (from === to || seenBoss.has(`${from}>${to}`) || !L.pos[from] || !L.pos[to]) continue;
+    seenBoss.add(`${from}>${to}`);
+    expect(crossed(L.boss[n++]!, [to, from]), `line ${from} to ${to}`).toEqual([]);
+  }
   expect(L.boss).toHaveLength(n);
   const labels: { k: string; x: number; y: number; w: number; h: number }[] = [];
   for (const r of L.rs) {
@@ -68,7 +79,7 @@ function expectClean(L: Layout, i: MapInput) {
       w: r.lw,
       h: 21,
     };
-    const heads = L.regs.map((g) => ({ ...g, h: 34 }));
+    const heads = L.regs.filter((g) => !g.folded).map((g) => ({ ...g, h: 34 }));
     for (const [k, b] of [...boxes, ...heads.map((h) => [h.t, h] as const)])
       expect(
         cuts([box.x, box.y], [box.x + box.w, box.y + box.h], {
@@ -352,5 +363,75 @@ describe('a map laid out before', () => {
     expect(reveal(v, card, AREA)).toEqual(v);
     expect(reveal(v, card, { width: 822, height: AREA.height })).toEqual({ scale: 1, tx: -146, ty: 0 });
     expect(reveal({ ...v, tx: -900 }, card, AREA)).toEqual({ scale: 1, tx: -684, ty: 0 });
+  });
+
+  it('keeps rows and unaffected cards in place when a task folds, and restores every card on unfold', () => {
+    const base = input(
+      [
+        chat('lead1', null, 't1'),
+        chat('c1a', 'lead1', 't1'),
+        chat('c1b', 'lead1', 't1'),
+        chat('lead2', null, 't2'),
+        chat('c2a', 'lead2', 't2'),
+        chat('c2b', 'lead2', 't2'),
+        chat('shared'),
+      ],
+      ['t1', 't2'],
+    );
+    const open = placeMap(base, AREA);
+    // Folding the last task moves nothing else on the map and keeps row order intact.
+    const fold2 = placeMap({ ...base, folded: ['t2'] }, AREA, open.kept);
+    expect(fold2.kept.rows).toEqual(open.kept.rows);
+    expect(fold2.kept.grid).toBe(open.kept.grid);
+    expect(fold2.pos['task:t2']).toMatchObject({ w: FOLD_W, h: FOLD_H, folded: true });
+    expect(fold2.pos.lead2).toBeUndefined();
+    expect(moved(open, fold2)).toEqual([]);
+    // Folding t1 skips WORTH_IT reshuffling too, keeps every row/order, and unfolding brings every card back.
+    const fold1 = placeMap({ ...base, folded: ['t1'] }, { width: 700, height: 900 }, open.kept);
+    expect(fold1.kept.rows).toEqual(open.kept.rows);
+    expect(fold1.kept.grid).toBe(open.kept.grid);
+    const reopened = placeMap(base, AREA, fold1.kept);
+    expect(reopened.kept.rows).toEqual(open.kept.rows);
+    expect(moved(open, reopened)).toEqual([]);
+  });
+
+  it('routes lines of folded chats to the task box and hides internal ones', () => {
+    const base: MapInput = {
+      view: 'p',
+      projects: [{ id: 'p' }, { id: 'q' }],
+      tasks: [
+        { id: 't1', project: 'p' },
+        { id: 't2', project: 'p' },
+      ],
+      chats: [
+        chat('boss'),
+        chat('c1', 'boss', 't1'),
+        chat('c2', 'boss', 't1'),
+        chat('c3', 'c1', 't1'),
+        chat('other', null, 't2'),
+        { id: 'ext', project: 'q', task: null, parent: null, foot: 0 },
+      ],
+      suggested: [],
+      folded: ['t1'],
+    };
+    const byId = new Map(base.chats.map((c) => [c.id, c]));
+    const internal = msg('c1', 'c2');
+    const toShared1 = msg('c1', 'boss');
+    const toShared2 = msg('c2', 'boss');
+    const toOther = msg('c3', 'other');
+    const toExt = msg('c1', 'ext');
+    expect(ends(base, internal, (id) => byId.get(id))).toBeNull();
+    expect(ends(base, toShared1, (id) => byId.get(id))).toEqual(['task:t1', 'boss']);
+    expect(ends(base, toOther, (id) => byId.get(id))).toEqual(['task:t1', 'other']);
+    expect(ends(base, toExt, (id) => byId.get(id))).toEqual(['task:t1', 'port:q']);
+    const ps = pairs(base, [internal, toShared1, toShared2, toOther, toExt], true);
+    expect(ps).toHaveLength(3);
+    const merged = ps.find((p) => p.k === 'boss|task:t1');
+    expect(merged?.n).toBe(2);
+    expect(merged?.m.id).toBe(toShared2.id);
+    const L = chooseLayout(base, ps, AREA);
+    // boss manages two chats inside t1: deduplicated to one boss line; internal c1 -> c3 hidden.
+    expect(L.boss).toHaveLength(1);
+    expectClean(L, base);
   });
 });

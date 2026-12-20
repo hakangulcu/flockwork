@@ -4,7 +4,8 @@ import type { Chat, Effort, FinishResult, Id, LimitHandoverMode, Project, Provid
 import { LOOP_MESSAGES } from '../../shared/protocol';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
-import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo } from '../model';
+import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo, awaitsAnswer, isQuiet, restsOnYou } from '../model';
+import { chatUrgency } from '../taskFold';
 import { sameScope } from '../state/reducer';
 import type { Limits } from '../state/sizes';
 import { ChatAbout, Composer, ComposerFooter, FirstMessage, FromChat, Needs, PermissionCard, QuestionCard, ShellRow, writeTo, type Run } from './chat';
@@ -44,6 +45,8 @@ export interface PanelProps {
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)
   onNewChatIn(taskId: Id): void; // the New chat dialog, placed in this task
+  folded: ReadonlySet<Id>;
+  onToggleFold(taskId: Id, all?: boolean): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
 }
@@ -92,6 +95,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
   const stoppable = c.state !== 'stopped' && c.state !== 'crashed';
+  const taskFolded = !!c.taskId && props.folded.has(c.taskId) && model.task(c.taskId)?.status === 'open';
 
   // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
   const [count, setCount] = useState(ITEMS);
@@ -130,6 +134,11 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         <h2>{c.name}</h2>
         <div>
           <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
+          {taskFolded && (
+            <button className="mini" title="Show this chat's task on the map" onClick={() => props.onToggleFold(c.taskId!)}>
+              Unfold task
+            </button>
+          )}
           <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
             Full size
           </button>
@@ -271,10 +280,12 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   );
 }
 
-function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t }: PanelProps & { t: Task }) {
-  const cs = model.chats.filter((c) => c.taskId === t.id).sort((a, b) => (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
-  const mx = cs[0]?.contextTokens || 1;
+function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: PanelProps & { t: Task }) {
+  const cs = model.chats
+    .filter((c) => c.taskId === t.id)
+    .sort((a, b) => chatUrgency(model, a) - chatUrgency(model, b) || (b.contextTokens ?? 0) - (a.contextTokens ?? 0));
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
+  const isFolded = t.status === 'open' && folded.has(t.id);
   const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
   const [asking, setAsking] = useState(false);
@@ -349,6 +360,15 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
                   : `${t.branch ?? 'No branch'}, its own copy of the code from ${t.baseBranch}`}
           </p>
         </div>
+        {t.status === 'open' && (
+          <button
+            className="mini"
+            title={isFolded ? 'Unfold task on the map and in the list' : 'Fold task on the map and in the list'}
+            onClick={() => onToggleFold(t.id)}
+          >
+            {isFolded ? 'Unfold' : 'Fold'}
+          </button>
+        )}
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
@@ -383,11 +403,15 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
             <dl className="facts">
               <dt>Branch</dt>
               <dd>{t.branch ?? 'none'}</dd>
-              <dt>Code is on</dt>
-              <dd>
-                {t.codeBranch ?? t.branch ?? 'not known'}
-                {elsewhere && t.codeWorktreePath ? <small>{shortPath(t.codeWorktreePath)}</small> : null}
-              </dd>
+              {(elsewhere || (t.codeBranch && t.codeBranch !== t.branch)) && (
+                <>
+                  <dt>Code is on</dt>
+                  <dd>
+                    {t.codeBranch ?? t.branch ?? 'not known'}
+                    {elsewhere && t.codeWorktreePath ? <small>{shortPath(t.codeWorktreePath)}</small> : null}
+                  </dd>
+                </>
+              )}
               <dt>Worktree</dt>
               <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
               <dt>Coder</dt>
@@ -400,22 +424,36 @@ function TaskPanel({ model, run, onClose, onNewChatIn, starting, onStartTask, t 
               </div>
             )}
             {t.status === 'open' && t.worktreePath && t.branch && <MergeBox t={t} coder={coder} run={run} />}
-            <p style={{ margin: '12px 0' }}>
-              <b>{tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))}</b> tokens in context now
+            <p className="tchats-h">
+              <b>{cs.length} {cs.length === 1 ? 'chat' : 'chats'}</b>
+              {cs.length > 0 && ` · ${tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))} tokens in context`}
             </p>
-            {cs.map((c) => (
-              <div key={c.id} className="use">
-                <div>
-                  <Own account={model.account(c.accountId)} />
-                  <span>
-                    {c.name}
-                    {c.isCoder ? ', writes the code' : ''}
-                  </span>
-                  <span>{tok(c.contextTokens ?? 0)}</span>
-                </div>
-                <u style={{ width: `${((c.contextTokens ?? 0) / mx) * 100}%` }} />
+            {cs.length > 0 ? (
+              <div className="tchats">
+                {cs.map((c) => {
+                  const info = model.infoOf(c);
+                  const pct = model.ctxPct(c);
+                  const wait = awaitsAnswer(c) || c.screenWaits || isQuiet(c) || restsOnYou(c) || (model.needsYou(c) && c.state !== 'crashed');
+                  const bad = c.state === 'crashed' || c.state === 'account_limit';
+                  return (
+                    <button key={c.id} className={'tchat' + (wait ? ' waiting' : bad ? ' bad' : '')} onClick={() => onOpenChat(c.id)}>
+                      <div className="top">
+                        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+                        <strong>{c.name}</strong>
+                        {c.isCoder && <span className="tag">coder</span>}
+                        <Own account={model.account(c.accountId)} />
+                        <span className="pct" title={`${tok(c.contextTokens ?? 0)} tokens in context`}>
+                          {pct != null ? `${pct}%` : tok(c.contextTokens ?? 0)}
+                        </span>
+                      </div>
+                      <div className="doing">{info.doing}</div>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            ) : (
+              <p className="note">No chats in this task yet.</p>
+            )}
             {t.status === 'done' && t.worktreePath && (
               <div style={{ marginTop: 16 }}>
                 <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
