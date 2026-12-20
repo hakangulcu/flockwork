@@ -5,6 +5,7 @@ import type { Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, until, isWorking } from '../model';
+import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 
 export function TopBar(props: {
@@ -35,15 +36,15 @@ export function TopBar(props: {
         <i />
       </div>
       <div className="tabs" role="tablist" aria-label="Projects" ref={tabs}>
-        {[{ id: 'all', name: 'All projects' }, ...model.projects].map((p) => {
+        {[{ id: 'all', name: 'All projects' }, ...model.projects].map((p, i) => {
           const cs = live.filter((c) => c.projectId === p.id);
           const q = cs.filter((c) => model.needsYou(c)).length;
           return (
-            <button key={p.id} className="tab" role="tab" aria-selected={view === p.id} onClick={() => props.onGo(p.id)}>
+            <button key={p.id} className="tab" role="tab" aria-selected={view === p.id} title={i < 9 ? `${p.name} (⌘${i + 1})` : p.name} onClick={() => props.onGo(p.id)}>
               {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : '')} />}
               {p.name}
               {q > 0 && (
-                <span className="badge" title="Needs you">
+                <span className="badge" title={`${q} ${q === 1 ? 'chat needs' : 'chats need'} you`}>
                   {q}
                 </span>
               )}
@@ -57,7 +58,7 @@ export function TopBar(props: {
       </button>
       <div className="acts">
         {n > 0 && (
-          <button className="btn need" onClick={props.onNeeds}>
+          <button className="btn need" title="Next chat that needs you (⌘J)" onClick={props.onNeeds}>
             {n}
             {n === 1 ? ' needs you' : ' need you'}
           </button>
@@ -77,7 +78,7 @@ export function TopBar(props: {
         <button className="btn" disabled={!model.projects.length} title={model.projects.length ? 'A coding job with its own worktree' : 'Add a project first'} onClick={props.onNewTask}>
           New task
         </button>
-        <button className="btn main" disabled={!model.projects.length} title={model.projects.length ? undefined : 'Add a project first'} onClick={props.onNew}>
+        <button className="btn main" disabled={!model.projects.length} title={model.projects.length ? 'New chat (⌘N)' : 'Add a project first'} onClick={props.onNew}>
           New chat
         </button>
       </div>
@@ -90,13 +91,16 @@ export function Tree(props: {
   view: string;
   sel: string | null;
   only: Id | null;
+  folded: ReadonlySet<Id>;
+  filterRef?: React.RefObject<HTMLInputElement | null>;
   onOpen(id: Id): void;
   onFull(id: Id): void; // double-click: the chat full size
   onGo(v: string): void;
   onTask(id: Id): void;
+  onToggleFold(taskId: Id, all?: boolean): void;
   onOnly(id: Id | null): void;
 }) {
-  const { model, view, sel, only } = props;
+  const { model, view, sel, only, folded } = props;
   const live = model.chats.filter((c) => model.live(c));
   const cs = view === 'all' ? live : live.filter((c) => c.projectId === view);
   const row = (c: Chat, d: number) => (
@@ -129,12 +133,14 @@ export function Tree(props: {
   };
   return (
     <nav className="tree" aria-label="Chats">
-      {(cs.length > 8 || filter) && (
+      {(model.projects.length > 0 || filter) && (
         <input
+          ref={props.filterRef}
           type="search"
           className="filter"
           aria-label="Find a chat"
-          placeholder="Find a chat"
+          title="Find a chat (⌘F)"
+          placeholder="Find a chat (⌘F)"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={(e) => {
@@ -157,10 +163,10 @@ export function Tree(props: {
           {model.projects.map((p) => {
             const l = live.filter((c) => c.projectId === p.id);
             return (
-              <button key={p.id} className="tr" onClick={() => props.onGo(p.id)}>
+              <button key={p.id} className="tr" title={chatsTitle(l, `in ${p.name}`)} onClick={() => props.onGo(p.id)}>
                 <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : '')} />
                 <span className="n">{p.name}</span>
-                <span className="q">{l.length}</span>
+                <span className="q">{chatsText(l.length)}</span>
               </button>
             );
           })}
@@ -169,20 +175,66 @@ export function Tree(props: {
         <>
           {tasks.length > 0 && <h3>Tasks</h3>}
           {tasks.map((t) => {
-            const roots = cs.filter(rootOf(t.id));
-            return (
-              <div key={t.id} style={{ display: 'contents' }}>
-                <button className={'tr task' + (sel === 't:' + t.id ? ' on' : '')} onClick={() => props.onTask(t.id)}>
+            if (t.status === 'suggested') {
+              return (
+                <button key={t.id} className={'tr task' + (sel === 't:' + t.id ? ' on' : '')} onClick={() => props.onTask(t.id)}>
                   <Icon name="branch" />
                   <span className="n">{t.name}</span>
-                  {t.status === 'suggested' && <span className="q">Suggested</span>}
-                  {t.merged && (
-                    <span className="q" title={`Its work is in ${t.baseBranch}`}>
-                      Merged
-                    </span>
-                  )}
+                  <span className="q">Suggested</span>
                 </button>
-                {roots.map((c) => leaf(c, 1))}
+              );
+            }
+            const tChats = cs.filter((c) => c.taskId === t.id);
+            const roots = cs.filter(rootOf(t.id));
+            const isFolded = folded.has(t.id);
+            const sum = taskSummary(model, tChats);
+            const listId = `tree-task-${t.id}`;
+            return (
+              <div key={t.id} style={{ display: 'contents' }}>
+                <div className={'tr task fold-row' + (sel === 't:' + t.id ? ' on' : '')}>
+                  <button
+                    className="chev-btn"
+                    aria-expanded={!isFolded}
+                    aria-controls={listId}
+                    aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${t.name}`}
+                    title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
+                    onClick={(e) => props.onToggleFold(t.id, e.altKey)}
+                  >
+                    <Icon name="chevron" />
+                  </button>
+                  <button
+                    className="task-btn"
+                    title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
+                    onClick={() => props.onTask(t.id)}
+                  >
+                    {isFolded ? <i className={'st ' + sum.dot} /> : <Icon name="branch" />}
+                    <span className="n">{t.name}</span>
+                    {isFolded && sum.needCount > 0 && (
+                      <span
+                        className={'badge' + (sum.border === 'bad' ? ' bad' : '')}
+                        title={sum.border === 'bad' ? 'Crashed or at account limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
+                      >
+                        {sum.needCount}
+                      </span>
+                    )}
+                    {isFolded && !sum.needCount && sum.badCount > 0 && (
+                      <span className="badge bad" title="Crashed or at account limit">
+                        !
+                      </span>
+                    )}
+                    {t.merged && (
+                      <span className="q" title={`Its work is in ${t.baseBranch}`}>
+                        Merged
+                      </span>
+                    )}
+                    {isFolded && <span className="q">{chatsText(tChats.length)}</span>}
+                  </button>
+                </div>
+                {!isFolded && (
+                  <div id={listId} style={{ display: 'contents' }}>
+                    {roots.map((c) => leaf(c, 1))}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -209,19 +261,23 @@ export function Tree(props: {
       <h3>
         Accounts{only && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
-      {model.accounts.map((a) => (
-        <button
-          key={a.id}
-          className="tr"
-          aria-pressed={only === a.id}
-          style={{ '--c': accColor(a) } as React.CSSProperties}
-          onClick={() => props.onOnly(only === a.id ? null : a.id)}
-        >
-          <Own account={a} full />
-          <span className="n" />
-          <span className="q">{cs.filter((c) => c.accountId === a.id).length}</span>
-        </button>
-      ))}
+      {model.accounts.map((a) => {
+        const ac = cs.filter((c) => c.accountId === a.id);
+        return (
+          <button
+            key={a.id}
+            className="tr"
+            aria-pressed={only === a.id}
+            title={chatsTitle(ac, view === 'all' ? 'across all projects' : 'in this project')}
+            style={{ '--c': accColor(a) } as React.CSSProperties}
+            onClick={() => props.onOnly(only === a.id ? null : a.id)}
+          >
+            <Own account={a} full />
+            <span className="n" />
+            <span className="q">{chatsText(ac.length)}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -297,18 +353,33 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
         const problem =
           a.installed === false ? 'not installed' : a.signedIn === false ? 'not signed in' : a.installed && a.signedIn === null && !model.limits(a.id) ? 'sign-in not checked' : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
+        const fullParts = l.parts
+          .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets in ${until(x.resetsAt, model.now)})` : ''}`)
+          .join(' · ');
+        const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`;
         return (
-          <span key={a.id} className="lim" title={`${a.name}: limit left${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`}>
+          <span key={a.id} className="lim" title={limTitle}>
             <Own account={a} />
             {l.parts.map((x, i) => (
-              <span key={x.label} className={i ? 'wk' : ''}>
+              <span key={x.label}>
                 {i > 0 && '· '}
-                <span className={x.left === 0 ? 'out' : x.left <= 20 ? 'low' : ''} title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}>
-                  {x.label} {x.left}% left
+                <span
+                  className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
+                  title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets in ${until(x.resetsAt, model.now)}` : ''}`}
+                >
+                  {x.label === 'week' ? (
+                    <>
+                      <i className="lim-long">week</i>
+                      <i className="lim-short">wk</i>
+                    </>
+                  ) : (
+                    x.label
+                  )}{' '}
+                  {x.left}%<i className="lim-long"> left</i>
                 </span>
               </span>
             ))}
-            {l.asOf && <span className="wk">as of {clock(l.asOf)}</span>}
+            {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
             {l.none && <span>{l.none}</span>}
           </span>
         );

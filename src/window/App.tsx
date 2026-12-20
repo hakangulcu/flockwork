@@ -9,19 +9,22 @@ import { SidePanel, type Panel } from './components/SidePanel';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
+import { matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
-import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, usePanelSize, useTerminal } from './state/sizes';
+import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize, useTerminal } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
   id: number;
   text: string;
   undo?: () => void;
+  pause?: () => void;
+  resume?: () => void;
 }
 const TOAST_MS = 6000; // also how long Undo works
 
@@ -34,7 +37,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [panel, setPanel] = useSession<Panel>('panel', '');
   const [full, setFull] = useSession<boolean>('full', false); // the chat in the panel shows full size
   const [only, setOnly] = useState<Id | null>(null);
-  const [shut, setShut] = useState(false);
+  const [shut, setShut] = useLogShut();
+  const { folded, toggle: toggleFoldId, setMany: setFoldedMany, prune: pruneFoldedIds } = useFoldedTasks();
+  const [foldEvent, setFoldEvent] = useState<{ taskId: Id | null; seq: number }>({ taskId: null, seq: 0 });
+  const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit'; seq: number } | null>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
@@ -201,6 +208,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     return () => clearTimeout(t);
   }, [client.held]);
 
+  // Prune stale folded task ids when tasks finish, are removed, stay suggested, or their project is removed.
+  useEffect(() => {
+    if (!client.app) return;
+    const liveProjects = new Set(client.app.projects.map((p) => p.id));
+    const openTaskIds = new Set(client.app.tasks.filter((t) => t.status === 'open' && liveProjects.has(t.projectId)).map((t) => t.id));
+    pruneFoldedIds(openTaskIds);
+  }, [client.app, pruneFoldedIds]);
+
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
@@ -262,6 +277,30 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setPanel('');
     setFitKey((k) => k + 1);
   };
+  const goTask = (projectId: Id, taskId: Id) => {
+    setView(projectId);
+    setSel('t:' + taskId);
+    setPanel('task');
+    setFitKey((k) => k + 1);
+  };
+  const toggleFold = (taskId: Id, all = false) => {
+    const task = model?.task(taskId);
+    if (!task || task.status !== 'open') return;
+    setFoldEvent((e) => ({ taskId, seq: e.seq + 1 }));
+    if (all) {
+      const openIds = model!.openTasks(task.projectId).map((t) => t.id);
+      setFoldedMany(openIds, !folded.has(taskId));
+    } else {
+      toggleFoldId(taskId);
+    }
+  };
+  const foldAllInView = (fold: boolean) => {
+    if (!model || !view || view === 'all') return;
+    const openIds = model.openTasks(view).map((t) => t.id);
+    if (!openIds.some((id) => folded.has(id) !== fold)) return;
+    setFoldEvent((e) => ({ taskId: openIds[0] ?? null, seq: e.seq + 1 }));
+    setFoldedMany(openIds, fold);
+  };
   const newChatIn = (taskId: Id) => {
     forget('newchat:');
     sessionStorage.setItem('newchat:where', JSON.stringify('t:' + taskId));
@@ -313,16 +352,66 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   }, [full, app, panel, sel]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || dialog) return;
-      if (fullChat) setFull(false); // back to the map, the same chat still selected
-      else if (sel || panel) shutAll();
+      if (e.key === 'Escape') {
+        if (dialog) return;
+        if (fullChat) setFull(false); // back to the map, the same chat still selected
+        else if (sel || panel) shutAll();
+        return;
+      }
+      if (!model) return;
+      const hit = matchShortcut(e, !!dialog || !!document.querySelector('dialog[open]'));
+      if (!hit) return;
+      switch (hit.kind) {
+        case 'tab': {
+          const tabs = ['all', ...model.projects.map((p) => p.id)];
+          const target = tabs[hit.index];
+          if (!target) return;
+          e.preventDefault();
+          go(target);
+          return;
+        }
+        case 'needs': {
+          e.preventDefault();
+          const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
+          if (next) open(next);
+          return;
+        }
+        case 'find': {
+          const el = filterRef.current;
+          if (!el || el.offsetParent === null) return;
+          e.preventDefault();
+          el.focus();
+          el.select();
+          return;
+        }
+        case 'new_chat': {
+          if (!model.projects.length) return;
+          e.preventDefault();
+          const targetProject = view === 'all' ? (model.projects[0]?.id ?? '') : view;
+          if (view === 'all' && targetProject) setView(targetProject);
+          setDialog('new');
+          return;
+        }
+        case 'zoom': {
+          if (fullChat || !model.projects.length) return;
+          e.preventDefault();
+          setZoomCmd((z) => ({ dir: hit.dir, seq: (z?.seq ?? 0) + 1 }));
+          return;
+        }
+        case 'fold_all': {
+          if (fullChat || !view || view === 'all' || !model.openTasks(view).length) return;
+          e.preventDefault();
+          foldAllInView(hit.fold);
+          return;
+        }
+      }
     };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   });
 
   // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
-  // If the command fails, it shows again (and run() says why).
+  // If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
   const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
     const show = () =>
       setHidden((h) => {
@@ -333,17 +422,39 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setHidden((h) => new Set([...h, id]));
     const toastOf = ++toastId.current;
     const close = () => setUndos((all) => all.filter((t) => t.id !== toastOf));
-    const timer = setTimeout(() => {
+    let remaining = TOAST_MS;
+    let started = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let done = false;
+    const fire = () => {
+      if (done) return;
+      done = true;
+      timer = null;
       close();
       void commit().catch(() => {}).finally(show);
-    }, TOAST_MS);
-    const undo = () => {
+    };
+    const start = () => {
+      if (done || timer) return;
+      started = Date.now();
+      timer = setTimeout(fire, remaining);
+    };
+    const pause = () => {
+      if (done || !timer) return;
       clearTimeout(timer);
+      timer = null;
+      remaining = Math.max(1000, remaining - (Date.now() - started));
+    };
+    const undo = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
       close();
       show();
       undone();
     };
-    setUndos((all) => [{ id: toastOf, text, undo }, ...all]);
+    start();
+    setUndos((all) => [{ id: toastOf, text, undo, pause, resume: start }, ...all]);
   };
 
   const remove = (chatId: Id) => {
@@ -490,7 +601,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
       <div className="undos">
         {undos.map((t) => (
-          <div key={t.id} className="toast" role="status">
+          <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
             <button onClick={t.undo}>Undo</button>
           </div>
@@ -557,6 +668,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           view={view}
           sel={sel}
           only={only}
+          folded={folded}
+          filterRef={filterRef}
           onOpen={open}
           onFull={openFull}
           onGo={go}
@@ -564,6 +677,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setSel('t:' + id);
             setPanel('task');
           }}
+          onToggleFold={toggleFold}
           onOnly={setOnly}
         />
         {fullChat && (
@@ -583,6 +697,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onApp={onApp}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
+            taskFolded={!!fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open'}
+            onUnfoldTask={() => fullChat.taskId && toggleFold(fullChat.taskId)}
             toast={
               <>
                 {offbar}
@@ -619,6 +735,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             view={view}
             sel={sel}
             only={only}
+            folded={folded}
+            foldEvent={foldEvent}
+            zoomCmd={zoomCmd}
             overlay={overlay}
             fitKey={fitKey}
             showKey={showKey}
@@ -631,8 +750,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               setSel('t:' + id);
               setPanel('task');
             }}
+            onToggleFold={toggleFold}
             onNewChatIn={newChatIn}
             onGo={go}
+            onGoTask={goTask}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
             onStartSuggested={startSuggested}
@@ -677,7 +798,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onHeight={setLogSize}
             loadingOlder={olderBusy}
             onPick={pickMessage}
-            onToggle={() => setShut((s) => !s)}
+            onToggle={() => setShut(!shut)}
             onOlder={older}
           />
         </div>
@@ -703,6 +824,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onFull={openFull}
           onOpenChat={open}
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+          folded={folded}
+          onToggleFold={toggleFold}
           starting={startingTasks}
           onStartTask={startSuggested}
           onNewChatIn={newChatIn}

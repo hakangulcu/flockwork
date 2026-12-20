@@ -216,6 +216,12 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write
   to each other** > **Never ask** turns it off; two chats can then loop. Not covered: one chat's own long turn, its
   subagents, and three or more chats that take turns so that no two of them reach 20.
+- **Folding tasks and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of its
+  header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
+  folds or unfolds every open task in the project. Folded state and whether Messages is shut stay across restarts. A
+  folded task still surfaces any chat that waits for you, crashed or hit its limit, and routes its lines to the task
+  card. `Cmd+1`–`9` switches tabs, `Cmd+J` jumps to the next chat needing you, `Cmd+F` focuses the chat filter, `Cmd+N`
+  opens New chat, and `Cmd+0`/`+`/`-` fits or zooms the map (never inside text fields, dialogs or a CLI's own screen).
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
   its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
