@@ -106,6 +106,14 @@ export interface GeminiCopyPlan {
   aside: AsideItem[];
 }
 
+// What a stored brief is built from, to build it again when the chat gets it.
+export interface BriefSource {
+  fromAccountId: Id;
+  srcAccountId: Id; // whose session file holds the full history
+  srcSessionId: string | null;
+  why: 'user' | 'limit';
+}
+
 export interface GeminiCopyHandoff {
   sourceAccountId: Id;
   sourceSessionId: string;
@@ -114,6 +122,7 @@ export interface GeminiCopyHandoff {
   copiedBrainPath: string | null; // copied brain/<id> written by this app; removed only on fallback/re-move
   aside?: AsideItem[]; // older untouched copy of this chat set aside at destination; restored on fallback, deleted on tookUp/remove
   fallbackBrief: string; // factual summary used if agy cannot open the copied conversation
+  briefSource?: BriefSource;
 }
 
 export interface ChatHandoff {
@@ -122,6 +131,7 @@ export interface ChatHandoff {
   geminiPlan?: GeminiCopyPlan; // write-ahead plan saved before moving/copying files; undone if engine crashed mid-move
   geminiLeft?: GeminiLeftSession[]; // older copies this chat left behind on Gemini accounts it moved away from
   brief?: string;
+  briefSource?: BriefSource; // missing on briefs stored before it
 }
 
 export function scopeKey(scope: RuleScope): string {

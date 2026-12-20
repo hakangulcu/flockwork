@@ -103,16 +103,16 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
 
   // Prepares managed config files and enforces the security floor before starting any secondary Gemini chat.
   // Throws one plain sentence if any protection cannot be applied, so the chat never starts weaker than ~/.gemini.
-  function prepareSecondaryStart(o: StartOptions): boolean {
-    if (!isSecondaryGemini(o.account, home)) return true;
+  function prepareSecondaryStart(o: StartOptions): { settings: boolean; tools: boolean } {
+    if (!isSecondaryGemini(o.account, home)) return { settings: true, tools: true };
     const sync = syncSecondaryGeminiConfig(o.account, home);
     if (sync.hooksWeaker && o.permissionMode === 'auto') {
       throw new Error(`Cannot start in Auto mode on ${o.account.name}: its hooks.json is weaker than ~/.gemini's.`);
     }
-    return sync.shareSettings;
+    return { settings: sync.shareRules, tools: sync.shareTools };
   }
 
-  async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, shareSettings: boolean): Promise<ChatProcess> {
+  async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, share: { settings: boolean; tools: boolean }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
     let models = modelsByAccount.get(o.account.id) ?? [];
     if (!models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
@@ -122,7 +122,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
       const model = modelName(models, o.model, o.effort);
-      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o, shareSettings), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
+      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o, share), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
       if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
       const env = { ...envFor(o.account, true), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
       const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
@@ -273,8 +273,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     async start(startOptions) {
       const agy = command();
       if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
-      const shareSettings = prepareSecondaryStart(startOptions);
-      if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen, shareSettings);
+      const share = prepareSecondaryStart(startOptions);
+      if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen, share);
       const env = envFor(startOptions.account, true);
       const child = await spawnAcp(agy, commandArgs, startOptions.cwd, env);
       const chat = new GeminiChat(

@@ -2172,7 +2172,10 @@ describe('two chats that write to each other without a word from the user', () =
       (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('X').id)!.parentId = h.chat('Z').id; // as if Z had opened it
       h.scripts.set('X', async (_p, ctx) => (await ctx.call('tell', { chat: 'Y', message: 'again' })).text);
       await tellAs('Z', 'X', 'go');
-      await h.waitFor(() => turnsOf('X').length, 'X tries again');
+      await h.waitFor(() => {
+        const r = (h.engine as unknown as { runtimes: Map<string, { pairs: Map<string, { waiting: Set<unknown> }> }> }).runtimes.get(h.chat('X').id);
+        return r && [...r.pairs.values()].some((p) => p.waiting.size > 0);
+      }, 'X tries again and waits on the card');
       await h.engine.toolInterrupt(h.chat('Z').id, { chat: 'X', reason: 'r' });
     } else {
       const { dataDir } = h;

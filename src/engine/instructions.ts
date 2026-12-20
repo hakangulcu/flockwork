@@ -15,6 +15,7 @@ export interface InstructionsInput {
   localFirst?: boolean;
   rulesText: string;
   realHome?: string;
+  isolated?: boolean; // true when this chat's account is walled off from other accounts
 }
 
 // The tools' arguments, for Gemini: agy otherwise reads the tools' schema files (and looks for an instructions file
@@ -33,16 +34,21 @@ const TELL_SUBAGENTS = ' A subagent does not see this text: tell each one that i
 // The chat that opened this one wrote its card: on one line, it cannot add lines that read like the app's or the user's.
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 
-const LADDER = [
-  'When you have work to give away, take the cheapest way that still works.',
-  '1. A few steps: do it yourself.',
-  '2. Something a chat in list_chats knows: ask that chat; it has the context, and can use subagents of its own. But when it is cold with a large context (it reads all of it again) and your question is small, take a subagent.',
-  '3. Reading, research, a check or a review where only the result matters to you: a subagent of your own, on a lighter model when it only reads or searches.',
-  '4. open_chat only for what a subagent of yours cannot give: the other provider or account, the coder of a task, or a helper that the user or other chats must reach or that must outlive your turn. A new chat pays its whole start again, so first reuse one that is open.',
-  'The chat that does the work chooses its own subagents: forbid them in a message only when the user did. When there is nothing to decide, write to the chat that does the work and not to its lead. ' +
-    "Leave model and effort out to take the user's defaults; go lower for reading, listing and mechanical work. The default model belongs to one provider: on an account of another one, name the model, " +
-    "the one the user's rules name, else a light one from list_chats when the work is small.",
-].join('\n');
+function ladderText(isolated: boolean): string {
+  const openScope = isolated
+    ? 'the coder of a task, or a helper that the user or other chats must reach or that must outlive your turn'
+    : 'the other provider or account, the coder of a task, or a helper that the user or other chats must reach or that must outlive your turn';
+  return [
+    'When you have work to give away, take the cheapest way that still works.',
+    '1. A few steps: do it yourself.',
+    '2. Something a chat in list_chats knows: ask that chat; it has the context, and can use subagents of its own. But when it is cold with a large context (it reads all of it again) and your question is small, take a subagent.',
+    '3. Reading, research, a check or a review where only the result matters to you: a subagent of your own, on a lighter model when it only reads or searches.',
+    `4. open_chat only for what a subagent of yours cannot give: ${openScope}. A new chat pays its whole start again, so first reuse one that is open.`,
+    'The chat that does the work chooses its own subagents: forbid them in a message only when the user did. When there is nothing to decide, write to the chat that does the work and not to its lead. ' +
+      "Leave model and effort out to take the user's defaults; go lower for reading, listing and mechanical work. The default model belongs to one provider: on an account of another one, name the model, " +
+      "the one the user's rules name, else a light one from list_chats when the work is small.",
+  ].join('\n');
+}
 
 const LOCAL_FIRST_RULE =
   'Small jobs (one to three files, with a check to run or a line to quote): try a local model first (accounts with provider: "local" in list_chats), including for the coder of a small task, when one can run. ' +
@@ -61,8 +67,9 @@ const LADDER_LOCAL_FIRST = [
     'On another provider, leave model out to take its default, or name a model from list_chats.',
 ].join('\n');
 
-function ladder(localFirst?: boolean): string {
-  return localFirst ? LADDER_LOCAL_FIRST : LADDER;
+function ladder(localFirst?: boolean, isolated?: boolean): string {
+  if (localFirst && !isolated) return LADDER_LOCAL_FIRST;
+  return ladderText(isolated === true);
 }
 
 type Ruled = Pick<InstructionsInput, 'chat' | 'task' | 'mayPublish' | 'localFirst' | 'rulesText'>;
@@ -116,7 +123,7 @@ export function buildInstructions(i: InstructionsInput): string {
   const lines = [
     `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Orchestrator (${where}).`,
     i.parent ? `"${i.parent.name}" opened you and manages this job.` : '',
-    `The app's tools, from its MCP server "orchestrator", are ${CHAT_TOOLS.join(', ')}. Other chats, on any account or provider, are reachable only through them: ` +
+    `The app's tools, from its MCP server "orchestrator", are ${CHAT_TOOLS.join(', ')}. ${i.isolated ? 'Other chats on your account' : 'Other chats, on any account or provider,'} are reachable only through them: ` +
       'list_chats shows them and your project\'s tasks, ask gets an answer back, ask_many asks several chats at the same time, tell sends without waiting, interrupt ends the turn of a chat you manage that is stuck, open_chat opens a chat under you, new_task suggests a task to the user, need_user shows the user what you wait for. ' +
       'ask, each entry of ask_many, tell and open_chat need a reason (one line on why this chat, or why a new one) and a summary (one plain line for the user, in their language, on what you want).',
     i.account.provider === 'gemini'
@@ -126,7 +133,7 @@ export function buildInstructions(i: InstructionsInput): string {
     i.account.provider === 'gemini' && i.account.configDir && i.realHome
       ? `The user's real home directory is ${i.realHome}: use absolute paths under ${i.realHome} rather than ~ in file tools (shell commands run with HOME=${i.realHome}, except inside the sandbox where HOME is the account folder).`
       : '',
-    ladder(i.localFirst),
+    ladder(i.localFirst, i.isolated),
     'A chat the user stopped starts again only on the user\'s word: when they write to it, or when they tell you to use it, and you then ask or tell it.',
     'When you cannot go on without the user\'s own word or act (a permission your card keeps for them, a merge, a sign-in), call need_user, also in a turn another chat started: ' +
       'the user does not see your answer to that chat as a question to them. Say in the answer what is missing. When a chat you asked has called it, do not call it again for the same thing.',
