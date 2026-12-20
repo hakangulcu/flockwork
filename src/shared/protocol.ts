@@ -405,6 +405,14 @@ export interface SlashCommand {
 
 export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note' | 'shell'; // shell: what the user's own command printed, for the chat; the window never gets one
 
+// A piece of a note that holds names or words of these chats: it goes to a chat which may hear of all in `about`, and of
+// one in `any`.
+export interface MessagePart {
+  text: string;
+  about: Id[];
+  any?: Id[];
+}
+
 export interface Message {
   id: Id;
   from: Id | 'user' | 'app'; // 'app': a note the app writes, e.g. that an ask was lost when it quit
@@ -421,7 +429,7 @@ export interface Message {
   summary?: string | null;
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
-  about?: Id[]; // from 'app': the chats whose names or words the note holds; missing: what replyTo says
+  parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
 

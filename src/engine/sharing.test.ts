@@ -610,6 +610,23 @@ describe('sharing planner, writer, undo and recovery', () => {
     expect(snapshotTree(home)).toEqual(before);
   });
 
+  it('leaves an existing empty Gemini folder as it was when an Apply fails', () => {
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.gemini', 'config', 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini-old'));
+    const before = snapshotTree(home);
+    const plan = planSharing({ id: 'g', name: 'Old', provider: 'gemini', configDir: path.join(home, '.gemini-old') }, { settings: true, tools: true, sessions: false, separate: false }, home);
+    const link = vi.spyOn(fs, 'symlinkSync').mockImplementation(() => {
+      throw new Error('EPERM');
+    });
+    try {
+      expect(() => applySharing(plan, home)).toThrow('EPERM');
+    } finally {
+      link.mockRestore();
+    }
+    expect(snapshotTree(home)).toEqual(before);
+  });
+
   it('does not take a half-made or unreadable folder as an account, says why, and a new Apply finishes the half-made one', () => {
     const home = makeHome();
     const dataDir = path.join(home, 'data');

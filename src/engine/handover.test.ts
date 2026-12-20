@@ -886,6 +886,7 @@ describe('Keep separate isolation wall', () => {
     const procs = (name: string) => started.filter((s) => s.opts.instructions.includes(`You are "${name}"`));
     return {
       engine,
+      home,
       store,
       work,
       personal,
@@ -944,6 +945,75 @@ describe('Keep separate isolation wall', () => {
     }
   });
 
+  // What Far answered is held by a call of Asker, which waits for Near, while the wall goes up.
+  it.each([
+    ['ask_many', false],
+    ['ask_many', true],
+    ['tell', false],
+    ['tell', true],
+  ] as const)('keeps an answer that a running %s call holds behind the new wall (call given up: %s)', async (tool, givenUp) => {
+    const w = await wallWorld();
+    try {
+      const asker = await w.open('Asker', w.work);
+      const far = await w.open('Far', w.personal);
+      const near = await w.open('Near', w.work);
+      const mid = await w.open('Mid', w.work);
+      await w.say(asker, 'work');
+      const stop = new AbortController();
+      const asks = ['Far', 'Near'].map((chat) => ({ chat, message: `question for ${chat}`, reason: 'r', summary: 's' }));
+      let call = w.engine.toolAskMany(asker.id, { asks }, stop.signal);
+      await w.settle();
+      if (tool === 'tell') {
+        void w.engine.toolAsk(mid.id, { chat: 'Asker', message: 'a question', reason: 'r', summary: 's' });
+        await call;
+        await w.end(far, 'FAR_ANSWER');
+        call = w.engine.toolTell(asker.id, { chat: 'Mid', message: 'an answer', reason: 'r' }, stop.signal);
+        await w.settle();
+      } else await w.end(far, 'FAR_ANSWER');
+      await w.tighten();
+      if (givenUp) stop.abort();
+      else await w.end(near, 'NEAR_ANSWER');
+      const { text } = await call;
+      if (givenUp) await w.end(near, 'NEAR_ANSWER');
+      for (let turn = 0; turn < 3; turn++) await w.end(asker);
+      await w.say(asker, 'hello');
+      const read = `${givenUp ? '' : text}\n${w.prompts(asker)}`;
+      expect(`${text}\n${read}`).not.toContain('FAR_ANSWER');
+      expect(read.match(/"Far" had already received your question; its answer was not delivered/g)).toHaveLength(1);
+      expect(read.match(/NEAR_ANSWER/g)).toHaveLength(1);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('leaves only what is about the walled child out of the notes of a master hand-over', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const heir = await w.open('Heir', w.work, lead.id);
+      const near = await w.open('Near', w.work, lead.id);
+      const far = await w.open('Far', w.personal, lead.id);
+      await w.say(lead, 'LEAD_JOB');
+      await w.end(lead, 'done');
+      await w.say(near, 'NEAR_JOB');
+      await w.say(far, 'FAR_JOB');
+      await w.end(far);
+      await w.engine.handleCommand({ id: 'h', type: 'hand_over_master', fromChatId: lead.id, toChatId: heir.id });
+      await w.tighten();
+      await w.say(heir, 'hello');
+      await w.say(lead, 'hello');
+      await w.say(far, 'hello');
+      const read = w.prompts(heir);
+      expect(read).toMatch(/master role of "Lead"\.\nYou now manage these chats.*\n- "Near" \(.*last asked: "NEAR_JOB"\nGive them work/);
+      expect(read.match(/- "LEAD_JOB"/g)).toHaveLength(1);
+      expect(w.prompts(lead)).toMatch(/handed your master role to "Heir".*no longer manage "Near"/);
+      expect(read + w.prompts(lead)).not.toMatch(/FAR_JOB|"Far"/);
+      expect(w.prompts(far)).not.toMatch(/"Lead"|"Heir"/);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('keeps what the old master wrote of its other chats out of a new master walled off before it reads', async () => {
     const w = await wallWorld();
     try {
@@ -983,7 +1053,7 @@ describe('Keep separate isolation wall', () => {
       await w.settle();
       const after = w.prompts(mover).slice(before);
       expect(w.engine.snapshot().chats.find((c) => c.id === mover.id)!.accountId).toBe(w.personal);
-      expect(after).toContain('USER_MORE');
+      expect(after.match(/USER_MORE/g)).toHaveLength(1);
       expect(after).not.toContain('SENT_MEANWHILE');
     } finally {
       await w.close();
@@ -1008,6 +1078,59 @@ describe('Keep separate isolation wall', () => {
       const after = w.prompts(kid).slice(before);
       expect(after).toContain('OWN_WORK');
       expect(after).not.toMatch(/LEAD_WORDS|"Lead"/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it.each(['wall after the summary', 'wall before it', 'moved across it'])('keeps the words of a walled chat in notes and tool results out of a summary: %s', async (when) => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const far = await w.open('Far', w.personal, lead.id);
+      const near = await w.open('Near', w.work, lead.id);
+      await w.say(far, 'FAR_WORDS');
+      await w.say(near, 'NEAR_WORDS');
+      await w.say(lead, 'OWN_WORK');
+      const step = (callId: string, name: string, input: unknown, text: string) => {
+        w.emit(lead, { type: 'item', item: { type: 'tool_call', callId, name, input, subagentOf: null } });
+        w.emit(lead, { type: 'item', item: { type: 'tool_result', callId, ok: true, text } });
+      };
+      step('1', 'mcp__orchestrator__ask', { chat: 'Far', message: 'FAR_QUESTION' }, 'FAR_ANSWER');
+      w.emit(lead, { type: 'item', item: { type: 'tool_call', callId: '0', name: 'Task', input: {}, subagentOf: null } });
+      w.emit(lead, { type: 'item', item: { type: 'tool_call', callId: '9', name: 'mcp__orchestrator__ask', input: { chat: 'Far' }, subagentOf: '0' } });
+      w.emit(lead, { type: 'item', item: { type: 'tool_result', callId: '0', ok: true, text: 'FAR_BY_AGENT' } });
+      step('2', 'Bash', { command: 'make test' }, 'OWN_RESULT');
+      await w.end(lead);
+      if (when !== 'wall after the summary') await w.tighten();
+      if (when === 'moved across it') await w.engine.handleCommand({ id: 'm', type: 'move_chat_account', chatId: lead.id, accountId: w.personal });
+      else await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: lead.id });
+      if (when === 'wall after the summary') await w.tighten();
+      const before = w.prompts(lead).length;
+      await w.say(lead, 'go on');
+      const after = w.prompts(lead).slice(before);
+      expect(after).toContain('OWN_WORK');
+      expect(after).toContain('OWN_RESULT');
+      expect(after).not.toMatch(when === 'moved across it' ? /NEAR_WORDS|"Near"/ : /FAR_|\bFar\b/);
+      if (when !== 'moved across it') expect(after).toContain('NEAR_WORDS');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('writes nothing of an Apply when one of its accounts cannot be read', async () => {
+    const w = await wallWorld();
+    try {
+      fs.writeFileSync(path.join(w.home, '.claude-personal', '.orchestrator-managed.json'), '{not json');
+      const choices = { settings: false, tools: false, sessions: false, separate: false };
+      const targets = [{ newAccount: { provider: 'claude' as const, name: 'Fresh' }, choices }, { accountId: w.personal, choices }];
+      const plans = (await w.engine.handleCommand({ id: 'p', type: 'plan_sharing', targets })) as SharingPlan[];
+      const result = await w.engine.handleCommand({
+        id: 'a', type: 'apply_sharing', plans: targets.map((target, i) => ({ target, fingerprint: plans[i]!.fingerprint })), chatsCrossAccount: false, completeSetup: true,
+      });
+      expect(result).toMatchObject({ ok: false, stale: false, error: expect.stringContaining('.claude-personal') });
+      expect(fs.existsSync(path.join(w.home, '.claude-fresh'))).toBe(false);
+      expect(w.engine.snapshot().accounts).toHaveLength(2);
     } finally {
       await w.close();
     }

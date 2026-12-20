@@ -17,6 +17,7 @@ import {
   PROTOCOL_VERSION,
   GIVE_WORK,
   GO_ON,
+  CHAT_TOOLS,
   LOOP_MESSAGES,
   USER_LINE,
   accountProblem,
@@ -42,6 +43,7 @@ import {
   type LimitWindow,
   type LiveText,
   type Message,
+  type MessagePart,
   type ModelLimit,
   type PermissionMode,
   type Project,
@@ -116,6 +118,7 @@ import {
   recordAccountConsent,
   recoverPendingSharing,
   serializeSharingConsent,
+  sharingBlocked,
   type AccountConsentRecord,
   type PlanSharingAccount,
   type SharingConsentStore,
@@ -454,6 +457,7 @@ export class Engine {
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
   // Taken out by the user: kept for their names, and to bring back. Without removedAt, a chat is out with its project.
   private readonly removed = new Map<Id, Chat>();
+  private readonly insteadOf = new Map<Id, Id>(); // an answer that a wall dropped, and the letter in its place
   private readonly removedProjects = new Map<Id, Project>();
   private readonly removedTasks = new Map<Id, Task>(); // the tasks of removed projects
   private readonly rules = new Map<string, RuleSet>();
@@ -902,8 +906,19 @@ export class Engine {
     return this.canChatsTalk(viewerAccountId, chat.accountId) ? chat : undefined;
   }
 
+  private visibleParts(viewerAccountId: Id, parts: MessagePart[]): MessagePart[] {
+    const sees = (id: Id) => !!this.visiblePeer(viewerAccountId, id);
+    return parts.filter((p) => p.about.every(sees) && (!p.any || p.any.some(sees)));
+  }
+
+  // Does a wall stand between this account and any other? Then what does not say which chat it came from may be from there.
+  private hasWall(accountId: Id): boolean {
+    const others = [...this.chats.values(), ...this.removed.values()].map((c) => c.accountId);
+    return [...this.accounts.keys(), ...others].some((id) => !this.canChatsTalk(accountId, id));
+  }
+
   private visibleMessage(viewerAccountId: Id, m: Message): boolean {
-    if (m.about?.some((id) => !this.visiblePeer(viewerAccountId, id))) return false;
+    if (m.parts) return this.visibleParts(viewerAccountId, m.parts).length > 0;
     if (m.from !== 'user' && m.from !== 'app' && !this.visiblePeer(viewerAccountId, m.from)) return false;
     if (!this.visiblePeer(viewerAccountId, m.to)) return false;
     if (m.replyTo) {
@@ -957,8 +972,8 @@ export class Engine {
   // The chat across the wall whose words this message for `reader` holds. What the app writes on the reader's own message
   // holds only the reader's words.
   private walledIn(reader: Chat, m: Message): Chat | undefined {
-    const asked = m.from === 'app' && !m.about && m.replyTo ? this.store.getMessage(m.replyTo) : undefined;
-    const tells = m.from !== 'app' ? [m.from] : (m.about ?? (asked && asked.from !== reader.id ? [asked.from, asked.to] : []));
+    const asked = m.from === 'app' && !m.parts && m.replyTo ? this.store.getMessage(m.replyTo) : undefined;
+    const tells = m.from !== 'app' ? [m.from] : (m.parts?.flatMap((p) => p.about) ?? (asked && asked.from !== reader.id ? [asked.from, asked.to] : []));
     for (const id of tells) {
       const chat = this.chats.get(id) ?? this.removed.get(id);
       if (chat && !this.canChatsTalk(reader.accountId, chat.accountId)) return chat;
@@ -968,14 +983,15 @@ export class Engine {
 
   // The one check of the wall: every text for a chat is a stored message until a prompt holds it, so this runs in front of
   // each prompt, and when a wall goes up. What comes from across it is dropped, marked with why. Who waits for an answer
-  // reads that none comes. What the chat's CLI was given already stays.
+  // reads that none comes. Of a note about several chats the rest stays. What the chat's CLI was given already stays.
   private dropWalled(chat: Chat, why?: string): void {
     const r = this.runtimes.get(chat.id);
     const given = new Set([...(r?.given ?? []), ...(r?.sentNow ?? []).map((d) => d.messageId)]);
     for (const m of this.store.queuedTo(chat.id)) {
       const other = given.has(m.id) ? undefined : this.walledIn(chat, m);
       if (!other) continue;
-      const reason = why ?? `Not delivered: ${this.chatWallReason(chat.accountId, other.accountId)}.`;
+      const wall = this.chatWallReason(chat.accountId, other.accountId)!;
+      const reason = why ?? `${wall[0]!.toUpperCase()}${wall.slice(1)}.`;
       const d = r?.queue.find((q) => q.messageId === m.id);
       this.store.atomic(() => {
         this.undelivered(chat, m.id, reason);
@@ -989,12 +1005,23 @@ export class Engine {
           const { id } = this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, status: 'queued' });
           if (d) instead = { text, from: 'app', waiter: null, messageId: id, restored: d.restored, answerTo: d.answerTo };
           if (d?.answerTo) d.answerTo.answer = id;
+          this.insteadOf.set(m.id, id);
         }
+        const parts = this.visibleParts(chat.accountId, m.parts ?? []);
+        if (parts.length) this.newMessage({ from: 'app', to: chat.id, kind: 'note', status: 'queued', text: parts.map((p) => p.text).join('').trim(), parts });
         if (d) r!.queue = r!.queue.flatMap((q) => (q !== d ? [q] : instead ? [instead] : []));
       });
     }
     // News that a chat gives no sign is not stored.
     if (r) r.queue = r.queue.filter((d) => d.messageId || !this.chats.has(d.from) || !!this.visiblePeer(chat.accountId, d.from));
+  }
+
+  // What a tool call holds while it waits for others: a wall may have gone up since it came. `from`: the app, in place of
+  // an answer that does not come any more.
+  private heldPart<T extends { text: string; answer?: Id }>(caller: Chat, part: T): T & { from?: 'app' } {
+    this.dropWalled(caller);
+    const letter = part.answer ? this.store.getMessage(this.insteadOf.get(part.answer) ?? '') : undefined;
+    return letter ? { ...part, text: letter.text, answer: letter.id, from: 'app' } : part;
   }
 
   // A wall went up, or a chat moved across one: ends the open asks and requests between chats that can no longer talk, tells
@@ -1165,6 +1192,9 @@ export class Engine {
         error: 'Files on disk changed since the preview. Review the updated list and apply again.',
       };
     }
+
+    const blocked = resolved.map((r) => sharingBlocked(r.fresh)).find(Boolean);
+    if (blocked) return { ok: false, stale: false, plans: resolved.map((r) => r.fresh), error: blocked };
 
     const appliedPlans: SharingPlan[] = [];
     const createdAccounts: Account[] = [];
@@ -4099,12 +4129,25 @@ export class Engine {
     hasExtraHistory = false,
   ): { hasHistory: boolean; brief: string } {
     const viewerAccountId = toAccount.id;
-    const rawTranscript = this.store.lastTranscriptEvents(chat.id, 120);
-    const transcript = rawTranscript.filter((ev) => {
-      if (ev.item.type === 'user_text' && ev.item.from !== 'user' && ev.item.from !== 'app') {
-        return !!this.visiblePeer(viewerAccountId, ev.item.from);
+    const wall = this.hasWall(viewerAccountId);
+    const unread = this.store.queuedTo(chat.id);
+    const ownCalls = new Set<string>();
+    const transcript = this.store.lastTranscriptEvents(chat.id, 120).filter(({ item }) => {
+      if (item.type === 'user_text') {
+        // What it has not read yet comes to it by itself.
+        if (unread.some((m) => m.from === item.from && (item.from === 'user' ? item.text === m.text : item.text.includes(m.text)))) return false;
+        if (item.from !== 'user' && item.from !== 'app') return !!this.visiblePeer(viewerAccountId, item.from);
       }
-      return true;
+      if (!wall) return true;
+      // The app's notes, and what its tools were told and gave back, do not say whose words they hold.
+      if (item.type === 'tool_call') {
+        const own = !CHAT_TOOLS.some((t) => item.name.endsWith(`__${t}`));
+        if (own) ownCalls.add(item.callId);
+        else if (item.subagentOf) ownCalls.delete(item.subagentOf); // what that agent brings back may be an answer
+        return own;
+      }
+      if (item.type === 'tool_result') return ownCalls.has(item.callId);
+      return item.type !== 'note' && item.type !== 'error' && !(item.type === 'user_text' && item.from === 'app');
     });
     const anyHistory =
       !!srcSessionId ||
@@ -4132,12 +4175,12 @@ export class Engine {
     }
     const recentMessages = this.store
       .recentMessagesOf(chat.id, 12)
-      // What it has not read yet comes to it by itself.
-      .filter((m) => !(m.to === chat.id && m.status === 'queued') && this.visibleMessage(viewerAccountId, m))
+      .filter((m) => !(m.to === chat.id && m.status === 'queued') && !(m.parts && m.status === 'failed')) // a failed one lives on in parts
+      .filter((m) => !(wall && m.from === 'app' && !m.parts && !m.replyTo) && this.visibleMessage(viewerAccountId, m))
       .map((m) => ({
         from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
         kind: m.kind,
-        text: m.text,
+        text: m.parts ? this.visibleParts(viewerAccountId, m.parts).map((p) => p.text).join('') : m.text,
         at: m.at,
       }));
     const brief = buildHandoverBrief(
@@ -4165,7 +4208,7 @@ export class Engine {
     const { brief, briefSource: src } = this.store.handoff(chat.id) ?? {};
     if (!brief) return undefined;
     // Stored before its source was: good as long as no wall stands.
-    if (!src && [...this.chats.values()].every((c) => this.canChatsTalk(chat.accountId, c.accountId))) return brief;
+    if (!src && !this.hasWall(chat.accountId)) return brief;
     const account = this.accountOf(chat);
     const from = (src && this.accounts.get(src.fromAccountId)) ?? account;
     const read = (src && this.accountConfig(src.srcAccountId)) ?? from;
@@ -5511,7 +5554,7 @@ export class Engine {
     const r = this.runtime(caller.id);
     const { turn } = r;
     const asked = new Set<Id>();
-    const replies = await Promise.all(
+    const came = await Promise.all(
       args.asks.map(async (ask) => {
         let to: Chat | undefined;
         let rec: AskRec | undefined;
@@ -5533,7 +5576,8 @@ export class Engine {
         return { to, rec, text, isError: !!result.isError, held, answer: result.answer };
       }),
     );
-    const isError = replies.every((x) => x.isError);
+    const replies = came.map((x) => this.heldPart(caller, x));
+    const isError = replies.every((x) => x.isError || x.from);
     const plain = { text: replies.map((x) => x.text).join('\n\n'), isError };
     // The caller's turn was cut, or the app closes: it reads the answers this call held in its next turn.
     if (r.cut >= turn || r.stopping) {
@@ -5545,30 +5589,35 @@ export class Engine {
     if (!signal?.aborted) return { text: this.join(caller, replies, turn), isError };
     // The caller gave up on the call while others still worked: what it already held comes as messages, as the answers
     // of the tickets do.
-    for (const { to, rec, text, held, answer } of replies) {
-      if (to && held) this.deliver(caller, { text, from: to.id, waiter: null, messageId: answer ?? null, answerTo: rec });
+    for (const { to, rec, text, held, answer, from } of replies) {
+      if (to && held && this.unread(answer)) this.deliver(caller, { text, from: from ?? to.id, waiter: null, messageId: answer ?? null, answerTo: rec });
     }
     return plain;
   }
 
+  // Not by a later turn either.
+  private unread(answer: Id | undefined): boolean {
+    return !answer || this.store.getMessage(answer)?.status === 'queued';
+  }
+
   // The answers of several chats in one result. What does not fit in a Gemini chat's result goes into its turn as a
   // message, which its CLI does not cut; the result says so. `answer`: the stored message that the text holds.
-  private join(caller: Chat, parts: { to?: Chat; rec?: AskRec; text: string; answer?: Id }[], turn: number): string {
+  private join(caller: Chat, parts: { to?: Chat; rec?: AskRec; text: string; answer?: Id; from?: 'app' }[], turn: number): string {
     const read = ({ answer, text }: { answer?: Id; text: string }) => (this.handed(caller, answer, turn), text);
     if (this.accountOf(caller).provider !== 'gemini') return parts.map(read).join('\n\n');
     const size = (text: string) => Buffer.byteLength(text) + 2;
     const all = parts.map((p) => ({ ...p, note: `The reply from "${p.to?.name}" is too long for this result: it comes to you next, as a message of its own.` }));
     let room = GEMINI_RESULT_BYTES - all.reduce((sum, p) => sum + size(p.note), 0);
     const r = this.runtime(caller.id);
-    const texts = all.map(({ to, rec, text, note, answer }) => {
+    const texts = all.map(({ to, rec, text, note, answer, from }) => {
       const more = size(text) - size(note);
       if (!to || more <= room) {
         room -= more;
         return read({ answer, text });
       }
-      const d: Delivery = { text, from: to.id, waiter: null, messageId: answer ?? null, answerTo: rec };
+      const d: Delivery = { text, from: from ?? to.id, waiter: null, messageId: answer ?? null, answerTo: rec };
       if (this.goesIn(r)) {
-        this.transcript(caller.id, { type: 'user_text', text, from: to.id });
+        this.transcript(caller.id, { type: 'user_text', text, from: d.from });
         r.sentNow.push(d);
         r.proc!.sendNow(text);
       } else this.deliver(caller, d);
@@ -5688,18 +5737,24 @@ export class Engine {
         return { a, kept, result };
       }),
     );
-    const got = parts.flatMap(({ a, kept, result }) => (result ? [{ a, kept, result }] : []));
+    const got = parts.flatMap(({ a, kept, result }) => {
+      if (!result) return [];
+      const now = this.heldPart(caller, result);
+      const { from, ...held } = now;
+      return [{ a, from, result: held, kept: kept && from ? { ...kept, text: now.text, from, messageId: now.answer! } : kept }];
+    });
     // Its turn was cut meanwhile, or the app closes: it reads them in its next turn.
     const gone = r.cut >= turn || r.stopping;
     if (gone && !this.closing) this.restore(caller, got.map((x) => x.result.answer));
-    for (const { a, kept, result } of got) {
+    for (const { a, kept, result, from } of got) {
       if (gone || (!kept && !result.answer && !result.isError)) continue; // a ticket: its answer comes by itself
       // The caller gave up on this call: what it would have returned comes as a message, as a ticket's answer does.
-      if (signal?.aborted) this.deliver(caller, kept ?? { text: result.text, from: a.to, waiter: null, messageId: result.answer ?? null, answerTo: a });
-      else {
+      if (signal?.aborted) {
+        if (this.unread(result.answer)) this.deliver(caller, kept ?? { text: result.text, from: from ?? a.to, waiter: null, messageId: result.answer ?? null, answerTo: a });
+      } else {
         this.goesOn(caller.id, a);
         // The answer to a circle question can wait for this turn's result itself.
-        if (kept?.waiter) r.turnWaiters.push(kept.waiter);
+        if (kept?.waiter && !kept.waiter.done) r.turnWaiters.push(kept.waiter);
       }
     }
     const read = !gone && !signal?.aborted;
@@ -5709,7 +5764,7 @@ export class Engine {
       return result;
     }
     const name = (a: AskRec) => this.chats.get(a.to)?.name ?? a.to;
-    const answers = got.map(({ a, result }) => ({ to: this.chats.get(a.to), rec: a, answer: result.answer, text: `Your ask to "${name(a)}" returned:\n${result.text}` }));
+    const answers = got.map(({ a, result, from }) => ({ to: this.chats.get(a.to), rec: a, answer: result.answer, from, text: from ? result.text : `Your ask to "${name(a)}" returned:\n${result.text}` }));
     return { text: [sent, read ? this.join(caller, answers, turn) : answers.map((x) => x.text).join('\n\n')].join('\n\n') };
   }
 
@@ -7175,24 +7230,21 @@ export class Engine {
       this.saveChat(to);
     }
 
-    const names = team.map((c) => `"${c.name}"`).join(', ');
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
     const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
-    const line = (c: Chat) => {
+    const line = (c: Chat, also: Id[] = []): MessagePart[] => {
+      const about = [c.id, ...also];
       const rawLast = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
-      const last =
-        rawLast && (rawLast.from === 'user' || rawLast.from === 'app' || !!this.visiblePeer(to.accountId, rawLast.from))
-          ? rawLast
-          : undefined;
-      const open = (openAsks.get(c.id) ?? []).map((rec) => {
-        const m = this.store.getMessage(rec.messageId);
-        return `open ask ${quote(m?.text ?? '')} (${rec.from === to.id ? `ticket ${short(rec.id)}: its answer comes to you` : `still runs for "${from.name}": its answer goes there, so do not ask it again`})`;
-      });
+      const last = rawLast && (rawLast.from === 'user' || rawLast.from === 'app' || !!this.visiblePeer(to.accountId, rawLast.from)) ? rawLast : undefined;
       return [
-        `- "${c.name}" (${this.accountOf(c).name}, ${where(c)}${c.isCoder ? ', writes the code' : ''}, ${c.state})`,
-        last ? `last asked: ${quote(last.text)}` : 'not asked anything yet',
-        ...open,
-      ].join('; ');
+        { about, text: `\n- "${c.name}" (${this.accountOf(c).name}, ${where(c)}${c.isCoder ? ', writes the code' : ''}, ${c.state})` },
+        last ? { about: [...about, ...(this.chats.has(last.from) ? [last.from] : [])], text: `; last asked: ${quote(last.text)}` } : { about, text: '; not asked anything yet' },
+        ...(openAsks.get(c.id) ?? []).map((rec) => {
+          const m = this.store.getMessage(rec.messageId);
+          const goes = rec.from === to.id ? `ticket ${short(rec.id)}: its answer comes to you` : `still runs for "${from.name}": its answer goes there, so do not ask it again`;
+          return { about: [...about, from.id], text: `; open ask ${quote(m?.text ?? '')} (${goes})` };
+        }),
+      ];
     };
     const others = [...openAsks.keys()].flatMap((id) => {
       if (team.some((c) => c.id === id)) return [];
@@ -7209,37 +7261,35 @@ export class Engine {
     const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
     const report = this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
     if (team.length || job.length || others.length || merges.length) {
-      this.newMessage({
-        from: 'app',
-        to: to.id,
-        kind: 'note',
-        status: 'queued',
-        about: [from.id, ...team.map((c) => c.id), ...others.map((c) => c.id)],
-        text: [
-          `The user handed you the master role of "${from.name}".`,
-          ...(team.length
-            ? [
-                `You now manage these chats; they report to you, and "${from.name}" no longer directs them:\n${team.map(line).join('\n')}`,
-                `Give them work with ask; questions other chats had for "${from.name}" come to you.`,
-              ]
-            : []),
-          ...(others.length ? [`"${from.name}" also asked chats that it does not manage:\n${others.map(line).join('\n')}`] : []),
-          ...(merges.length ? [`You wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.`] : []),
-          ...(job.length ? [`The user asked "${from.name}":\n${job.join('\n')}`] : []),
-          ...(report ? [`Its last report: ${quote(report, 1000)}`] : []),
-          `Texts cut with … are whole in "${from.name}"'s chat. Continue the job from here.`,
-        ].join('\n'),
-      });
+      const any = team.map((c) => c.id);
+      const old = [from.id];
+      const parts: MessagePart[] = [
+        { about: old, text: `The user handed you the master role of "${from.name}".` },
+        { about: [], any, text: '\nYou now manage these chats; they report to you' },
+        { about: old, any, text: `, and "${from.name}" no longer directs them` },
+        { about: [], any, text: ':' },
+        ...team.flatMap((c) => line(c)),
+        { about: [], any, text: '\nGive them work with ask' },
+        { about: old, any, text: `; questions other chats had for "${from.name}" come to you` },
+        { about: [], any, text: '.' },
+        { about: old, any: others.map((c) => c.id), text: `\n"${from.name}" also asked chats that it does not manage:` },
+        ...others.flatMap((c) => line(c, old)),
+        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
+        ...(job.length ? [{ about: old, text: `\nThe user asked "${from.name}":\n${job.join('\n')}` }] : []),
+        ...(report ? [{ about: old, text: `\nIts last report: ${quote(report, 1000)}` }] : []),
+        { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
+      ];
+      const said = this.visibleParts(to.accountId, parts);
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
-    const note = (c: Chat, text: string): boolean => {
+    const note = (c: Chat, all: MessagePart[]): boolean => {
       const r = this.runtime(c.id);
-      if (!r.proc || !r.inTurn) {
-        this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, about: [to.id] });
-        return false;
-      }
+      const parts = this.visibleParts(c.accountId, all);
+      const text = parts.map((p) => p.text).join('').trim();
+      const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, parts });
+      if (!r.proc || !r.inTurn) return false;
       const now = `[Note from the app] ${text}`;
-      const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, about: [to.id] });
       this.transcript(c.id, { type: 'user_text', text: now, from: 'app' });
       r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
       r.proc.sendNow(now);
@@ -7247,11 +7297,18 @@ export class Engine {
     };
     // A child mid-turn learns now, so its report goes to the heir and not to the old master.
     for (const c of team) {
-      note(c, `The user handed the master role of "${from.name}" to "${to.name}". "${to.name}" manages you now: send your reports and answers to it, not to "${from.name}".`);
+      note(c, [
+        { about: [from.id, to.id], text: `The user handed the master role of "${from.name}" to "${to.name}". ` },
+        { about: [to.id], text: `"${to.name}" manages you now: send your reports and answers to it` },
+        { about: [from.id, to.id], text: `, not to "${from.name}"` },
+        { about: [to.id], text: '.' },
+      ]);
     }
-    const old =
-      `The user handed your master role to "${to.name}". ` +
-      (team.length ? `You no longer manage ${names}: do not ask or tell them anything about their work; "${to.name}" directs them now.` : `"${to.name}" takes your open questions.`);
+    const old: MessagePart[] = [
+      { about: [to.id], text: `The user handed your master role to "${to.name}". ` },
+      ...team.map((c) => ({ about: [c.id], text: `You no longer manage "${c.name}": do not ask or tell it anything about its work. ` })),
+      { about: [to.id], text: team.length ? `"${to.name}" directs them now.` : `"${to.name}" takes your open questions.` },
+    ];
     // The old master in a turn: the asks it waits on become tickets.
     if (note(from, old)) for (const rec of [...fr.outgoing]) this.ticket(rec);
   }

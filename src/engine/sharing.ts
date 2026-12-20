@@ -2047,6 +2047,10 @@ export type ApplySharingOutcome =
   | { ok: false; stale: true; freshPlan: SharingPlan; error: string }
   | { ok: false; stale: false; error: string };
 
+// Why a plan cannot be applied although nothing changed since the preview: the folder cannot be read or written safely.
+export const sharingBlocked = (plan: SharingPlan): string | null =>
+  plan.warnings.find((w) => w.reason === 'unreadable_manifest' || w.reason === 'missing_folder')?.message ?? null;
+
 // Executes the exact list from planSharing(), refusing without writing if disk changed in between.
 // Writes the manifest with a write-ahead `pending` record BEFORE mutating target files/links.
 // If any step throws, rolls back completed steps newest-first; if rollback also fails, `pending` stays on disk.
@@ -2066,10 +2070,8 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
       error: 'Files on disk changed since the preview. Review the updated list and apply again.',
     };
   }
-  const blocking = fresh.plan.warnings.find((w) => w.reason === 'unreadable_manifest' || w.reason === 'missing_folder');
-  if (blocking) {
-    return { ok: false, stale: false, error: blocking.message };
-  }
+  const blocked = sharingBlocked(fresh.plan);
+  if (blocked) return { ok: false, stale: false, error: blocked };
   if (!fresh.pending || !fresh.manifestDir) {
     return { ok: true, plan: fresh.plan };
   }
@@ -2095,7 +2097,7 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
       restoreManifest = () => (prev ? writeClaudeManifest(dir, prev) : fs.rmSync(path.join(dir, MANAGED_MANIFEST), { force: true }));
       writeClaudeManifest(dir, { ...(prev ?? { version: 1, choices: { settings: false, tools: false, sessions: false }, links: [], setAside: [] }), pending });
     } else {
-      if (!existsLstat(dir)) for (const sub of ['antigravity-cli', 'config']) createdDirs.push(...mkdirTracking(path.join(dir, '.gemini', sub)));
+      for (const sub of existsLstat(dir) ? ['config'] : ['antigravity-cli', 'config']) createdDirs.push(...mkdirTracking(path.join(dir, '.gemini', sub)));
       const prevState = readManagedManifestState(dir);
       const prev = prevState.status === 'ok' ? prevState.manifest : null;
       restoreManifest = () => (prev ? writeManagedManifest(dir, prev) : fs.rmSync(path.join(dir, '.gemini', 'config', MANAGED_MANIFEST), { force: true }));
