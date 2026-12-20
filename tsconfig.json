@@ -11,6 +11,6 @@
     "sourceMap": true,
     "types": ["node"]
   },
-  "include": ["src/shared", "src/engine", "src/main"],
+  "include": ["src/shared", "src/engine", "src/main", "src/orch"],
   "exclude": ["**/*.test.ts", "**/__fixtures__/**"]
 }

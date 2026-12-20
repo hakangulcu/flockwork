@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true, "rootDir": "." },
-  "include": ["src/shared", "src/engine", "src/main", "test"],
+  "include": ["src/shared", "src/engine", "src/main", "src/orch", "test"],
   "exclude": []
 }
