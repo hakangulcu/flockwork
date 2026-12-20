@@ -4,6 +4,7 @@ import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
+import { Modes } from '../../shared/modes.js';
 import type { ChatScreen } from './types.js';
 
 const require = createRequire(import.meta.url);
@@ -11,7 +12,6 @@ const require = createRequire(import.meta.url);
 // How much of what a CLI drew is kept, in characters. A CLI that draws on a screen of its own (Claude's "fullscreen")
 // needs only the last picture; else this is also what can be scrolled back to after a window opens.
 const KEEP = 1_000_000;
-const MODE = /\x1b\[\?([\d;]+)([hl])/g;
 
 // node-pty with its prebuilt binary. npm unpacks the small program it starts processes with without the right to run it.
 export function loadPty(): typeof import('node-pty') {
@@ -32,16 +32,13 @@ export function loadPty(): typeof import('node-pty') {
 export class Drawn {
   private parts: string[] = [];
   private size = 0;
-  private readonly modes = new Map<string, string>(); // the terminal's switches as last set: the mouse, the second screen
-  private tail = ''; // a switch may come in two pieces
+  private readonly modes = new Modes();
   whole = true;
 
   constructor(private readonly keep = KEEP) {}
 
   push(data: string): void {
-    const seen = this.tail + data;
-    for (const [, names, on] of seen.matchAll(MODE)) for (const name of names!.split(';')) this.modes.set(name, on!);
-    this.tail = /\x1b[^a-zA-Z]{0,30}$/.exec(seen.slice(-31))?.[0] ?? '';
+    this.modes.read(data);
     this.parts.push(data);
     this.size += data.length;
     if (this.size <= this.keep * 1.25) return;
@@ -53,8 +50,8 @@ export class Drawn {
 
   get text(): string {
     if (this.whole) return this.parts.join('');
-    this.modes.delete('2026'); // "hold the picture back": only for one frame
-    return `\x1bc${[...this.modes].map(([name, on]) => `\x1b[?${name}${on}`).join('')}${this.parts.join('')}`;
+    this.modes.set.delete('2026'); // "hold the picture back": only for one frame
+    return `\x1bc${[...this.modes.set].map(([name, on]) => `\x1b[?${name}${on}`).join('')}${this.parts.join('')}`;
   }
 }
 

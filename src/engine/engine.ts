@@ -6835,6 +6835,11 @@ export class Engine {
 
   /* ---------- window commands ---------- */
 
+  // The project the user once removed from this folder, if any: added again, it keeps its name and base branch.
+  removedProjectAt(folder: string): Project | undefined {
+    return [...this.removedProjects.values()].find((p) => real(p.repoPath) === real(folder));
+  }
+
   // from: the window that sent it.
   async handleCommand(cmd: WindowCommand, from?: Viewer): Promise<unknown> {
     switch (cmd.type) {
@@ -6848,10 +6853,10 @@ export class Engine {
         if (from) this.screens.close(cmd.chatId, from);
         return null;
       case 'type_screen':
-        this.screens.type(this.chat(cmd.chatId).id, String(cmd.data));
+        this.screens.type(this.chat(cmd.chatId).id, String(cmd.data), from);
         return null;
       case 'resize_screen':
-        this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows);
+        this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows, from, cmd.focus === true);
         return null;
       case 'set_own_screen':
         if (cmd.provider === 'local') return null;

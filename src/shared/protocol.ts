@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 27;
 
 /* ---------- basics ---------- */
 
@@ -628,7 +628,8 @@ export type EngineEvent =
   | { type: 'loop_brake'; on: boolean }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
-  | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number } }
+  // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.
+  | { type: 'screen'; chatId: Id; data: string; start?: { cols: number; rows: number }; size?: { cols: number; rows: number } }
   | { type: 'notify'; chatId: Id; title: string; body: string } // the window shows a Mac notification
   | { type: 'reply'; id: string; ok: true; data: unknown }
   | { type: 'reply'; id: string; ok: false; error: string };
@@ -691,7 +692,9 @@ export type WindowCommandBody =
   | { type: 'open_screen'; chatId: Id }
   | { type: 'close_screen'; chatId: Id }
   | { type: 'type_screen'; chatId: Id; data: string }
-  | { type: 'resize_screen'; chatId: Id; cols: number; rows: number }
+  // What this window has room for. The CLI takes it only while this window leads: see `size` of the 'screen' event.
+  // focus: the user turned to this screen, so it leads now.
+  | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
