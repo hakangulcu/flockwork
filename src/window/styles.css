@@ -277,6 +277,7 @@ pre.out{font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere
 .xn,.xw{margin-bottom:14px;line-height:1.5}.xw b{font-weight:600}.xw b::after{content:":"}.xn .st{display:inline-block}.xo{display:flex;gap:6px;flex-wrap:wrap}
 
 /* a chat as its terminal */
+.screen-box{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}.screen-hint{position:absolute;left:0;right:0;bottom:0;padding:6px 14px;background:var(--needbg);color:var(--need);font-size:12px;pointer-events:none}
 .screen{flex:1;min-height:0;overflow:hidden;background:#121212;padding:6px 4px 6px 12px}.screen p{color:#9d9d9d}
 .agents{display:flex;flex-direction:column;padding:6px 0}
 .ag{display:grid;grid-template-columns:auto minmax(0,auto) fit-content(40%) minmax(max-content,1fr);gap:1px 8px;align-items:center;flex:none;width:100%;padding:7px 14px 7px calc(14px + var(--d)*18px)}.ag:hover{background:var(--hover)}

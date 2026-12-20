@@ -6,10 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { appError, oneLine } from '../shared/clean.js';
+import { IN_CHAT, dataDirOf } from '../shared/orch.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
 import type { Adapters } from './adapters/types.js';
 import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
+import { openDoor, type Door } from './door.js';
 import { Engine } from './engine.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { parseOrigins, startServer } from './server.js';
@@ -21,8 +23,9 @@ const log = (line: string): void => {
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
+  process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
-  const dataDir = path.resolve(process.env.ORCHESTRATOR_DATA_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator'));
+  const dataDir = dataDirOf(process.env);
   mkdirSync(dataDir, { recursive: true });
   // One engine per data folder, checked before anything is opened or printed.
   const lock = acquireLock(dataDir);
@@ -71,6 +74,11 @@ async function main(): Promise<void> {
   process.stdout.write(JSON.stringify(ready) + '\n');
   log(`data in ${dataDir}; ${accounts.length} account(s)`);
   void engine.probeAccounts();
+  let door: Door | null = null; // the app works without it
+  openDoor({ engine, dataDir, log }).then(
+    (opened) => (door = opened),
+    (err: unknown) => log(`the orch command cannot be used: ${appError(err)}`),
+  );
 
   // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
   let closing = false;
@@ -85,6 +93,7 @@ async function main(): Promise<void> {
       process.exit(1);
     }, 8_000).unref();
     try {
+      void door?.close(); // first: what a terminal then says is that the app quit
       await engine.shutdown();
       await server.close();
       store.close();
