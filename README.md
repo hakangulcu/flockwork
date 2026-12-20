@@ -195,8 +195,8 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **Nothing is lost.** A message counts as delivered once a turn of the chat has read it. What waits when you stop a chat
   or quit, or when a chat or the app crashes, goes in front of the chat's next turn; nothing starts by itself, and the
   card says how many messages wait. A message sent into a turn that died comes again: rather twice than never.
-- **Account limits.** When a limit resets you get one notification that names the chats with work waiting. Gemini does
-  not say when a limit resets: a chat with work waiting tries again every 5 minutes.
+- **Account limits.** When a limit resets you get one notification that names the chats with work waiting. When a
+  reset time is not known, a chat with work waiting tries again every 5 minutes.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI
@@ -210,7 +210,7 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   their next turn. The task stays open until you finish it. Only commits made on the task's branch count: work that came in
   by a fast-forward from another local branch is not seen once merged elsewhere.
 - **No built-in spend limits.** Chats can ask each other and keep working until you stop them. Watch the map and use Stop.
-  The status bar shows each Claude account's limits once its CLI reports them.
+  The status bar shows each account's limits once its CLI reports them.
 - **Two chats that go in circles.** When two chats have written to each other 20 times without a word from you, the next
   message waits and you are asked whether they go on, in Auto too. Allow sends it and gives them another 20; after Deny they
   finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write

@@ -295,20 +295,20 @@ export function modelLabelOf(id: string, models: ModelInfo[]): string {
 }
 
 // An account's limits for the status bar: the windows it reports, and when it last did.
-export function limitsText(account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
+export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
   const parts = [
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
   ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
-  // reported false: the account's CLI reports no limits at all (agy); an older engine says nothing, so go by provider.
-  if (l?.reported === false || (!l && account.provider === 'gemini')) return { parts: [], asOf: null, none: 'limits not reported' };
-  // No reading yet: Claude reports its limits with a chat's turn. A reading without these windows: not reported.
+  // reported false: the account's CLI cannot report limits at all.
+  if (l?.reported === false) return { parts: [], asOf: null, none: 'limits not reported' };
+  // No reading yet: wait for the first answer. A reading without these windows: not reported.
   if (!l) return { parts, asOf: null, none: 'limit not known yet' };
   if (!parts.length) return { parts, asOf: null, none: 'limits not reported' };
-  // The engine keeps the last reading across restarts, with its time: one no chat has refreshed for a while
+  // The engine keeps the last reading across restarts, with its time: one not refreshed for a while
   // (often from an earlier run) says when it is from.
-  const old = !!l && now - Date.parse(l.updatedAt) > 15 * MIN;
-  return { parts, asOf: old ? l!.updatedAt : null, none: null };
+  const old = now - Date.parse(l.updatedAt) > 15 * MIN;
+  return { parts, asOf: old ? l.updatedAt : null, none: null };
 }
 
 // The state as it is once a project is removed: its chats only name old messages, and a chat of another project that
