@@ -143,6 +143,18 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     seen.add(id);
     const account = input.accounts.get(id);
     if (!account) continue;
+    // Skip a Gemini sibling signed into the same Google email: it shares the same exhausted upstream limit.
+    // Never skip Claude accounts by email alone (one email can belong to separate company and personal organisations).
+    if (
+      currentAccount &&
+      currentAccount.provider === 'gemini' &&
+      account.provider === 'gemini' &&
+      currentAccount.email &&
+      account.email &&
+      account.email.toLowerCase() === currentAccount.email.toLowerCase()
+    ) {
+      continue;
+    }
     if (accountRefusal(input.rules, account)) continue;
     if (input.cannotRun(account)) continue;
     const lim = input.limits.get(id);

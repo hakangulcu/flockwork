@@ -13,6 +13,7 @@ export interface InstructionsInput {
   coder: Chat | undefined;
   mayPublish: boolean;
   rulesText: string;
+  realHome?: string;
 }
 
 // The tools' arguments, for Gemini: agy otherwise reads the tools' schema files (and looks for an instructions file
@@ -98,6 +99,9 @@ export function buildInstructions(i: InstructionsInput): string {
     i.account.provider === 'gemini'
       ? `Call them directly with these arguments; there is no need to read their schema files or look for other instructions first: ${TOOL_SIGNATURES}; asks is a list of {chat, message, reason, summary}. ` +
         'Your CLI runs the calls of one step one after another, so a second ask starts only when the first has its answer: to ask several chats at the same time, make one ask_many call.'
+      : '',
+    i.account.provider === 'gemini' && i.account.configDir && i.realHome
+      ? `The user's real home directory is ${i.realHome}: use absolute paths under ${i.realHome} rather than ~ in file tools (shell commands run with HOME=${i.realHome}, except inside the sandbox where HOME is the account folder).`
       : '',
     LADDER,
     'A chat the user stopped starts again only on the user\'s word: when they write to it, or when they tell you to use it, and you then ask or tell it.',

@@ -92,6 +92,23 @@ describe('demo engine account commands', () => {
       const restored = (await engine.send({ type: 'restore_account', accountId: added.id })) as { id: string; configDir: string };
       expect(restored.id).toBe(added.id);
       expect(restored.configDir).toBe(added.configDir);
+
+      // Adding a second Gemini account works in demo mode, emits an ephemeral auth_url, gets a distinct look, and restores cleanly.
+      const gemAdded = (await engine.send({ type: 'add_account', provider: 'gemini', name: 'Gemini Personal', shareSettings: true, signIn: true })) as {
+        id: string;
+        configDir: string;
+        look: { color: string; icon: string };
+        auth?: { kind: string } | null;
+      };
+      expect(gemAdded.configDir).toBe('/Users/demo/.gemini-personal');
+      expect(gemAdded.auth?.kind).toBe('signing_in');
+      expect(gemAdded.look.color).not.toBe('green');
+      expect(events.some((e) => e.type === 'auth_url' && e.accountId === gemAdded.id && e.url.startsWith('https://'))).toBe(true);
+      await engine.send({ type: 'cancel_account_auth', accountId: gemAdded.id });
+      await engine.send({ type: 'remove_account', accountId: gemAdded.id });
+      const gemRestored = (await engine.send({ type: 'restore_account', accountId: gemAdded.id })) as { id: string; configDir: string };
+      expect(gemRestored).toMatchObject({ id: gemAdded.id, configDir: '/Users/demo/.gemini-personal' });
+      await expect(engine.send({ type: 'send_message' } as never)).rejects.toThrow('Unknown command "send_message".');
     } finally {
       off();
       engine.close();

@@ -28,3 +28,11 @@ export function claudeAccountSlug(name: string): string {
   const stripped = trimmed.replace(/^claude[\s-]+/i, '').trim();
   return slug(stripped || trimmed);
 }
+
+// The suffix for a new Gemini account folder (~/.gemini-<slug>): strips a leading "Gemini " so "Gemini Personal"
+// becomes "personal", not "gemini-personal".
+export function geminiAccountSlug(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^gemini[\s-]+/i, '').trim();
+  return slug(stripped || trimmed);
+}

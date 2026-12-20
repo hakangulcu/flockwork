@@ -46,6 +46,24 @@ export function expandHome(p: string, home: string = os.homedir()): string {
   return p;
 }
 
+// Resolves symlinks and exact on-disk letter case (realpathSync.native on macOS APFS).
+// When the target does not exist yet, resolves its parent so /var vs /private/var and parent case match.
+export function realPath(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    const parent = path.dirname(p);
+    if (parent !== p) {
+      try {
+        return path.join(fs.realpathSync.native(parent), path.basename(p));
+      } catch {
+        // fall through
+      }
+    }
+    return p;
+  }
+}
+
 // Drops the variables a parent Claude Code session sets (CLAUDECODE, CLAUDE_CODE_*): a chat or probe started from an
 // engine that runs inside one would otherwise take that session's settings. CLAUDE_CONFIG_DIR is the account's, kept.
 export function dropClaudeCodeVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -241,9 +259,13 @@ const KILLED_WAIT_MS = 1_000;
 // descendant by pid), never to a group whose leader is not the CLI or below it. What is in the CLI's group counts as below
 // it: the CLI itself, or the shell of a user's command, may have ended before what it started.
 async function processTree(root: number): Promise<Tree> {
-  const listing = await new Promise<string>((resolve) =>
-    execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout)),
-  );
+  const listing = await new Promise<string>((resolve) => {
+    try {
+      execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout));
+    } catch {
+      resolve('');
+    }
+  });
   const below = new Map<number, { pid: number; pgid: number }[]>();
   const add = (parent: number, p: { pid: number; pgid: number }) => below.set(parent, [...(below.get(parent) ?? []), p]);
   for (const line of listing.split('\n')) {
@@ -319,11 +341,15 @@ export async function killTree(child: Root, graceMs = 1_000): Promise<void> {
 // When a process started, as ps prints it: with the pid it names one process, as pids are used again. The same text
 // whatever the user's language and time zone. Null when there is no such process.
 export function processStart(pid: number): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (err, stdout) =>
-      resolve(err ? null : stdout.trim() || null),
-    ),
-  );
+  return new Promise((resolve) => {
+    try {
+      execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (err, stdout) =>
+        resolve(err ? null : stdout.trim() || null),
+      );
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 function trySignal(target: number, signal: NodeJS.Signals): void {

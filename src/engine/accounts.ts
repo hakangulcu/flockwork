@@ -3,11 +3,14 @@
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
 // It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, Provider, RemovedAccount } from '../shared/protocol.js';
-import { expandHome } from './adapters/common.js';
+import { expandHome, realPath } from './adapters/common.js';
+import { GEMINI_HOOK_DIRS, GEMINI_SHARED_DIRS, readManagedManifestState, syncSecondaryGeminiConfig, writeManagedManifest } from './adapters/gemini-common.js';
 import { nameKey } from './letters.js';
+
+export { realPath };
 
 // Shared items symlinked into ~/.claude when creating a new Claude account with "share settings" on.
 // Never symlink projects/, history.jsonl, or .claude.json (auto-memory prompts and auth/trust desync).
@@ -32,6 +35,10 @@ const isDir = (p: string): boolean => {
 const holdsClaudeConfig = (dir: string): boolean =>
   ['.claude.json', 'settings.json', '.credentials.json', 'projects'].some((f) => existsSync(path.join(dir, f)));
 
+// A folder holds a Gemini (agy) config when it is an agy HOME containing .gemini/antigravity-cli or .gemini/config.
+const holdsGeminiConfig = (dir: string): boolean =>
+  ['antigravity-cli', 'config'].some((f) => isDir(path.join(dir, '.gemini', f)));
+
 const findOnPath = (bin: string, pathEnv: string): string | null => {
   for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
     const p = path.join(dir, bin);
@@ -47,13 +54,38 @@ const cliFound = (bin: string, home: string, pathEnv: string): boolean =>
 // An account's look when accounts.json gives none: by provider and folder, so an account keeps its look
 // whatever else the file lists.
 export function defaultLook(provider: Provider, configDir: string | null): Account['look'] {
-  if (provider === 'gemini') return { color: 'green', icon: 'star' };
+  if (provider === 'gemini') {
+    if (!configDir) return { color: 'green', icon: 'star' };
+    const base = path.basename(configDir).toLowerCase();
+    if (base === '.gemini-personal') return { color: 'teal', icon: 'diamond' };
+    const others: Account['look']['color'][] = ['teal', 'purple', 'gray'];
+    const hash = [...base].reduce((n, ch) => n + ch.charCodeAt(0), 0);
+    return { color: others[hash % others.length]!, icon: 'diamond' };
+  }
   if (!configDir) return { color: 'blue', icon: 'briefcase' };
   const base = path.basename(configDir).toLowerCase();
   if (base === '.claude-personal') return { color: 'orange', icon: 'person' };
   const others: Account['look']['color'][] = ['purple', 'gray'];
   const hash = [...base].reduce((n, ch) => n + ch.charCodeAt(0), 0);
   return { color: others[hash % others.length]!, icon: 'circle' };
+}
+
+// Picks a distinct look for a newly added secondary account, preferring unused colours across existing accounts.
+export function pickNewAccountLook(
+  provider: Provider,
+  configDir: string | null,
+  existing: readonly Pick<AccountEntry, 'look'>[],
+): Account['look'] {
+  const base = defaultLook(provider, configDir);
+  if (!configDir) return base;
+  const used = new Set(existing.map((a) => a.look.color));
+  if (!used.has(base.color)) return base;
+  const palette: Account['look']['color'][] =
+    provider === 'gemini'
+      ? ['teal', 'purple', 'orange', 'blue', 'green', 'gray']
+      : ['orange', 'purple', 'teal', 'blue', 'green', 'gray'];
+  const free = palette.find((c) => !used.has(c));
+  return free ? { ...base, color: free } : base;
 }
 
 export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
@@ -73,6 +105,13 @@ export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
     found.push({ name: `Claude ${label}`, provider: 'claude', configDir: dir });
   }
   if (cliFound('agy', home, pathEnv)) found.push({ name: 'Gemini', provider: 'gemini', configDir: null });
+  for (const name of names) {
+    const m = /^\.gemini-(.+)$/.exec(name);
+    const dir = path.join(home, name);
+    if (!m || !isDir(dir) || !holdsGeminiConfig(dir)) continue;
+    const label = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
+    found.push({ name: `Gemini ${label}`, provider: 'gemini', configDir: dir });
+  }
   return found.map((a) => ({ ...a, look: defaultLook(a.provider, a.configDir) }));
 }
 
@@ -80,37 +119,21 @@ export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>):
   return `${entry.provider}:${entry.configDir ?? ''}`;
 }
 
-// Resolves symlinks and exact on-disk letter case (realpathSync.native on macOS APFS).
-// When the target does not exist yet, resolves its parent so /var vs /private/var and parent case match.
-export function realPath(p: string): string {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    const parent = path.dirname(p);
-    if (parent !== p) {
-      try {
-        return path.join(realpathSync.native(parent), path.basename(p));
-      } catch {
-        // fall through
-      }
-    }
-    return p;
-  }
-}
-
 // Canonical key for matching an account regardless of "~", trailing slashes, symlinks, or macOS letter case.
 export function normalizedAccountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): string {
-  if (entry.provider === 'gemini') return 'gemini:';
   const full = entry.configDir ? realPath(path.resolve(expandHome(entry.configDir, home))) : null;
+  if (entry.provider === 'gemini') {
+    const norm = full === realPath(path.resolve(home)) ? null : full;
+    return `gemini:${norm ?? ''}`;
+  }
   const norm = full === realPath(path.join(home, '.claude')) ? null : full;
   return `${entry.provider}:${norm ?? ''}`;
 }
 
-// The same account whatever way accounts.json spells its folder: "~/.claude-personal", the full path, or ~/.claude
-// for the default one. Gemini has one account: agy keeps its own sign-in.
+// The same account whatever way accounts.json spells its folder: "~/.claude-personal" / "~/.gemini-personal",
+// the full path, or the CLI's default home (~/.claude for Claude, ~ for Gemini).
 export function sameAccount(a: Pick<AccountEntry, 'provider' | 'configDir'>, b: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): boolean {
   if (a.provider !== b.provider) return false;
-  if (a.provider === 'gemini') return true;
   return normalizedAccountKey(a, home) === normalizedAccountKey(b, home);
 }
 
@@ -194,6 +217,78 @@ export function createClaudeAccountFolder(
   return { created: true, configDir: full };
 }
 
+// Creates a new Gemini account folder at `dir` (0700, used as agy's HOME), never overwriting anything that already exists.
+// If `dir` already exists, it is used only when it already holds a Gemini config, nothing in it is changed,
+// and its real on-disk path is returned as `configDir`.
+// Never links single files (agy rewrites via temp+rename), never links settings.json or credentials, and always applies hooks.
+export function createGeminiAccountFolder(
+  dir: string,
+  home: string,
+  shareSettings: boolean,
+  ops: { mkdir?: typeof mkdirSync; symlink?: typeof symlinkSync } = {},
+): { created: boolean; configDir: string } {
+  const mkdir = ops.mkdir ?? mkdirSync;
+  const symlink = ops.symlink ?? symlinkSync;
+  const full = path.resolve(expandHome(dir, home));
+  const label = full.startsWith(home + path.sep) ? `~/${full.slice(home.length + 1)}` : full;
+  if (realPath(full) === realPath(path.join(home, '.gemini'))) {
+    throw new Error('Cannot use ~/.gemini as a Gemini account folder: configDir is agy\'s HOME (use ~/.gemini-<name> instead).');
+  }
+  if (realPath(full) === realPath(path.resolve(home))) {
+    throw new Error('Cannot create a secondary Gemini account directly in your home folder.');
+  }
+  let exists = false;
+  try {
+    lstatSync(full);
+    exists = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (exists) {
+    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
+    if (!holdsGeminiConfig(full)) throw new Error(`${label} already exists and is not a Gemini config folder.`);
+    const realDir = realPath(full);
+    const existingManifest = readManagedManifestState(realDir);
+    if (existingManifest.status === 'missing') {
+      writeManagedManifest(realDir, { shareSettings, hashes: {} });
+    } else if (existingManifest.status === 'ok' && existingManifest.manifest.shareSettings !== shareSettings) {
+      writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings });
+    }
+    return { created: false, configDir: realDir };
+  }
+  mkdir(full, { mode: 0o700 });
+  try {
+    const dotGemini = path.join(full, '.gemini');
+    mkdir(dotGemini, { mode: 0o700 });
+    mkdir(path.join(dotGemini, 'antigravity-cli'), { mode: 0o700 });
+    mkdir(path.join(dotGemini, 'config'), { mode: 0o700 });
+
+    const sourceRoot = path.join(home, '.gemini');
+    const linkDir = (rel: string) => {
+      const src = path.join(sourceRoot, rel);
+      const dst = path.join(dotGemini, rel);
+      if (!isDir(src) || existsSync(dst)) return;
+      mkdir(path.dirname(dst), { recursive: true, mode: 0o700 });
+      symlink(src, dst);
+    };
+    // Hooks always apply regardless of shareSettings.
+    for (const rel of GEMINI_HOOK_DIRS) linkDir(rel);
+    if (shareSettings) {
+      for (const rel of GEMINI_SHARED_DIRS) linkDir(rel);
+    }
+    writeManagedManifest(full, { shareSettings, hashes: {} });
+    syncSecondaryGeminiConfig({ configDir: full }, home);
+  } catch (err) {
+    try {
+      rmSync(full, { recursive: true, force: true });
+    } catch {
+      // keep the original error
+    }
+    throw err;
+  }
+  return { created: true, configDir: full };
+}
+
 // Reads accounts.json and adds the accounts found on this Mac that it does not list yet (and writes it back if it
 // added any, or if there was none). Entries and fields the user wrote stay as they are; hiddenKeys keeps removed
 // accounts from being re-added by detection.
@@ -202,11 +297,17 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   const had = existsSync(file);
   const raw: unknown = had ? readJson(file) : [];
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
+  const defaultGeminiDot = realPath(path.join(home, '.gemini'));
   const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
     if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini')) {
       throw new Error(`${file}: entry ${i} needs a name and a provider ("claude" or "gemini")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;
+    if (a.provider === 'gemini' && configDir && realPath(path.resolve(expandHome(configDir, home))) === defaultGeminiDot) {
+      throw new Error(
+        `${file}: entry ${i} ("${a.name}") sets configDir to ~/.gemini. For Gemini, configDir is agy's HOME folder: use null for the default account or "~/.gemini-<name>" for another account.`,
+      );
+    }
     return { name: a.name, provider: a.provider, configDir, look: a.look ?? defaultLook(a.provider, configDir) };
   });
   const added = detectAccounts(home, pathEnv).filter(

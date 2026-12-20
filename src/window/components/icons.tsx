@@ -17,6 +17,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   star: <path d="M8 1.5c.6 4.1 2.4 5.9 6.5 6.5-4.1.6-5.9 2.4-6.5 6.5-.6-4.1-2.4-5.9-6.5-6.5 4.1-.6 5.9-2.4 6.5-6.5Z" />,
+  diamond: <path d="M8 1.8 14.2 8 8 14.2 1.8 8Z" />,
   circle: <circle cx="8" cy="8" r="5.5" />,
   branch: (
     <>
@@ -37,17 +38,32 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
-// "Claude Work" reads as "Work" where space is short; other names stay whole.
-export const shortName = (a: Account) => (a.name.startsWith('Claude ') ? a.name.slice(7) : a.name);
+const stripProvider = (name: string): { prefix: 'Claude' | 'Gemini' | null; rest: string } => {
+  if (name.startsWith('Claude ')) return { prefix: 'Claude', rest: name.slice(7).trim() };
+  if (name.startsWith('Gemini ')) return { prefix: 'Gemini', rest: name.slice(7).trim() };
+  return { prefix: null, rest: name };
+};
+
+// "Claude Work" -> "Work" and "Gemini Personal" -> "Personal" where space is short,
+// unless the suffix has no letters (e.g. "Gemini 2" -> "Gem 2") or collides with another account.
+export function shortName(a: Pick<Account, 'id' | 'name'>, all?: readonly Pick<Account, 'id' | 'name'>[]): string {
+  const { prefix, rest } = stripProvider(a.name);
+  if (!prefix || !rest) return a.name;
+  if (!/\p{L}/u.test(rest)) return prefix === 'Gemini' ? `Gem ${rest}` : a.name;
+  if (all && all.some((o) => o.id !== a.id && stripProvider(o.name).rest.toLowerCase() === rest.toLowerCase())) {
+    return prefix === 'Gemini' ? `Gem ${rest}` : a.name;
+  }
+  return rest;
+}
 
 export const accColor = (a: Account) => COLORS[a.look.color];
 
 // The account in words, with its icon and colour.
-export function Own({ account, full }: { account: Account; full?: boolean }) {
+export function Own({ account, full, all }: { account: Account; full?: boolean; all?: readonly Pick<Account, 'id' | 'name'>[] }) {
   return (
     <span className="own" style={{ '--c': accColor(account) } as React.CSSProperties}>
       <Icon name={account.look.icon} />
-      {full ? account.name : shortName(account)}
+      {full ? account.name : shortName(account, all)}
     </span>
   );
 }

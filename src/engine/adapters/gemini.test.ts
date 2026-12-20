@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createGeminiAccountFolder } from '../accounts.js';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
+import { geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
+import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
-import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
+import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
 import { git, makeRepo } from '../../../test/engine/harness.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
@@ -690,5 +695,593 @@ describe('gemini adapter', () => {
     // Only an agy that does not know `usage` or `--json` returns 'unsupported'.
     expect(await setup({ usageFail: "error: unknown command 'usage'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
     expect(await setup({ usageFail: "error: unknown option '--json'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
+  });
+
+  it('isolates two Gemini accounts side by side across probe, limits, auth, chats, import and transcripts, and passes geminiEnv on every agy spawn', async () => {
+    const home = tempDir();
+    const secondHome = path.join(home, '.gemini-second');
+    fs.mkdirSync(path.join(home, '.gemini/antigravity-cli/brain/s1/.system_generated/logs'), { recursive: true });
+    fs.mkdirSync(path.join(secondHome, '.gemini/antigravity-cli/brain/s2/.system_generated/logs'), { recursive: true });
+    fs.writeFileSync(
+      logOf(path.join(home, '.gemini/antigravity-cli/brain'), 's1'),
+      JSON.stringify({ type: 'USER_INPUT', content: 'from account 1', created_at: '2026-12-20T10:00:00Z' }) + '\n',
+    );
+    fs.writeFileSync(
+      logOf(path.join(secondHome, '.gemini/antigravity-cli/brain'), 's2'),
+      JSON.stringify({ type: 'USER_INPUT', content: 'from account 2', created_at: '2026-12-20T10:00:00Z' }) + '\n',
+    );
+
+    const acc1 = { ...account('gemini'), id: 'gem-1', name: 'Gemini', configDir: null };
+    const acc2 = { ...account('gemini'), id: 'gem-2', name: 'Gemini Second', configDir: secondHome };
+
+    const { adapter, start, records } = setup(
+      {
+        loginStatus: 'Signed in as one@example.com (Google OAuth).',
+        modelsOutput: 'gemini-4-neon-high\tGemini 4 Neon (High)\n',
+        tier: 'Tier One',
+        usage: { status: 'SUCCESS', command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.9 }, { id: 'gemini-weekly', remaining_fraction: 0.8 }] }] } } },
+        sessions: [{ sessionId: 's1', cwd: home, title: 'Chat One', updatedAt: '2026-12-20T10:00:00Z' }],
+        byHome: {
+          [secondHome]: {
+            loginStatus: 'Signed in as two@example.com (Google OAuth).',
+            modelsOutput: 'gemini-4-carbon-low\tGemini 4 Carbon (Low)\n',
+            tier: 'Tier Two',
+            usage: { status: 'SUCCESS', command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.2 }, { id: 'gemini-weekly', remaining_fraction: 0.4 }] }] } } },
+            sessions: [{ sessionId: 's2', cwd: home, title: 'Chat Two', updatedAt: '2026-12-20T11:00:00Z' }],
+          },
+        },
+      },
+      { home },
+    );
+
+    const [p1, p2] = await Promise.all([adapter.probe(acc1), adapter.probe(acc2)]);
+    expect(p1.email).toBe('one@example.com');
+    expect(p2.email).toBe('two@example.com');
+    expect(p1.models.map((m) => m.id)).toEqual(['gemini-4-neon']);
+    expect(p2.models.map((m) => m.id)).toEqual(['gemini-4-carbon']);
+
+    expect(await adapter.readLimits!(acc1)).toEqual({ fiveHour: { usedPct: 10, resetsAt: null }, weekly: { usedPct: 20, resetsAt: null } });
+    expect(await adapter.readLimits!(acc2)).toEqual({ fiveHour: { usedPct: 80, resetsAt: null }, weekly: { usedPct: 60, resetsAt: null } });
+
+    const c1 = await start({ account: acc1, model: 'gemini-4-neon', effort: 'high' });
+    const c2 = await start({ account: acc2, model: 'gemini-4-carbon', effort: 'low' });
+    expect(c1.provider).toBe('gemini');
+    expect(c2.provider).toBe('gemini');
+    // Plan/tier does not bleed between accounts.
+    expect((await adapter.probe(acc1)).plan).toBe('Tier One');
+    expect((await adapter.probe(acc2)).plan).toBe('Tier Two');
+
+    expect((await adapter.listExisting(acc1)).map((c) => c.sessionId)).toEqual(['s1']);
+    expect((await adapter.listExisting(acc2)).map((c) => c.sessionId)).toEqual(['s2']);
+    expect((await adapter.readTranscript!(acc1, 's1', home))?.userPrompts).toEqual(['from account 1']);
+    expect((await adapter.readTranscript!(acc2, 's2', home))?.userPrompts).toEqual(['from account 2']);
+
+    const signInProc = await adapter.signIn!(acc2);
+    await signInProc.done;
+    await adapter.signOut!(acc2);
+
+    // Every secondary-account spawn got HOME=secondHome and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true (never set on primary);
+    // ACP starts WITHOUT --settings and with ZDOTDIR=secondHome.
+    const starts = records().filter((r) => r.kind === 'start');
+    const secondaryStarts = starts.filter((r) => r.home === secondHome);
+    expect(secondaryStarts.length).toBeGreaterThanOrEqual(6);
+    for (const s of secondaryStarts) expect(s.forceFileTokenStorage).toBe('true');
+    const primaryStarts = starts.filter((r) => r.home !== secondHome && r.args[0] !== '--version');
+    expect(primaryStarts.length).toBeGreaterThanOrEqual(3);
+    for (const s of primaryStarts) expect(s.forceFileTokenStorage).toBeNull();
+    const acp2 = starts.find((r) => r.args[0] === 'acp' && r.home === secondHome && r.zdotdir === secondHome);
+    expect(acp2).toMatchObject({
+      args: ['acp'],
+      home: secondHome,
+      zdotdir: secondHome,
+      bashenv: process.env.BASH_ENV ?? null,
+      gitConfigGlobal: process.env.GIT_CONFIG_GLOBAL ?? null,
+      forceFileTokenStorage: 'true',
+      realHome: home,
+    });
+    expect(starts.some((r) => r.args[0] === 'login' && !r.args.includes('--status') && r.home === secondHome)).toBe(true);
+    expect(starts.some((r) => r.args[0] === 'logout' && r.home === secondHome)).toBe(true);
+    expect(starts.some((r) => r.args[0] === 'usage' && r.home === secondHome)).toBe(true);
+
+    // Typed SessionLoadError ONLY when session/load rejects (NOT on crash/setOption failure).
+    const loadFail = setup({ loadFail: 'conversation not found' });
+    let loadErr: unknown;
+    try {
+      await loadFail.start({ resumeSessionId: 'missing-sid' });
+    } catch (e) {
+      loadErr = e;
+    }
+    expect(isSessionLoadError(loadErr)).toBe(true);
+    const badModel = setup({ configOptions: [select('model', 'gemini-4-neon', ['gemini-4-neon']), select('mode', 'auto', ['default', 'auto'])] });
+    let modelErr: unknown;
+    try {
+      await badModel.start({ model: 'nonexistent-model' });
+    } catch (e) {
+      modelErr = e;
+    }
+    expect(modelErr).toBeInstanceOf(Error);
+    expect(isSessionLoadError(modelErr)).toBe(false);
+
+    // Fake mirrors real agy 1.6.1: `agy acp --settings <file>` fails immediately with exit 1 ("Usage: agy acp").
+    const badSc = scenario(tempDir(), {});
+    let badExit: number | null = null;
+    try {
+      execFileSync(process.execPath, [FAKE_AGY, badSc.file, 'acp', '--settings', '/dev/null'], { stdio: 'pipe' });
+    } catch (e: any) {
+      badExit = e.status;
+      expect(String(e.stderr)).toContain('Usage: agy acp');
+    }
+    expect(badExit).toBe(1);
+
+    // Structural guard: fails if ANY agy spawn across gemini*.ts bypasses envFor()/geminiEnv() (except binary --version).
+    const adapterDir = fileURLToPath(new URL('.', import.meta.url));
+    const geminiFiles = fs.readdirSync(adapterDir).filter((f) => /^gemini.*\.ts$/.test(f) && !f.endsWith('.test.ts') && f !== 'gemini-common.ts');
+    let checkedSpawns = 0;
+    for (const file of geminiFiles) {
+      const src = fs.readFileSync(path.join(adapterDir, file), 'utf8');
+      for (const m of src.matchAll(/\b(runCommand|runAuthCommand|startAuthPty|spawnPty|spawnAcp|spawn|execFile|execFileSync)\s*\(/g)) {
+        const idx = m.index!;
+        const call = src.slice(idx, idx + 260);
+        // Ignore helper definitions, imports, and non-agy spawns (binary --version).
+        if (/^(import |export )/.test(src.slice(Math.max(0, idx - 40), idx))) continue;
+        if (call.includes("'--version'")) continue;
+        if (file === 'gemini.ts' && call.startsWith('spawnAcp(') && call.includes('env: NodeJS.ProcessEnv')) continue;
+        if (file === 'gemini.ts' && call.startsWith('spawn(agy,')) continue; // inside spawnAcp(agy, ..., env)
+        checkedSpawns++;
+        const before = src.slice(Math.max(0, idx - 600), idx);
+        const usesHelper = /\benvFor\s*\(/.test(call) || (/\benv\b/.test(call) && /\benv\s*=\s*(?:\{\s*\.\.\.)?envFor\s*\(/.test(before));
+        expect(usesHelper, `${file}: agy spawn must get env from envFor(): ${call.slice(0, 120)}`).toBe(true);
+      }
+    }
+    expect(checkedSpawns).toBeGreaterThanOrEqual(8);
+  });
+
+  it('syncs protections into secondary settings.json (also when sharing is unticked), removes withdrawn primary rules, checks whole hook entries, and fails closed', async () => {
+    const home = tempDir();
+    fs.mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini/config/hooks'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini/config/plugins'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.gemini/config/hooks/guard.sh'), '#!/bin/sh\necho ok\n', { mode: 0o700 });
+    fs.writeFileSync(
+      path.join(home, '.gemini/antigravity-cli/settings.json'),
+      JSON.stringify({
+        permissions: { allow: ['Bash(echo *)'], deny: ['Bash(rm -rf *)', 'Bash(sudo *)'], ask: ['Bash(git push *)'] },
+        enableTerminalSandbox: true,
+        allowNonWorkspaceAccess: false,
+        trustedWorkspaces: ['/repo/one'],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(home, '.gemini/config/hooks.json'),
+      JSON.stringify({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'sh ~/.gemini/config/hooks/guard.sh', timeout: 30 }] }] }),
+    );
+    fs.writeFileSync(
+      path.join(home, '.gemini/config/mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          local: { command: 'node', args: ['srv.js'] },
+          pinned: { command: 'node', args: ['p.js'], env: { HOME: '/custom/home', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'custom' } },
+          remote: { url: 'https://mcp.example' },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(home, '.gemini/config/AGENTS.md'), '# personal rules\n');
+
+    // 1. Account created with shareSettings = false:
+    const unsharedDir = path.join(home, '.gemini-unshared');
+    createGeminiAccountFolder(unsharedDir, home, false);
+    const unsharedSettingsPath = path.join(unsharedDir, '.gemini/antigravity-cli/settings.json');
+    // settings.json is a real 0600 file (NOT linked), gets protections without trustedWorkspaces or primary allow rules.
+    expect(fs.lstatSync(unsharedSettingsPath).isSymbolicLink()).toBe(false);
+    expect(fs.statSync(unsharedSettingsPath).mode & 0o777).toBe(0o600);
+    const initialSecSettings = JSON.parse(fs.readFileSync(unsharedSettingsPath, 'utf8'));
+    expect(initialSecSettings.permissions.deny).toEqual(['Bash(rm -rf *)', 'Bash(sudo *)']);
+    expect(initialSecSettings.permissions.ask).toEqual(['Bash(git push *)']);
+    expect(initialSecSettings.permissions.allow).toBeUndefined();
+    expect(initialSecSettings.enableTerminalSandbox).toBe(true);
+    expect(initialSecSettings.allowNonWorkspaceAccess).toBe(false);
+    expect(initialSecSettings.trustedWorkspaces).toBeUndefined();
+
+    // Owner adds their own trustedWorkspaces, theme and own deny rule into the second account's settings.json.
+    fs.writeFileSync(
+      unsharedSettingsPath,
+      JSON.stringify({ ...initialSecSettings, trustedWorkspaces: ['/repo/two'], theme: 'ocean', permissions: { ...initialSecSettings.permissions, deny: [...initialSecSettings.permissions.deny, 'Bash(own *)'] } }),
+    );
+
+    // Plugins, mcp_config.json and AGENTS.md are NOT shared; hooks ARE linked & synced with real HOME.
+    expect(fs.existsSync(path.join(unsharedDir, '.gemini/config/plugins'))).toBe(false);
+    expect(fs.existsSync(path.join(unsharedDir, '.gemini/config/mcp_config.json'))).toBe(false);
+    expect(fs.existsSync(path.join(unsharedDir, '.gemini/config/AGENTS.md'))).toBe(false);
+    expect(fs.lstatSync(path.join(unsharedDir, '.gemini/config/hooks')).isSymbolicLink()).toBe(true);
+    const syncedHooks = JSON.parse(fs.readFileSync(path.join(unsharedDir, '.gemini/config/hooks.json'), 'utf8'));
+    expect(syncedHooks.PreToolUse[0].hooks[0].command).toBe(`unset AGY_CLI_FORCE_FILE_TOKEN_STORAGE; export HOME='${home}'; sh ~/.gemini/config/hooks/guard.sh`);
+    expect(fs.statSync(path.join(unsharedDir, '.gemini/config/hooks.json')).mode & 0o777).toBe(0o600);
+
+    // ACP chat on the unshared account reads protections from its own settings.json (no --settings arg!) and preserves owner keys.
+    const unsharedAcc = { ...account('gemini'), id: 'gem-u', name: 'Gemini Unshared', configDir: unsharedDir };
+    const { adapter, start, records, dir } = setup({ loginStatus: 'Signed in as u@example.com (Google OAuth).' }, { home });
+    const inoBefore = fs.statSync(unsharedSettingsPath).ino;
+    await start({ account: unsharedAcc, permissionMode: 'auto' });
+    expect(fs.statSync(unsharedSettingsPath).ino).toBe(inoBefore); // unchanged -> NOT rewritten
+    const acpStart = records().find((r) => r.kind === 'start' && r.args[0] === 'acp');
+    expect(acpStart?.args).toEqual(['acp']);
+    expect(acpStart?.settings.permissions.deny).toEqual(['Bash(rm -rf *)', 'Bash(sudo *)', 'Bash(own *)']);
+    expect(acpStart?.settings.permissions.ask).toEqual(['Bash(git push *)']);
+    expect(acpStart?.settings.permissions.allow).toBeUndefined();
+    expect(acpStart?.settings.enableTerminalSandbox).toBe(true);
+    expect(acpStart?.settings.allowNonWorkspaceAccess).toBe(false);
+    expect(acpStart?.settings.trustedWorkspaces).toEqual(['/repo/two']);
+    expect(acpStart?.settings.theme).toBe('ocean');
+
+    // Screen-mode writeChatFolder gets the exact same security floor when shareSettings = false.
+    const screenDir = tempDir();
+    writeChatFolder(
+      screenDir,
+      home,
+      {
+        account: unsharedAcc,
+        cwd: dir,
+        model: 'gemini-4-neon',
+        effort: 'high',
+        permissionMode: 'auto',
+        readOnly: false,
+        resumeSessionId: null,
+        instructions: 'test',
+        mcp: MCP,
+        saveImage: () => null,
+      },
+      false,
+    );
+    const screenSettings = JSON.parse(fs.readFileSync(path.join(screenDir, 'settings.json'), 'utf8'));
+    expect(screenSettings.permissions.deny).toContain('Bash(rm -rf *)');
+    expect(screenSettings.permissions.ask).toContain('Bash(git push *)');
+    expect(screenSettings.permissions.allow).not.toContain('Bash(echo *)');
+    expect(screenSettings.enableTerminalSandbox).toBe(true);
+    expect(screenSettings.allowNonWorkspaceAccess).toBe(false);
+
+    // Owner later removes `Bash(sudo *)` and turns off enableTerminalSandbox in primary -> removed from secondary because Orchestrator added them, while owner's `Bash(own *)` stays!
+    fs.writeFileSync(
+      path.join(home, '.gemini/antigravity-cli/settings.json'),
+      JSON.stringify({
+        permissions: { allow: ['Bash(echo *)'], deny: ['Bash(rm -rf *)'], ask: ['Bash(git push *)'] },
+        enableTerminalSandbox: false,
+        allowNonWorkspaceAccess: false,
+      }),
+    );
+    syncSecondaryGeminiConfig(unsharedAcc, home);
+    const afterPrimaryRemoval = JSON.parse(fs.readFileSync(unsharedSettingsPath, 'utf8'));
+    expect(afterPrimaryRemoval.permissions.deny).toEqual(['Bash(rm -rf *)', 'Bash(own *)']);
+    expect(afterPrimaryRemoval.enableTerminalSandbox).toBeUndefined();
+    expect(afterPrimaryRemoval.allowNonWorkspaceAccess).toBe(false);
+    expect(afterPrimaryRemoval.trustedWorkspaces).toEqual(['/repo/two']);
+    expect(afterPrimaryRemoval.theme).toBe('ocean');
+
+    // 2. Account created with shareSettings = true: shared allow rules + MCP stdio real HOME and cleared AGY_CLI_FORCE_FILE_TOKEN_STORAGE (owner's own env wins); edited file left alone & flagged.
+    const sharedDir = path.join(home, '.gemini-shared');
+    createGeminiAccountFolder(sharedDir, home, true);
+    expect(JSON.parse(fs.readFileSync(path.join(sharedDir, '.gemini/antigravity-cli/settings.json'), 'utf8')).permissions.allow).toEqual(['Bash(echo *)']);
+    const mcp = JSON.parse(fs.readFileSync(path.join(sharedDir, '.gemini/config/mcp_config.json'), 'utf8'));
+    expect(mcp.mcpServers.local.env.HOME).toBe(home);
+    expect(mcp.mcpServers.local.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('');
+    expect(mcp.mcpServers.pinned.env.HOME).toBe('/custom/home');
+    expect(mcp.mcpServers.pinned.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('custom');
+    expect(mcp.mcpServers.remote.env).toBeUndefined();
+    expect(fs.readFileSync(path.join(sharedDir, '.gemini/config/AGENTS.md'), 'utf8')).toBe('# personal rules\n');
+    expect(fs.lstatSync(path.join(sharedDir, '.gemini/config/plugins')).isSymbolicLink()).toBe(true);
+
+    // Turning sharing OFF removes everything Orchestrator put there: app-added allow rules, unchanged managed mcp_config.json,
+    // and shared folder symlinks pointing to ~/.gemini, while keeping hooks, owner-edited files, and custom symlinks.
+    const customSkillsTarget = tempDir();
+    fs.symlinkSync(customSkillsTarget, path.join(sharedDir, '.gemini/config/skills'));
+    fs.writeFileSync(path.join(sharedDir, '.gemini/config/AGENTS.md'), '# edited by owner\n');
+    const sharedAcc = { ...account('gemini'), id: 'gem-s', name: 'Gemini Shared', configDir: sharedDir };
+    setSecondaryGeminiSharing(sharedAcc, home, false);
+    expect(JSON.parse(fs.readFileSync(path.join(sharedDir, '.gemini/antigravity-cli/settings.json'), 'utf8')).permissions.allow).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(sharedDir, '.gemini/antigravity-cli/settings.json'), 'utf8')).permissions.deny).toContain('Bash(rm -rf *)');
+    expect(fs.existsSync(path.join(sharedDir, '.gemini/config/mcp_config.json'))).toBe(false); // unchanged managed file removed
+    expect(fs.readFileSync(path.join(sharedDir, '.gemini/config/AGENTS.md'), 'utf8')).toBe('# edited by owner\n'); // owner edit kept
+    expect(fs.existsSync(path.join(sharedDir, '.gemini/config/plugins'))).toBe(false); // shared link to ~/.gemini removed
+    expect(fs.lstatSync(path.join(sharedDir, '.gemini/config/skills')).isSymbolicLink()).toBe(true); // custom link elsewhere kept
+    expect(fs.lstatSync(path.join(sharedDir, '.gemini/config/hooks')).isSymbolicLink()).toBe(true); // hooks always kept
+
+    // Turn sharing back ON, then edit mcp_config.json externally -> left alone on next start, Setup warns.
+    setSecondaryGeminiSharing(sharedAcc, home, true);
+    expect(fs.lstatSync(path.join(sharedDir, '.gemini/config/plugins')).isSymbolicLink()).toBe(true);
+    fs.writeFileSync(path.join(sharedDir, '.gemini/config/mcp_config.json'), '{"mcpServers":{"custom":{"command":"x"}}}\n');
+    const sharedProbe = await adapter.probe(sharedAcc);
+    expect(sharedProbe.securityWarning).toContain('mcp_config.json');
+    await start({ account: sharedAcc, permissionMode: 'auto' });
+    expect(fs.readFileSync(path.join(sharedDir, '.gemini/config/mcp_config.json'), 'utf8')).toContain('"custom"');
+
+    // 3. Whole-entry hooksAreWeaker checks: enabled: false or shorter timeout counts as weaker; extra hooks/groups/events are fine.
+    const primaryHooksRaw = fs.readFileSync(path.join(home, '.gemini/config/hooks.json'), 'utf8');
+    const cmd = `unset AGY_CLI_FORCE_FILE_TOKEN_STORAGE; export HOME='${home}'; sh ~/.gemini/config/hooks/guard.sh`;
+    // Additions (extra hook, extra group, extra event, reordered keys) -> NOT weaker.
+    expect(
+      hooksAreWeaker(
+        primaryHooksRaw,
+        JSON.stringify({
+          PreToolUse: [
+            {
+              matcher: 'Bash',
+              hooks: [
+                { timeout: 30, command: cmd, type: 'command' },
+                { type: 'command', command: 'echo extra' },
+              ],
+            },
+            { matcher: 'Edit', hooks: [{ type: 'command', command: 'echo edit' }] },
+          ],
+          PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo post' }] }],
+        }),
+        home,
+      ),
+    ).toBe(false);
+    // Disabled hook (`enabled: false`) -> WEAKER!
+    expect(
+      hooksAreWeaker(primaryHooksRaw, JSON.stringify({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd, timeout: 30, enabled: false }] }] }), home),
+    ).toBe(true);
+    // Disabled matcher group (`enabled: false`) -> WEAKER!
+    expect(
+      hooksAreWeaker(primaryHooksRaw, JSON.stringify({ PreToolUse: [{ matcher: 'Bash', enabled: false, hooks: [{ type: 'command', command: cmd, timeout: 30 }] }] }), home),
+    ).toBe(true);
+    // Shortened timeout -> WEAKER!
+    expect(
+      hooksAreWeaker(primaryHooksRaw, JSON.stringify({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd, timeout: 1 }] }] }), home),
+    ).toBe(true);
+    // Top-level enabled: false -> WEAKER!
+    expect(
+      hooksAreWeaker(primaryHooksRaw, JSON.stringify({ enabled: false, PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd, timeout: 30 }] }] }), home),
+    ).toBe(true);
+
+    // Disabled hook on disk -> Setup warns AND Auto mode is refused without spawning agy, while manual mode still starts.
+    fs.writeFileSync(
+      path.join(unsharedDir, '.gemini/config/hooks.json'),
+      JSON.stringify({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd, timeout: 30, enabled: false }] }] }) + '\n',
+    );
+    const weakProbe = await adapter.probe(unsharedAcc);
+    expect(weakProbe.securityWarning).toContain('weaker');
+    const startsBefore = records().filter((r) => r.kind === 'start' && r.args[0] === 'acp').length;
+    await expect(start({ account: unsharedAcc, permissionMode: 'auto' })).rejects.toThrow(/Auto mode.*hooks\.json is weaker/);
+    expect(records().filter((r) => r.kind === 'start' && r.args[0] === 'acp').length).toBe(startsBefore);
+    await expect(start({ account: unsharedAcc, permissionMode: 'manual' })).resolves.toBeTruthy();
+
+    // 4. Validate-all-before-writing & manifest-before-settings:
+    // (a) Corrupt primary mcp_config.json on a shared account throws BEFORE writing a new deny rule into settings.json.
+    const orderDir = path.join(home, '.gemini-order');
+    createGeminiAccountFolder(orderDir, home, true);
+    const orderAcc = { ...account('gemini'), id: 'gem-o', name: 'Gemini Order', configDir: orderDir };
+    const orderSettingsPath = path.join(orderDir, '.gemini/antigravity-cli/settings.json');
+    fs.writeFileSync(
+      path.join(home, '.gemini/antigravity-cli/settings.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(echo *)'], deny: ['Bash(rm -rf *)', 'Bash(new-rule *)'], ask: ['Bash(git push *)'] } }),
+    );
+    const origMcpRaw = fs.readFileSync(path.join(home, '.gemini/config/mcp_config.json'), 'utf8');
+    fs.writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), '{ broken mcp');
+    expect(() => syncSecondaryGeminiConfig(orderAcc, home)).toThrow(/mcp_config\.json/);
+    expect(JSON.parse(fs.readFileSync(orderSettingsPath, 'utf8')).permissions.deny).not.toContain('Bash(new-rule *)');
+    fs.writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), origMcpRaw);
+
+    // (b) If a later file write fails (make orderDir read-only so writing <orderDir>/.zshenv fails after settings.json),
+    // the manifest ALREADY recorded `Bash(new-rule *)` BEFORE settings.json was written, so withdrawing it removes it cleanly!
+    fs.rmSync(path.join(orderDir, '.zshenv'));
+    fs.chmodSync(orderDir, 0o500);
+    try {
+      expect(() => syncSecondaryGeminiConfig(orderAcc, home)).toThrow(/\.zshenv/);
+    } finally {
+      fs.chmodSync(orderDir, 0o700);
+    }
+    expect(JSON.parse(fs.readFileSync(orderSettingsPath, 'utf8')).permissions.deny).toContain('Bash(new-rule *)');
+    fs.writeFileSync(
+      path.join(home, '.gemini/antigravity-cli/settings.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(echo *)'], deny: ['Bash(rm -rf *)'], ask: ['Bash(git push *)'] } }),
+    );
+    syncSecondaryGeminiConfig(orderAcc, home);
+    expect(JSON.parse(fs.readFileSync(orderSettingsPath, 'utf8')).permissions.deny).not.toContain('Bash(new-rule *)');
+
+    // 5. Unreadable/broken primary OR secondary settings.json -> fails closed, chat does not start.
+    fs.writeFileSync(unsharedSettingsPath, '{ broken secondary');
+    await expect(start({ account: unsharedAcc, permissionMode: 'manual' })).rejects.toThrow(/cannot read .*settings\.json/i);
+    fs.writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), '{ broken primary');
+    await expect(start({ account: sharedAcc, permissionMode: 'manual' })).rejects.toThrow(/cannot read .*settings\.json/i);
+  });
+
+  it('places shell shim in <account>/.zshenv and harmless git identity in <account>/.gitconfig, strips AGY_CLI_FORCE_FILE_TOKEN_STORAGE, and reports external edits in Setup', async () => {
+    const realHome = tempDir();
+    const secondHome = path.join(realHome, '.gemini-two');
+    const customZdot = tempDir();
+    fs.writeFileSync(path.join(realHome, '.zshenv'), 'export FROM_HOME_ZSHENV=yes\n');
+    fs.writeFileSync(path.join(customZdot, '.zshenv'), 'export FROM_CUSTOM_ZDOTDIR=yes\n');
+    fs.writeFileSync(
+      path.join(realHome, '.gitconfig'),
+      '[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n[credential]\n\thelper = top-secret-helper\n',
+    );
+
+    createGeminiAccountFolder(secondHome, realHome, false);
+    const acc2 = { ...account('gemini'), id: 'gem-2', name: 'Gemini Two', configDir: secondHome };
+
+    // 1. Outside sandbox: geminiEnv sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true; zsh reads <account>/.zshenv,
+    // restores HOME, unsets ZDOTDIR, ORCHESTRATOR_* and AGY_CLI_FORCE_FILE_TOKEN_STORAGE, and bash below inherits both.
+    const env1 = geminiEnv(acc2, realHome, { forChat: true, baseEnv: { PATH: process.env.PATH } });
+    expect(env1.HOME).toBe(secondHome);
+    expect(env1.ZDOTDIR).toBe(secondHome);
+    expect(env1.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('true');
+    expect(env1.BASH_ENV).toBeUndefined();
+    expect(env1.GIT_CONFIG_GLOBAL).toBeUndefined();
+    expect(env1.SHLVL).toBeUndefined();
+    const envPrimary = geminiEnv({ configDir: null }, realHome, { forChat: true, baseEnv: { PATH: process.env.PATH } });
+    expect(envPrimary.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    const zshOut1 = execFileSync(
+      '/bin/zsh',
+      [
+        '-c',
+        'printf "%s|%s|%s|%s|%s|%s" "$HOME" "${ZDOTDIR:-UNSET}" "${FROM_HOME_ZSHENV:-}" "${ORCHESTRATOR_REAL_HOME:-UNSET}" "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-UNSET}" "$(/bin/bash -c \'printf "%s:%s" "$HOME" "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-UNSET}"\')"',
+      ],
+      { env: env1, encoding: 'utf8' },
+    );
+    expect(zshOut1).toBe(`${realHome}|UNSET|yes|UNSET|UNSET|${realHome}:UNSET`);
+
+    // 2. Custom ZDOTDIR set: restored and its .zshenv sourced.
+    const env2 = geminiEnv(acc2, realHome, { forChat: true, baseEnv: { PATH: process.env.PATH, ZDOTDIR: customZdot } });
+    const zshOut2 = execFileSync(
+      '/bin/zsh',
+      ['-c', 'printf "%s|%s|%s" "$HOME" "$ZDOTDIR" "${FROM_CUSTOM_ZDOTDIR:-}"'],
+      { env: env2, encoding: 'utf8' },
+    );
+    expect(zshOut2).toBe(`${realHome}|${customZdot}|yes`);
+
+    // 3. Inside --sandbox (where <account>/.zshenv is unreadable so HOME stays <account>): git reads <account>/.gitconfig with safe identity and NO credential.helper.
+    const gitOut = execFileSync(
+      '/bin/zsh',
+      ['-f', '-c', 'printf "%s|%s|%s" "$(git config --global user.name)" "$(git config --global user.email)" "$(git config --global credential.helper || true)"'],
+      { cwd: secondHome, env: { PATH: process.env.PATH, HOME: secondHome }, encoding: 'utf8' },
+    );
+    expect(gitOut).toBe('Ada Lovelace|ada@example.com|');
+
+    // 4. Externally edited .zshenv or .gitconfig is left alone and flagged in Setup.
+    fs.writeFileSync(path.join(secondHome, '.zshenv'), '# custom user zshenv\n');
+    fs.writeFileSync(path.join(secondHome, '.gitconfig'), '[user]\n\tname = Custom\n');
+    const { adapter } = setup({ loginStatus: 'Signed in as two@example.com (Google OAuth).' }, { home: realHome });
+    const probed = await adapter.probe(acc2);
+    expect(probed.securityWarning).toContain('.zshenv');
+    expect(probed.securityWarning).toContain('.gitconfig');
+    syncSecondaryGeminiConfig(acc2, realHome);
+    expect(fs.readFileSync(path.join(secondHome, '.zshenv'), 'utf8')).toBe('# custom user zshenv\n');
+    expect(fs.readFileSync(path.join(secondHome, '.gitconfig'), 'utf8')).toBe('[user]\n\tname = Custom\n');
+  });
+
+  it('fills empty unrecorded managed files without false warnings, and treats an unreadable manifest as do-not-share with a Setup warning', async () => {
+    const home = tempDir();
+    fs.mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, '.gemini/antigravity-cli/settings.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(echo *)'], deny: ['Bash(rm -rf *)'] }, enableTerminalSandbox: true }),
+    );
+    fs.writeFileSync(
+      path.join(home, '.gemini/config/hooks.json'),
+      JSON.stringify({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hook' }] }] }),
+    );
+    fs.writeFileSync(
+      path.join(home, '.gemini/config/mcp_config.json'),
+      JSON.stringify({ mcpServers: { srv: { command: 'node', args: ['s.js'] } } }),
+    );
+    fs.writeFileSync(path.join(home, '.gemini/config/AGENTS.md'), '# rules\n');
+    fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Ada\n');
+
+    // 1. A discovered folder with NO manifest defaults to NOT shared (protections + empty hooks.json still apply);
+    // once sharing is enabled, empty unrecorded files left by `agy login` are filled without false warnings.
+    const freshDir = path.join(home, '.gemini-fresh');
+    fs.mkdirSync(path.join(freshDir, '.gemini/config'), { recursive: true });
+    fs.mkdirSync(path.join(freshDir, '.gemini/antigravity-cli'), { recursive: true });
+    fs.writeFileSync(path.join(freshDir, '.gemini/config/mcp_config.json'), '');
+    fs.writeFileSync(path.join(freshDir, '.gemini/config/hooks.json'), '{}\n');
+    fs.writeFileSync(path.join(freshDir, '.gemini/config/AGENTS.md'), '   \n');
+    fs.writeFileSync(path.join(freshDir, '.gitconfig'), '');
+
+    const freshAcc = { ...account('gemini'), id: 'gem-f', name: 'Gemini Fresh', configDir: freshDir };
+    const { adapter } = setup({ loginStatus: 'Signed in as f@example.com (Google OAuth).' }, { home });
+
+    // Missing manifest -> shareSettings is false, no false warning.
+    const freshProbe0 = await adapter.probe(freshAcc);
+    expect(freshProbe0.shareSettings).toBe(false);
+    expect(freshProbe0.securityWarning).toBeUndefined();
+    const unsharedSync = syncSecondaryGeminiConfig(freshAcc, home);
+    expect(unsharedSync.shareSettings).toBe(false);
+    expect(unsharedSync.warnings).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(freshDir, '.gemini/antigravity-cli/settings.json'), 'utf8')).permissions.allow).toBeUndefined();
+    expect(fs.readFileSync(path.join(freshDir, '.gemini/config/mcp_config.json'), 'utf8')).toBe(''); // still unshared
+
+    // Enable sharing via Edit: empty unrecorded mcp_config.json, AGENTS.md, hooks.json and .gitconfig are all filled with no warnings.
+    const synced = setSecondaryGeminiSharing(freshAcc, home, true);
+    expect(synced.shareSettings).toBe(true);
+    expect(synced.warnings).toEqual([]);
+    expect(synced.hooksWeaker).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(freshDir, '.gemini/config/mcp_config.json'), 'utf8')).mcpServers.srv.env.HOME).toBe(home);
+    expect(JSON.parse(fs.readFileSync(path.join(freshDir, '.gemini/config/hooks.json'), 'utf8')).PreToolUse[0].hooks[0].command).toBe(
+      `unset AGY_CLI_FORCE_FILE_TOKEN_STORAGE; export HOME='${home}'; echo hook`,
+    );
+    expect(fs.readFileSync(path.join(freshDir, '.gemini/config/AGENTS.md'), 'utf8')).toBe('# rules\n');
+    expect(fs.readFileSync(path.join(freshDir, '.gitconfig'), 'utf8')).toContain('Ada');
+
+    // Once recorded, wiping hooks.json back to `{}` IS caught as weaker (never silently refilled).
+    fs.writeFileSync(path.join(freshDir, '.gemini/config/hooks.json'), '{}\n');
+    expect(syncSecondaryGeminiConfig(freshAcc, home).hooksWeaker).toBe(true);
+
+    // 2. Existing folder added with shareSettings = false records the choice in the manifest so next start does NOT share allow rules or MCP/AGENTS.
+    const existDir = path.join(home, '.gemini-exist');
+    fs.mkdirSync(path.join(existDir, '.gemini/antigravity-cli'), { recursive: true });
+    fs.writeFileSync(path.join(existDir, '.gemini/antigravity-cli/settings.json'), '{"theme":"dark"}');
+    createGeminiAccountFolder(existDir, home, false);
+    const existAcc = { ...account('gemini'), id: 'gem-e', name: 'Gemini Exist', configDir: existDir };
+    const existSync = syncSecondaryGeminiConfig(existAcc, home);
+    expect(existSync.shareSettings).toBe(false);
+    const existSettings = JSON.parse(fs.readFileSync(path.join(existDir, '.gemini/antigravity-cli/settings.json'), 'utf8'));
+    expect(existSettings.permissions.deny).toEqual(['Bash(rm -rf *)']);
+    expect(existSettings.permissions.allow).toBeUndefined();
+    expect(existSettings.theme).toBe('dark');
+    expect(fs.existsSync(path.join(existDir, '.gemini/config/mcp_config.json'))).toBe(false);
+    expect(fs.existsSync(path.join(existDir, '.gemini/config/AGENTS.md'))).toBe(false);
+
+    // 3. Corrupt/unreadable manifest counts as do-not-share (never defaults to share) and warns in Setup without overwriting the manifest.
+    const corruptDir = path.join(home, '.gemini-corrupt');
+    fs.mkdirSync(path.join(corruptDir, '.gemini/config'), { recursive: true });
+    fs.mkdirSync(path.join(corruptDir, '.gemini/antigravity-cli'), { recursive: true });
+    fs.writeFileSync(path.join(corruptDir, '.gemini/config/.orchestrator-managed.json'), '{ corrupt');
+    const corruptAcc = { ...account('gemini'), id: 'gem-c', name: 'Gemini Corrupt', configDir: corruptDir };
+    const corruptProbe = await adapter.probe(corruptAcc);
+    expect(corruptProbe.securityWarning).toContain('sharing with ~/.gemini is off');
+    const corruptSync = syncSecondaryGeminiConfig(corruptAcc, home);
+    expect(corruptSync.shareSettings).toBe(false);
+    const corruptSettings = JSON.parse(fs.readFileSync(path.join(corruptDir, '.gemini/antigravity-cli/settings.json'), 'utf8'));
+    expect(corruptSettings.permissions.deny).toEqual(['Bash(rm -rf *)']);
+    expect(corruptSettings.permissions.allow).toBeUndefined();
+    expect(fs.existsSync(path.join(corruptDir, '.gemini/config/mcp_config.json'))).toBe(false);
+    expect(fs.existsSync(path.join(corruptDir, '.gemini/config/AGENTS.md'))).toBe(false);
+    expect(fs.readFileSync(path.join(corruptDir, '.gemini/config/.orchestrator-managed.json'), 'utf8')).toBe('{ corrupt');
+  });
+
+  it('copies a Gemini SQLite conversation with WAL consistently without modifying the source or overwriting existing files', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const srcHome = tempDir();
+    const dstHome = tempDir();
+    const convDir = path.join(srcHome, '.gemini/antigravity-cli/conversations');
+    const brainDir = path.join(srcHome, '.gemini/antigravity-cli/brain/conv-1/.system_generated/logs');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.writeFileSync(path.join(brainDir, 'transcript_full.jsonl'), '{"type":"USER_INPUT","content":"hello"}\n');
+
+    const srcDb = path.join(convDir, 'conv-1.db');
+    const db = new DatabaseSync(srcDb);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE msgs (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO msgs VALUES (1, 'from-wal');");
+    // Keep WAL uncheckpointed while copying!
+    const copied = prepareGeminiCopy({ srcHome, dstHome, sessionId: 'conv-1' });
+    db.close();
+
+    expect(copied).not.toBeNull();
+    const verify = new DatabaseSync(copied!.copiedDbPath, { readOnly: true });
+    expect(verify.prepare('SELECT body FROM msgs').all()).toEqual([{ body: 'from-wal' }]);
+    verify.close();
+    expect(fs.readFileSync(path.join(copied!.copiedBrainPath!, '.system_generated/logs/transcript_full.jsonl'), 'utf8')).toContain('hello');
+
+    // Never overwrites an existing file on a second copy.
+    expect(prepareGeminiCopy({ srcHome, dstHome, sessionId: 'conv-1' })).toBeNull();
+
+    // Copying a closed DB (no -wal/-shm present) goes through staging and NEVER creates -wal or -shm in the source folder.
+    const cleanSrc = tempDir();
+    const cleanDst = tempDir();
+    const cleanConvDir = path.join(cleanSrc, '.gemini/antigravity-cli/conversations');
+    fs.mkdirSync(cleanConvDir, { recursive: true });
+    const cleanDbPath = path.join(cleanConvDir, 'conv-clean.db');
+    const cleanDb = new DatabaseSync(cleanDbPath);
+    cleanDb.exec("PRAGMA journal_mode = WAL; CREATE TABLE msgs (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO msgs VALUES (1, 'clean');");
+    cleanDb.close();
+    const beforeFiles = fs.readdirSync(cleanConvDir).sort();
+    expect(beforeFiles).toEqual(['conv-clean.db']);
+    const cleanCopied = prepareGeminiCopy({ srcHome: cleanSrc, dstHome: cleanDst, sessionId: 'conv-clean' });
+    expect(cleanCopied).not.toBeNull();
+    expect(fs.readdirSync(cleanConvDir).sort()).toEqual(beforeFiles);
+    const verifyClean = new DatabaseSync(cleanCopied!.copiedDbPath, { readOnly: true });
+    expect(verifyClean.prepare('SELECT body FROM msgs').all()).toEqual([{ body: 'clean' }]);
+    verifyClean.close();
   });
 });

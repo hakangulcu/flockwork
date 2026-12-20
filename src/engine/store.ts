@@ -18,6 +18,7 @@ import type {
   TranscriptEvent,
   TranscriptItem,
 } from '../shared/protocol.js';
+import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
@@ -90,8 +91,36 @@ export interface ForkHandoff {
   forkedSessionId?: string; // new session id emitted by the CLI; kept until its .jsonl is on disk
 }
 
+export interface GeminiLeftSession {
+  accountHome: string; // realPath of agyHome where this chat left an older copy
+  sessionId: string;
+  fingerprint: GeminiSessionFingerprint;
+}
+
+export interface GeminiCopyPlan {
+  sourceAccountId: Id;
+  sourceSessionId: string;
+  sourceDbPath: string;
+  copiedDbPath: string;
+  copiedBrainPath: string | null;
+  aside: AsideItem[];
+}
+
+export interface GeminiCopyHandoff {
+  sourceAccountId: Id;
+  sourceSessionId: string;
+  sourceDbPath: string; // original conversations/<id>.db, never deleted by this app
+  copiedDbPath: string; // copied DB written by this app; removed only on fallback/re-move
+  copiedBrainPath: string | null; // copied brain/<id> written by this app; removed only on fallback/re-move
+  aside?: AsideItem[]; // older untouched copy of this chat set aside at destination; restored on fallback, deleted on tookUp/remove
+  fallbackBrief: string; // factual summary used if agy cannot open the copied conversation
+}
+
 export interface ChatHandoff {
   fork?: ForkHandoff;
+  geminiCopy?: GeminiCopyHandoff;
+  geminiPlan?: GeminiCopyPlan; // write-ahead plan saved before moving/copying files; undone if engine crashed mid-move
+  geminiLeft?: GeminiLeftSession[]; // older copies this chat left behind on Gemini accounts it moved away from
   brief?: string;
 }
 

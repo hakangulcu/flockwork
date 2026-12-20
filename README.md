@@ -52,7 +52,7 @@ npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
 
 - macOS only, runs from source (no installer yet), and requires your own signed-in CLIs (never installs CLIs, stores credentials or handles billing).
 - Not a sandbox: edit tools are off for reading chats, but shell commands and your own Claude MCP servers can still change files or run git.
-- One Gemini account so far; Grok and Codex are not supported.
+- Grok and Codex are not supported.
 - Multiple accounts are meant for your own Claude and Gemini subscriptions.
 
 ## Docs

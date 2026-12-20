@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 
 /* ---------- basics ---------- */
 
@@ -18,8 +18,8 @@ export interface Account {
   id: Id;
   name: string; // written in words on every card, e.g. "Claude Work"
   provider: Provider;
-  configDir: string | null; // Claude: the CLAUDE_CONFIG_DIR value; null means unset (~/.claude). Gemini: null.
-  look: { color: 'blue' | 'orange' | 'green' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'circle' };
+  configDir: string | null; // Claude: CLAUDE_CONFIG_DIR (~/.claude when null). Gemini: agy's HOME folder (real $HOME when null, so ~/.gemini).
+  look: { color: 'blue' | 'orange' | 'green' | 'teal' | 'purple' | 'gray'; icon: 'briefcase' | 'person' | 'star' | 'diamond' | 'circle' };
   installed: boolean | null; // the account's CLI (claude or agy) was found; null = not checked yet
   signedIn: boolean | null; // null = not checked yet
   plan: string | null; // as the CLI reports it
@@ -27,6 +27,8 @@ export interface Account {
   orgName: string | null; // Claude: the organisation name, if any
   loginExpiresAt: IsoTime | null; // Claude: when the OAuth login expires, if reported
   auth?: { kind: 'signing_in' | 'signing_out'; startedAt: IsoTime } | null; // active sign-in or sign-out job
+  shareSettings?: boolean; // Gemini secondary account: whether optional settings (allow rules, MCP, AGENTS.md, shared dirs) are shared with ~/.gemini
+  securityWarning?: string | null; // Gemini secondary account: plain warning when managed files diverged or hooks are weaker than ~/.gemini
   models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
   cliVersion: string | null; // as the CLI reports it; null = not installed, not checked yet or unreadable
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
@@ -551,6 +553,8 @@ export type EngineEvent =
   | { type: 'account'; account: Account }
   | { type: 'account_removed'; accountId: Id; account?: RemovedAccount }
   | { type: 'account_auth_done'; accountId: Id; kind: 'sign_in' | 'sign_out'; ok: boolean; message: string }
+  // Ephemeral OAuth URL printed by a sign-in CLI: memory-only, never stored, never logged, never in snapshots.
+  | { type: 'auth_url'; accountId: Id; url: string }
   // What a sign-in CLI draws, only to a window that opened its auth view (Show CLI). Never stored or logged.
   | { type: 'auth_screen'; accountId: Id; data: string; start?: { cols: number; rows: number } }
   | { type: 'limits'; limits: AccountLimits }
@@ -651,9 +655,9 @@ export type WindowCommandBody =
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
-  // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
-  | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
-  // Adds a new account folder (PR 1: Claude only) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
+  // A new name, look and (for secondary Gemini accounts) sharing choice, kept in accounts.json / manifest. Reply data: Account.
+  | { type: 'rename_account'; accountId: Id; name: string; look: Account['look']; shareSettings?: boolean }
+  // Adds a new account folder (Claude or Gemini) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
   | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; shareConversations?: boolean; signIn: boolean }
   // Runs the account's own CLI login in a PTY (window only). Reply data: Account.
   | { type: 'sign_in_account'; accountId: Id; method?: 'claudeai' | 'console' | 'sso' }

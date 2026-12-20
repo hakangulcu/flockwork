@@ -111,7 +111,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const off = conn.subscribe((e) => {
       takeLive(e);
       takeScreen(e);
-      if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen') return;
+      if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen' || e.type === 'auth_url') return;
       dispatch(e);
       if (e.type === 'account_auth_done') say(e.message);
       if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
@@ -943,7 +943,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNewChatIn={newChatIn}
         />
       </div>
-      <StatusBar model={model} status={status} engineNote={engineNote} />
+      <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo !== null && (
         <div className="proto">
           <span>

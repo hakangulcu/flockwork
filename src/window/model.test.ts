@@ -3,6 +3,7 @@ import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Messa
 import { agentTree, mapLines } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { shortName } from './components/icons';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -446,5 +447,27 @@ describe('the window', () => {
     // In eight days (Mon Dec 28, 16:00 Brussels = 15:00Z): includes month and day.
     const in8 = resetTime('2026-12-28T15:00:00Z', base, tz);
     expect(in8).toMatch(/Dec.*28|28.*Dec/);
+  });
+
+  it('shortens account names unambiguously and skips duplicate-email Gemini siblings in freeMoveAccount', () => {
+    const s = start();
+    const app = s.app!;
+    const gemBase = app.accounts.find((a) => a.provider === 'gemini')!;
+    const claudeWork = { ...app.accounts.find((a) => a.provider === 'claude')!, name: 'Claude Work', email: 'work@example.com' };
+    const gemWork = { ...gemBase, id: 'acc-gem-1', name: 'Gemini Work', configDir: null, email: 'same@example.com' };
+    const gemDup = { ...gemBase, id: 'acc-gem-dup', name: 'Gemini 2', configDir: '/Users/demo/.gemini-2', email: 'SAME@example.com' };
+    const gemPersonal = { ...gemBase, id: 'acc-gem-3', name: 'Gemini Personal', configDir: '/Users/demo/.gemini-personal', email: 'other@example.com' };
+    const all = [claudeWork, gemWork, gemDup, gemPersonal];
+
+    // Colliding suffix ("Work") keeps the provider prefix ("Gem Work" / "Claude Work"); unique letter suffix ("Personal") drops it; numeric ("Gemini 2") shortens to "Gem 2".
+    expect(shortName(claudeWork, all)).toBe('Claude Work');
+    expect(shortName(gemWork, all)).toBe('Gem Work');
+    expect(shortName(gemDup, all)).toBe('Gem 2');
+    expect(shortName(gemPersonal, all)).toBe('Personal');
+
+    // freeMoveAccount skips gemDup (same Google email) and picks gemPersonal.
+    const gemChat: Chat = { ...app.chats[0]!, accountId: gemWork.id, model: gemWork.models[0]!.id, state: 'account_limit' };
+    const m = new Model({ ...app, accounts: all, limits: [], chats: [gemChat] }, {}, new Set(), NOW);
+    expect(freeMoveAccount(m, gemChat)?.id).toBe(gemPersonal.id);
   });
 });

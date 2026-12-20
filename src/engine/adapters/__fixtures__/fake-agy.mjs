@@ -13,13 +13,47 @@
 // under the new one: the steps left of the earlier turn run first, then its own. session/cancel ends the open prompt
 // (stopReason cancelled) and drops its steps. Two prompts open at the same time are recorded.
 import fs from 'node:fs';
+import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 
-const [scenarioPath, ...args] = process.argv.slice(2);
-const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+const [scenarioPath, ...rawArgs] = process.argv.slice(2);
+const baseScenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+const homeOverride = baseScenario.byHome?.[process.env.HOME ?? ''] ?? {};
+const scenario = { ...baseScenario, ...homeOverride };
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
-record({ kind: 'start', args, cwd: process.cwd() });
+
+// Like real agy 1.6.1: `agy acp --settings <file>` exits 1 with "Usage: agy acp", while `agy --settings <file> acp`
+// starts but ignores --settings. Rules count ONLY from $HOME/.gemini/antigravity-cli/settings.json.
+const args = [...rawArgs];
+if (args[0] === '--settings' && args.length >= 3 && args[2] === 'acp') {
+  args.splice(0, 2); // accepted before `acp`, ignored
+}
+let homeSettings = null;
+if (process.env.HOME) {
+  const settingsFile = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'settings.json');
+  try {
+    if (fs.existsSync(settingsFile)) homeSettings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  } catch {
+    homeSettings = null;
+  }
+}
+record({
+  kind: 'start',
+  args: rawArgs,
+  cwd: process.cwd(),
+  home: process.env.HOME ?? null,
+  zdotdir: process.env.ZDOTDIR ?? null,
+  bashenv: process.env.BASH_ENV ?? null,
+  gitConfigGlobal: process.env.GIT_CONFIG_GLOBAL ?? null,
+  forceFileTokenStorage: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
+  realHome: process.env.ORCHESTRATOR_REAL_HOME ?? null,
+  ...(homeSettings ? { settings: homeSettings } : {}),
+});
+if (args[0] === 'acp' && args.length > 1) {
+  process.stderr.write('Usage: agy acp\n');
+  process.exit(1);
+}
 
 if (args[0] === '--version') {
   process.stdout.write('1.6.0\n');
@@ -64,7 +98,10 @@ if (args[0] === 'models') {
     process.stderr.write(scenario.modelsFail + '\n');
     process.exit(1);
   }
-  process.stdout.write('Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n');
+  process.stdout.write(
+    scenario.modelsOutput ??
+      'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n',
+  );
   process.exit(0);
 }
 if (args[0] === 'usage') {
@@ -97,12 +134,15 @@ const app = acp
     setTimeout(async () => {
       for (const update of scenario.afterOpen ?? []) await client.notify('session/update', { sessionId: scenario.sessionId, update });
     }, 0);
-    return { sessionId: scenario.sessionId, configOptions };
+    const meta = scenario.tier ? { _meta: { antigravity: { tier: { name: scenario.tier } } } } : {};
+    return { sessionId: scenario.sessionId, configOptions, ...meta };
   })
   .onRequest('session/load', async ({ params, client }) => {
     record({ kind: 'request', method: 'session/load', params });
+    if (scenario.loadFail) throw new acp.RequestError(-32603, scenario.loadFail);
     for (const update of scenario.replay ?? []) await client.notify('session/update', { sessionId: params.sessionId, update });
-    return { configOptions };
+    const meta = scenario.tier ? { _meta: { antigravity: { tier: { name: scenario.tier } } } } : {};
+    return { configOptions, ...meta };
   })
   .onRequest('session/list', () => ({ sessions: scenario.sessions ?? [] }))
   .onRequest('session/set_config_option', ({ params }) => {

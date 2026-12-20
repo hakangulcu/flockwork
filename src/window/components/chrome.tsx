@@ -341,7 +341,7 @@ export function Tree(props: {
           {c.name}
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
-        <Own account={model.account(c.accountId)} />
+        <Own account={model.account(c.accountId)} all={model.accounts} />
       </button>
     );
   };
@@ -704,11 +704,22 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
 }
 
-export function StatusBar({ model, status, engineNote }: { model: Model; status: ConnectionStatus; engineNote: string }) {
+export function StatusBar({
+  model,
+  status,
+  engineNote,
+  onSetup,
+}: {
+  model: Model;
+  status: ConnectionStatus;
+  engineNote: string;
+  onSetup?: () => void;
+}) {
   const live = model.chats.filter((c) => model.live(c));
   const jobs = model.handedOut();
+  const many = model.accounts.length >= 4;
   return (
-    <div className="status">
+    <div className={'status' + (many ? ' many' : '')}>
       {model.offline ? (
         <span className="conn">
           <i className="st offline" />
@@ -740,35 +751,43 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
                     ? 'sign-in not checked'
                     : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
+        // When tight with 4+ accounts, keep the tighter (lowest %) window visible and move the other to the tooltip.
+        const primaryIdx =
+          l.parts.length <= 1
+            ? 0
+            : l.parts.reduce((best, x, idx) => (x.left < l.parts[best]!.left ? idx : best), 0);
         const fullParts = l.parts
           .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`)
           .join(' · ');
-        const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`;
+        const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
         return (
-          <span key={a.id} className="lim" title={limTitle}>
-            <Own account={a} />
-            {l.parts.map((x, i) => (
-              <span key={x.label}>
-                {i > 0 && '· '}
-                <span
-                  className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
-                  title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets ${resetTime(x.resetsAt, model.now)}` : ''}`}
-                >
-                  {x.label === 'week' ? (
-                    <>
-                      <i className="lim-long">week</i>
-                      <i className="lim-short">wk</i>
-                    </>
-                  ) : (
-                    x.label
-                  )}{' '}
-                  {x.left}%<i className="lim-long"> left</i>
+          <button key={a.id} type="button" className="lim" title={limTitle} onClick={onSetup}>
+            <Own account={a} all={model.accounts} />
+            {l.parts.map((x, i) => {
+              const extra = l.parts.length > 1 && i !== primaryIdx;
+              return (
+                <span key={x.label} className={extra ? 'lim-extra' : undefined}>
+                  {i > 0 && <i className="lim-sep">· </i>}
+                  <span
+                    className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
+                    title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets ${resetTime(x.resetsAt, model.now)}` : ''}`}
+                  >
+                    {x.label === 'week' ? (
+                      <>
+                        <i className="lim-long">week</i>
+                        <i className="lim-short">wk</i>
+                      </>
+                    ) : (
+                      x.label
+                    )}{' '}
+                    {x.left}%<i className="lim-long"> left</i>
+                  </span>
                 </span>
-              </span>
-            ))}
+              );
+            })}
             {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
-            {l.none && <span>{l.none}</span>}
-          </span>
+            {l.none && <span className="lim-none">{l.none}</span>}
+          </button>
         );
       })}
     </div>

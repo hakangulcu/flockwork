@@ -40,14 +40,14 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
       : !others.length
         ? 'No other allowed account is available.'
         : undefined;
-  const hasClaude = others.some((x) => x.provider === 'claude');
-  const hasOther = others.some((x) => x.provider !== 'claude');
+  const hasSame = others.some((x) => x.provider === a.provider);
+  const hasOther = others.some((x) => x.provider !== a.provider);
   const accountHint = !others.length
     ? null
-    : a.provider === 'claude' && hasClaude && hasOther
-      ? 'Another Claude account keeps the whole session; Gemini starts fresh with a summary.'
-      : a.provider === 'claude' && hasClaude
-        ? 'Keeps the whole session on the new Claude account.'
+    : hasSame && hasOther
+      ? `Another ${a.provider === 'claude' ? 'Claude' : 'Gemini'} account copies the session; switching providers starts fresh with a summary.`
+      : hasSame
+        ? 'Copies the session to the new account.'
         : 'Starts fresh on the new account with a summary of this chat.';
   // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
   const models = a.models.some((m) => m.id === c.model)

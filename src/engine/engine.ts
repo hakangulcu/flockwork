@@ -55,6 +55,7 @@ import {
   INTERRUPT_MS,
   QUIET_CHECK_MS,
   QUIET_MS,
+  isSessionLoadError,
   type Adapters,
   type ChatProcess,
   type ChatProcessEvent,
@@ -64,8 +65,22 @@ import {
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
 import { readClaudeSessionCost } from './adapters/claude-history.js';
+import {
+  executeGeminiCopy,
+  fingerprintGeminiSession,
+  geminiBrainDir,
+  geminiHome,
+  inspectSecondaryGemini,
+  isSecondaryGemini,
+  planGeminiCopy,
+  removeGeminiAside,
+  removeGeminiCopy,
+  restoreGeminiAside,
+  setSecondaryGeminiSharing,
+  undoGeminiPlan,
+} from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
-import { EFFORTS, isPidAlive, killTree, nearest, processStart, slashName } from './adapters/common.js';
+import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, claudeModelKey, earliestReset, isAccountFull, isModelFull, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { ImageStore, inspectImage } from './images.js';
@@ -74,7 +89,7 @@ import { accountKey, normalizedAccountKey, parseHiddenAccounts, parseRemovedAcco
 import { AccountAuth } from './account-auth.js';
 import { accountRefusal, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
-import { scopeKey, type ChatPid, type ForkHandoff, type Store } from './store.js';
+import { scopeKey, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
@@ -367,8 +382,8 @@ function effortUpTo(level: Effort, account: Account, model: string): Effort | nu
 }
 
 const short = (id: string): string => id.slice(0, 8);
-const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'purple', 'gray'];
-const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
+const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'teal', 'purple', 'gray'];
+const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle'];
 
 export class Engine {
   private readonly store: Store;
@@ -639,6 +654,9 @@ export class Engine {
     // failed, and the asker reads a note on its next turn instead of being woken.
     const note = (m: Message, text: string) =>
       this.store.putMessage({ id: randomUUID(), from: 'app', to: m.from, kind: 'note', text, replyTo: m.id, status: 'queued', reason: null, at: new Date(this.now()).toISOString() });
+    for (const chat of [...this.chats.values(), ...this.removed.values()]) {
+      this.undoPendingGeminiPlan(chat.id);
+    }
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
@@ -761,6 +779,8 @@ export class Engine {
       Object.assign(known, { name: entry.name, look: entry.look });
       return null;
     }
+    const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
+    const gemAudit = isSecGem ? inspectSecondaryGemini(entry, this.home) : null;
     const account: Account = {
       id: id ?? randomUUID(),
       name: entry.name,
@@ -774,6 +794,8 @@ export class Engine {
       orgName: null,
       loginExpiresAt: null,
       auth: null,
+      ...(isSecGem ? { shareSettings: gemAudit!.shareSettings } : {}),
+      securityWarning: gemAudit?.warning ?? null,
       models: [],
       cliVersion: null,
       testedVersion: null,
@@ -825,6 +847,8 @@ export class Engine {
           email: probe.email ?? null,
           orgName: probe.orgName ?? null,
           loginExpiresAt: probe.loginExpiresAt ?? null,
+          ...(probe.shareSettings !== undefined ? { shareSettings: probe.shareSettings } : {}),
+          securityWarning: probe.securityWarning ?? null,
           models: probe.models,
           cliVersion: probe.cliVersion,
           testedVersion: probe.installed ? probe.testedVersion : null,
@@ -1320,6 +1344,7 @@ export class Engine {
       project: this.projects.get(chat.projectId),
       parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
       coder,
+      realHome: this.home,
     });
   }
 
@@ -1483,7 +1508,12 @@ export class Engine {
         if (r.startGen !== gen) return;
         r.starting = false;
         r.startPromise = null;
-        const text = `Could not start: ${err instanceof Error ? err.message : String(err)}`;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!this.closing && isSessionLoadError(err) && this.fallbackGeminiCopy(chat, r)) {
+          this.ensureProcess(chat);
+          return;
+        }
+        const text = `Could not start: ${msg}`;
         this.log(`${this.who(chat.id, chat)} could not start: ${factsIn(String(err), 'in the chat')}`);
         this.transcript(chat.id, { type: 'error', text });
         chat.state = 'crashed';
@@ -1712,11 +1742,26 @@ export class Engine {
         }
         const hitBeforeEnd = !r.stopping ? r.hitLimit : null;
         r.hitLimit = null;
+        const wasInTurn = r.inTurn;
         r.inTurn = false;
         r.sendingBrief = false;
         r.lastStep = null;
         r.toolNames.clear();
         this.dropLive(chatId);
+        const neverOpened = proc.sessionOpened === false && !event.signal && event.code !== 0;
+        if (!r.stopping && !hitBeforeEnd && neverOpened && !isAuthError(event.error ?? '') && this.fallbackGeminiCopy(chat, r)) {
+          this.clearPermissions(r);
+          this.clearStep(chat, r);
+          r.turnEnded?.();
+          r.given = null;
+          this.restore(chat);
+          if (wasInTurn) {
+            const last = r.queue.findLast((d) => !d.shell);
+            if (last) last.restored = false;
+          }
+          this.ensureProcess(chat);
+          return;
+        }
         if (hitBeforeEnd) {
           // The CLI exited between account_limit and turn_end: still hand over the cut turn cleanly instead of crashing.
           this.clearPermissions(r);
@@ -1788,6 +1833,52 @@ export class Engine {
     return true;
   }
 
+  private saveHandoff(chatId: Id, handoff: ChatHandoff | null): void {
+    if (!handoff) {
+      this.store.dropHandoff(chatId);
+      return;
+    }
+    const clean: ChatHandoff = {};
+    if (handoff.fork) clean.fork = handoff.fork;
+    if (handoff.geminiCopy) clean.geminiCopy = handoff.geminiCopy;
+    if (handoff.geminiPlan) clean.geminiPlan = handoff.geminiPlan;
+    if (handoff.geminiLeft?.length) clean.geminiLeft = handoff.geminiLeft;
+    if (handoff.brief) clean.brief = handoff.brief;
+    if (clean.fork || clean.geminiCopy || clean.geminiPlan || clean.geminiLeft || clean.brief) this.store.putHandoff(chatId, clean);
+    else this.store.dropHandoff(chatId);
+  }
+
+  // Undoes any unfinished write-ahead Gemini copy plan left behind if the engine crashed mid-move.
+  private undoPendingGeminiPlan(chatId: Id): void {
+    const handoff = this.store.handoff(chatId);
+    if (!handoff?.geminiPlan) return;
+    undoGeminiPlan(handoff.geminiPlan);
+    const { geminiPlan: _dropped, ...rest } = handoff;
+    this.saveHandoff(chatId, rest);
+  }
+
+  // Falls back from a copied Gemini session to the prebuilt summary when agy cannot open the copied conversation.
+  private fallbackGeminiCopy(chat: Chat, r: Runtime): boolean {
+    const handoff = this.store.handoff(chat.id);
+    const copy = handoff?.geminiCopy;
+    if (!copy) return false;
+    removeGeminiCopy(copy.copiedDbPath, copy.copiedBrainPath, copy.sourceDbPath);
+    restoreGeminiAside(copy.aside);
+    this.saveHandoff(chat.id, {
+      ...(handoff.geminiLeft?.length ? { geminiLeft: handoff.geminiLeft } : {}),
+      ...(copy.fallbackBrief ? { brief: copy.fallbackBrief } : {}),
+    });
+    chat.sessionId = null;
+    chat.contextTokens = null;
+    if (chat.moved) chat.moved = { ...chat.moved, mode: 'brief' };
+    r.nudged.knew.clear();
+    this.saveChat(chat);
+    const targetName = this.accounts.get(chat.accountId)?.name ?? 'the new account';
+    this.transcript(chat.id, { type: 'note', text: `Could not open the copied Gemini session on ${targetName}; continuing fresh with a summary.` });
+    this.log(`${this.who(chat.id)} fell back from copied Gemini session to summary on ${targetName}`);
+    return true;
+  }
+
   // Removes a staged fork copy and clears chat_handoff.fork only once the forked session's own .jsonl is on disk.
   private settleFork(chat: Chat): boolean {
     const handoff = this.store.handoff(chat.id);
@@ -1796,8 +1887,10 @@ export class Engine {
     const account = this.accounts.get(chat.accountId);
     if (!account || !hasTranscript(claudeConfigRoot(account, this.home), fork.forkedSessionId)) return false;
     removeStagedFork(fork.stagedPath, fork.sourcePath);
-    if (handoff.brief) this.store.putHandoff(chat.id, { brief: handoff.brief });
-    else this.store.dropHandoff(chat.id);
+    this.saveHandoff(chat.id, {
+      ...(handoff.brief ? { brief: handoff.brief } : {}),
+      ...(handoff.geminiLeft?.length ? { geminiLeft: handoff.geminiLeft } : {}),
+    });
     return true;
   }
 
@@ -2082,9 +2175,19 @@ export class Engine {
       r.sendingBrief = false;
       const handoff = this.store.handoff(chat.id);
       if (handoff?.brief) {
-        if (handoff.fork) this.store.putHandoff(chat.id, { fork: handoff.fork });
-        else this.store.dropHandoff(chat.id);
+        const { brief: _dropped, ...rest } = handoff;
+        this.saveHandoff(chat.id, rest);
       }
+    }
+    // Once a moved Gemini chat actually takes up work on the copied session, delete any set-aside files and clear the fallback marker.
+    const activeHandoff = this.store.handoff(chat.id);
+    if (activeHandoff?.geminiCopy) {
+      removeGeminiAside(activeHandoff.geminiCopy.aside);
+      const curAcc = this.accounts.get(chat.accountId);
+      const curHome = curAcc?.provider === 'gemini' ? realPath(geminiHome(curAcc, this.home)) : null;
+      const remainingLeft = activeHandoff.geminiLeft?.filter((x) => !(curHome && chat.sessionId && x.accountHome === curHome && x.sessionId === chat.sessionId));
+      const { geminiCopy: _dropped, ...rest } = activeHandoff;
+      this.saveHandoff(chat.id, { ...rest, ...(remainingLeft?.length ? { geminiLeft: remainingLeft } : { geminiLeft: undefined }) });
     }
     for (const id of r.given ?? []) {
       r.shown.delete(id);
@@ -3235,19 +3338,78 @@ export class Engine {
       const fromAccount = this.accountOf(chat);
       const oldModel = chat.model;
       this.settleFork(chat);
+      this.undoPendingGeminiPlan(chat.id);
       const prevHandoff = this.store.handoff(chat.id);
-      const srcAccount = prevHandoff?.fork
-        ? (this.accountConfig(prevHandoff.fork.sourceAccountId) ?? fromAccount)
-        : fromAccount;
-      const srcSessionId = prevHandoff?.fork ? prevHandoff.fork.sourceSessionId : chat.sessionId;
+      const oldFork = prevHandoff?.fork;
+      const oldGeminiCopy = prevHandoff?.geminiCopy;
+      const srcAccount = oldFork
+        ? (this.accountConfig(oldFork.sourceAccountId) ?? fromAccount)
+        : oldGeminiCopy
+          ? (this.accountConfig(oldGeminiCopy.sourceAccountId) ?? fromAccount)
+          : fromAccount;
+      const srcSessionId = oldFork
+        ? oldFork.sourceSessionId
+        : oldGeminiCopy
+          ? oldGeminiCopy.sourceSessionId
+          : chat.sessionId;
 
-      // Any earlier staged copy that never ran is no longer needed; remove only what this app wrote.
-      if (prevHandoff?.fork) removeStagedFork(prevHandoff.fork.stagedPath, prevHandoff.fork.sourcePath);
+      // A staged Claude copy that never ran goes first: found again as the source, it would hide what the original gained since.
+      if (oldFork) removeStagedFork(oldFork.stagedPath, oldFork.sourcePath);
+
+      let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
+
+      const buildFallbackBrief = (): { hasHistory: boolean; brief: string } => {
+        const transcript = this.store.lastTranscriptEvents(chat.id, 120);
+        const anyHistory =
+          !!srcSessionId ||
+          !!prevHandoff?.brief ||
+          !!prevHandoff?.geminiCopy?.fallbackBrief ||
+          transcript.length > 0 ||
+          !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
+          !!chat.needs?.length;
+        if (!anyHistory) return { hasHistory: false, brief: '' };
+        const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
+        const nameOf = (id: Id) => this.chats.get(id)?.name ?? this.removed.get(id)?.name ?? id;
+        const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
+        for (const a of r.outgoing.filter((x) => !x.done)) {
+          const m = this.store.getMessage(a.messageId);
+          openAsks.push({ direction: 'outgoing', peerName: nameOf(a.to), text: m?.text ?? '' });
+        }
+        const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
+        for (const a of incoming) {
+          const m = this.store.getMessage(a.messageId);
+          openAsks.push({ direction: 'incoming', peerName: nameOf(a.from), text: m?.text ?? '' });
+        }
+        const recentMessages = this.store.recentMessagesOf(chat.id, 6).map((m) => ({
+          from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
+          kind: m.kind,
+          text: m.text,
+          at: m.at,
+        }));
+        const brief = buildHandoverBrief(
+          {
+            chat,
+            fromAccount,
+            toAccount: freshTo,
+            project: this.projects.get(chat.projectId),
+            task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
+            parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
+            children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
+            openAsks,
+            recentMessages,
+            transcript,
+            historyPath,
+            why: opts.why,
+          },
+          nameOf,
+        );
+        return { hasHistory: true, brief };
+      };
 
       let mode: 'fork' | 'brief' = 'brief';
       let forkFallback = false;
       let hasHistory = false;
-      let nextHandoff: { fork?: { sourceAccountId: Id; sourceSessionId: string; sourcePath: string | null; stagedPath: string | null }; brief?: string } | null = null;
+      let nextHandoff: ChatHandoff | null = null;
       let nextSessionId: string | null = null;
 
       // An imported copy must never continue the outside session itself; moving it back to the original account
@@ -3262,6 +3424,10 @@ export class Engine {
         mode = 'fork';
         hasHistory = true;
         nextSessionId = srcSessionId;
+        if (freshTo.provider === 'gemini') {
+          const toHome = realPath(geminiHome(freshTo, this.home));
+          nextLeft = nextLeft.filter((x) => !(x.accountHome === toHome && x.sessionId === srcSessionId));
+        }
       } else if (srcSessionId && srcAccount.provider === 'claude' && freshTo.provider === 'claude') {
         const prepared = prepareFork({
           srcConfigRoot: claudeConfigRoot(srcAccount, this.home),
@@ -3284,60 +3450,69 @@ export class Engine {
         } else {
           forkFallback = true;
         }
+      } else if (srcSessionId && srcAccount.provider === 'gemini' && freshTo.provider === 'gemini') {
+        const srcHome = geminiHome(srcAccount, this.home);
+        const dstHome = geminiHome(freshTo, this.home);
+        const dstKey = realPath(dstHome);
+        const expectedDst = nextLeft.find((x) => x.accountHome === dstKey && x.sessionId === srcSessionId)?.fingerprint ?? null;
+        const plan = planGeminiCopy({
+          srcHome,
+          dstHome,
+          sessionId: srcSessionId,
+          replaceIfMatches: expectedDst,
+        });
+        if (plan) {
+          // Persist the write-ahead plan BEFORE touching any files so an engine crash mid-copy can be undone cleanly.
+          this.saveHandoff(chat.id, {
+            ...(prevHandoff ?? {}),
+            geminiPlan: {
+              sourceAccountId: srcAccount.id,
+              sourceSessionId: plan.sessionId,
+              sourceDbPath: plan.sourceDbPath,
+              copiedDbPath: plan.copiedDbPath,
+              copiedBrainPath: plan.copiedBrainPath,
+              aside: plan.aside,
+            },
+          });
+          if (executeGeminiCopy(plan)) {
+            const srcFp = fingerprintGeminiSession(srcHome, srcSessionId);
+            if (srcFp) {
+              const srcKey = realPath(srcHome);
+              nextLeft = nextLeft.filter((x) => !(x.accountHome === srcKey && x.sessionId === srcSessionId));
+              nextLeft.push({ accountHome: srcKey, sessionId: srcSessionId, fingerprint: srcFp });
+            }
+            mode = 'fork';
+            hasHistory = true;
+            nextSessionId = plan.sessionId;
+            nextHandoff = {
+              geminiCopy: {
+                sourceAccountId: srcAccount.id,
+                sourceSessionId: plan.sessionId,
+                sourceDbPath: plan.sourceDbPath,
+                copiedDbPath: plan.copiedDbPath,
+                copiedBrainPath: plan.copiedBrainPath,
+                ...(plan.aside.length ? { aside: plan.aside } : {}),
+                fallbackBrief: buildFallbackBrief().brief,
+              },
+            };
+          } else {
+            this.undoPendingGeminiPlan(chat.id);
+            forkFallback = true;
+          }
+        } else {
+          forkFallback = true;
+        }
       }
 
       if (mode === 'brief') {
-        const transcript = this.store.lastTranscriptEvents(chat.id, 120);
-        hasHistory =
-          !!srcSessionId ||
-          !!prevHandoff?.brief ||
-          transcript.length > 0 ||
-          !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
-          !!chat.needs?.length;
-        if (hasHistory) {
-          const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
-          const nameOf = (id: Id) => this.chats.get(id)?.name ?? this.removed.get(id)?.name ?? id;
-          const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
-          for (const a of r.outgoing.filter((x) => !x.done)) {
-            const m = this.store.getMessage(a.messageId);
-            openAsks.push({ direction: 'outgoing', peerName: nameOf(a.to), text: m?.text ?? '' });
-          }
-          const incoming = [...r.jobs.flatMap((j) => j.askers), ...r.queue.flatMap((d) => d.waiter ?? [])].filter((x) => !x.done);
-          for (const a of incoming) {
-            const m = this.store.getMessage(a.messageId);
-            openAsks.push({ direction: 'incoming', peerName: nameOf(a.from), text: m?.text ?? '' });
-          }
-          const recentMessages = this.store.recentMessagesOf(chat.id, 6).map((m) => ({
-            from: m.from === 'user' ? 'user' : m.from === 'app' ? 'app' : nameOf(m.from),
-            kind: m.kind,
-            text: m.text,
-            at: m.at,
-          }));
-          const brief = buildHandoverBrief(
-            {
-              chat,
-              fromAccount,
-              toAccount: freshTo,
-              project: this.projects.get(chat.projectId),
-              task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
-              parent: chat.parentId ? this.chats.get(chat.parentId) : undefined,
-              children: [...this.chats.values()].filter((c) => c.parentId === chat.id),
-              openAsks,
-              recentMessages,
-              transcript,
-              historyPath,
-              why: opts.why,
-            },
-            nameOf,
-          );
-          nextHandoff = { brief };
-        }
+        const built = buildFallbackBrief();
+        hasHistory = built.hasHistory;
+        if (hasHistory && built.brief) nextHandoff = { brief: built.brief };
       }
 
       const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, this.rulesFor(chat.projectId, chat.taskId));
       this.store.atomic(() => {
-        if (nextHandoff) this.store.putHandoff(chat.id, nextHandoff);
-        else this.store.dropHandoff(chat.id);
+        this.saveHandoff(chat.id, { ...(nextHandoff ?? {}), ...(nextLeft.length ? { geminiLeft: nextLeft } : {}) });
         chat.accountId = freshTo.id;
         chat.sessionId = nextSessionId;
         chat.model = mapped.model;
@@ -3395,6 +3570,11 @@ export class Engine {
         if (opts.why === 'user') r.triedAccounts.clear();
         else this.notify(chat, `${chat.name} moved to ${freshTo.name}`, `${limitWho} hit its limit. ${howText || 'Continuing there.'}`);
       });
+      // An unstarted Gemini copy goes only AFTER the new state is safely committed: its source may be the only other one.
+      if (oldGeminiCopy) {
+        removeGeminiCopy(oldGeminiCopy.copiedDbPath, oldGeminiCopy.copiedBrainPath, oldGeminiCopy.sourceDbPath);
+        restoreGeminiAside(oldGeminiCopy.aside);
+      }
       this.log(`${this.who(chat.id)} moved from ${fromAccount.name} to ${freshTo.name} (${opts.why}, ${mode})`);
     } finally {
       this.moving.delete(chat.id);
@@ -3410,7 +3590,7 @@ export class Engine {
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
     if (!sessionId) return null;
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
-    const p = logOf(path.join(this.home, '.gemini', 'antigravity-cli', 'brain'), sessionId);
+    const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
   }
 
@@ -5818,8 +5998,11 @@ export class Engine {
   // the CLI saved is touched.
   private async removeChat(chat: Chat): Promise<void> {
     this.dropAsks(chat.id);
+    this.undoPendingGeminiPlan(chat.id);
     const handoff = this.store.handoff(chat.id);
     if (handoff?.fork) removeStagedFork(handoff.fork.stagedPath, handoff.fork.sourcePath);
+    // Keep the newer copied conversation on disk so bringing the chat back never loses work; drop any obsolete set-aside copy.
+    if (handoff?.geminiCopy) removeGeminiAside(handoff.geminiCopy.aside);
     if (handoff) this.store.dropHandoff(chat.id);
     // All of this before the wait for its process to end: it is gone at once.
     chat.removedAt = this.iso();
@@ -6120,6 +6303,12 @@ export class Engine {
       chat.effort = cmd.effort;
       if (!byRules) chat.effortByUser = true;
     } else {
+      if (cmd.mode === 'auto') {
+        const acc = this.accounts.get(chat.accountId);
+        if (acc?.provider === 'gemini' && isSecondaryGemini(acc, this.home) && inspectSecondaryGemini(acc, this.home).hooksWeaker) {
+          throw new Error(`Cannot switch to Auto mode on ${acc.name}: its hooks.json is weaker than ~/.gemini's.`);
+        }
+      }
       done = await r.proc?.setPermissionMode(cmd.mode);
       this.setMode(chat, cmd.mode);
     }
@@ -6514,9 +6703,18 @@ export class Engine {
         const clash = [...this.accounts.values()].find((a) => a.id !== account.id && nameKey(a.name) === nameKey(name));
         if (clash) throw new Error(`Another account is already called "${clash.name}".`);
         if (!LOOK_COLORS.includes(cmd.look.color) || !LOOK_ICONS.includes(cmd.look.icon)) throw new Error('Unknown colour or icon.');
+        if (account.provider === 'gemini' && isSecondaryGemini(account, this.home) && typeof cmd.shareSettings === 'boolean') {
+          if (cmd.shareSettings !== (account.shareSettings === true)) {
+            setSecondaryGeminiSharing(account, this.home, cmd.shareSettings);
+          }
+          const audit = inspectSecondaryGemini(account, this.home);
+          account.shareSettings = audit.shareSettings;
+          account.securityWarning = audit.warning;
+        }
         this.saveAccount({ name, provider: account.provider, configDir: account.configDir, look: { color: cmd.look.color, icon: cmd.look.icon } });
         account.name = name;
         account.look = { color: cmd.look.color, icon: cmd.look.icon };
+        this.store.putAccount(accountKey(account), { ...account, auth: null });
         this.emit({ type: 'account', account });
         return account;
       }
@@ -6622,6 +6820,10 @@ export class Engine {
           }
         }
         return { imported, failed } satisfies ImportChatsResult;
+      }
+      default: {
+        const type = String((cmd as { type?: unknown }).type ?? '');
+        throw new Error(`Unknown command "${type}".`);
       }
     }
   }
