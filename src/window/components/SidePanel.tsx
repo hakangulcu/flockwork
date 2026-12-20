@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Effort, FinishResult, Id, LimitHandoverMode, Project, Provider, RuleScope, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { LOOP_MESSAGES } from '../../shared/protocol';
+import { RANKS_RULE } from '../../shared/ranks';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
 import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo, awaitsAnswer, isQuiet, restsOnYou } from '../model';
@@ -1132,6 +1133,7 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
             <p className="note w">
               Off by default. When on, chats try a local model first for small jobs (one to three files with a check or line quote) and go back to a frontier model after two failed checks.
             </p>
+            <p className="note w">{RANKS_RULE}</p>
             <label className="w">
               Chats may push their task's branch and open its pull request
               <select

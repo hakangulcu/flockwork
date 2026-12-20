@@ -9,7 +9,7 @@ import { logOf, readGeminiTranscript } from '../../src/engine/adapters/gemini-lo
 import { SessionLoadError } from '../../src/engine/adapters/types.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { gate, startHarness, type Harness, type Script, type ToolReply } from './harness.js';
+import { gate, startHarness, WITH_OLLAMA, type Harness, type Script, type ToolReply } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -2300,6 +2300,24 @@ describe('moving a chat to another account', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Fable3').id, text: 'go after reset' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Fable3' && t.result === 'after reset ok'), 'Fable3 ran on Work after reset');
     expect(h.chat('Fable3').accountId).toBe(workId);
+  });
+
+  it('at a limit, a chat that manages others never moves to a local account; one that manages nobody does when the user ticked it', async () => {
+    h = await startHarness({ accounts: WITH_OLLAMA });
+    const { projectId } = await h.setup({ Lead: 'Claude Work', Alone: 'Claude Work' });
+    const [work, ollama, gem] = ['Claude Work', 'Ollama', 'Gemini'].map((n) => h.account(n).id) as [string, string, string];
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Kid', accountId: work, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [ollama, gem] } }) });
+    for (const name of ['Lead', 'Alone']) {
+      h.scripts.set(name, (_p, ctx) => {
+        if (h.chat(name).accountId !== work) return 'done';
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      });
+      await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
+      await h.waitFor(() => h.turns.some((t) => t.chat === name && t.result === 'done'), `${name} moved`);
+    }
+    expect([h.chat('Lead').accountId, h.chat('Alone').accountId]).toEqual([gem, ollama]);
   });
 
   it('moves a Gemini chat to another Gemini account by copying its conversation (WAL included), falls back to summary if agy cannot open it, and skips duplicate-email siblings on 5h-limit handover', async () => {

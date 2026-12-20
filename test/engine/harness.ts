@@ -256,7 +256,7 @@ export class FakeAdapter implements Adapter {
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
     if (this.probeFails.has(account.name)) throw new Error('probe broke');
-    const models = this.provider === 'claude' ? ['sonnet', 'haiku'] : ['gemini-neon'];
+    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'] }[this.provider];
     return {
       installed: true,
       signedIn: true,
@@ -267,6 +267,7 @@ export class FakeAdapter implements Adapter {
       models: models.map((id) => ({ id, efforts: ['low', 'medium', 'high'], ...this.probeModel(account, id) })),
       cliVersion: '1.0.0',
       testedVersion: true,
+      ...(this.provider === 'local' ? { localStatus: { reachable: true, loadedModels: [], error: null } } : {}),
       ...this.probeAs[account.name],
     };
   }
@@ -308,6 +309,16 @@ export const ACCOUNTS: AccountEntry[] = [
   { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
   { name: 'Claude Personal', provider: 'claude', configDir: '/fake/.claude-personal', look: { color: 'orange', icon: 'person' } },
   { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+];
+export const WITH_OLLAMA: AccountEntry[] = [
+  ...ACCOUNTS,
+  {
+    name: 'Ollama',
+    provider: 'local',
+    configDir: '/fake/.claude-local-ollama',
+    look: { color: 'teal', icon: 'server' },
+    local: { kind: 'ollama', baseUrl: 'http://127.0.0.1:11434', contextWindow: 65_536, maxConcurrent: 2, defaultModel: 'qwen' },
+  },
 ];
 
 // Runs git with a fixed identity, so tests do not depend on the user's git config.
@@ -365,6 +376,7 @@ export interface Harness {
   turns: Turn[];
   claude: FakeAdapter;
   gemini: FakeAdapter;
+  local: FakeAdapter;
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
@@ -421,10 +433,11 @@ export async function startHarness(
   const claude = new FakeAdapter('claude', scripts, turns);
   claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
+  const local = new FakeAdapter('local', scripts, turns);
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
     store,
-    adapters: { claude, gemini },
+    adapters: { claude, gemini, local },
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
@@ -469,11 +482,12 @@ export async function startHarness(
     turns,
     claude,
     gemini,
+    local,
     events,
     account: (name) => engine.snapshot().accounts.find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
     chat: (name) => engine.snapshot().chats.find((c) => c.name === name)!,
-    proc: (name) => [...claude.processes, ...gemini.processes].filter((p) => p.name === name).at(-1)!,
+    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
@@ -488,7 +502,7 @@ export async function startHarness(
           accountId: h.account(account).id,
           model: 'sonnet',
           effort: null,
-          permissionMode: 'auto',
+          permissionMode: h.account(account).provider === 'local' ? 'manual' : 'auto',
           firstMessage: null,
         });
       }

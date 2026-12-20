@@ -4,6 +4,7 @@ import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
 import { accountProblem } from '../../shared/protocol';
+import { onlyAnswers } from '../../shared/ranks';
 import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
@@ -36,7 +37,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   onSetup(): void;
 }) {
   const ref = useModal(onClose);
-  const live = model.chats.filter((c) => c.projectId === projectId && model.live(c));
+  const managers = model.chats.filter((c) => c.projectId === projectId && model.live(c) && !onlyAnswers(model.account(c.accountId)));
   // The fields survive a page reload; App forgets them when the dialog closes.
   const [name, setName] = useSession('newchat:name', '');
   const [where, setWhere] = useSession('newchat:where', '');
@@ -47,7 +48,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const [error, setError] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
   const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
-  const under = model.chat(where);
+  const under = managers.find((c) => c.id === where);
   const openTasks = model.openTasks(projectId);
   const place = taskOfPlace(where, under?.taskId ?? null);
   const placeTask = place && place !== '+' ? model.task(place) : undefined;
@@ -169,7 +170,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
                 In {t.name}, on its own
               </option>
             ))}
-            {live.map((c) => (
+            {managers.map((c) => (
               <option key={c.id} value={c.id}>
                 Under {c.name}
                 {c.taskId ? ` (${model.task(c.taskId)?.name ?? ''})` : ''}

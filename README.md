@@ -29,7 +29,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 *Demo data (`npm run app -- --demo`), not real chats.*
 
 - **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Rules).
-- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. A four-step guided setup previews every link and file before touching account folders and lets you keep any account separate.
+- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. A four-step guided setup previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
 - **One need-you queue**: permission requests, questions, crashes and quiet chats across projects collect in one queue with full commands and Allow/Deny buttons.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
 - **Live rules**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
