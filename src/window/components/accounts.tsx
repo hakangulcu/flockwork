@@ -1,16 +1,118 @@
-// One account in Setup: what the engine read from its CLI, and its name and look, which the user can change.
-import { useState } from 'react';
-import { accountProblem, type Account, type WindowCommandBody } from '../../shared/protocol';
-import { COLORS, shortPath } from '../model';
+// Accounts in Setup: status (mail, plan, organisation, sign-in, limits, chats), sign in with optional CLI view,
+// confirmed sign out, adding a Claude account, removing an account, and renaming/look.
+import '@xterm/xterm/css/xterm.css';
+import { Terminal as Xterm } from '@xterm/xterm';
+import { useEffect, useRef, useState } from 'react';
+import { accountProblem, type Account, type Id } from '../../shared/protocol';
+import { claudeAccountSlug } from '../../shared/slug';
+import { COLORS, Model, clock, isRunning, limitsText, shortPath, until } from '../model';
+import { onAuthScreen } from '../state/screens';
+import type { Run } from './chat';
 import { Icon, Own } from './icons';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
 const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'circle'];
+const EXPIRY_WARN_MS = 24 * 60 * 60_000;
+const AUTH_THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
-export function AccountSetup({ a, run }: { a: Account; run: (body: WindowCommandBody, done?: string) => Promise<unknown> }) {
+function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
+  return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : '~/.gemini';
+}
+
+function useModal(onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    const close = () => onClose();
+    d.addEventListener('close', close);
+    return () => d.removeEventListener('close', close);
+  }, [onClose]);
+  return ref;
+}
+
+export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
+  const [adding, setAdding] = useState(false);
+  const [signOutId, setSignOutId] = useState<Id | null>(null);
+  const [removeId, setRemoveId] = useState<Id | null>(null);
+
+  const signOutAcc = signOutId ? model.accounts.find((a) => a.id === signOutId) ?? null : null;
+  const removeAcc = removeId ? model.accounts.find((a) => a.id === removeId) ?? null : null;
+
+  return (
+    <>
+      {model.accounts.map((a) => (
+        <AccountSetup key={a.id} a={a} model={model} run={run} onAskSignOut={() => setSignOutId(a.id)} onAskRemove={() => setRemoveId(a.id)} />
+      ))}
+      <div className="acct-add">
+        {adding ? (
+          <AddAccountForm run={run} onClose={() => setAdding(false)} />
+        ) : (
+          <button type="button" className="btn" onClick={() => setAdding(true)}>
+            + Add Claude account
+          </button>
+        )}
+      </div>
+      {signOutAcc && <SignOutDialog a={signOutAcc} model={model} run={run} onClose={() => setSignOutId(null)} />}
+      {removeAcc && <RemoveAccountDialog a={removeAcc} model={model} run={run} onClose={() => setRemoveId(null)} />}
+    </>
+  );
+}
+
+export function AccountSetup({
+  a,
+  model,
+  run,
+  onAskSignOut,
+  onAskRemove,
+}: {
+  a: Account;
+  model: Model;
+  run: Run;
+  onAskSignOut(): void;
+  onAskRemove(): void;
+}) {
   const [name, setName] = useState(a.name);
   const [look, setLook] = useState(a.look);
+  const [showCli, setShowCli] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setName(a.name);
+    setLook(a.look);
+  }, [a.name, a.look.color, a.look.icon]);
+
+  const signingIn = a.auth?.kind === 'signing_in';
+  const signingOut = a.auth?.kind === 'signing_out';
+  useEffect(() => {
+    if (!signingIn) setShowCli(false);
+  }, [signingIn]);
+
+  const expired = !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
   const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon;
+
+  const startSignIn = async () => {
+    setBusy(true);
+    try {
+      await run({ type: 'sign_in_account', accountId: a.id });
+    } catch {
+      // toast already shown by run()
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelSignIn = async () => {
+    setBusy(true);
+    try {
+      await run({ type: 'cancel_account_auth', accountId: a.id });
+    } catch {
+      // toast already shown by run()
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <form
       className="form acct"
@@ -20,8 +122,44 @@ export function AccountSetup({ a, run }: { a: Account; run: (body: WindowCommand
       }}
     >
       <div className="w">
-        <Own account={{ ...a, name: name.trim() || a.name, look }} full />
-        <AccountStatus a={a} />
+        <div className="acct-head">
+          <Own account={{ ...a, name: name.trim() || a.name, look }} full />
+          <div className="acct-acts">
+            {a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired) && (
+              <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+                Sign in
+              </button>
+            )}
+            {a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
+              <button type="button" className="mini" disabled={busy || model.offline} onClick={onAskSignOut}>
+                Sign out
+              </button>
+            )}
+            <button type="button" className="mini" disabled={busy || signingIn || signingOut || model.offline} onClick={onAskRemove}>
+              Remove
+            </button>
+          </div>
+        </div>
+        <AccountStatus a={a} model={model} />
+        {signingIn && (
+          <div className="auth-box" role="status">
+            <p>Waiting for sign-in in your browser for {a.name}. Finish there, or open the CLI view if nothing opened.</p>
+            <div className="acct-acts">
+              <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
+                {showCli ? 'Hide CLI' : 'Show CLI'}
+              </button>
+              <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+                Cancel
+              </button>
+            </div>
+            {showCli && <AuthScreen accountId={a.id} run={run} />}
+          </div>
+        )}
+        {signingOut && (
+          <div className="auth-box" role="status">
+            <p>Signing out of {a.name}…</p>
+          </div>
+        )}
       </div>
       <label className="w">
         Name
@@ -54,18 +192,36 @@ export function AccountSetup({ a, run }: { a: Account; run: (body: WindowCommand
   );
 }
 
-// What the engine found out about an account's CLI: installed, signed in, its version, where its folder is, and
-// what to do when chats cannot run on it.
-export function AccountStatus({ a }: { a: Account }) {
+// What the engine found out about an account's CLI: sign-in, email, plan, organisation, expiry, duplicate email,
+// limits left, chats, version, models, and folder.
+export function AccountStatus({ a, model }: { a: Account; model: Model }) {
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
   const problem = accountProblem(a);
   const folder = a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : 'agy keeps its own sign-in (~/.gemini)';
   const checking = a.installed === null && a.signedIn === null;
+
+  const expiresMs = a.signedIn && a.loginExpiresAt ? Date.parse(a.loginExpiresAt) - model.now : null;
+  const expired = expiresMs !== null && Number.isFinite(expiresMs) && expiresMs <= 0;
+  const expiringSoon = expiresMs !== null && Number.isFinite(expiresMs) && expiresMs > 0 && expiresMs <= EXPIRY_WARN_MS;
+
+  const sameEmail =
+    a.signedIn && a.email
+      ? model.accounts
+          .filter((other) => other.id !== a.id && other.provider === a.provider && other.signedIn && other.email?.toLowerCase() === a.email!.toLowerCase())
+          .map((other) => other.name)
+      : [];
+
+  const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
+  const liveChats = model.chats.filter((c) => model.live(c) && c.accountId === a.id);
+  const running = liveChats.filter(isRunning).length;
+
+  const identity = [a.email, a.plan, a.orgName].filter(Boolean);
+
   return (
     <div className="note acst">
       {checking ? (
         <p>Checking {cli}…</p>
-      ) : problem ? (
+      ) : a.auth ? null : problem ? (
         <p className="err" role="status">
           <b>{problem.what[0]!.toUpperCase() + problem.what.slice(1)}.</b> {problem.fix}
         </p>
@@ -76,9 +232,43 @@ export function AccountStatus({ a }: { a: Account }) {
         </p>
       ) : (
         <p>
-          Installed and signed in{a.plan ? `: ${a.plan}` : ''}
+          Signed in{identity.length ? `: ${identity.join(' · ')}` : ''}
         </p>
       )}
+      {expired && (
+        <p className="err" role="status">
+          Sign-in expired. Press Sign in to refresh.
+        </p>
+      )}
+      {expiringSoon && a.loginExpiresAt && (
+        <p className="warn" role="status">
+          Sign-in expires in {until(a.loginExpiresAt, model.now)}.
+        </p>
+      )}
+      {sameEmail.length > 0 && (
+        <p className="warn" role="status">
+          Signed in with the same email as {sameEmail.join(', ')}.
+        </p>
+      )}
+      {limits && (
+        <p>
+          Limits:{' '}
+          {limits.parts.length
+            ? limits.parts.map((x, i) => (
+                <span key={x.label}>
+                  {i > 0 && ' · '}
+                  <span title={x.resetsAt ? `Resets in ${until(x.resetsAt, model.now)}` : undefined}>
+                    {x.label} {x.left}% left
+                  </span>
+                </span>
+              ))
+            : limits.none}
+          {limits.asOf ? ` (as of ${clock(limits.asOf)})` : ''}
+        </p>
+      )}
+      <p>
+        Chats: {liveChats.length === 0 ? 'none' : `${liveChats.length} open${running ? ` (${running} running)` : ''}`}
+      </p>
       {a.installed && (
         <p>
           {cli} {a.cliVersion ?? 'version unknown'}
@@ -95,5 +285,237 @@ export function AccountStatus({ a }: { a: Account }) {
         Folder: <code>{folder}</code>
       </p>
     </div>
+  );
+}
+
+// Embedded xterm for an active sign-in CLI (Show CLI). Keystrokes go directly to the CLI's PTY.
+function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current!;
+    const term = new Xterm({
+      fontFamily: getComputedStyle(el).getPropertyValue('--mono'),
+      fontSize: 12,
+      scrollback: 1_000,
+      theme: AUTH_THEME,
+      macOptionClickForcesSelection: true,
+      linkHandler: { activate: () => {} },
+    });
+    const send = (body: Parameters<Run>[0]) => void run(body, false).catch(() => {});
+    let size = { cols: 0, rows: 0 };
+    let replaying = 0;
+    const fit = () => {
+      const cell = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+      if (!cell?.width || !cell.height || el.clientWidth < 40 || el.clientHeight < 40) return;
+      const cols = Math.max(20, Math.floor((el.clientWidth - 16) / (cell.width / term.cols)));
+      const rows = Math.max(5, Math.floor((el.clientHeight - 12) / (cell.height / term.rows)));
+      if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+      if (cols === size.cols && rows === size.rows) return;
+      size = { cols, rows };
+      send({ type: 'resize_auth_screen', accountId, cols, rows });
+    };
+    term.open(el);
+    const off = onAuthScreen(accountId, (drawn) => {
+      if (!drawn) return send({ type: 'open_auth_screen', accountId });
+      if (!drawn.start) return term.write(drawn.data);
+      size = drawn.start;
+      replaying++;
+      term.reset();
+      term.resize(size.cols, size.rows);
+      term.write(drawn.data, () => {
+        replaying--;
+        fit();
+      });
+    });
+    term.onData((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
+    term.onBinary((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
+    const keys = (e: KeyboardEvent) => e.stopPropagation();
+    el.addEventListener('keydown', keys);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const seen = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => !replaying && fit(), 60);
+    });
+    seen.observe(el);
+    send({ type: 'open_auth_screen', accountId });
+    term.focus();
+    return () => {
+      off();
+      clearTimeout(timer);
+      seen.disconnect();
+      el.removeEventListener('keydown', keys);
+      term.dispose();
+      send({ type: 'close_auth_screen', accountId });
+    };
+  }, [accountId, run]);
+  return <div className="auth-term" ref={box} />;
+}
+
+function AddAccountForm({ run, onClose }: { run: Run; onClose(): void }) {
+  const [name, setName] = useState('');
+  const [shareSettings, setShareSettings] = useState(true);
+  const [signIn, setSignIn] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const trimmed = name.trim();
+  const folder = trimmed ? `~/.claude-${claudeAccountSlug(trimmed)}` : '~/.claude-<name>';
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trimmed) return;
+    setBusy(true);
+    setError('');
+    try {
+      await run({ type: 'add_account', provider: 'claude', name: trimmed, shareSettings, signIn }, `Added ${trimmed}`);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="form auth-box" onSubmit={(e) => void submit(e)}>
+      <h3 className="w" style={{ margin: 0 }}>
+        Add Claude account
+      </h3>
+      <label className="w">
+        Name
+        <input required autoFocus maxLength={40} placeholder="e.g. Claude Personal" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <p className="note w" style={{ margin: 0 }}>
+        Folder: <code>{folder}</code>
+      </p>
+      <label className="w chk">
+        <input type="checkbox" checked={shareSettings} onChange={(e) => setShareSettings(e.target.checked)} />
+        Share settings, skills, agents, hooks and plugins with ~/.claude
+      </label>
+      <label className="w chk">
+        <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
+        Sign in right away
+      </label>
+      <p className="note w" style={{ margin: 0 }}>
+        Existing files are never overwritten. If that folder is already a Claude config folder, Orchestrator uses it without changing anything inside.
+      </p>
+      {error && (
+        <p className="err w" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="end">
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn main" disabled={busy || !trimmed}>
+          {busy ? 'Adding…' : 'Add account'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
+  const ref = useModal(onClose);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const cli = a.provider === 'claude' ? 'claude auth' : 'agy';
+  const folder = accountFolder(a);
+  const stopping = model.chats.filter((c) => c.accountId === a.id && (isRunning(c) || !!c.runs));
+
+  const confirm = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await run({ type: 'sign_out_account', accountId: a.id, stopRunning: stopping.length > 0 });
+      ref.current?.close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref} aria-labelledby="signout-title">
+      <header>
+        <h2 id="signout-title">Sign out of {a.name}?</h2>
+      </header>
+      <div className="body">
+        <p>
+          This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator.
+        </p>
+        {stopping.length > 0 && <p>These running chats will be stopped first: {stopping.map((c) => c.name).join(', ')}.</p>}
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+      <footer>
+        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+          Cancel
+        </button>
+        <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+          {busy ? 'Signing out…' : stopping.length > 0 ? 'Stop chats and sign out' : 'Sign out'}
+        </button>
+      </footer>
+    </dialog>
+  );
+}
+
+function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
+  const ref = useModal(onClose);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const folder = accountFolder(a);
+  const live = model.chats.filter((c) => model.live(c) && c.accountId === a.id);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await run({ type: 'remove_account', accountId: a.id }, `Removed ${a.name} from Orchestrator`);
+      ref.current?.close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref} aria-labelledby="remove-acct-title">
+      <header>
+        <h2 id="remove-acct-title">Remove {a.name}?</h2>
+      </header>
+      <div className="body">
+        {live.length > 0 ? (
+          <p>
+            Stop and remove its {live.length} {live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.
+          </p>
+        ) : (
+          <p>
+            Remove {a.name} from Orchestrator? Its folder (<code>{folder}</code>), sessions and CLI sign-in stay untouched on this Mac.
+          </p>
+        )}
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+      <footer>
+        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+          {live.length > 0 ? 'Close' : 'Cancel'}
+        </button>
+        {live.length === 0 && (
+          <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+            {busy ? 'Removing…' : 'Remove'}
+          </button>
+        )}
+      </footer>
+    </dialog>
   );
 }

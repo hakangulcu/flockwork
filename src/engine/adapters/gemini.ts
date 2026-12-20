@@ -41,6 +41,7 @@ import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
 import { writeChatFolder } from './gemini-config.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
@@ -122,28 +123,65 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   return {
     provider: 'gemini',
 
-    // `agy --version` and `agy models`, in an empty folder: no session, no tokens.
+    // `agy --version`, `agy login --status` and `agy models`, in an empty folder: no session, no tokens.
     async probe() {
       const agy = command();
-      if (!agy) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
+      if (!agy) {
+        return { installed: false, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: false };
+      }
       return withEmptyDir(async (dir) => {
         const cliVersion = await runCommand(agy, [...commandArgs, '--version'], { cwd: dir, env: chatEnv() })
           .then(parseVersion)
           .catch(() => null);
+        const testedVersion = cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion);
+        const statusRes = await runAuthCommand(agy, [...commandArgs, 'login', '--status'], { cwd: dir, env: chatEnv(), timeoutMs: 15_000 });
+        const status = parseAgyLoginStatus(statusRes.stdout, statusRes.stderr, statusRes.code);
+        if (status?.signedIn === false) {
+          lastPlan = null;
+          return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
+        }
         let signedOut = false;
         const listed = await listModels(agy, dir).catch((error: Error) => {
           signedOut = SIGNED_OUT.test(error.message);
           return null;
         });
+        // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
+        const signedIn = signedOut ? false : listed?.length ? true : (status?.signedIn ?? null);
+        if (signedIn === false) lastPlan = null;
         return {
           installed: true,
-          // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
-          signedIn: listed?.length ? true : signedOut ? false : null,
-          plan: lastPlan,
+          signedIn,
+          plan: signedIn ? lastPlan : null,
+          email: signedIn ? (status?.email ?? null) : null,
+          orgName: null,
+          loginExpiresAt: null,
           models: listed ?? [],
           cliVersion,
-          testedVersion: cliVersion !== null && TESTED_AGY_VERSIONS.includes(cliVersion),
+          testedVersion,
         } satisfies AccountProbe;
+      });
+    },
+
+    async signIn(_account, opts) {
+      const agy = command();
+      if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
+      return startAuthPty(agy, [...commandArgs, 'login'], chatEnv(), opts?.screen);
+    },
+
+    async signOut(_account, opts) {
+      const agy = command();
+      if (!agy) throw new Error('agy (Antigravity) is not installed: not on PATH and not in ~/.local/bin.');
+      await withEmptyDir(async (dir) => {
+        const res = await runAuthCommand(agy, [...commandArgs, 'logout'], {
+          cwd: dir,
+          env: chatEnv(),
+          timeoutMs: opts?.timeoutMs ?? 30_000,
+          signal: opts?.signal,
+        });
+        lastPlan = null;
+        if (res.spawnError) throw res.spawnError;
+        if (res.timedOut) throw new Error('agy logout timed out.');
+        if (res.code !== 0) throw new Error(`agy logout failed (exit ${res.code ?? 'unknown'}).`);
       });
     },
 
@@ -252,6 +290,17 @@ function acpStream(child: ChildProcessWithoutNullStreams): acp.Stream {
 
 function initializeParams(): acp.InitializeRequest {
   return { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: 'orchestrator', version: '0' } };
+}
+
+// `agy login --status` (1.6.1) prints "Signed in as <mail> (Google OAuth)." with exit 0,
+// or "Error: not signed in; ..." with exit 1. Returns null when indeterminate (older CLI or failure).
+export function parseAgyLoginStatus(stdout: string, stderr: string, code: number | null): { signedIn: boolean; email: string | null } | null {
+  if (code === 0) {
+    const m = /Signed in as\s+([^\s()]+)/i.exec(stdout);
+    if (m) return { signedIn: true, email: m[1]!.replace(/[.,;:]+$/, '') || null };
+  }
+  if (SIGNED_OUT.test(`${stderr}\n${stdout}`)) return { signedIn: false, email: null };
+  return null;
 }
 
 // `agy models` prints "<id>\t<name>" per line, one line per model and thinking level,

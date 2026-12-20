@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 21;
 
 /* ---------- basics ---------- */
 
@@ -23,6 +23,10 @@ export interface Account {
   installed: boolean | null; // the account's CLI (claude or agy) was found; null = not checked yet
   signedIn: boolean | null; // null = not checked yet
   plan: string | null; // as the CLI reports it
+  email: string | null; // as the CLI reports it; null = signed out or unknown
+  orgName: string | null; // Claude: the organisation name, if any
+  loginExpiresAt: IsoTime | null; // Claude: when the OAuth login expires, if reported
+  auth?: { kind: 'signing_in' | 'signing_out'; startedAt: IsoTime } | null; // active sign-in or sign-out job
   models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
   cliVersion: string | null; // as the CLI reports it; null = not installed, not checked yet or unreadable
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
@@ -39,10 +43,9 @@ export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
   }
   if (a.signedIn === false) {
-    const run = claude ? `${a.configDir ? `CLAUDE_CONFIG_DIR=${a.configDir} ` : ''}claude` : 'agy';
     return {
       what: `${a.name} is not signed in`,
-      fix: claude ? `In a terminal run \`${run}\` and type /login, ${rescan}.` : `In a terminal run \`${run}\` and sign in, ${rescan}.`,
+      fix: 'Press Sign in in Setup, or sign in from a terminal and press Rescan.',
     };
   }
   return null;
@@ -474,6 +477,10 @@ export interface AppState {
 export type EngineEvent =
   | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
+  | { type: 'account_removed'; accountId: Id }
+  | { type: 'account_auth_done'; accountId: Id; kind: 'sign_in' | 'sign_out'; ok: boolean; message: string }
+  // What a sign-in CLI draws, only to a window that opened its auth view (Show CLI). Never stored or logged.
+  | { type: 'auth_screen'; accountId: Id; data: string; start?: { cols: number; rows: number } }
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
@@ -572,6 +579,20 @@ export type WindowCommandBody =
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
   // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
+  // Adds a new account folder (PR 1: Claude only) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
+  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; shareConversations?: boolean; signIn: boolean }
+  // Runs the account's own CLI login in a PTY (window only). Reply data: Account.
+  | { type: 'sign_in_account'; accountId: Id; method?: 'claudeai' | 'console' | 'sso' }
+  | { type: 'cancel_account_auth'; accountId: Id }
+  // Runs the account's own CLI logout (window only). Refused if chats are running and stopRunning is false. Reply data: Account.
+  | { type: 'sign_out_account'; accountId: Id; stopRunning: boolean }
+  // Unlists an account with no open chats from Orchestrator without deleting its folder or signing out.
+  | { type: 'remove_account'; accountId: Id }
+  // The terminal of an active sign-in (Show CLI in Setup). Only the window can open or type into it.
+  | { type: 'open_auth_screen'; accountId: Id }
+  | { type: 'close_auth_screen'; accountId: Id }
+  | { type: 'type_auth_screen'; accountId: Id; data: string }
+  | { type: 'resize_auth_screen'; accountId: Id; cols: number; rows: number }
   // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
   // Reply data: Account[], once every check is done.
   | { type: 'rescan_accounts' }

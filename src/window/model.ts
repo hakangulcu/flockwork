@@ -407,6 +407,9 @@ export class Model {
         installed: null,
         signedIn: null,
         plan: null,
+        email: null,
+        orgName: null,
+        loginExpiresAt: null,
         models: [],
         cliVersion: null,
         testedVersion: null,
@@ -461,9 +464,9 @@ export class Model {
   modelLabel(c: Chat): string {
     return modelLabelOf(c.model, this.account(c.accountId).models);
   }
-  // Accounts chats can be opened on now: not missing their CLI, not signed out.
+  // Accounts chats can be opened on now: not missing their CLI, not signed out or signing out.
   get usableAccounts(): Account[] {
-    return this.accounts.filter((a) => !accountProblem(a));
+    return this.accounts.filter((a) => !accountProblem(a) && a.auth?.kind !== 'signing_out');
   }
   ctxPct(c: Chat): number | null {
     return c.contextTokens != null && c.contextWindow ? Math.min(100, Math.round((c.contextTokens / c.contextWindow) * 100)) : null;

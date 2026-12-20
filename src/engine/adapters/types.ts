@@ -37,9 +37,23 @@ export interface AccountProbe {
   installed: boolean; // the CLI was found; false: nothing else could be read
   signedIn: boolean | null; // null: the CLI could not be asked, or did not say
   plan: string | null;
+  email?: string | null;
+  orgName?: string | null;
+  loginExpiresAt?: string | null;
   models: ModelInfo[];
   cliVersion: string | null;
   testedVersion: boolean; // false: the app warns that this CLI version is untested
+}
+
+export type SignInMethod = 'claudeai' | 'console' | 'sso';
+
+// An interactive CLI login running in a PTY (claude auth login / agy login).
+// Its output holds one-time URLs: never logged, never stored, only streamed to a window that opens Show CLI.
+export interface AuthProcess {
+  readonly pid: number | null;
+  readonly screen: ChatScreen;
+  readonly done: Promise<{ code: number | null; signal?: number }>;
+  cancel(): Promise<void>;
 }
 
 export interface StartOptions {
@@ -162,6 +176,10 @@ export interface Adapter {
   // Reads the account's limits without a chat and without spending tokens, when this CLI can.
   // 'unsupported': this CLI cannot report them at all; null: failed, slow, signed out or missing.
   readLimits?(account: Account, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<LimitsRead>;
+  // Interactive CLI sign-in in a PTY (window command only).
+  signIn?(account: Account, options?: { method?: SignInMethod; screen?: { cols: number; rows: number } }): Promise<AuthProcess>;
+  // Non-interactive CLI sign-out (window command only).
+  signOut?(account: Account, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<void>;
   start(options: StartOptions): Promise<ChatProcess>;
   // Chats already on this Mac. Metadata only: never return or store message content beyond the title.
   listExisting(account: Account): Promise<ExistingChat[]>;

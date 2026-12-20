@@ -295,7 +295,17 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
       <span className="r" />
       {model.accounts.map((a) => {
         const problem =
-          a.installed === false ? 'not installed' : a.signedIn === false ? 'not signed in' : a.installed && a.signedIn === null && !model.limits(a.id) ? 'sign-in not checked' : null;
+          a.auth?.kind === 'signing_in'
+            ? 'signing in…'
+            : a.auth?.kind === 'signing_out'
+              ? 'signing out…'
+              : a.installed === false
+                ? 'not installed'
+                : a.signedIn === false
+                  ? 'not signed in'
+                  : a.installed && a.signedIn === null && !model.limits(a.id)
+                    ? 'sign-in not checked'
+                    : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
         return (
           <span key={a.id} className="lim" title={`${a.name}: limit left${l.asOf ? `, as of ${clock(l.asOf)}` : ''}`}>

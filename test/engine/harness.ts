@@ -9,8 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
-import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
+import type { Adapter, AccountProbe, AuthProcess, ChatProcess, ChatProcessEvent, ChatScreen, PromptImage, SignInMethod, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
+import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
@@ -223,6 +223,10 @@ export class FakeAdapter implements Adapter {
   // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
   probeFails = new Set<string>();
   readLimits?: Adapter['readLimits'];
+  // Optional hooks for auth tests.
+  onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
+  onSignOut?: (account: Account) => Promise<void>;
+  readonly signOutCalls: Account[] = [];
 
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
@@ -232,11 +236,24 @@ export class FakeAdapter implements Adapter {
       installed: true,
       signedIn: true,
       plan: 'max',
+      email: `${account.name.toLowerCase().replace(/\s+/g, '.')}@example.com`,
+      orgName: this.provider === 'claude' ? 'Test Org' : null,
+      loginExpiresAt: null,
       models: models.map((id) => ({ id, efforts: ['low', 'medium', 'high'], ...this.probeModel(account, id) })),
       cliVersion: '1.0.0',
       testedVersion: true,
       ...this.probeAs[account.name],
     };
+  }
+
+  async signIn(account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }): Promise<AuthProcess> {
+    if (this.onSignIn) return this.onSignIn(account, opts);
+    return fakeAuthProcess().proc;
+  }
+
+  async signOut(account: Account): Promise<void> {
+    this.signOutCalls.push(account);
+    if (this.onSignOut) return this.onSignOut(account);
   }
 
   async start(options: StartOptions): Promise<ChatProcess> {
@@ -347,10 +364,13 @@ export async function startHarness(
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
-    rescanAccounts?: () => AccountEntry[];
+    home?: string;
+    authTimeoutMs?: number;
+    rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   } = {},
 ): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  const home = opts.home ?? dataDir;
   const store = new Store(dataDir);
   const gitRoot = path.join(dataDir, 'git');
   const worktrees = path.join(dataDir, 'worktrees');
@@ -386,9 +406,12 @@ export async function startHarness(
     log: opts.log,
     now: opts.now,
     worktreesDir: worktrees,
-    home: dataDir,
+    home,
+    authTimeoutMs: opts.authTimeoutMs,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
+    addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
+    removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
   });
   await engine.probeAccounts();
   const token = randomUUID();
@@ -463,4 +486,48 @@ export function gate(): { promise: Promise<void>; open: () => void } {
   let open!: () => void;
   const promise = new Promise<void>((r) => (open = r));
   return { promise, open };
+}
+
+// A controllable fake AuthProcess for sign-in tests without needing a real PTY.
+export function fakeAuthProcess(initial = 'Opening browser to sign in...\r\nhttps://auth.example/oauth?code=ONE_TIME_SECRET\r\n') {
+  let text = initial;
+  let size = { cols: 100, rows: 24 };
+  const listeners = new Set<(d: string) => void>();
+  const typed: string[] = [];
+  let cancelled = false;
+  let finish!: (res: { code: number | null; signal?: number }) => void;
+  const done = new Promise<{ code: number | null; signal?: number }>((r) => (finish = r));
+  const screen: ChatScreen = {
+    get size() {
+      return size;
+    },
+    get text() {
+      return text;
+    },
+    onData: (l) => void listeners.add(l),
+    type: (d) => typed.push(d),
+    resize: (cols, rows) => {
+      size = { cols, rows };
+    },
+    repaint: () => {},
+  };
+  const proc: AuthProcess = {
+    pid: 99999,
+    screen,
+    done,
+    async cancel() {
+      cancelled = true;
+      finish({ code: null, signal: 15 });
+    },
+  };
+  return {
+    proc,
+    typed,
+    wasCancelled: () => cancelled,
+    write: (d: string) => {
+      text += d;
+      for (const l of listeners) l(d);
+    },
+    finish: (code: number | null = 0) => finish({ code }),
+  };
 }

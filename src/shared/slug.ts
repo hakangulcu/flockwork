@@ -20,3 +20,11 @@ export function slug(name: string): string {
   for (const c of name.trim()) code = (Math.imul(code, 31) + c.codePointAt(0)!) >>> 0;
   return `job-${code.toString(36).padStart(4, '0').slice(-4)}`;
 }
+
+// The suffix for a new Claude account folder (~/.claude-<slug>): strips a leading "Claude " so "Claude Personal"
+// becomes "personal", not "claude-personal".
+export function claudeAccountSlug(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^claude[\s-]+/i, '').trim();
+  return slug(stripped || trimmed);
+}

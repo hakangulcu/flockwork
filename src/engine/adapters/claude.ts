@@ -36,6 +36,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json } from './claude-common.js';
+import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { listClaudeChats } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
@@ -141,24 +142,66 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
 
     async probe(account) {
       const command = findCommand();
-      if (!command) return { installed: false, signedIn: false, plan: null, models: [], cliVersion: null, testedVersion: false };
+      if (!command) {
+        return { installed: false, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion: null, testedVersion: false };
+      }
       const env = claudeEnv(account, home);
       const cliVersion = await runCommand(command, [...commandArgs, '--version'], { env })
         .then(parseVersion)
         .catch(() => null);
-      const init = await withEmptyDir((dir) => initializeOnly(command, commandArgs, env, dir)).catch(() => null);
-      const info = (init?.account ?? null) as Json | null;
-      // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
-      const signedIn =
-        info?.tokenSource === 'none' ? false : info && (info.email || info.subscriptionType || info.organization || info.tokenSource) ? true : null;
-      return {
-        installed: true,
-        signedIn,
-        plan: signedIn ? (info?.subscriptionType ?? null) : null,
-        models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
-        cliVersion,
-        testedVersion: cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion),
-      } satisfies AccountProbe;
+      const testedVersion = cliVersion !== null && TESTED_CLAUDE_VERSIONS.includes(cliVersion);
+      return withEmptyDir(async (dir) => {
+        const status = await readClaudeAuthStatus(command, commandArgs, env, dir);
+        if (status && status.loggedIn === false) {
+          return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
+        }
+        const init = await initializeOnly(command, commandArgs, env, dir).catch(() => null);
+        const info = (init?.account ?? null) as Json | null;
+        // Signed out only when the CLI says so (no token); a CLI that failed or said nothing leaves it unknown (null).
+        const signedIn = status
+          ? true
+          : info?.tokenSource === 'none'
+            ? false
+            : info && (info.email || info.subscriptionType || info.organization || info.tokenSource)
+              ? true
+              : null;
+        const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+        return {
+          installed: true,
+          signedIn,
+          plan: signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null,
+          email: signedIn ? (str(status?.email) ?? str(info?.email)) : null,
+          orgName: signedIn ? (str(status?.orgName) ?? str(info?.organization)) : null,
+          loginExpiresAt: signedIn ? normalizeIsoTime(status?.loginExpiresAt) : null,
+          models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
+          cliVersion,
+          testedVersion,
+        } satisfies AccountProbe;
+      });
+    },
+
+    async signIn(account, opts) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
+      const args = [...commandArgs, 'auth', 'login', ...(opts?.method ? [`--${opts.method}`] : [])];
+      return startAuthPty(command, args, claudeEnv(account, home), opts?.screen);
+    },
+
+    async signOut(account, opts) {
+      const command = findCommand();
+      if (!command) throw new Error(CLAUDE_MISSING);
+      const env = claudeEnv(account, home);
+      await withEmptyDir(async (dir) => {
+        const res = await runAuthCommand(command, [...commandArgs, 'auth', 'logout'], {
+          cwd: dir,
+          env,
+          timeoutMs: opts?.timeoutMs ?? 30_000,
+          signal: opts?.signal,
+        });
+        if (res.spawnError) throw res.spawnError;
+        if (res.timedOut) throw new Error('claude auth logout timed out.');
+        if (res.code !== 0) throw new Error(`claude auth logout failed (exit ${res.code ?? 'unknown'}).`);
+      });
     },
 
     async start(wanted) {
@@ -193,6 +236,25 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       return listClaudeChats(account, home, ownPids);
     },
   };
+}
+
+// Reads `claude auth status` JSON (loggedIn, authMethod, email, orgId, orgName, loginExpiresAt, configDirectory).
+// May exit non-zero when logged out while still printing valid JSON on stdout. Returns null when not supported or unreadable.
+async function readClaudeAuthStatus(command: string, commandArgs: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<Json | null> {
+  const res = await runAuthCommand(command, [...commandArgs, 'auth', 'status'], { cwd, env, timeoutMs: 15_000 });
+  const parsed = parseLine(res.stdout.trim());
+  return parsed && typeof parsed.loggedIn === 'boolean' ? parsed : null;
+}
+
+function normalizeIsoTime(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return new Date(value > 1e12 ? value : value * 1000).toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const t = Date.parse(value);
+    if (Number.isFinite(t)) return new Date(t).toISOString();
+  }
+  return null;
 }
 
 // Asks a short-lived CLI for its `initialize` answer: account, plan, models and commands. No model call;

@@ -132,4 +132,15 @@ describe('reduce', () => {
     expect(reduce(again, { type: 'notify', chatId: 'c-fix', title: 't', body: 'b' })).toBe(again);
     expect(reduce(again, { type: 'reply', id: 'w1', ok: true, data: null })).toBe(again);
   });
+
+  it('removes account and cached limits on account_removed and clears limits after sign_out', () => {
+    const s0 = start();
+    const afterSignOut = reduce(s0, { type: 'account_auth_done', accountId: 'acc-work', kind: 'sign_out', ok: true, message: 'Signed out.' });
+    expect(app(afterSignOut).limits.some((l) => l.accountId === 'acc-work')).toBe(false);
+    expect(app(afterSignOut).accounts.some((a) => a.id === 'acc-work')).toBe(true);
+    const afterRemove = reduce(s0, { type: 'account_removed', accountId: 'acc-personal' });
+    expect(app(afterRemove).accounts.some((a) => a.id === 'acc-personal')).toBe(false);
+    expect(app(afterRemove).limits.some((l) => l.accountId === 'acc-personal')).toBe(false);
+    expect(reduce(s0, { type: 'auth_screen', accountId: 'acc-work', data: 'hi' })).toBe(s0);
+  });
 });

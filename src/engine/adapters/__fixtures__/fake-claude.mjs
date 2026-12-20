@@ -33,6 +33,39 @@ if (args.includes('--version')) {
   process.stdout.write(`${scenario.version ?? '2.1.352'} (Claude Code)\n`);
   process.exit(0);
 }
+if (args[0] === 'auth') {
+  if (args[1] === 'status') {
+    if (scenario.authStatus !== undefined) {
+      if (typeof scenario.authStatus === 'string') process.stdout.write(scenario.authStatus + '\n');
+      else process.stdout.write(JSON.stringify(scenario.authStatus) + '\n');
+      process.exit(scenario.authStatusExit ?? (scenario.authStatus?.loggedIn === false ? 1 : 0));
+    }
+    process.stderr.write('unknown command auth\n');
+    process.exit(1);
+  }
+  if (args[1] === 'logout') {
+    if (scenario.logoutFail) {
+      process.stderr.write(scenario.logoutFail + '\n');
+      process.exit(1);
+    }
+    process.stdout.write('Logged out.\n');
+    process.exit(0);
+  }
+  if (args[1] === 'login') {
+    process.stdout.write('Opening browser to sign in…\nIf the browser didn\'t open, visit: https://claude.example/oauth?state=SECRET_ONE_TIME_TOKEN\nPaste code here if prompted > ');
+    if (scenario.loginWaitMs) {
+      process.stdin.on('data', (d) => record({ kind: 'auth_stdin', text: d.toString() }));
+      setTimeout(() => process.exit(scenario.loginExit ?? 0), scenario.loginWaitMs);
+      process.on('SIGTERM', () => {
+        record({ kind: 'auth_sigterm' });
+        process.exit(143);
+      });
+      await new Promise(() => {});
+    } else {
+      process.exit(scenario.loginExit ?? 0);
+    }
+  }
+}
 if (scenario.stubborn) process.on('SIGTERM', () => record({ kind: 'sigterm' }));
 if (scenario.stubborn || scenario.leaves) {
   const child = spawn('sleep', ['60'], { stdio: 'ignore' });

@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
-import { gate, git, startHarness, type Harness } from './harness.js';
+import { fakeAuthProcess, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -739,7 +739,7 @@ describe('accounts', () => {
     const open = (account: string, name: string) =>
       h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: Claude Code (claude) is not installed.');
-    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. In a terminal run `agy` and sign in');
+    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. Press Sign in in Setup, or sign in from a terminal and press Rescan.');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
     expect(h.gemini.started).toEqual([]);
 
@@ -774,6 +774,224 @@ describe('accounts', () => {
     h.proc('Master').emit({ type: 'limits', fiveHour: null, weekly: { usedPct: 30, resetsAt: null } });
     const after = JSON.parse(h.engine.toolListChats(h.chat('Master').id).text);
     expect(after.limitsLeft.find((l: { account: string }) => l.account === 'Claude Work')).toMatchObject({ fiveHour: 'not reported', weekly: { leftPct: 70 } });
+  });
+
+  it('adds a Claude account safely without overwriting existing files, and removes accounts without deleting folders or signing out', async () => {
+    const home = fakeHome();
+    // Put shared files in ~/.claude so shareSettings links only what exists (never projects/ or .claude.json).
+    writeFileSync(path.join(home, '.claude', 'settings.json'), '{"theme":"dark"}');
+    writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# rules');
+    writeFileSync(path.join(home, '.claude', '.claude.json'), '{"secret":true}');
+    mkdirSync(path.join(home, '.claude', 'skills'));
+    // A non-Claude folder and a regular file that must never be overwritten.
+    mkdirSync(path.join(home, '.claude-taken'));
+    writeFileSync(path.join(home, '.claude-taken', 'notes.txt'), 'keep');
+    writeFileSync(path.join(home, '.claude-file'), 'keep');
+    // An existing Claude folder that must be reused untouched.
+    mkdirSync(path.join(home, '.claude-existing'));
+    writeFileSync(path.join(home, '.claude-existing', 'settings.json'), '{"own":true}');
+
+    h = await startHarness({
+      home,
+      accounts: [{ name: 'Claude', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } }],
+      rescanAccounts: (hidden) => loadAccountEntries(h.dataDir, home, '', hidden),
+    });
+
+    // PR 1 refuses adding a second Gemini account.
+    await expect(h.cmd({ type: 'add_account', provider: 'gemini', name: 'Gemini 2', shareSettings: true, signIn: false })).rejects.toThrow('not supported yet');
+    // Refuses non-Claude directory and regular file without modifying them.
+    await expect(h.cmd({ type: 'add_account', provider: 'claude', name: 'Taken', shareSettings: true, signIn: false })).rejects.toThrow('not a Claude config folder');
+    expect(readFileSync(path.join(home, '.claude-taken', 'notes.txt'), 'utf8')).toBe('keep');
+    await expect(h.cmd({ type: 'add_account', provider: 'claude', name: 'File', shareSettings: true, signIn: false })).rejects.toThrow('not a folder');
+    expect(readFileSync(path.join(home, '.claude-file'), 'utf8')).toBe('keep');
+
+    // Creates a brand-new ~/.claude-work2 folder with symlinks for existing shared items only.
+    const added = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Claude Work 2', shareSettings: true, signIn: false });
+    const dir = path.join(home, '.claude-work-2');
+    expect(added.configDir).toBe(dir);
+    expect(lstatSync(path.join(dir, 'projects')).isDirectory()).toBe(true);
+    expect(lstatSync(path.join(dir, 'settings.json')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(path.join(dir, 'settings.json'))).toBe(path.join(home, '.claude', 'settings.json'));
+    expect(lstatSync(path.join(dir, 'skills')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(dir, 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+    expect(existsSync(path.join(dir, 'agents'))).toBe(false); // missing in ~/.claude -> not linked
+    expect(existsSync(path.join(dir, '.claude.json'))).toBe(false); // never symlinked
+
+    // Reuses an existing Claude folder without changing anything inside.
+    const reused = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Existing', shareSettings: true, signIn: false });
+    expect(reused.configDir).toBe(path.join(home, '.claude-existing'));
+    expect(lstatSync(path.join(home, '.claude-existing', 'settings.json')).isSymbolicLink()).toBe(false);
+    expect(readFileSync(path.join(home, '.claude-existing', 'settings.json'), 'utf8')).toBe('{"own":true}');
+    expect(existsSync(path.join(home, '.claude-existing', 'CLAUDE.md'))).toBe(false);
+
+    // Duplicate folder is refused.
+    await expect(h.cmd({ type: 'add_account', provider: 'claude', name: 'Claude Existing', shareSettings: false, signIn: false })).rejects.toThrow('already uses');
+
+    // Remove refuses when live chats exist.
+    const { projectId } = await h.setup({ Bot: 'Claude Work 2' });
+    await expect(h.cmd({ type: 'remove_account', accountId: added.id })).rejects.toThrow('Stop and remove its 1 chat first, or sign out instead.');
+
+    // After removing its chat, Remove unlists the account without deleting the folder or signing out, and Rescan keeps it hidden.
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Bot').id });
+    await h.cmd({ type: 'remove_account', accountId: added.id });
+    expect(h.events).toContainEqual({ type: 'account_removed', accountId: added.id });
+    expect(existsSync(dir)).toBe(true);
+    expect(h.claude.signOutCalls).toEqual([]);
+    const afterRescan = await h.cmd<Account[]>({ type: 'rescan_accounts' });
+    expect(afterRescan.some((a) => a.configDir === dir)).toBe(false);
+    expect(projectId).toBeTruthy();
+
+    // Explicitly adding the same folder again un-hides it and brings it back untouched.
+    const back = await h.cmd<Account>({ type: 'add_account', provider: 'claude', name: 'Claude Work 2', shareSettings: false, signIn: false });
+    expect(back.configDir).toBe(dir);
+    expect(h.engine.snapshot().accounts.some((a) => a.id === back.id)).toBe(true);
+  });
+
+  it('runs sign-in where status decides, handles concurrency/cancel/timeout/window-close/shutdown, and never logs URLs', async () => {
+    const logs: string[] = [];
+    const auths = new Map<string, ReturnType<typeof fakeAuthProcess>>();
+    h = await startHarness({ log: (l) => logs.push(l), authTimeoutMs: 120 });
+    h.claude.probeAs['Claude Work'] = { signedIn: false, email: null, plan: null, models: [] };
+    h.gemini.probeAs['Gemini'] = { signedIn: false, email: null, plan: null, models: [] };
+    await h.cmd({ type: 'rescan_accounts' });
+
+    const spawnFake = (account: Account) => {
+      const f = fakeAuthProcess(`Opening browser...\r\nhttps://oauth.example/cb?code=TOP_SECRET_ONE_TIME_${account.provider}\r\n`);
+      auths.set(account.id, f);
+      return Promise.resolve(f.proc);
+    };
+    h.claude.onSignIn = spawnFake;
+    h.gemini.onSignIn = spawnFake;
+
+    const work = h.account('Claude Work');
+    const gem = h.account('Gemini');
+
+    // Start two sign-ins on DIFFERENT accounts concurrently; a second on the SAME account is refused.
+    await h.cmd({ type: 'sign_in_account', accountId: work.id });
+    await expect(h.cmd({ type: 'sign_in_account', accountId: work.id })).rejects.toThrow('already signing in');
+    await h.cmd({ type: 'sign_in_account', accountId: gem.id });
+
+    // Window opens auth screen, types into CLI PTY, disconnects (sign-in keeps running), reconnects and gets screen replay.
+    const seen: EngineEvent[] = [];
+    const viewer = { send: (ev: EngineEvent) => seen.push(ev), waiting: () => 0 };
+    await h.engine.handleCommand({ id: '1', type: 'open_auth_screen', accountId: work.id }, viewer);
+    expect(seen.some((e) => e.type === 'auth_screen' && e.accountId === work.id && e.data.includes('TOP_SECRET_ONE_TIME_claude'))).toBe(true);
+    await h.engine.handleCommand({ id: '2', type: 'type_auth_screen', accountId: work.id, data: 'my-code\r' }, viewer);
+    expect(auths.get(work.id)!.typed).toContain('my-code\r');
+    h.engine.auth.screens.left(viewer);
+    expect(h.account('Claude Work').auth?.kind).toBe('signing_in'); // closing window did not cancel sign-in
+    expect(h.engine.snapshot().accounts.find((a) => a.id === work.id)?.auth?.kind).toBe('signing_in');
+
+    // Status decides, not exit code: exit 0 while probe still reports signedIn: false -> ok: false.
+    auths.get(work.id)!.finish(0);
+    await h.waitFor(() => h.events.some((e) => e.type === 'account_auth_done' && e.accountId === work.id), 'work sign-in finished');
+    expect(h.events.find((e) => e.type === 'account_auth_done' && e.accountId === work.id)).toMatchObject({ kind: 'sign_in', ok: false });
+
+    // Cancel ends the other sign-in cleanly.
+    await h.cmd({ type: 'cancel_account_auth', accountId: gem.id });
+    expect(auths.get(gem.id)!.wasCancelled()).toBe(true);
+    expect(h.events.find((e) => e.type === 'account_auth_done' && e.accountId === gem.id)).toMatchObject({ kind: 'sign_in', ok: false, message: 'Sign-in cancelled.' });
+
+    // Timeout cancels a lingering sign-in.
+    await h.cmd({ type: 'sign_in_account', accountId: gem.id });
+    await h.waitFor(
+      () => h.events.filter((e) => e.type === 'account_auth_done' && e.accountId === gem.id).length === 2,
+      'timed out sign-in',
+    );
+    expect(h.events.filter((e) => e.type === 'account_auth_done' && e.accountId === gem.id).at(-1)).toMatchObject({
+      ok: false,
+      message: 'Sign-in timed out after 5 minutes.',
+    });
+
+    // Shutdown cancels any active sign-in so no OAuth listener lingers.
+    await h.cmd({ type: 'sign_in_account', accountId: work.id });
+    const lingering = auths.get(work.id)!;
+    await h.engine.shutdown();
+    expect(lingering.wasCancelled()).toBe(true);
+
+    // One-time URL and PTY output NEVER appear in logs.
+    expect(logs.join('\n')).not.toContain('TOP_SECRET_ONE_TIME');
+    expect(logs.join('\n')).not.toContain('oauth.example');
+  });
+
+  it('signs out only after stopping running chats, blocks chat starts during sign-out, and clears cached limits', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Worker: 'Claude Work' });
+    const work = h.account('Claude Work');
+    // Seed cached limits.
+    h.proc('Worker').emit({ type: 'limits', fiveHour: { usedPct: 50, resetsAt: null }, weekly: null });
+    expect(h.engine.snapshot().limits.some((l) => l.accountId === work.id)).toBe(true);
+
+    // Refuses when chats are running without stopRunning.
+    await expect(h.cmd({ type: 'sign_out_account', accountId: work.id, stopRunning: false })).rejects.toThrow('while chats are running: Worker');
+
+    // Hold signOut in flight so we can verify chats cannot start meanwhile.
+    const hold = gate();
+    h.claude.onSignOut = async () => {
+      await hold.promise;
+      h.claude.probeAs['Claude Work'] = { signedIn: false, email: null, plan: null, models: [] };
+    };
+    const signingOut = h.cmd<Account>({ type: 'sign_out_account', accountId: work.id, stopRunning: true });
+    await h.waitFor(() => h.account('Claude Work').auth?.kind === 'signing_out', 'signing_out state');
+    await expect(
+      h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Sneaky', accountId: work.id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null }),
+    ).rejects.toThrow('while it is signing out');
+
+    hold.open();
+    const out = await signingOut;
+    expect(out.signedIn).toBe(false);
+    expect(h.chat('Worker').state).toBe('stopped');
+    expect(h.engine.snapshot().limits.some((l) => l.accountId === work.id)).toBe(false);
+    expect(h.events).toContainEqual({ type: 'account_auth_done', accountId: work.id, kind: 'sign_out', ok: true, message: 'Signed out of Claude Work.' });
+  });
+
+  it('re-probes on mid-turn auth expiry, notifies the user, and lets chats resume cleanly after signing back in', async () => {
+    h = await startHarness();
+    await h.setup({ Alice: 'Claude Work', Bob: 'Claude Work' });
+    const work = h.account('Claude Work');
+
+    // Give Alice a real turn first so it has a sessionId.
+    await h.cmd({ type: 'send', chatId: h.chat('Alice').id, text: 'hello' });
+    await h.waitFor(() => h.chat('Alice').state === 'finished_unread', 'first turn done');
+    const savedSession = h.chat('Alice').sessionId;
+    expect(savedSession).toBeTruthy();
+    const bobProcBefore = h.proc('Bob');
+
+    // Simulate OAuth token expiring mid-turn on Alice.
+    h.claude.probeAs['Claude Work'] = { signedIn: false, email: null, plan: null, models: [] };
+    const turnGate = gate();
+    h.scripts.set('Alice', async () => {
+      await turnGate.promise;
+      return 'never';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Alice').id, text: 'second' });
+    await h.waitFor(() => h.chat('Alice').state === 'working', 'second turn started');
+    h.proc('Alice').breakOff({ type: 'item', item: { type: 'error', text: 'API Error 401: OAuth token has expired. Please run /login.' } });
+
+    await h.waitFor(() => h.account('Claude Work').signedIn === false, 'probed signed out');
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        type: 'notify',
+        body: "Claude Work's sign-in expired. Open Setup and press Sign in; your chats can continue once you are signed in.",
+      }),
+    );
+    expect(h.chat('Alice').sessionId).toBe(savedSession);
+
+    // Sign back in via Setup: stale idle process on Bob is dropped, and Alice resumes with its saved session.
+    h.claude.onSignIn = async () => {
+      const f = fakeAuthProcess();
+      h.claude.probeAs['Claude Work'] = { signedIn: true, email: 'fresh@example.com', plan: 'max' };
+      queueMicrotask(() => f.finish(0));
+      return f.proc;
+    };
+    await h.cmd({ type: 'sign_in_account', accountId: work.id });
+    await h.waitFor(() => h.events.some((e) => e.type === 'account_auth_done' && e.accountId === work.id && e.ok), 'signed back in');
+    expect(bobProcBefore.stopCalls).toBe(1); // stale idle CLI ended so next turn uses fresh credentials
+
+    h.scripts.set('Alice', () => 'back online');
+    await h.cmd({ type: 'send', chatId: h.chat('Alice').id, text: 'continue' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Alice' && t.result === 'back online'), 'Alice resumed');
+    expect(h.chat('Alice').sessionId).toBe(savedSession);
   });
 });
 

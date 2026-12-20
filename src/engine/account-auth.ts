@@ -1,0 +1,396 @@
+// Account sign-in, sign-out, add and remove orchestration for the engine.
+// Only reachable from window commands (never from chat tools or MCP).
+// Never reads, stores or logs credentials, tokens, codes or PTY output.
+
+import path from 'node:path';
+import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type Provider } from '../shared/protocol.js';
+import { claudeAccountSlug } from '../shared/slug.js';
+import { createClaudeAccountFolder, defaultLook, sameAccount, type AccountEntry } from './accounts.js';
+import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
+import { nameKey, nameProblem } from './letters.js';
+import type { Viewer } from './screens.js';
+
+const AUTH_TIMEOUT_MS = 5 * 60_000;
+const BATCH_MS = 8;
+const TOO_MUCH = 4_000_000;
+const CAUGHT_UP = 200_000;
+const RETRY_MS = 200;
+const DEFAULT_SIZE = { cols: 100, rows: 24 };
+const clamp = (n: unknown, min: number, max: number): number => Math.min(max, Math.max(min, Math.floor(Number(n)) || min));
+
+// Streams the PTY output of an active sign-in only to windows that opened "Show CLI".
+// Dropped from memory as soon as the sign-in process ends.
+export class AuthScreens {
+  size = DEFAULT_SIZE;
+  private readonly running = new Map<Id, { screen: ChatScreen; drawn: string[] }>();
+  private readonly viewers = new Map<Id, Map<Viewer, 'live' | 'behind'>>();
+  private timer: NodeJS.Timeout | null = null;
+
+  started(accountId: Id, screen: ChatScreen): void {
+    const now = { screen, drawn: [] as string[] };
+    this.running.set(accountId, now);
+    screen.onData((data) => {
+      if (!this.viewers.get(accountId)?.size || this.running.get(accountId) !== now) return;
+      now.drawn.push(data);
+      this.timer ??= setTimeout(() => this.flush(), BATCH_MS);
+    });
+    for (const viewer of this.viewers.get(accountId)?.keys() ?? []) this.show(accountId, viewer);
+  }
+
+  ended(accountId: Id): void {
+    this.flush();
+    this.running.delete(accountId);
+  }
+
+  open(accountId: Id, viewer: Viewer): void {
+    const open = this.viewers.get(accountId) ?? new Map<Viewer, 'live' | 'behind'>();
+    this.viewers.set(accountId, open.set(viewer, 'live'));
+    this.show(accountId, viewer);
+  }
+
+  close(accountId: Id, viewer: Viewer): void {
+    this.viewers.get(accountId)?.delete(viewer);
+  }
+
+  left(viewer: Viewer): void {
+    for (const open of this.viewers.values()) open.delete(viewer);
+  }
+
+  type(accountId: Id, data: string): void {
+    const now = this.running.get(accountId);
+    if (!now) throw new Error('No sign-in is running for that account.');
+    now.screen.type(data);
+  }
+
+  resize(accountId: Id, cols: unknown, rows: unknown): void {
+    this.size = { cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200) };
+    this.running.get(accountId)?.screen.resize(this.size.cols, this.size.rows);
+  }
+
+  private show(accountId: Id, viewer: Viewer): void {
+    const now = this.running.get(accountId);
+    if (!now) return;
+    this.flush();
+    viewer.send({ type: 'auth_screen', accountId, data: now.screen.text, start: now.screen.size });
+    now.screen.repaint();
+  }
+
+  private flush(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    let behind = false;
+    for (const [accountId, now] of this.running) {
+      const data = now.drawn.splice(0).join('');
+      for (const [viewer, state] of this.viewers.get(accountId) ?? []) {
+        if (state === 'live' && viewer.waiting() <= TOO_MUCH) {
+          if (data) viewer.send({ type: 'auth_screen', accountId, data });
+        } else if (viewer.waiting() < CAUGHT_UP) {
+          this.viewers.get(accountId)!.set(viewer, 'live');
+          viewer.send({ type: 'auth_screen', accountId, data: now.screen.text, start: now.screen.size });
+          now.screen.repaint();
+        } else {
+          this.viewers.get(accountId)!.set(viewer, 'behind');
+          behind = true;
+        }
+      }
+    }
+    if (behind) this.timer ??= setTimeout(() => this.flush(), RETRY_MS);
+  }
+}
+
+export interface AccountAuthHost {
+  readonly home: string;
+  readonly quittingSignal: AbortSignal;
+  closing(): boolean;
+  iso(): IsoTime;
+  getAccount(accountId: Id): Account | undefined;
+  allAccounts(): Account[];
+  adapterOf(provider: Provider): Adapter | undefined;
+  probeAccount(account: Account, opts?: { force?: boolean }): Promise<void>;
+  runningChatsFor(accountId: Id): Chat[];
+  liveChatsFor(accountId: Id): Chat[];
+  stopChat(chat: Chat, why: string): Promise<void>;
+  clearAccountLimits(accountId: Id): void;
+  onSignedIn(account: Account): void;
+  addManagedAccount(entry: AccountEntry): Account;
+  removeManagedAccount(account: Account): void;
+  emit(event: EngineEvent): void;
+  log(line: string): void;
+}
+
+interface AuthJob {
+  kind: 'signing_in' | 'signing_out';
+  cancelled: boolean;
+  timedOut: boolean;
+  cancel(): Promise<void>;
+  finished: Promise<void>;
+}
+
+const SIGN_IN_METHODS: readonly SignInMethod[] = ['claudeai', 'console', 'sso'];
+
+export class AccountAuth {
+  readonly screens = new AuthScreens();
+  private readonly jobs = new Map<Id, AuthJob>();
+  private readonly expiredProbes = new Map<Id, Promise<void>>();
+  private readonly timeoutMs: number;
+
+  constructor(
+    private readonly host: AccountAuthHost,
+    options: { authTimeoutMs?: number } = {},
+  ) {
+    this.timeoutMs = options.authTimeoutMs ?? AUTH_TIMEOUT_MS;
+  }
+
+  stateOf(accountId: Id): 'signing_in' | 'signing_out' | null {
+    return this.jobs.get(accountId)?.kind ?? null;
+  }
+
+  async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean }): Promise<Account> {
+    if (cmd.provider !== 'claude') throw new Error('Adding a second Gemini account is not supported yet.');
+    const name = cmd.name.trim();
+    if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
+    const badName = nameProblem(name);
+    if (badName) throw new Error(badName);
+    const clash = this.host.allAccounts().find((a) => nameKey(a.name) === nameKey(name));
+    if (clash) throw new Error(`Another account is already called "${clash.name}".`);
+
+    const folderSlug = claudeAccountSlug(name);
+    const dir = path.join(this.host.home, `.claude-${folderSlug}`);
+    const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: 'claude', configDir: dir }, this.host.home));
+    if (same) throw new Error(`Another account ("${same.name}") already uses ~/.claude-${folderSlug}.`);
+
+    const { created } = createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
+    const entry: AccountEntry = { name, provider: 'claude', configDir: dir, look: defaultLook('claude', dir) };
+    const account = this.host.addManagedAccount(entry);
+    this.host.log(`added account ${account.name} (${created ? 'new folder' : 'existing Claude folder'})`);
+
+    await this.host.probeAccount(account);
+    if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
+      await this.signIn(account.id);
+    }
+    return account;
+  }
+
+  async signIn(accountId: Id, method?: SignInMethod): Promise<Account> {
+    if (method !== undefined && !SIGN_IN_METHODS.includes(method)) throw new Error('Unknown sign-in method.');
+    const account = this.host.getAccount(accountId);
+    if (!account) throw new Error(`No account ${accountId}`);
+    const active = this.jobs.get(accountId);
+    if (active) throw new Error(`${account.name} is already ${active.kind === 'signing_in' ? 'signing in' : 'signing out'}.`);
+    const adapter = this.host.adapterOf(account.provider);
+    if (!adapter?.signIn) throw new Error(`Sign-in is not available for ${account.name}.`);
+    if (account.installed === false) {
+      const problem = accountProblem(account);
+      throw new Error(problem ? `${problem.what}. ${problem.fix}` : `${account.name}'s CLI is not installed.`);
+    }
+
+    account.auth = { kind: 'signing_in', startedAt: this.host.iso() };
+    this.host.emit({ type: 'account', account });
+
+    let proc: AuthProcess;
+    try {
+      proc = await adapter.signIn(account, { method, screen: this.screens.size });
+    } catch (err) {
+      account.auth = null;
+      this.host.emit({ type: 'account', account });
+      this.host.log(`${account.name}: sign-in failed to start`);
+      throw err;
+    }
+
+    this.host.log(`${account.name}: sign-in started`);
+    this.screens.started(accountId, proc.screen);
+
+    let doneResolve!: () => void;
+    const finished = new Promise<void>((r) => (doneResolve = r));
+    const job: AuthJob = {
+      kind: 'signing_in',
+      cancelled: false,
+      timedOut: false,
+      cancel: () => proc.cancel(),
+      finished,
+    };
+    this.jobs.set(accountId, job);
+
+    const timer = setTimeout(() => {
+      if (this.jobs.get(accountId) !== job) return;
+      job.timedOut = true;
+      void proc.cancel();
+    }, this.timeoutMs);
+    timer.unref();
+
+    void proc.done
+      .catch(() => ({ code: null as number | null }))
+      .then(async ({ code }) => {
+        clearTimeout(timer);
+        this.screens.ended(accountId);
+        if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
+        if (this.host.closing()) {
+          account.auth = null;
+          return;
+        }
+        await this.host.probeAccount(account, { force: true });
+        account.auth = null;
+        this.host.emit({ type: 'account', account });
+
+        // Status decides, never the CLI exit code alone.
+        let ok: boolean;
+        let message: string;
+        if (job.cancelled) {
+          ok = false;
+          message = 'Sign-in cancelled.';
+        } else if (job.timedOut) {
+          ok = false;
+          message = 'Sign-in timed out after 5 minutes.';
+        } else if (account.signedIn === true) {
+          ok = true;
+          message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
+        } else if (account.signedIn === false) {
+          ok = false;
+          message = `Sign-in did not finish for ${account.name}.`;
+        } else {
+          ok = false;
+          message = `Could not confirm sign-in for ${account.name}. Press Rescan to check again.`;
+        }
+        if (account.signedIn === true) this.host.onSignedIn(account);
+        const outcome = ok ? 'succeeded' : job.cancelled ? 'cancelled' : job.timedOut ? 'timed out' : 'did not finish';
+        this.host.log(`${account.name}: sign-in ${outcome} (exit ${code ?? 'none'})`);
+        this.host.emit({ type: 'account_auth_done', accountId, kind: 'sign_in', ok, message });
+      })
+      .finally(() => doneResolve());
+
+    return account;
+  }
+
+  async cancelAuth(accountId: Id): Promise<void> {
+    const job = this.jobs.get(accountId);
+    if (!job) return;
+    if (job.kind !== 'signing_in') {
+      const name = this.host.getAccount(accountId)?.name ?? accountId;
+      throw new Error(`Cannot cancel sign-out for ${name}.`);
+    }
+    job.cancelled = true;
+    await job.cancel();
+    await job.finished;
+  }
+
+  async signOut(accountId: Id, stopRunning: boolean): Promise<Account> {
+    const account = this.host.getAccount(accountId);
+    if (!account) throw new Error(`No account ${accountId}`);
+    const active = this.jobs.get(accountId);
+    if (active) throw new Error(`${account.name} is already ${active.kind === 'signing_in' ? 'signing in' : 'signing out'}.`);
+    const adapter = this.host.adapterOf(account.provider);
+    if (!adapter?.signOut) throw new Error(`Sign-out is not available for ${account.name}.`);
+
+    const running = this.host.runningChatsFor(accountId);
+    if (running.length > 0 && !stopRunning) {
+      throw new Error(`Cannot sign out of ${account.name} while chats are running: ${running.map((c) => c.name).join(', ')}.`);
+    }
+
+    // Mark signing_out synchronously before any await so no chat can start on this account meanwhile.
+    account.auth = { kind: 'signing_out', startedAt: this.host.iso() };
+    let doneResolve!: () => void;
+    const finished = new Promise<void>((r) => (doneResolve = r));
+    const job: AuthJob = {
+      kind: 'signing_out',
+      cancelled: false,
+      timedOut: false,
+      cancel: async () => {},
+      finished,
+    };
+    this.jobs.set(accountId, job);
+    this.host.emit({ type: 'account', account });
+    this.host.log(`${account.name}: sign-out started`);
+
+    let ok = false;
+    let message = '';
+    try {
+      const toStop = this.host.runningChatsFor(accountId);
+      if (toStop.length) {
+        await Promise.all(toStop.map((c) => this.host.stopChat(c, `Signed out of ${account.name}.`)));
+      }
+      let logoutErr: string | null = null;
+      try {
+        await adapter.signOut(account, { signal: this.host.quittingSignal, timeoutMs: 30_000 });
+      } catch (err) {
+        logoutErr = err instanceof Error ? err.message : 'Sign-out failed.';
+      }
+      this.host.clearAccountLimits(accountId);
+      if (!this.host.closing()) {
+        await this.host.probeAccount(account, { force: true });
+        if (account.signedIn === false) {
+          ok = true;
+          message = `Signed out of ${account.name}.`;
+        } else if (logoutErr) {
+          ok = false;
+          message = `Sign-out failed for ${account.name}: ${logoutErr}`;
+        } else {
+          ok = false;
+          message = `Could not confirm sign-out for ${account.name}. Press Rescan to check again.`;
+        }
+        this.host.log(`${account.name}: sign-out ${ok ? 'succeeded' : 'failed'}`);
+      }
+    } finally {
+      if (this.jobs.get(accountId) === job) this.jobs.delete(accountId);
+      account.auth = null;
+      this.host.emit({ type: 'account', account });
+      doneResolve();
+    }
+
+    if (!this.host.closing()) {
+      this.host.emit({ type: 'account_auth_done', accountId, kind: 'sign_out', ok, message });
+    }
+    return account;
+  }
+
+  removeAccount(accountId: Id): void {
+    const account = this.host.getAccount(accountId);
+    if (!account) throw new Error(`No account ${accountId}`);
+    const active = this.jobs.get(accountId);
+    if (active) {
+      throw new Error(active.kind === 'signing_in' ? `${account.name} is signing in: cancel it first.` : `${account.name} is signing out.`);
+    }
+    const live = this.host.liveChatsFor(accountId);
+    if (live.length > 0) {
+      throw new Error(`Stop and remove its ${live.length} ${live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.`);
+    }
+    this.host.removeManagedAccount(account);
+    this.host.log(`${account.name}: removed from Orchestrator`);
+  }
+
+  // Triggered when a chat hits an expired/revoked OAuth error mid-turn or at start:
+  // re-probes the account (coalesced) so signedIn flips to false and surfaces Sign in, keeping chats resumable.
+  onAuthError(chat: Chat): void {
+    if (this.host.closing()) return;
+    const account = this.host.getAccount(chat.accountId);
+    if (!account || this.jobs.has(account.id) || this.expiredProbes.has(account.id)) return;
+    const wasSignedIn = account.signedIn !== false;
+    const run = this.host
+      .probeAccount(account)
+      .then(() => {
+        if (this.host.closing()) return;
+        if (wasSignedIn && account.signedIn === false) {
+          this.host.emit({
+            type: 'notify',
+            chatId: chat.id,
+            title: `${account.name} sign-in expired`,
+            body: `${account.name}'s sign-in expired. Open Setup and press Sign in; your chats can continue once you are signed in.`,
+          });
+        }
+      })
+      .finally(() => {
+        this.expiredProbes.delete(account.id);
+      });
+    this.expiredProbes.set(account.id, run);
+  }
+
+  async shutdown(): Promise<void> {
+    const active = [...this.jobs.values()];
+    await Promise.all(
+      active.map(async (job) => {
+        job.cancelled = true;
+        await job.cancel().catch(() => {});
+        await Promise.race([job.finished, new Promise<void>((r) => setTimeout(r, 2_000).unref())]);
+      }),
+    );
+  }
+}

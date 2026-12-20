@@ -66,6 +66,12 @@ const FACTS: [RegExp, string][] = [
   [/^Not delivered: this turn /, 'the turn answers an ask of that chat'],
 ];
 
+const AUTH_EXPIRED = /not (?:signed|logged) in|run \/login|authentication_(?:error|failed)|oauth token (?:has )?(?:expired|been revoked)|unauthenticated|not authenticated/i;
+
+export function isAuthError(text: string): boolean {
+  return AUTH_EXPIRED.test(text);
+}
+
 // The facts in a text that is not the app's own, and where the whole text is. All that the log may say of such a text.
 export function factsIn(text: string, where: string): string {
   const part = text.length > 2 * MAX ? `${text.slice(0, MAX)}\n${text.slice(-MAX)}` : text;
