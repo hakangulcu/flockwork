@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
-import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
+import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
@@ -104,8 +104,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const off = conn.subscribe((e) => {
       takeLive(e);
       takeScreen(e);
-      if (e.type === 'live' || e.type === 'screen') return;
+      if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen') return;
       dispatch(e);
+      if (e.type === 'account_auth_done') say(e.message);
+      if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(e.body) });
       }
@@ -118,7 +120,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       offStatus();
       offEngine?.();
     };
-  }, [conn, bridge]);
+  }, [conn, bridge, say]);
   useEffect(() => {
     if (status === 'open') setEngine((e) => (e?.state === 'stopping' ? e : null));
   }, [status]);
@@ -827,6 +829,16 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
             onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
+            onMove={(id, accountId) =>
+              void run(
+                { type: 'move_chat_account', chatId: id, accountId },
+                `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`,
+              )
+            }
+            onRules={(id) => {
+              setSel(id);
+              setPanel('rules');
+            }}
             onRemove={remove}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
@@ -984,7 +996,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         />
       )}
       {dialog === 'existing' && (
-        <ExistingDialog
+        <ImportDialog
           model={model}
           projectId={view === 'all' ? null : view}
           run={run}

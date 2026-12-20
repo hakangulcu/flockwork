@@ -1,0 +1,179 @@
+// Parses the JSON output of `claude -p --output-format json --tools "" --no-session-persistence` prompted with `/usage`.
+// Never keeps or logs any advice text from `result`: it describes the user's work.
+
+import type { LimitWindow } from '../../shared/protocol.js';
+import type { LimitsRead } from './types.js';
+
+export const UNSUPPORTED_CLAUDE_USAGE =
+  /unknown\s+(?:slash\s+)?(?:command|skill)[:\s]+["'`]?\/?usage\b|command\s+not\s+found[:\s]+["'`]?\/?usage\b|unknown\s+(?:option|flag)\s+['"`]?(?:--tools|--no-session-persistence|--output-format)\b/i;
+
+const SESSION_LINE = /^\s*Current session:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
+// Matches "Current week (all models):" or bare "Current week:", ignoring per-model lines like "Current week (Fable):".
+const WEEKLY_LINE = /^\s*Current week(?:\s*\(all models\))?:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
+const RESETS_PART = /\bresets\s+(.+?)\s*$/i;
+const TZ_PART = /^(.*?)\s*\(([^()]+)\)\s*$/;
+const DATE_TIME = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
+const TIME_ONLY = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
+
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function to24Hour(hourStr: string, minStr: string | undefined, meridiem: string | undefined): { hour: number; minute: number } | null {
+  let hour = Number(hourStr);
+  const minute = minStr !== undefined ? Number(minStr) : 0;
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute < 0 || minute > 59) return null;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    const pm = meridiem.toLowerCase() === 'pm';
+    hour = hour === 12 ? (pm ? 12 : 0) : pm ? hour + 12 : hour;
+  } else if (hour < 0 || hour > 23) {
+    return null;
+  }
+  return { hour, minute };
+}
+
+function zonedParts(ms: number, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } | null {
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+  } catch {
+    return null;
+  }
+  const map: Record<string, number> = {};
+  for (const p of fmt.formatToParts(new Date(ms))) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value);
+  }
+  return {
+    year: map.year!,
+    month: map.month!,
+    day: map.day!,
+    hour: map.hour === 24 ? 0 : map.hour!,
+    minute: map.minute!,
+    second: map.second!,
+  };
+}
+
+function zonedToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number | null {
+  const target = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let guess = target;
+  for (let i = 0; i < 3; i++) {
+    const p = zonedParts(guess, timeZone);
+    if (!p) return null;
+    const shown = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    const diff = shown - target;
+    if (diff === 0) break;
+    guess -= diff;
+  }
+  const check = zonedParts(guess, timeZone);
+  if (!check || check.year !== year || check.month !== month || check.day !== day) return null;
+  return guess;
+}
+
+// Parses reset strings like "Dec 20 at 7:20pm (Europe/Brussels)" or "Dec 22 at 9pm (Europe/Brussels)" into ISO UTC.
+// Returns null when the date, time or time zone cannot be parsed (nothing guessed).
+export function parseClaudeReset(text: string, nowMs: number = Date.now()): string | null {
+  const tzMatch = TZ_PART.exec(text.trim());
+  if (!tzMatch) return null;
+  const body = tzMatch[1]!.trim();
+  const timeZone = tzMatch[2]!.trim();
+  const nowParts = zonedParts(nowMs, timeZone);
+  if (!nowParts) return null;
+
+  const dm = DATE_TIME.exec(body);
+  if (dm) {
+    const month = MONTHS[dm[1]!.slice(0, 3).toLowerCase()];
+    const day = Number(dm[2]);
+    const explicitYear = dm[3] ? Number(dm[3]) : null;
+    const hm = to24Hour(dm[4]!, dm[5], dm[6]);
+    if (!month || !hm || day < 1 || day > 31) return null;
+    if (explicitYear !== null) {
+      const ms = zonedToUtc(explicitYear, month, day, hm.hour, hm.minute, timeZone);
+      return ms === null ? null : new Date(ms).toISOString();
+    }
+    // No year in output (handle Dec -> Jan rollover): pick the earliest year whose timestamp is at least now - 6h.
+    const floor = nowMs - 6 * 3600_000;
+    for (const year of [nowParts.year - 1, nowParts.year, nowParts.year + 1]) {
+      const ms = zonedToUtc(year, month, day, hm.hour, hm.minute, timeZone);
+      if (ms !== null && ms >= floor) return new Date(ms).toISOString();
+    }
+    return null;
+  }
+
+  const tm = TIME_ONLY.exec(body);
+  if (tm) {
+    const hm = to24Hour(tm[1]!, tm[2], tm[3]);
+    if (!hm) return null;
+    // Same day in the named time zone, or next day if already past by more than 6 hours.
+    const floor = nowMs - 6 * 3600_000;
+    for (const dayOffset of [0, 1]) {
+      const ref = zonedParts(nowMs + dayOffset * 86_400_000, timeZone);
+      if (!ref) return null;
+      const ms = zonedToUtc(ref.year, ref.month, ref.day, hm.hour, hm.minute, timeZone);
+      if (ms !== null && ms >= floor) return new Date(ms).toISOString();
+    }
+  }
+  return null;
+}
+
+function parseWindow(pctStr: string, rest: string, nowMs: number): LimitWindow | null {
+  const pct = Number(pctStr);
+  if (!Number.isFinite(pct) || pct < 0) return null;
+  const resetMatch = RESETS_PART.exec(rest);
+  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs) : null;
+  return { usedPct: Math.round(pct * 10) / 10, resetsAt };
+}
+
+export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now()): LimitsRead {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const v: unknown = JSON.parse(trimmed);
+    if (v && typeof v === 'object') parsed = v as Record<string, unknown>;
+  } catch {
+    const last = trimmed.split('\n').filter((l) => l.trim()).at(-1);
+    if (last) {
+      try {
+        const v: unknown = JSON.parse(last);
+        if (v && typeof v === 'object') parsed = v as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (!parsed || typeof parsed.result !== 'string') return null;
+
+  let fiveHour: LimitWindow | null = null;
+  let weekly: LimitWindow | null = null;
+  for (const line of parsed.result.split(/\r?\n/)) {
+    const sm = SESSION_LINE.exec(line);
+    if (sm) {
+      fiveHour = parseWindow(sm[1]!, sm[2]!, nowMs);
+      continue;
+    }
+    const wm = WEEKLY_LINE.exec(line);
+    if (wm) {
+      weekly = parseWindow(wm[1]!, wm[2]!, nowMs);
+    }
+  }
+
+  if (!fiveHour && !weekly) {
+    return UNSUPPORTED_CLAUDE_USAGE.test(parsed.result) ? 'unsupported' : null;
+  }
+  // An account without a running 5-hour session omits the "Current session" line (then 0% used).
+  if (!fiveHour && weekly) {
+    fiveHour = { usedPct: 0, resetsAt: null };
+  }
+  return { fiveHour, weekly };
+}

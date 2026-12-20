@@ -7,6 +7,8 @@ import type {
   ChatState,
   Effort,
   Id,
+  LimitHandoverMode,
+  LimitHandoverRule,
   Message,
   ModelInfo,
   Project,
@@ -165,6 +167,7 @@ export interface Effective {
   model: string | null;
   effort: Effort | null;
   maxChatAgeMinutes: number | null;
+  handover: LimitHandoverRule | null;
 }
 
 export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: Id | null): Effective {
@@ -173,7 +176,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -183,8 +186,40 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
+    if (r.handover != null) out.handover = r.handover;
   }
   return out;
+}
+
+// True when this account's limits or blockedUntil indicate it is currently full.
+export function accountIsFull(l: AccountLimits | undefined, now: number): boolean {
+  if (!l) return false;
+  if (l.blockedUntil && Date.parse(l.blockedUntil) > now) return true;
+  const full = (w: AccountLimits['fiveHour']) => !!w && w.usedPct >= 100 && (!w.resetsAt || Date.parse(w.resetsAt) > now);
+  return full(l.fiveHour) || full(l.weekly);
+}
+
+// Best free allowed runnable account to move a chat at its limit to on a one-click Move; null when none is free.
+export function freeMoveAccount(model: Model, c: Chat): Account | null {
+  const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
+  const current = model.account(c.accountId);
+  const free = model.usableAccounts.filter(
+    (a) => a.id !== c.accountId && !accountBlocked(rules, a) && !accountIsFull(model.limits(a.id), model.now),
+  );
+  if (!free.length) return null;
+  const staleMs = 6 * 60 * 60_000;
+  const leftOf = (a: Account): number | null => {
+    const l = model.limits(a.id);
+    if (!l || l.reported === false || !l.weekly) return null;
+    if (l.weekly.resetsAt && Date.parse(l.weekly.resetsAt) <= model.now) return 100;
+    if (model.now - Date.parse(l.updatedAt) > staleMs) return null;
+    return Math.max(0, 100 - l.weekly.usedPct);
+  };
+  const known = free.filter((a) => leftOf(a) !== null);
+  if (known.length) {
+    return known.sort((a, b) => leftOf(b)! - leftOf(a)! || Number(b.provider === current.provider) - Number(a.provider === current.provider))[0]!;
+  }
+  return free.find((a) => a.provider === current.provider) ?? free[0]!;
 }
 
 const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in this project', task: 'in this task' };
@@ -197,6 +232,21 @@ export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | '
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
   return null;
+}
+
+// Transitions RuleSet.handover when the user picks a mode in Rules:
+// coming from "Not set here" or "Stop", ticks every account these rules allow in list order;
+// switching between the two active modes keeps the current ticks (filtered to allowed accounts).
+export function handoverForMode(
+  current: LimitHandoverRule | null | undefined,
+  mode: '' | LimitHandoverMode,
+  allowedIds: readonly Id[],
+): LimitHandoverRule | null {
+  if (mode === '') return null;
+  if (mode === 'off') return { mode: 'off', accounts: [] };
+  const wasOn = !!current && current.mode !== 'off';
+  const accounts = wasOn ? current.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
+  return { mode, accounts };
 }
 
 // The task header's button: Stop while a chat in it runs; otherwise what its chats are.
@@ -397,21 +447,25 @@ export class Model {
     return id ? this.app.projects.find((p) => p.id === id) : undefined;
   }
   account(id: Id): Account {
-    return (
-      this.accountById.get(id) ?? {
-        id,
-        name: 'Unknown account',
-        provider: 'claude',
-        configDir: null,
-        look: { color: 'gray', icon: 'circle' },
-        installed: null,
-        signedIn: null,
-        plan: null,
-        models: [],
-        cliVersion: null,
-        testedVersion: null,
-      }
-    );
+    const active = this.accountById.get(id);
+    if (active) return active;
+    const removed = this.app.removedAccounts?.find((a) => a.id === id);
+    return {
+      id,
+      name: removed?.name ?? 'Unknown account',
+      provider: removed?.provider ?? 'claude',
+      configDir: removed?.configDir ?? null,
+      look: removed?.look ?? { color: 'gray', icon: 'circle' },
+      installed: null,
+      signedIn: null,
+      plan: null,
+      email: null,
+      orgName: null,
+      loginExpiresAt: null,
+      models: [],
+      cliVersion: null,
+      testedVersion: null,
+    };
   }
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);
@@ -461,9 +515,9 @@ export class Model {
   modelLabel(c: Chat): string {
     return modelLabelOf(c.model, this.account(c.accountId).models);
   }
-  // Accounts chats can be opened on now: not missing their CLI, not signed out.
+  // Accounts chats can be opened on now: not missing their CLI, not signed out or signing out.
   get usableAccounts(): Account[] {
-    return this.accounts.filter((a) => !accountProblem(a));
+    return this.accounts.filter((a) => !accountProblem(a) && a.auth?.kind !== 'signing_out');
   }
   ctxPct(c: Chat): number | null {
     return c.contextTokens != null && c.contextWindow ? Math.min(100, Math.round((c.contextTokens / c.contextWindow) * 100)) : null;

@@ -160,7 +160,7 @@ export function TopBar(props: {
             aria-label="More actions"
             aria-expanded={menu === 'more'}
             aria-haspopup="menu"
-            title="Existing chats, project settings, rules, setup, command palette (⌘K)"
+            title="Import, project settings, rules, setup, command palette (⌘K)"
             onClick={() => setMenu((m) => (m === 'more' ? '' : 'more'))}
           >
             ⋯
@@ -172,7 +172,7 @@ export function TopBar(props: {
                 <kbd>⌘K</kbd>
               </button>
               <button type="button" role="menuitem" onClick={act(props.onExisting)}>
-                <span>Existing chats</span>
+                <span>Import chats</span>
               </button>
               <hr />
               <button
@@ -728,7 +728,17 @@ export function StatusBar({ model, status, engineNote }: { model: Model; status:
       <span className="r" />
       {model.accounts.map((a) => {
         const problem =
-          a.installed === false ? 'not installed' : a.signedIn === false ? 'not signed in' : a.installed && a.signedIn === null && !model.limits(a.id) ? 'sign-in not checked' : null;
+          a.auth?.kind === 'signing_in'
+            ? 'signing in…'
+            : a.auth?.kind === 'signing_out'
+              ? 'signing out…'
+              : a.installed === false
+                ? 'not installed'
+                : a.signedIn === false
+                  ? 'not signed in'
+                  : a.installed && a.signedIn === null && !model.limits(a.id)
+                    ? 'sign-in not checked'
+                    : null;
         const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
         const fullParts = l.parts
           .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets in ${until(x.resetsAt, model.now)})` : ''}`)

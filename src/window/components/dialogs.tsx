@@ -1,7 +1,7 @@
 // The New chat dialog and the Existing chats dialog.
 import { useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
-import type { Effort, ExistingChat, Id, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
+import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { accountProblem } from '../../shared/protocol';
 import { slug } from '../../shared/slug';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
@@ -250,7 +250,9 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   );
 }
 
-export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
+const chatKey = (x: Pick<ExistingChat, 'accountId' | 'sessionId'>) => `${x.accountId}\0${x.sessionId}`;
+
+export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   model: Model;
   projectId: Id | null;
   run: Run;
@@ -258,43 +260,126 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
   onOpened(chatId: Id): void;
 }) {
   const ref = useModal(onClose);
-  const [accountId, setAccountId] = useState<Id>(model.accounts[0]?.id ?? '');
   const [list, setList] = useState<ExistingChat[] | null>(null);
-  const [pick, setPick] = useState('');
-  const [filter, setFilter] = useState('');
   const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
+  const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
+  const [accountFilter, setAccountFilter] = useState<Id | 'all'>('all');
+  const [filter, setFilter] = useState('');
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [task, setTask] = useState<Id>('');
+  const [taskPickedByUser, setTaskPickedByUser] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customKnows, setCustomKnows] = useState('');
+  const [coder, setCoder] = useState(false);
+  const [forkOpen, setForkOpen] = useState(true);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false); // one Continue at a time: a second click must not make a second chat
+  const [failures, setFailures] = useState<{ imported: number; failed: ImportChatFailure[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const projObj = model.project(proj);
   const tasks = model.tasks.filter((t) => t.projectId === proj && t.status === 'open');
+  const taskObj = task ? tasks.find((t) => t.id === task) : undefined;
+  const canCode = !!taskObj && !taskObj.coderChatId;
 
   useEffect(() => {
-    if (!accountId) return;
     let live = true;
     setList(null);
-    setPick('');
     setError('');
-    run({ type: 'list_existing_chats', accountId }).then(
+    run({ type: 'list_existing_chats' }).then(
       (data) => live && setList(Array.isArray(data) ? (data as ExistingChat[]) : []),
       (e: unknown) => live && (setList([]), setError(e instanceof Error ? e.message : String(e))),
     );
     return () => {
       live = false;
     };
-  }, [accountId, run]);
+  }, [run]);
+
+  // Sessions already in the app or in a removed project are never offered. Removed app chats stay hidden unless opted in.
+  const eligible = list?.filter((x) => !x.inAppChat && !x.removedProject && (showRemoved || !x.removedChat)) ?? [];
+  const projectCount = proj ? eligible.filter((x) => x.projectId === proj).length : 0;
+  const removedCount = (list ?? []).filter(
+    (x) =>
+      !x.inAppChat &&
+      !x.removedProject &&
+      !!x.removedChat &&
+      (scope === 'all' || !proj || x.projectId === proj) &&
+      (accountFilter === 'all' || x.accountId === accountFilter),
+  ).length;
 
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = list?.filter((x) => words.every((w) => `${x.title} ${x.cwd}`.toLowerCase().includes(w)));
-  const chosen = found?.find((x) => x.sessionId === pick); // never one the filter hides
+  const found =
+    list === null
+      ? null
+      : eligible.filter((x) => {
+          if (scope === 'project' && proj && x.projectId !== proj) return false;
+          if (accountFilter !== 'all' && x.accountId !== accountFilter) return false;
+          if (!words.length) return true;
+          const accName = model.account(x.accountId).name;
+          const hay = `${x.title} ${x.cwd} ${x.branch ?? ''} ${accName}`.toLowerCase();
+          return words.every((w) => hay.includes(w));
+        });
+
+  const selectedItems = eligible.filter((x) => selected.has(chatKey(x)));
+  const foundKeys = new Set((found ?? []).map(chatKey));
+  const hiddenSelected = selectedItems.filter((x) => !foundKeys.has(chatKey(x)));
+  const single = selectedItems.length === 1 ? selectedItems[0]! : null;
+  const willRelocate = (x: ExistingChat) =>
+    !!taskObj?.worktreePath && x.matchingTaskId !== taskObj.id && x.cwd !== taskObj.worktreePath && x.worktreePath !== taskObj.worktreePath;
+  const relocatedGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && willRelocate(x));
+  const inPlaceGemini = selectedItems.filter((x) => model.account(x.accountId).provider === 'gemini' && !willRelocate(x));
+  const openElsewhereClaudeInPlace = selectedItems.filter(
+    (x) => model.account(x.accountId).provider === 'claude' && x.openElsewhere && !willRelocate(x),
+  );
+  const openElsewhereOther = selectedItems.filter(
+    (x) => model.account(x.accountId).provider !== 'claude' && x.openElsewhere && !willRelocate(x),
+  );
+
+  const toggle = (x: ExistingChat) => {
+    const key = chatKey(x);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      if (next.size === 1 && !prev.has(key) && !taskPickedByUser && x.matchingTaskId && tasks.some((t) => t.id === x.matchingTaskId)) {
+        setTask(x.matchingTaskId);
+      }
+      if (next.size !== 1) {
+        setCustomName('');
+        setCustomKnows('');
+        setCoder(false);
+      }
+      return next;
+    });
+  };
+
   const submit = async () => {
-    if (!chosen || !proj || busy) return;
+    if (!selectedItems.length || !proj || busy) return;
     setBusy(true);
     setError('');
+    setFailures(null);
+    const items: ImportChatItem[] = selectedItems.map((x) => ({
+      accountId: x.accountId,
+      sessionId: x.sessionId,
+      ...(single && customName.trim() ? { name: customName.trim() } : {}),
+      ...(single && customKnows.trim() ? { knows: customKnows.trim() } : {}),
+      ...(single && canCode && coder ? { coder: true } : {}),
+      ...(model.account(x.accountId).provider === 'claude' && x.openElsewhere && forkOpen ? { forkOpen: true } : {}),
+    }));
     try {
-      const chat = await run({ type: 'continue_chat', accountId, sessionId: chosen.sessionId, projectId: proj, taskId: task || null });
-      ref.current?.close();
-      const id = idOf(chat);
-      if (id) onOpened(id);
+      const res = (await run({ type: 'import_chats', projectId: proj, taskId: task || null, items })) as ImportChatsResult;
+      const imported = Array.isArray(res?.imported) ? res.imported : [];
+      const failed = Array.isArray(res?.failed) ? res.failed : [];
+      if (!failed.length) {
+        ref.current?.close();
+        if (imported[0]) onOpened(imported[0].id);
+        return;
+      }
+      const failedKeys = new Set(failed.map((f) => chatKey(f)));
+      const importedKeys = new Set(items.filter((i) => !failedKeys.has(chatKey(i))).map(chatKey));
+      setSelected(failedKeys);
+      setList((prev) => prev?.map((x) => (importedKeys.has(chatKey(x)) ? { ...x, inAppChat: x.title } : x)) ?? null);
+      setFailures({ imported: imported.length, failed });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -303,8 +388,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
   };
 
   return (
-    <dialog ref={ref}>
-      <h2>Existing chats</h2>
+    <dialog ref={ref} className="import">
+      <h2>Import</h2>
       <form
         className="form"
         onSubmit={(e) => {
@@ -312,50 +397,104 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
           void submit();
         }}
       >
-        <label className="w">
-          Account
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-            {model.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="w">
-          Find
-          <input type="search" autoFocus placeholder="A word of its title or folder" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        </label>
-        <div className="pickl" role="listbox" aria-label="Chats on this Mac">
-          {list === null && <p className="note" style={{ padding: '8px 9px' }}>Reading the chats on this Mac…</p>}
-          {list?.length === 0 && !error && <p className="note" style={{ padding: '8px 9px' }}>No chats for this account on this Mac.</p>}
-          {!!list?.length && !found?.length && <p className="note">No chat matches “{filter.trim()}”.</p>}
-          {found?.map((x) => (
-            <button
-              key={x.sessionId}
-              type="button"
-              role="option"
-              disabled={!!x.inAppChat || !!x.removedProject}
-              aria-pressed={pick === x.sessionId}
-              aria-selected={pick === x.sessionId}
-              onClick={() => setPick(x.sessionId)}
-            >
-              <strong>{x.title}</strong>
-              <span className="meta">
-                <code title={x.cwd}>{shortPath(x.cwd)}</code>
-                {x.model && <i>{modelLabelOf(x.model, model.account(accountId).models)}</i>}
-                <i>{ago(x.lastUsedAt, model.now)}</i>
-                {x.inAppChat ? (
-                  <i className="tag">In the app: {x.inAppChat}</i>
-                ) : x.removedProject ? (
-                  <i className="tag">In removed project {x.removedProject}</i>
-                ) : (
-                  x.openElsewhere && <i className="tag ro2">Open elsewhere: read only</i>
-                )}
-              </span>
-            </button>
-          ))}
+        <div className="w imp-bar">
+          {proj && (
+            <div className="seg" role="group" aria-label="Folder filter">
+              <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>
+                This project{list ? ` (${projectCount})` : ''}
+              </button>
+              <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
+                All folders{list ? ` (${eligible.length})` : ''}
+              </button>
+            </div>
+          )}
+          <input
+            type="search"
+            autoFocus
+            className="imp-find"
+            placeholder="Find by title, branch or folder"
+            aria-label="Find"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
         </div>
+        {model.accounts.length > 1 && (
+          <div className="w pills" role="group" aria-label="Account filter">
+            <button type="button" className="mini" aria-pressed={accountFilter === 'all'} onClick={() => setAccountFilter('all')}>
+              All accounts
+            </button>
+            {model.accounts.map((a) => (
+              <button key={a.id} type="button" className="mini" aria-pressed={accountFilter === a.id} onClick={() => setAccountFilter(a.id)}>
+                <Own account={a} />
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="pickl" role="listbox" aria-multiselectable="true" aria-label="Outside chats on this Mac">
+          {list === null && <p className="note">Reading outside chats on this Mac…</p>}
+          {found?.length === 0 && !error && (
+            <p className="note">
+              {filter.trim()
+                ? `No chat matches “${filter.trim()}”.`
+                : scope === 'project' && proj
+                  ? `No outside chats for ${projObj?.name ?? 'this project'}. Try All folders.`
+                  : 'No outside chats found on this Mac.'}
+            </p>
+          )}
+          {found?.map((x) => {
+            const key = chatKey(x);
+            const on = selected.has(key);
+            const acc = model.account(x.accountId);
+            const isLinkedWorktree = !!x.worktreePath && !!projObj && x.worktreePath !== projObj.repoPath;
+            const taskMatch = x.matchingTaskId ? model.task(x.matchingTaskId) : undefined;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="option"
+                className="pickrow"
+                aria-pressed={on}
+                aria-selected={on}
+                onClick={() => toggle(x)}
+              >
+                <input type="checkbox" tabIndex={-1} checked={on} readOnly aria-hidden="true" />
+                <div className="pickbody">
+                  <strong>{x.title}</strong>
+                  <span className="meta">
+                    <Own account={acc} />
+                    <code title={x.cwd}>{shortPath(x.cwd)}</code>
+                    {x.branch && <i className="tag">{isLinkedWorktree ? `worktree · ${x.branch}` : x.branch}</i>}
+                    {x.model && <i>{modelLabelOf(x.model, acc.models)}</i>}
+                    <i>{ago(x.lastUsedAt, model.now)}</i>
+                    {taskMatch && <i className="tag">In {taskMatch.name}</i>}
+                    {x.removedChat && <i className="tag">Removed: {x.removedChat}</i>}
+                    {x.openElsewhere && <i className="tag ro2">Open elsewhere</i>}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        {hiddenSelected.length > 0 && (
+          <div className="imp-hidden w" role="status">
+            <span>
+              Also selected (hidden by filter): {hiddenSelected.map((x) => x.title).join(', ')}
+            </span>
+            <button
+              type="button"
+              className="mini"
+              onClick={() => setSelected((prev) => new Set([...prev].filter((k) => foundKeys.has(k))))}
+            >
+              Unselect hidden
+            </button>
+          </div>
+        )}
+        {(removedCount > 0 || showRemoved) && (
+          <label className="check w">
+            <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
+            <span>Show removed app chats{removedCount ? ` (${removedCount})` : ''}</span>
+          </label>
+        )}
         <label>
           Project
           <select
@@ -363,6 +502,8 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
             onChange={(e) => {
               setProj(e.target.value);
               setTask('');
+              setTaskPickedByUser(false);
+              setCoder(false);
             }}
           >
             {model.projects.map((p) => (
@@ -374,8 +515,15 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
         </label>
         <label>
           Where
-          <select value={task} onChange={(e) => setTask(e.target.value)}>
-            <option value="">Shared, on its own</option>
+          <select
+            value={task}
+            onChange={(e) => {
+              setTask(e.target.value);
+              setTaskPickedByUser(true);
+              setCoder(false);
+            }}
+          >
+            <option value="">Shared</option>
             {tasks.map((t) => (
               <option key={t.id} value={t.id}>
                 In {t.name}
@@ -383,15 +531,87 @@ export function ExistingDialog({ model, projectId, run, onClose, onOpened }: {
             ))}
           </select>
         </label>
-        {list?.some((x) => x.removedProject) && <p className="note w">Chats in a removed project come back when you add the project again.</p>}
-        {chosen?.openElsewhere && <p className="note w">It stays read only here until you close it where it is open now.</p>}
+        {single && (
+          <>
+            <label>
+              Name
+              <input value={customName} placeholder={single.title} onChange={(e) => setCustomName(e.target.value)} />
+            </label>
+            <label>
+              What it knows
+              <input value={customKnows} placeholder="From its title and recent messages" onChange={(e) => setCustomKnows(e.target.value)} />
+            </label>
+            {canCode && (
+              <label className="check w">
+                <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
+                <span>
+                  Answers for the code
+                  <small>This chat writes code in {taskObj?.name}.</small>
+                </span>
+              </label>
+            )}
+          </>
+        )}
+        {openElsewhereClaudeInPlace.length > 0 && (
+          <fieldset className="imp-open w">
+            <legend>
+              {openElsewhereClaudeInPlace.length > 1
+                ? `${openElsewhereClaudeInPlace.length} selected Claude chats are open elsewhere`
+                : 'This Claude chat is open elsewhere'}
+            </legend>
+            <label className="check">
+              <input type="radio" name="imp-fork-open" checked={forkOpen} onChange={() => setForkOpen(true)} />
+              <span>Copy so I can write now</span>
+            </label>
+            <label className="check">
+              <input type="radio" name="imp-fork-open" checked={!forkOpen} onChange={() => setForkOpen(false)} />
+              <span>Link read-only until closed there</span>
+            </label>
+          </fieldset>
+        )}
+        {openElsewhereOther.length > 0 && <p className="note w">Chats open elsewhere stay read only here until closed there.</p>}
+        {relocatedGemini.length > 0 && taskObj && (
+          <p className="note w">
+            {relocatedGemini.length > 1
+              ? `Gemini chats from another folder start fresh in ${taskObj.name}’s worktree with a summary of what was said.`
+              : `This Gemini chat is from another folder, so it starts fresh in ${taskObj.name}’s worktree with a summary of what was said.`}
+          </p>
+        )}
+        {inPlaceGemini.length > 0 && (
+          <p className="note w">
+            {inPlaceGemini.length > 1
+              ? 'Close Gemini chats in your terminal first so both do not write to them.'
+              : 'Close this chat in your terminal first so both do not write to it.'}
+          </p>
+        )}
+        {failures && (
+          <div className="fail-list w" role="alert">
+            <p className="err">
+              {failures.imported > 0
+                ? `Imported ${failures.imported} ${failures.imported === 1 ? 'chat' : 'chats'}, but ${failures.failed.length} could not be imported:`
+                : 'Could not import:'}
+            </p>
+            <ul>
+              {failures.failed.map((f) => (
+                <li key={chatKey(f)}>
+                  <b>{f.title}</b>: {f.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {error && <p className="err">{error}</p>}
         <div className="end">
+          {selectedItems.length > 0 && (
+            <span className="note imp-sel">
+              {selectedItems.length} selected{hiddenSelected.length ? ` (${hiddenSelected.length} hidden)` : ''}
+            </span>
+          )}
           <button type="button" className="btn" onClick={() => ref.current?.close()}>
             Cancel
           </button>
-          <button className="btn main" disabled={!chosen || !proj || busy}>
-            {busy ? 'Continuing…' : 'Continue here'}
+          <button className="btn main" disabled={!selectedItems.length || !proj || busy}>
+            {busy ? 'Importing…' : selectedItems.length > 1 ? `Import ${selectedItems.length} chats` : 'Import'}
           </button>
         </div>
       </form>

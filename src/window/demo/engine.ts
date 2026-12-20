@@ -1,10 +1,11 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { Account, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
+import { claudeAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
-import { withoutProject } from '../model';
+import { isRunning, withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
 import { demoChanges, demoDiff } from './merge';
@@ -21,6 +22,7 @@ export class DemoEngine implements Connection {
   private readonly data: DemoData;
   private readonly merges = new Map<Id, MergeState>(); // where each task's branch stands
   private readonly removed: { project: Project; tasks: Task[]; chats: Chat[] }[] = [];
+  private readonly authTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task).
@@ -61,6 +63,8 @@ export class DemoEngine implements Connection {
   close(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    for (const t of this.authTimers.values()) clearTimeout(t);
+    this.authTimers.clear();
     this.listeners.clear();
   }
 
@@ -177,6 +181,54 @@ export class DemoEngine implements Connection {
     this.emit({ type: 'pair', pair });
   }
 
+  private restoreDemoAccount(r: RemovedAccount, name: string, signIn: boolean): Account {
+    const models = this.app.accounts.find((a) => a.provider === r.provider && a.models.length > 0)?.models ?? [];
+    const account: Account = {
+      id: r.id,
+      name,
+      provider: r.provider,
+      configDir: r.configDir,
+      look: r.look,
+      installed: true,
+      signedIn: true,
+      plan: r.provider === 'gemini' ? 'Antigravity' : 'Pro plan',
+      email: `${claudeAccountSlug(name)}@demo.example`,
+      orgName: null,
+      loginExpiresAt: null,
+      auth: null,
+      models,
+      cliVersion: r.provider === 'gemini' ? '1.6.1' : '2.1.353',
+      testedVersion: true,
+    };
+    this.emit({ type: 'account', account });
+    if (signIn) return this.startDemoSignIn(account, models);
+    return account;
+  }
+
+  private startDemoSignIn(account: Account, models: Account['models']): Account {
+    const signing: Account = { ...account, auth: { kind: 'signing_in', startedAt: new Date().toISOString() } };
+    this.emit({ type: 'account', account: signing });
+    const timer = setTimeout(() => {
+      this.authTimers.delete(account.id);
+      const cur = this.app.accounts.find((x) => x.id === account.id);
+      if (!cur || cur.auth?.kind !== 'signing_in') return;
+      const email = cur.email ?? `${claudeAccountSlug(cur.name)}@demo.example`;
+      const done: Account = {
+        ...cur,
+        installed: true,
+        signedIn: true,
+        plan: cur.plan ?? (cur.provider === 'gemini' ? 'Antigravity' : 'Pro plan'),
+        email,
+        models: cur.models.length ? cur.models : models,
+        auth: null,
+      };
+      this.emit({ type: 'account', account: done });
+      this.emit({ type: 'account_auth_done', accountId: cur.id, kind: 'sign_in', ok: true, message: `Signed in to ${cur.name} as ${email}.` });
+    }, 2000);
+    this.authTimers.set(account.id, timer);
+    return signing;
+  }
+
   send(body: WindowCommandBody): Promise<unknown> {
     try {
       return Promise.resolve(this.handle(body));
@@ -255,6 +307,30 @@ export class DemoEngine implements Connection {
       case 'set_permission_mode':
         this.updateChat(body.chatId, { permissionMode: body.mode });
         return null;
+      case 'move_chat_account': {
+        const c = this.chat(body.chatId);
+        const to = this.app.accounts.find((a) => a.id === body.accountId);
+        if (!c || !to) throw new Error('No such chat or account.');
+        const from = this.app.accounts.find((a) => a.id === c.accountId);
+        const sameProvider = from?.provider === to.provider;
+        const model = to.models.find((m) => m.id === c.model)?.id ?? to.models[0]?.id ?? c.model;
+        const mode = sameProvider && to.provider === 'claude' ? 'fork' : 'brief';
+        this.updateChat(c.id, {
+          accountId: to.id,
+          model,
+          moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
+          ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
+        });
+        const pickedModel = to.models.find((m) => m.id === model);
+        const nowOn = `Now on ${pickedModel?.label ?? model}${c.effort ? `, ${c.effort}` : ''}.`;
+        const text = `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'} ${nowOn}`;
+        this.addTranscript(c.id, { type: 'note', text });
+        this.emit({
+          type: 'message',
+          message: { id: `m-${Date.now()}`, from: 'app', to: c.id, kind: 'note', text, replyTo: null, status: 'delivered', reason: 'Moved by you', at: now },
+        });
+        return this.chat(c.id);
+      }
       case 'mark_read': {
         const c = this.chat(body.chatId);
         if (c?.unread) this.updateChat(c.id, { unread: false, state: c.state === 'finished_unread' ? 'idle' : c.state });
@@ -431,49 +507,24 @@ export class DemoEngine implements Connection {
         return chat;
       }
       case 'continue_chat': {
-        const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === body.accountId && c.sessionId === body.sessionId);
-        if (back) {
-          const chat: Chat = { ...back, projectId: body.projectId, taskId: body.taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
-          this.emit({ type: 'chat', chat });
-          return chat;
+        return this.demoImportOne(body.projectId, body.taskId, { accountId: body.accountId, sessionId: body.sessionId }, now);
+      }
+      case 'import_chats': {
+        const imported: Chat[] = [];
+        const failed: ImportChatFailure[] = [];
+        for (const item of body.items) {
+          try {
+            imported.push(this.demoImportOne(body.projectId, body.taskId, item, now));
+          } catch (err) {
+            failed.push({
+              accountId: item.accountId,
+              sessionId: item.sessionId,
+              title: item.name?.trim() || item.sessionId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
-        const ex = this.data.existing[body.accountId]?.find((e) => e.sessionId === body.sessionId);
-        if (!ex) throw new Error('That chat is no longer on this Mac.');
-        const account = this.app.accounts.find((a) => a.id === body.accountId);
-        const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
-        const chat: Chat = {
-          id: `c-${Date.now()}`,
-          name: ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title,
-          accountId: body.accountId,
-          projectId: body.projectId,
-          taskId: body.taskId,
-          parentId: null,
-          isCoder: false,
-          model: model?.id ?? '',
-          effort: model?.efforts.includes('high') ? 'high' : null,
-          permissionMode: 'auto',
-          cwd: ex.cwd,
-          sessionId: ex.sessionId,
-          state: 'idle',
-          waitingFor: null,
-          step: null,
-          quietSince: null,
-          card: { knows: ex.title, sendMe: 'Questions about its earlier work.', asksUserFirst: 'Pushing, deleting files.' },
-          contextTokens: 64_000,
-          contextWindow: model?.contextWindow ?? null,
-          lastTurnAt: ex.lastUsedAt,
-          warmUntil: null,
-          openElsewhere: ex.openElsewhere,
-          limitResetsAt: null,
-          unread: false,
-          openReason: null,
-          commands: [],
-          imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
-          createdAt: now,
-          removedAt: null,
-        };
-        this.emit({ type: 'chat', chat });
-        return chat;
+        return { imported, failed } satisfies ImportChatsResult;
       }
       case 'set_own_screen':
         this.emit({ type: 'own_screen', provider: body.provider, on: body.on });
@@ -498,6 +549,125 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'account', account });
         return account;
       }
+      case 'add_account': {
+        const name = body.name.trim();
+        if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
+        if (this.app.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
+          throw new Error(`Another account is already called "${name}".`);
+        }
+        const removed = this.app.removedAccounts ?? [];
+        if (body.provider === 'gemini') {
+          const r = removed.find((x) => x.provider === 'gemini');
+          if (!r || this.app.accounts.some((a) => a.provider === 'gemini')) {
+            throw new Error('Adding a second Gemini account is not supported yet.');
+          }
+          return this.restoreDemoAccount(r, name, body.signIn);
+        }
+        const removedDefault = removed.find(
+          (r) => r.provider === 'claude' && r.configDir === null && (name.toLowerCase() === 'claude' || r.name.toLowerCase() === name.toLowerCase()),
+        );
+        if (removedDefault) return this.restoreDemoAccount(removedDefault, name, body.signIn);
+        const folderSlug = claudeAccountSlug(name);
+        const dir = `/Users/demo/.claude-${folderSlug}`;
+        if (this.app.accounts.some((a) => a.provider === 'claude' && a.configDir === dir)) {
+          throw new Error(`Another account already uses ~/.claude-${folderSlug}.`);
+        }
+        const removedSame = removed.find(
+          (r) => r.provider === 'claude' && r.configDir?.replace(/^~(?=\/)/, '/Users/demo').toLowerCase() === dir.toLowerCase(),
+        );
+        if (removedSame) return this.restoreDemoAccount(removedSame, name, body.signIn);
+        const claudeModels = this.app.accounts.find((a) => a.provider === 'claude')?.models ?? [];
+        const account: Account = {
+          id: `acc-${Date.now()}`,
+          name,
+          provider: 'claude',
+          configDir: dir,
+          look: { color: 'purple', icon: 'circle' },
+          installed: true,
+          signedIn: false,
+          plan: null,
+          email: null,
+          orgName: null,
+          loginExpiresAt: null,
+          auth: null,
+          models: [],
+          cliVersion: '2.1.353',
+          testedVersion: true,
+        };
+        this.emit({ type: 'account', account });
+        if (body.signIn) return this.startDemoSignIn(account, claudeModels);
+        return account;
+      }
+      case 'restore_account': {
+        const r = (this.app.removedAccounts ?? []).find((x) => x.id === body.accountId);
+        if (!r) throw new Error(`No removed account ${body.accountId}`);
+        return this.restoreDemoAccount(r, r.name, false);
+      }
+      case 'sign_in_account': {
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        if (!a) throw new Error(`No account ${body.accountId}`);
+        if (a.auth) throw new Error(`${a.name} is already ${a.auth.kind === 'signing_in' ? 'signing in' : 'signing out'}.`);
+        const template = this.app.accounts.find((x) => x.provider === a.provider && x.models.length > 0)?.models ?? a.models;
+        return this.startDemoSignIn(a, template);
+      }
+      case 'cancel_account_auth': {
+        const t = this.authTimers.get(body.accountId);
+        if (t) {
+          clearTimeout(t);
+          this.authTimers.delete(body.accountId);
+        }
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        if (a?.auth?.kind === 'signing_in') {
+          this.emit({ type: 'account', account: { ...a, auth: null } });
+          this.emit({ type: 'account_auth_done', accountId: a.id, kind: 'sign_in', ok: false, message: 'Sign-in cancelled.' });
+        }
+        return null;
+      }
+      case 'sign_out_account': {
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        if (!a) throw new Error(`No account ${body.accountId}`);
+        if (a.auth) throw new Error(`${a.name} is already ${a.auth.kind === 'signing_in' ? 'signing in' : 'signing out'}.`);
+        const running = this.app.chats.filter((c) => c.accountId === a.id && (isRunning(c) || !!c.runs));
+        if (running.length && !body.stopRunning) {
+          throw new Error(`Cannot sign out of ${a.name} while chats are running: ${running.map((c) => c.name).join(', ')}.`);
+        }
+        for (const c of running) this.updateChat(c.id, { state: 'stopped', waitingFor: null, runs: null });
+        const out: Account = { ...a, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, auth: null, models: [] };
+        this.emit({ type: 'account', account: out });
+        this.emit({ type: 'account_auth_done', accountId: a.id, kind: 'sign_out', ok: true, message: `Signed out of ${a.name}.` });
+        return out;
+      }
+      case 'remove_account': {
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        if (!a) throw new Error(`No account ${body.accountId}`);
+        if (a.auth) throw new Error(`${a.name} is signing in: cancel it first.`);
+        const live = this.app.chats.filter((c) => {
+          if (c.accountId !== a.id) return false;
+          const t = c.taskId ? this.app.tasks.find((x) => x.id === c.taskId) : undefined;
+          return !t || t.status !== 'done';
+        });
+        if (live.length) throw new Error(`Stop and remove its ${live.length} ${live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.`);
+        const removed: RemovedAccount = { id: a.id, name: a.name, provider: a.provider, configDir: a.configDir, look: a.look, removedAt: now };
+        this.emit({ type: 'account_removed', accountId: a.id, account: removed });
+        return null;
+      }
+      case 'open_auth_screen': {
+        const a = this.app.accounts.find((x) => x.id === body.accountId);
+        const line = a?.provider === 'gemini' ? 'Opening your browser to sign in with Google...\r\n' : 'Opening browser to sign in…\r\n';
+        queueMicrotask(() =>
+          this.emit({
+            type: 'auth_screen',
+            accountId: body.accountId,
+            data: `This is the demo: no CLI runs here.\r\n${line}`,
+            start: { cols: 80, rows: 16 },
+          }),
+        );
+        return null;
+      }
+      case 'close_auth_screen':
+      case 'type_auth_screen':
+      case 'resize_auth_screen':
+        return null;
       case 'get_transcript':
         return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
       case 'get_messages': {
@@ -505,11 +675,13 @@ export class DemoEngine implements Connection {
         this.olderGiven = true;
         return this.data.older.slice(-body.limit);
       }
-      case 'list_existing_chats':
-        return [
-          ...this.app.removedChats
-            .filter((c) => c.accountId === body.accountId && c.sessionId)
-            .map((c): ExistingChat => ({
+      case 'list_existing_chats': {
+        const accountIds = body.accountId ? [body.accountId] : this.app.accounts.map((a) => a.id);
+        const projectOf = (cwd: string) => this.app.projects.find((p) => cwd === p.repoPath || cwd.startsWith(p.repoPath + '/'))?.id ?? null;
+        const rows: ExistingChat[] = [];
+        for (const aid of accountIds) {
+          for (const c of this.app.removedChats.filter((x) => x.accountId === aid && x.sessionId)) {
+            rows.push({
               accountId: c.accountId,
               sessionId: c.sessionId!,
               cwd: c.cwd,
@@ -517,10 +689,19 @@ export class DemoEngine implements Connection {
               model: c.model,
               lastUsedAt: c.lastTurnAt ?? c.createdAt,
               openElsewhere: false,
+              inAppChat: null,
               removedProject: c.removedAt ? null : (this.removed.find((r) => r.project.id === c.projectId)?.project.name ?? null),
-            })),
-          ...(this.data.existing[body.accountId] ?? []),
-        ];
+              removedChat: c.removedAt ? c.name : null,
+              projectId: projectOf(c.cwd),
+            });
+          }
+          for (const e of this.data.existing[aid] ?? []) {
+            const holder = this.app.chats.find((c) => c.accountId === aid && c.sessionId === e.sessionId);
+            rows.push({ ...e, inAppChat: holder?.name ?? null, removedProject: null, removedChat: null, projectId: e.projectId ?? projectOf(e.cwd) });
+          }
+        }
+        return rows.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+      }
       case 'remove_project': {
         const { app } = this;
         const project = app.projects.find((p) => p.id === body.projectId);
@@ -561,5 +742,60 @@ export class DemoEngine implements Connection {
         return project;
       }
     }
+  }
+
+  private demoImportOne(projectId: Id, taskId: Id | null, item: ImportChatItem, now: string): Chat {
+    const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === item.accountId && c.sessionId === item.sessionId);
+    if (back) {
+      const chat: Chat = { ...back, projectId, taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
+      this.emit({ type: 'chat', chat });
+      return chat;
+    }
+    const ex = this.data.existing[item.accountId]?.find((e) => e.sessionId === item.sessionId);
+    if (!ex) throw new Error('That chat is no longer on this Mac.');
+    const account = this.app.accounts.find((a) => a.id === item.accountId);
+    const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
+    const task = taskId ? this.app.tasks.find((t) => t.id === taskId) : undefined;
+    const isCoder = !!(item.coder && task && !task.coderChatId);
+    const targetCwd = task?.worktreePath ?? ex.cwd;
+    const relocated = !!task?.worktreePath && task.worktreePath !== ex.cwd;
+    const copied = relocated || (account?.provider === 'claude' && ex.openElsewhere && !!item.forkOpen);
+    const chat: Chat = {
+      id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name?.trim() || (ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title),
+      accountId: item.accountId,
+      projectId,
+      taskId,
+      parentId: null,
+      isCoder,
+      model: model?.id ?? '',
+      effort: model?.efforts.includes('high') ? 'high' : null,
+      permissionMode: 'auto',
+      cwd: targetCwd,
+      sessionId: copied ? null : ex.sessionId,
+      ...(copied ? { importedFrom: { accountId: item.accountId, sessionId: ex.sessionId } } : {}),
+      state: 'idle',
+      waitingFor: null,
+      step: null,
+      quietSince: null,
+      card: { knows: item.knows?.trim() || `An earlier chat: ${ex.title}`, sendMe: '', asksUserFirst: '' },
+      contextTokens: 64_000,
+      contextWindow: model?.contextWindow ?? null,
+      lastTurnAt: ex.lastUsedAt,
+      warmUntil: null,
+      openElsewhere: copied ? false : ex.openElsewhere,
+      limitResetsAt: null,
+      unread: false,
+      openReason: null,
+      commands: [],
+      imageInput: account?.provider === 'claude' ? true : null,
+      createdAt: now,
+      removedAt: null,
+    };
+    this.emit({ type: 'chat', chat });
+    if (isCoder && task) this.emit({ type: 'task', task: { ...task, coderChatId: chat.id } });
+    this.addTranscript(chat.id, { type: 'user_text', text: ex.title, from: 'user' });
+    this.addTranscript(chat.id, { type: 'assistant_text', text: `Imported earlier notes from "${ex.title}".` });
+    return chat;
   }
 }

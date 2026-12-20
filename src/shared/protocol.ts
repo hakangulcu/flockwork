@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 21;
 
 /* ---------- basics ---------- */
 
@@ -23,9 +23,24 @@ export interface Account {
   installed: boolean | null; // the account's CLI (claude or agy) was found; null = not checked yet
   signedIn: boolean | null; // null = not checked yet
   plan: string | null; // as the CLI reports it
+  email: string | null; // as the CLI reports it; null = signed out or unknown
+  orgName: string | null; // Claude: the organisation name, if any
+  loginExpiresAt: IsoTime | null; // Claude: when the OAuth login expires, if reported
+  auth?: { kind: 'signing_in' | 'signing_out'; startedAt: IsoTime } | null; // active sign-in or sign-out job
   models: ModelInfo[]; // read from the CLI at runtime, never hard-coded
   cliVersion: string | null; // as the CLI reports it; null = not installed, not checked yet or unreadable
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
+}
+
+// An account the user removed from Orchestrator: kept so Setup can offer "Add back" with its original id,
+// configDir, name and look, and so old chats and rules match again when it returns.
+export interface RemovedAccount {
+  id: Id;
+  name: string;
+  provider: Provider;
+  configDir: string | null;
+  look: Account['look'];
+  removedAt: IsoTime;
 }
 
 // Why chats cannot run on this account, and what the user does about it; null when they can, or before the engine
@@ -39,10 +54,9 @@ export function accountProblem(a: Pick<Account, 'name' | 'provider' | 'configDir
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
   }
   if (a.signedIn === false) {
-    const run = claude ? `${a.configDir ? `CLAUDE_CONFIG_DIR=${a.configDir} ` : ''}claude` : 'agy';
     return {
       what: `${a.name} is not signed in`,
-      fix: claude ? `In a terminal run \`${run}\` and type /login, ${rescan}.` : `In a terminal run \`${run}\` and sign in, ${rescan}.`,
+      fix: 'Press Sign in in Setup, or sign in from a terminal and press Rescan.',
     };
   }
   return null;
@@ -68,6 +82,9 @@ export interface AccountLimits {
   weekly: LimitWindow | null;
   updatedAt: IsoTime;
   reported?: boolean; // false: this account's CLI cannot report limits at all
+  // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
+  blockedUntil?: IsoTime | null;
+  blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
 }
 
 /* ---------- projects and tasks ---------- */
@@ -222,6 +239,14 @@ export interface UserNeed {
   at: IsoTime;
 }
 
+// Recorded when a chat moved from another account: shown as a subtle mark on its card while recent.
+export interface ChatMoved {
+  fromAccountId: Id;
+  at: IsoTime;
+  why: 'limit' | 'user';
+  mode: 'fork' | 'brief';
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -281,6 +306,9 @@ export interface Chat {
   // the chat itself, or after the stop to a chat that then calls it. Missing on chats stored before them.
   stoppedAt?: IsoTime | null;
   userSpokeAt?: IsoTime | null;
+  moved?: ChatMoved | null;
+  // Set when imported as a fork or brief copy of an outside session, so the original counts as in the app.
+  importedFrom?: { accountId: Id; sessionId: string } | null;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
@@ -426,6 +454,14 @@ export interface LiveText {
 
 export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
 
+export type LimitHandoverMode = 'off' | 'most_weekly' | 'order';
+
+// What to do when a chat's account hits its limit. Nothing moves automatically unless mode !== 'off' and accounts is non-empty.
+export interface LimitHandoverRule {
+  mode: LimitHandoverMode;
+  accounts: Id[]; // accounts that may take over; order matters in 'order' mode and as tie-breaker
+}
+
 export interface RuleSet {
   scope: RuleScope;
   allowedAccounts: Id[] | null; // null = no restriction at this level
@@ -434,6 +470,7 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
+  handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
@@ -449,6 +486,32 @@ export interface ExistingChat {
   openElsewhere: boolean;
   inAppChat?: string | null; // the name of the app chat that holds this session: it cannot be continued again
   removedProject?: string | null; // the removed project that chat is in: adding the project again brings it back
+  removedChat?: string | null; // the name of a chat the user removed from the app that held this session
+  projectId?: Id | null; // the project whose repository or worktree `cwd` is in
+  worktreePath?: string | null; // real path of the git worktree `cwd` is in, when it is in a git repo
+  branch?: string | null; // the branch checked out in that worktree, if any
+  matchingTaskId?: Id | null; // open task whose worktree matches `cwd`
+}
+
+export interface ImportChatItem {
+  accountId: Id;
+  sessionId: string;
+  name?: string; // optional override for the imported chat's name
+  knows?: string; // optional override for card.knows
+  coder?: boolean; // answers for the code in the target task (when it has no coder yet)
+  forkOpen?: boolean; // for a Claude chat open elsewhere: copy into a writable session instead of linking read-only
+}
+
+export interface ImportChatFailure {
+  accountId: Id;
+  sessionId: string;
+  title: string;
+  error: string;
+}
+
+export interface ImportChatsResult {
+  imported: Chat[];
+  failed: ImportChatFailure[];
 }
 
 /* ---------- engine to window: one JSON object per WebSocket message ---------- */
@@ -456,6 +519,7 @@ export interface ExistingChat {
 export interface AppState {
   protocolVersion: number;
   accounts: Account[];
+  removedAccounts: RemovedAccount[];
   limits: AccountLimits[];
   projects: Project[];
   tasks: Task[];
@@ -474,6 +538,10 @@ export interface AppState {
 export type EngineEvent =
   | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
+  | { type: 'account_removed'; accountId: Id; account?: RemovedAccount }
+  | { type: 'account_auth_done'; accountId: Id; kind: 'sign_in' | 'sign_out'; ok: boolean; message: string }
+  // What a sign-in CLI draws, only to a window that opened its auth view (Show CLI). Never stored or logged.
+  | { type: 'auth_screen'; accountId: Id; data: string; start?: { cols: number; rows: number } }
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
@@ -567,11 +635,29 @@ export type WindowCommandBody =
   | { type: 'set_model'; chatId: Id; model: string }
   | { type: 'set_effort'; chatId: Id; effort: Effort }
   | { type: 'set_permission_mode'; chatId: Id; mode: PermissionMode }
+  // Moves an idle or stopped chat to another account in place: Claude to Claude forks its session, else starts fresh with a summary. Reply data: Chat.
+  | { type: 'move_chat_account'; chatId: Id; accountId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
   | { type: 'close_need'; chatId: Id; needId: Id } // the user is done with it, or will not do it; the chat is not told
   // A new name and look for an account, kept in the engine's accounts.json. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look'] }
+  // Adds a new account folder (PR 1: Claude only) and entry in accounts.json; optionally starts sign-in. Reply data: Account.
+  | { type: 'add_account'; provider: Provider; name: string; shareSettings: boolean; shareConversations?: boolean; signIn: boolean }
+  // Runs the account's own CLI login in a PTY (window only). Reply data: Account.
+  | { type: 'sign_in_account'; accountId: Id; method?: 'claudeai' | 'console' | 'sso' }
+  | { type: 'cancel_account_auth'; accountId: Id }
+  // Runs the account's own CLI logout (window only). Refused if chats are running and stopRunning is false. Reply data: Account.
+  | { type: 'sign_out_account'; accountId: Id; stopRunning: boolean }
+  // Unlists an account with no open chats from Orchestrator without deleting its folder or signing out.
+  | { type: 'remove_account'; accountId: Id }
+  // Brings a removed account back with its original id, configDir, name and look. Reply data: Account.
+  | { type: 'restore_account'; accountId: Id }
+  // The terminal of an active sign-in (Show CLI in Setup). Only the window can open or type into it.
+  | { type: 'open_auth_screen'; accountId: Id }
+  | { type: 'close_auth_screen'; accountId: Id }
+  | { type: 'type_auth_screen'; accountId: Id; data: string }
+  | { type: 'resize_auth_screen'; accountId: Id; cols: number; rows: number }
   // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
   // Reply data: Account[], once every check is done.
   | { type: 'rescan_accounts' }
@@ -579,8 +665,11 @@ export type WindowCommandBody =
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
-  | { type: 'list_existing_chats'; accountId: Id } // reply data: ExistingChat[]
-  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null };
+  | { type: 'list_existing_chats'; accountId?: Id } // omitted: all accounts; reply data: ExistingChat[]
+  | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
+  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
+  // Reply data: ImportChatsResult.
+  | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] };
 
 export type WindowCommand = { id: string } & WindowCommandBody;
 

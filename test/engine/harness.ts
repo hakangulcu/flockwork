@@ -9,8 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
-import type { Adapter, AccountProbe, ChatProcess, ChatProcessEvent, PromptImage, StartOptions, TurnUsage } from '../../src/engine/adapters/types.js';
-import { updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
+import type { Adapter, AccountProbe, AuthProcess, ChatProcess, ChatProcessEvent, ChatScreen, PromptImage, SignInMethod, StartOptions, TurnUsage, ImportedTranscript } from '../../src/engine/adapters/types.js';
+import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
@@ -43,6 +44,7 @@ export class FakeProcess implements ChatProcess {
   readonly sentNow: string[] = [];
   private client: Client | null = null;
   private sessionSent = false;
+  private sessionId: string | null = null;
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
   private inTurn = false;
   private works = false; // no limit or error came first in this turn
@@ -85,7 +87,9 @@ export class FakeProcess implements ChatProcess {
     const no = ++this.turnNo;
     if (!this.sessionSent) {
       this.sessionSent = true;
-      this.emit({ type: 'session', sessionId: this.options.resumeSessionId ?? randomUUID() });
+      const sid = this.options.forkSession ? randomUUID() : (this.options.resumeSessionId ?? randomUUID());
+      this.sessionId = sid;
+      this.emit({ type: 'session', sessionId: sid });
     }
     const turn: Turn = { chat: this.name, prompt: text, result: null, ...(images?.length ? { images } : {}) };
     this.fake.turns.push(turn);
@@ -142,6 +146,12 @@ export class FakeProcess implements ChatProcess {
   }
 
   private endTurn(resultText: string): void {
+    // Real Claude writes the forked session's .jsonl after emitting the session event (by turn end / normal exit).
+    if (this.provider === 'claude' && this.options.forkSession && this.sessionId && !this.fake.skipForkFile && this.fake.home) {
+      const dir = path.join(claudeConfigRoot(this.options.account, this.fake.home), 'projects', encodeClaudeFolder(this.options.cwd));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `${this.sessionId}.jsonl`), '{"type":"user","message":{"role":"user","content":"forked"}}\n');
+    }
     this.emit({
       type: 'turn_end',
       resultText,
@@ -198,6 +208,8 @@ export class FakeAdapter implements Adapter {
   readonly processes: FakeProcess[] = [];
   startGate: Promise<void> | null = null; // start() waits for it
   silent = false; // the CLIs take a prompt and give no sign of work on it
+  skipForkFile = false; // simulate a fork that dies before writing its new .jsonl
+  home: string | null = null; // set by startHarness so fake Claude writes forked .jsonl files in the right home
   pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
@@ -205,6 +217,7 @@ export class FakeAdapter implements Adapter {
   interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
   untaken: string[] = []; // what interrupt() says the CLI had not taken yet
   existing: ExistingChat[] = []; // what listExisting returns
+  transcripts = new Map<string, ImportedTranscript>(); // sessionId -> what readTranscript returns
   turnUsage: Partial<TurnUsage> = {}; // overrides the usage each turn reports
   // Model labels and context windows as the account's CLI reports them (Claude Personal's CLI adds versions).
   probeModel = (account: Account, id: string): { label: string; contextWindow: number | null } => ({
@@ -223,6 +236,10 @@ export class FakeAdapter implements Adapter {
   // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
   probeFails = new Set<string>();
   readLimits?: Adapter['readLimits'];
+  // Optional hooks for auth tests.
+  onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
+  onSignOut?: (account: Account) => Promise<void>;
+  readonly signOutCalls: Account[] = [];
 
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
@@ -232,11 +249,24 @@ export class FakeAdapter implements Adapter {
       installed: true,
       signedIn: true,
       plan: 'max',
+      email: `${account.name.toLowerCase().replace(/\s+/g, '.')}@example.com`,
+      orgName: this.provider === 'claude' ? 'Test Org' : null,
+      loginExpiresAt: null,
       models: models.map((id) => ({ id, efforts: ['low', 'medium', 'high'], ...this.probeModel(account, id) })),
       cliVersion: '1.0.0',
       testedVersion: true,
       ...this.probeAs[account.name],
     };
+  }
+
+  async signIn(account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }): Promise<AuthProcess> {
+    if (this.onSignIn) return this.onSignIn(account, opts);
+    return fakeAuthProcess().proc;
+  }
+
+  async signOut(account: Account): Promise<void> {
+    this.signOutCalls.push(account);
+    if (this.onSignOut) return this.onSignOut(account);
   }
 
   async start(options: StartOptions): Promise<ChatProcess> {
@@ -250,6 +280,10 @@ export class FakeAdapter implements Adapter {
 
   async listExisting(account: Account) {
     return this.existing.filter((e) => e.accountId === account.id);
+  }
+
+  async readTranscript(_account: Account, sessionId: string) {
+    return this.transcripts.get(sessionId) ?? null;
   }
 }
 
@@ -347,10 +381,13 @@ export async function startHarness(
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
-    rescanAccounts?: () => AccountEntry[];
+    home?: string;
+    authTimeoutMs?: number;
+    rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   } = {},
 ): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  const home = opts.home ?? dataDir;
   const store = new Store(dataDir);
   const gitRoot = path.join(dataDir, 'git');
   const worktrees = path.join(dataDir, 'worktrees');
@@ -364,6 +401,7 @@ export async function startHarness(
   const scripts = new Map<string, Script>();
   const turns: Turn[] = [];
   const claude = new FakeAdapter('claude', scripts, turns);
+  claude.home = dataDir;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
@@ -386,9 +424,12 @@ export async function startHarness(
     log: opts.log,
     now: opts.now,
     worktreesDir: worktrees,
-    home: dataDir,
+    home,
+    authTimeoutMs: opts.authTimeoutMs,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
+    addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
+    removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
   });
   await engine.probeAccounts();
   const token = randomUUID();
@@ -463,4 +504,48 @@ export function gate(): { promise: Promise<void>; open: () => void } {
   let open!: () => void;
   const promise = new Promise<void>((r) => (open = r));
   return { promise, open };
+}
+
+// A controllable fake AuthProcess for sign-in tests without needing a real PTY.
+export function fakeAuthProcess(initial = 'Opening browser to sign in...\r\nhttps://auth.example/oauth?code=ONE_TIME_SECRET\r\n') {
+  let text = initial;
+  let size = { cols: 100, rows: 24 };
+  const listeners = new Set<(d: string) => void>();
+  const typed: string[] = [];
+  let cancelled = false;
+  let finish!: (res: { code: number | null; signal?: number }) => void;
+  const done = new Promise<{ code: number | null; signal?: number }>((r) => (finish = r));
+  const screen: ChatScreen = {
+    get size() {
+      return size;
+    },
+    get text() {
+      return text;
+    },
+    onData: (l) => void listeners.add(l),
+    type: (d) => typed.push(d),
+    resize: (cols, rows) => {
+      size = { cols, rows };
+    },
+    repaint: () => {},
+  };
+  const proc: AuthProcess = {
+    pid: 99999,
+    screen,
+    done,
+    async cancel() {
+      cancelled = true;
+      finish({ code: null, signal: 15 });
+    },
+  };
+  return {
+    proc,
+    typed,
+    wasCancelled: () => cancelled,
+    write: (d: string) => {
+      text += d;
+      for (const l of listeners) l(d);
+    },
+    finish: (code: number | null = 0) => finish({ code }),
+  };
 }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
+import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import type { ChatProcess, ChatProcessEvent, StartOptions } from './types.js';
 import { git, makeRepo } from '../../../test/engine/harness.js';
@@ -536,6 +537,7 @@ describe('gemini adapter', () => {
 
   it('probes and lists without creating a session, in an empty folder', async () => {
     const { adapter, records } = setup({
+      loginStatus: 'Signed in as alex@example.com (Google OAuth).',
       sessions: [
         { sessionId: 'a', cwd: '/tmp/x', title: 'Older', updatedAt: '2026-12-01T10:00:00Z' },
         { sessionId: 'b', cwd: '/tmp/y', title: null, updatedAt: '2026-12-02T10:00:00Z' },
@@ -545,6 +547,9 @@ describe('gemini adapter', () => {
       installed: true,
       signedIn: true,
       plan: null,
+      email: 'alex@example.com',
+      orgName: null,
+      loginExpiresAt: null,
       models: [
         { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'high'], contextWindow: null },
         { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', efforts: [], contextWindow: null },
@@ -557,9 +562,83 @@ describe('gemini adapter', () => {
       { accountId: 'gemini-account', sessionId: 'a', cwd: '/tmp/x', title: 'Older', model: null, lastUsedAt: '2026-12-01T10:00:00.000Z', openElsewhere: false },
     ]);
     const runs = records().filter((r) => r.kind === 'start');
-    expect(runs.map((r) => r.args[0])).toEqual(['--version', 'models', 'acp']);
+    expect(runs.map((r) => r.args[0])).toEqual(['--version', 'login', 'models', 'acp']);
     for (const run of runs) expect(run.cwd).not.toBe(process.cwd());
     expect(records().some((r) => r.kind === 'request' && r.method === 'session/new')).toBe(false);
+  });
+
+  it('reads sign-in email from `agy login --status`, detects signed-out state, and runs `agy logout` without leaking stderr', async () => {
+    const signedIn = setup({ loginStatus: 'Signed in as alex@example.com (Google OAuth).' });
+    expect(await signedIn.adapter.probe(account('gemini'))).toMatchObject({
+      installed: true,
+      signedIn: true,
+      email: 'alex@example.com',
+      orgName: null,
+      loginExpiresAt: null,
+    });
+    const loggedOut = setup({ loginStatus: null });
+    expect(await loggedOut.adapter.probe(account('gemini'))).toMatchObject({
+      installed: true,
+      signedIn: false,
+      email: null,
+      plan: null,
+      models: [],
+    });
+    expect(loggedOut.records().filter((r) => r.kind === 'start').map((r) => r.args[0])).toEqual(['--version', 'login']);
+    await signedIn.adapter.signOut!(account('gemini'));
+    expect(signedIn.records().some((r) => r.kind === 'start' && r.args[0] === 'logout')).toBe(true);
+    const logoutFails = setup({ logoutFail: 'token=SECRET_AGY_TOKEN' });
+    await logoutFails.adapter.signOut!(account('gemini')).catch((e: Error) => {
+      expect(e.message).toBe('agy logout failed (exit 1).');
+      expect(e.message).not.toContain('SECRET_AGY_TOKEN');
+    });
+  });
+
+  it('finds subagent sessions and tail-reads large or corrupt Gemini logs cleanly', async () => {
+    const dir = tempDir();
+    const brain = path.join(dir, '.gemini/antigravity-cli/brain');
+    fs.mkdirSync(path.join(brain, 'parent-1', '.system_generated/subagents'), { recursive: true });
+    fs.writeFileSync(path.join(brain, 'parent-1', '.system_generated/subagents', 'sub-1.json'), JSON.stringify({ state: 'DONE' }));
+    expect([...(await geminiSubagentIds(brain))]).toEqual(['sub-1']);
+
+    const logFile = logOf(brain, 'parent-1');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    const pad = JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'p'.repeat(1000) });
+    const lines = [
+      JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-01T10:00:00Z', content: '<USER_REQUEST>\nearly\n</USER_REQUEST>' }),
+      ...Array.from({ length: 2400 }, () => pad),
+      'corrupt line',
+      JSON.stringify({
+        type: 'USER_INPUT',
+        created_at: '2026-12-02T10:00:00Z',
+        media: [{ data: 'base64-dropped' }],
+        content: '<USER_REQUEST>\ncheck retry backoff\n</USER_REQUEST>\n<ADDITIONAL_METADATA>now</ADDITIONAL_METADATA>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        step_index: 2,
+        status: 'DONE',
+        created_at: '2026-12-02T10:00:01Z',
+        thinking: 'reading queue',
+        content: 'Looking at retry.ts.',
+        tool_calls: [{ name: 'read_file', args: { Path: 'retry.ts' } }],
+      }),
+      JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-02T10:00:02Z', content: 'y'.repeat(5000) }),
+    ];
+    fs.writeFileSync(logFile, lines.join('\n') + '\n');
+
+    const tr = await readGeminiTranscript(brain, 'parent-1');
+    expect(tr).not.toBeNull();
+    expect(tr!.truncated).toBe(true);
+    expect(tr!.model).toBeNull();
+    expect(tr!.userPrompts).toEqual(['check retry backoff']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'assistant_text', 'tool_call', 'tool_result']);
+    const result = tr!.entries[4]!.item;
+    if (result.type === 'tool_result') {
+      expect(result.text.length).toBeLessThan(4100);
+      expect(result.text).toContain('(truncated)');
+    }
+    expect(await readGeminiTranscript(brain, '../escape')).toBeNull();
   });
 
   it('reads Gemini limits from `agy usage --json` without a session, and distinguishes unsupported from failed/slow/signed-out', async () => {

@@ -60,6 +60,9 @@ export function makeDemo(now = Date.now()): DemoData {
       installed: true,
       signedIn: true,
       plan: 'Team plan',
+      email: 'alex@acme.example',
+      orgName: 'Acme Corp',
+      loginExpiresAt: later(14 * 24 * 60),
       models: CLAUDE_MODELS,
       cliVersion: '2.1.352',
       testedVersion: true,
@@ -73,6 +76,9 @@ export function makeDemo(now = Date.now()): DemoData {
       installed: true,
       signedIn: true,
       plan: 'Max plan',
+      email: 'alex@personal.example',
+      orgName: null,
+      loginExpiresAt: null,
       models: CLAUDE_MODELS,
       cliVersion: '2.1.352',
       testedVersion: true,
@@ -86,6 +92,9 @@ export function makeDemo(now = Date.now()): DemoData {
       installed: true,
       signedIn: true,
       plan: 'Antigravity',
+      email: 'alex@acme.example',
+      orgName: null,
+      loginExpiresAt: null,
       models: GEMINI_MODELS,
       cliVersion: '1.6.0',
       testedVersion: true,
@@ -389,6 +398,7 @@ export function makeDemo(now = Date.now()): DemoData {
   const state: AppState = {
     protocolVersion: PROTOCOL_VERSION,
     accounts,
+    removedAccounts: [],
     limits,
     projects,
     tasks,
@@ -539,15 +549,15 @@ export function makeDemo(now = Date.now()): DemoData {
 
   const existing: Record<Id, ExistingChat[]> = {
     'acc-work': [
-      { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/shop-api`, title: 'Why are refunds slow on Mondays?', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false },
-      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'claude-sonnet-5-5', lastUsedAt: ago(35), openElsewhere: true },
+      { accountId: 'acc-work', sessionId: 'ex-1', cwd: `${HOME}/code/shop-api`, title: 'Why are refunds slow on Mondays?', model: 'opus-5.5', lastUsedAt: ago(60 * 26), openElsewhere: false, branch: 'main' },
+      { accountId: 'acc-work', sessionId: 'ex-2', cwd: `${HOME}/code/billing-worker`, title: 'Plan the invoice retry queue', model: 'claude-sonnet-5-5', lastUsedAt: ago(35), openElsewhere: true, branch: 'feat/retry-backoff' },
     ],
     'acc-personal': [
-      { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs-site`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false },
-      { accountId: 'acc-personal', sessionId: 'ex-4', cwd: `${HOME}/code/cli-tools`, title: 'Make the config loader accept YAML', model: 'sonnet-5.5', lastUsedAt: ago(60 * 50), openElsewhere: false },
+      { accountId: 'acc-personal', sessionId: 'ex-3', cwd: `${HOME}/code/docs-site`, title: 'Draft the docs navigation', model: 'opus-5.5', lastUsedAt: ago(60 * 5), openElsewhere: false, branch: 'main' },
+      { accountId: 'acc-personal', sessionId: 'ex-4', cwd: `${HOME}/code/cli-tools`, title: 'Make the config loader accept YAML', model: 'sonnet-5.5', lastUsedAt: ago(60 * 50), openElsewhere: false, branch: 'feat/yaml' },
     ],
     'acc-gemini': [
-      { accountId: 'acc-gemini', sessionId: 'ex-5', cwd: `${HOME}/code/docs-site`, title: 'Review the search plan', model: 'gemini-4-neon', lastUsedAt: ago(60 * 3), openElsewhere: false },
+      { accountId: 'acc-gemini', sessionId: 'ex-5', cwd: `${HOME}/code/docs-site`, title: 'Review the search plan', model: 'gemini-4-neon', lastUsedAt: ago(60 * 3), openElsewhere: false, branch: 'main' },
     ],
   };
 

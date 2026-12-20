@@ -19,7 +19,9 @@ The screenshot shows the demo data (`--demo`), not real chats.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`.
   Tested with agy 1.6.0 and 1.6.1.
 
-The app never installs, updates or signs in to a CLI for you, and never handles logins or billing.
+The app never installs or updates a CLI for you, never asks for, reads, stores or logs passwords, tokens or one-time
+codes, and never handles billing. **Sign in** and **Sign out** in Setup run your own `claude` or `agy` CLI directly in
+a terminal of its own.
 
 ## Start
 
@@ -50,13 +52,12 @@ An account is one CLI with one config folder. The app finds them on every start 
 
 - **Claude**: `~/.claude` (the CLI's default), when the folder exists or `claude` is on your PATH or in `~/.local/bin`.
 - **Claude <name>**: every `~/.claude-<name>` folder that holds a Claude Code config, e.g. `~/.claude-personal`.
-  The app runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder. To sign in to it, run
-  `CLAUDE_CONFIG_DIR=~/.claude-personal claude` and type `/login`.
+  The app runs `claude` with `CLAUDE_CONFIG_DIR` set to that folder.
 - **Gemini**: `agy` on your PATH or in `~/.local/bin`. agy keeps its own sign-in.
 
 The accounts are listed in `accounts.json` in the data folder (Setup shows where). Accounts found later are added
-to it; nothing you wrote there is removed or renamed. Rename an account or change its colour and icon in Setup, or
-edit the file:
+to it (unless you removed them from Orchestrator); nothing you wrote there is removed or renamed. Rename an account
+or change its colour and icon in Setup, or edit the file:
 
 ```json
 [
@@ -69,8 +70,21 @@ edit the file:
 `configDir: null` means the CLI's default folder. To keep an account from being used, leave it in the file and
 leave it out of the allowed accounts in Rules.
 
-Setup shows, per account, whether its CLI is installed and signed in, its version and its folder. An account
-whose CLI is missing or signed out is never offered for a new chat, and the app refuses to start chats on it.
+Setup shows, per account, its sign-in state, mail address, plan and organisation (when the CLI reports them), limits
+left, open and running chats, CLI version, models and folder. An account whose CLI is missing or signed out is never
+offered for a new chat, and the app refuses to start chats on it.
+
+- **Sign in** runs your own CLI (`claude auth login` or `agy login`) so it opens your browser as usual, with a
+  collapsed **Show CLI** view if you need to copy its address or answer a prompt, and **Cancel** to stop it.
+  The app never logs or stores the CLI's output or one-time addresses.
+- **Sign out** asks first, names the account, its folder and any running chats that will be stopped, and runs
+  `claude auth logout` or `agy logout` — which signs out that CLI in every terminal on this Mac, not only in Orchestrator.
+- **Add Claude account** creates a new `~/.claude-<name>` folder (with optional links to your settings, skills, agents,
+  hooks and plugins in `~/.claude`, never overwriting existing files). If that folder already exists and holds a Claude
+  config, Orchestrator uses it without changing anything inside.
+- **Remove** unlists an account with no open chats from Orchestrator and remembers not to re-add it on Rescan; it
+  never deletes the folder or signs out. Removed accounts stay listed in Setup with **Add back**, which restores
+  them with their original folder and settings so older chats and rules still match.
 
 ## Where your data lives
 
@@ -197,6 +211,18 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   card says how many messages wait. A message sent into a turn that died comes again: rather twice than never.
 - **Account limits.** When a limit resets you get one notification that names the chats with work waiting. When a
   reset time is not known, a chat with work waiting tries again every 5 minutes.
+- **Moving a chat to another account.** Choose another allowed account in a chat's settings (while it is not in a turn) to
+  move it in place: same place on the map, card, team, coder role, asks, needs and transcript. Moving a Claude chat to
+  another Claude account copies its session file and forks it under a new session id, removing the staged copy once the
+  new session file is on disk. Moving between Claude and Gemini (or when no session file can be copied) starts a fresh
+  session with a summary made by the app from its own records.
+- **Automatic move when a limit is full.** Nothing moves by itself until you turn **When an account limit is full** on in
+  Rules (whole app, project or task) and tick which accounts may take over, either to the account with the most weekly
+  limit left or in a fixed order. In "most weekly limit left", accounts with a fresh known weekly percentage always come
+  before accounts whose limits have not been read or are stale (those are only tried when no account with known limits is
+  free). When an account hits its limit, a cut turn moves at once and goes on without repeating finished work; idle chats
+  move lazily on their next turn, and stay on the new account after reset. If no allowed account has limit left, the chat
+  stops at the limit and tells you. Cards at a limit offer both **Move** and **Rules**.
 - **A chat that gives no sign.** A card says what a chat does and for how long once that passes a minute. After 5
   minutes without any sign from its CLI the card turns amber, and the chats that wait on it are told, or you when none
   does. A master can then end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI
@@ -216,6 +242,13 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write
   to each other** > **Never ask** turns it off; two chats can then loop. Not covered: one chat's own long turn, its
   subagents, and three or more chats that take turns so that no two of them reach 20.
+- **Import.** **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the
+  current project's repository and worktrees. Sessions the app itself made (including removed chats) and subagent files
+  are left out of the outside list. Pick one or several and put them in Shared or an open task: each joins the map with
+  its recent messages and a card built from its title, branch and recent prompts. A chat in Shared keeps its own folder;
+  a chat put into a task works in the task's worktree (Claude copies and forks the session there; Gemini starts fresh
+  with a summary of what was said). For a Claude chat still open in a terminal, you can copy it so you can write at once
+  or link it read-only until closed there. Original outside session files are never modified or deleted.
 - **Folding tasks, triage and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of
   its header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
   folds or unfolds every open task in the project. In **All projects**, a project row in the sidebar unfolds to its tasks
@@ -228,8 +261,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   keys move and fold rows in the sidebar list (never inside text fields, dialogs or a CLI's own screen).
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
-  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
-  project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
+  its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**
+  does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again
+  brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.
 
@@ -247,7 +281,11 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.
 
-The app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
+When a Claude chat moves to another Claude account or is imported into a task's worktree, the app temporarily copies
+that one session's `.jsonl` file into the target folder under `projects/` (without overwriting any existing file) and
+removes that copy once Claude has forked it. **Add Claude account** in Setup creates the new `~/.claude-<name>` folder
+(never overwriting existing files or changing an existing Claude folder). Otherwise the app writes nothing into
+`~/.claude*`, `~/.claude.json` or agy's settings itself.
 
 ## Licence
 

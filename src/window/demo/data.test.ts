@@ -6,6 +6,7 @@ import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { withCrowd } from './crowd';
 import { makeDemo } from './data';
+import { DemoEngine } from './engine';
 
 // Demo data is typed against protocol.ts (npm run typecheck); these tests check it hangs together,
 // so demo mode never draws a card for a chat, account or task that does not exist.
@@ -65,6 +66,35 @@ describe.each([
       const L = chooseLayout(input, ps, { width: 1194, height: 676 });
       const others = (own: string[]) => Object.entries(L.pos).filter(([k]) => !own.includes(k)).map(([, b]) => ({ ...b, h: b.h + (b.foot ?? 0) }));
       for (const r of L.rs) expect(crosses(r.pts, others([r.p.from, r.p.to])), `${view}: line ${r.p.k}`).toBe(false);
+    }
+  });
+});
+
+describe('demo engine account commands', () => {
+  it('supports adding, signing in/cancelling, signing out and removing accounts in demo mode', async () => {
+    const engine = new DemoEngine(0, true);
+    const events: EngineEvent[] = [];
+    const off = engine.subscribe((e) => events.push(e));
+    await Promise.resolve();
+    try {
+      const added = (await engine.send({ type: 'add_account', provider: 'claude', name: 'Claude Extra', shareSettings: true, signIn: true })) as { id: string; configDir: string; auth?: { kind: string } | null };
+      expect(added.configDir).toBe('/Users/demo/.claude-extra');
+      expect(added.auth?.kind).toBe('signing_in');
+      await engine.send({ type: 'open_auth_screen', accountId: added.id });
+      await Promise.resolve();
+      expect(events.some((e) => e.type === 'auth_screen' && e.accountId === added.id)).toBe(true);
+      await engine.send({ type: 'cancel_account_auth', accountId: added.id });
+      expect(events.some((e) => e.type === 'account_auth_done' && e.accountId === added.id && !e.ok)).toBe(true);
+      await engine.send({ type: 'sign_out_account', accountId: 'acc-work', stopRunning: false });
+      expect(events.some((e) => e.type === 'account_auth_done' && e.accountId === 'acc-work' && e.kind === 'sign_out' && e.ok)).toBe(true);
+      await engine.send({ type: 'remove_account', accountId: added.id });
+      expect(events.some((e) => e.type === 'account_removed' && e.accountId === added.id)).toBe(true);
+      const restored = (await engine.send({ type: 'restore_account', accountId: added.id })) as { id: string; configDir: string };
+      expect(restored.id).toBe(added.id);
+      expect(restored.configDir).toBe(added.configDir);
+    } finally {
+      off();
+      engine.close();
     }
   });
 });
