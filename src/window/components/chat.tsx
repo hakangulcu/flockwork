@@ -114,7 +114,7 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
           onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
         >
           {!isLocal && <option value="auto">Auto</option>}
-          <option value="accept_edits">Accept edits</option>
+          {a.provider !== 'gemini' && <option value="accept_edits">Accept edits</option>}
           <option value="manual">Ask first</option>
         </select>
       </label>

@@ -9,7 +9,7 @@ import { Engine } from '../engine.js';
 import { buildInstructions } from '../instructions.js';
 import { emptyRuleSet, mergeRules } from '../rules.js';
 import { Store } from '../store.js';
-import { OLLAMA_TOOLS, createLocalAdapter, localEnv, readRepoClaudeMd, type LocalAdapterOptions } from './local.js';
+import { OLLAMA_TOOLS, buildLocalSettings, createLocalAdapter, localEnv, readRepoClaudeMd, rewritePermissionRule, type LocalAdapterOptions } from './local.js';
 import { EventHub } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { createFakeOllama } from './__fixtures__/fake-ollama.js';
@@ -165,6 +165,7 @@ describe('local model isolation and adapter', () => {
       // --settings carries owner + repo deny, ask, PreToolUse hooks (never owner SessionStart, env, allow, or apiKeyHelper),
       // and omits reader SubagentStart hook on Ollama because subagents are disabled by --tools.
       expect(startedRec.settings.autoCompactEnabled).toBe(false);
+      expect(startedRec.settings.skipWebFetchPreflight).toBe(true);
       expect(startedRec.settings.env).toEqual({
         ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434',
         ANTHROPIC_AUTH_TOKEN: 'ollama',
@@ -322,6 +323,56 @@ describe('local model isolation and adapter', () => {
     expect(fakeOllama.state.requests.every((r) => r.method === 'GET' && /\/api\/(tags|ps)$/.test(r.url))).toBe(true);
   });
 
+  it('carries main checkout settings.local.json into worktrees (#2) and rewrites single leading / rules (#6)', () => {
+    const home = tempDir();
+    const mainRepo = path.join(home, 'main-repo');
+    const wt = path.join(home, 'worktree-a');
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(mainRepo, '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(wt, '.claude'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(home, '.claude', 'settings.json'),
+      JSON.stringify({
+        permissions: { deny: ['Read(/private/**)', 'Read(~/keys/*)', 'Bash(/usr/bin/rm *)'] },
+      }),
+    );
+    // Gitignored settings.local.json exists ONLY in mainRepo, not in wt.
+    fs.writeFileSync(
+      path.join(mainRepo, '.claude', 'settings.local.json'),
+      JSON.stringify({
+        permissions: { deny: ['Edit(/infra/**)', 'Edit(//etc/passwd)', 'Edit(./local.txt)', 'Edit(bare.txt)'] },
+        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo main-hook' }] }] },
+      }),
+    );
+
+    const cfg = ollamaConfig();
+    const built = buildLocalSettings(wt, cfg, 'qwen3.5:4b', false, home, mainRepo) as {
+      skipWebFetchPreflight: boolean;
+      permissions: { deny: string[] };
+      hooks: { PreToolUse: unknown[] };
+    };
+    expect(built.skipWebFetchPreflight).toBe(true);
+    expect(built.permissions.deny).toContain(`Read(/${path.resolve(home, '.claude')}/private/**)`);
+    expect(built.permissions.deny).toContain('Read(~/keys/*)');
+    expect(built.permissions.deny).toContain('Bash(/usr/bin/rm *)');
+    expect(built.permissions.deny).toContain(`Edit(/${path.resolve(wt)}/infra/**)`);
+    expect(built.permissions.deny).toContain(`Edit(/${path.resolve(mainRepo)}/infra/**)`);
+    expect(built.permissions.deny).toContain('Edit(//etc/passwd)');
+    expect(built.permissions.deny).toContain('Edit(./local.txt)');
+    expect(built.permissions.deny).toContain('Edit(bare.txt)');
+    expect(built.hooks.PreToolUse).toHaveLength(1);
+
+    // Direct helper sanity checks.
+    expect(rewritePermissionRule('Edit(/a/b.ts)', '/repo')).toBe('Edit(//repo/a/b.ts)');
+    expect(rewritePermissionRule('Edit(//abs/b.ts)', '/repo')).toBe('Edit(//abs/b.ts)');
+    expect(rewritePermissionRule('Bash(/bin/rm *)', '/repo')).toBe('Bash(/bin/rm *)');
+
+    // Fail closed if main checkout settings.local.json is malformed.
+    fs.writeFileSync(path.join(mainRepo, '.claude', 'settings.local.json'), '{ bad');
+    expect(() => buildLocalSettings(wt, cfg, 'qwen3.5:4b', false, home, mainRepo)).toThrow(/Cannot parse/);
+  });
+
   it('localEnv strictly excludes unknown parent env vars', () => {
     const home = tempDir();
     const acc = account('local', path.join(home, '.claude-local-test'), ollamaConfig());
@@ -347,8 +398,15 @@ class ScriptedProcess implements ChatProcess {
   readonly prompts: string[] = [];
   readonly permAnswers: { requestId: string; allow: boolean }[] = [];
   interrupted = 0;
+  killed = 0;
+  hangInterrupt = false;
+  restartOnModel = false;
   readonly pid = null;
-  constructor(readonly provider: Account['provider'], readonly sessionId: string) {
+  constructor(
+    readonly provider: Account['provider'],
+    readonly sessionId: string,
+    readonly startOpts?: StartOptions,
+  ) {
     this.hub.emit({ type: 'session', sessionId });
   }
   prompt(text: string): void {
@@ -363,11 +421,16 @@ class ScriptedProcess implements ChatProcess {
     this.permAnswers.push({ requestId, allow });
   }
   answerQuestion(): void {}
-  async setModel(): Promise<void> {}
+  async setModel(): Promise<void | 'restart'> {
+    return this.restartOnModel ? 'restart' : undefined;
+  }
   async setEffort(): Promise<void> {}
   async setPermissionMode(): Promise<void> {}
   async interrupt(): Promise<string[]> {
     this.interrupted++;
+    if (this.hangInterrupt) {
+      await new Promise(() => {});
+    }
     this.hub.emit({
       type: 'turn_end',
       resultText: '',
@@ -377,7 +440,9 @@ class ScriptedProcess implements ChatProcess {
     return [];
   }
   async stop(): Promise<void> {}
-  async kill(): Promise<void> {}
+  async kill(): Promise<void> {
+    this.killed++;
+  }
   on(listener: (event: ChatProcessEvent) => void): () => void {
     return this.hub.on(listener);
   }
@@ -396,7 +461,7 @@ class ScriptedProcess implements ChatProcess {
   }
 }
 
-function makeFakeEngine(opts: { maxConcurrent?: number; online?: boolean } = {}) {
+function makeFakeEngine(opts: { maxConcurrent?: number; online?: boolean; interruptMs?: number; onStart?: (o: StartOptions) => Promise<void> | void } = {}) {
   const dir = tempDir();
   const repo = makeGitRepo(dir);
   const store = new Store(path.join(dir, 'data'));
@@ -428,7 +493,8 @@ function makeFakeEngine(opts: { maxConcurrent?: number; online?: boolean } = {})
       };
     },
     async start(startOpts) {
-      const p = new ScriptedProcess(provider, `sess-${Math.random().toString(36).slice(2)}`);
+      await opts.onStart?.(startOpts);
+      const p = new ScriptedProcess(provider, `sess-${Math.random().toString(36).slice(2)}`, startOpts);
       const list = procs.get(startOpts.account.id) ?? [];
       list.push(p);
       procs.set(startOpts.account.id, list);
@@ -448,10 +514,12 @@ function makeFakeEngine(opts: { maxConcurrent?: number; online?: boolean } = {})
     adapters: { claude: makeAdapter('claude'), gemini: makeAdapter('gemini'), local: makeAdapter('local') },
     accounts: [
       { name: 'Claude', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+      { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
       { name: 'Ollama', provider: 'local', configDir: localDir, look: { color: 'teal', icon: 'server' }, local: ollamaConfig({ maxConcurrent: opts.maxConcurrent ?? 1 }) },
     ],
     quietMs: 50,
     quietCheckMs: 20,
+    interruptMs: opts.interruptMs ?? 50,
   });
   engines.push(engine);
   const cmd = (body: WindowCommandBody) => engine.handleCommand({ id: 'c', ...body } as WindowCommand);
@@ -746,7 +814,7 @@ describe('engine local model behaviour', () => {
     const listOff = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOff.smallJobsRule).toBeUndefined();
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude, Ollama.',
+      'Name an account: the rules set no default account. Accounts: Claude, Gemini, Ollama.',
     );
 
     // Rule on + runnable local account: both hints appear and Ollama is named first.
@@ -754,7 +822,7 @@ describe('engine local model behaviour', () => {
     const listOn = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOn.smallJobsRule).toContain('try a local account first (Ollama)');
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      /Name an account: the rules set no default account\. User rule:.*\(Ollama\)\. Accounts: Ollama, Claude\./,
+      /Name an account: the rules set no default account\. User rule:.*\(Ollama\)\. Accounts: Ollama, Claude, Gemini\./,
     );
 
     // Rule on + local account offline: neither text mentions local accounts.
@@ -763,7 +831,235 @@ describe('engine local model behaviour', () => {
     const listOffline = JSON.parse(engine.toolListChats(lead.id).text);
     expect(listOffline.smallJobsRule).toBeUndefined();
     expect(() => engine.toolOpenChat(lead.id, { name: 'Coder', purpose: 'edit', reason: 'small' })).toThrow(
-      'Name an account: the rules set no default account. Accounts: Claude, Ollama.',
+      'Name an account: the rules set no default account. Accounts: Claude, Gemini, Ollama.',
     );
+  });
+
+  it('restarts idle and post-turn local chats when rename_account changes baseUrl or contextWindow (#1)', async () => {
+    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 2 });
+    await engine.probeAccounts();
+    const localAcc = engine.snapshot().accounts.find((a) => a.provider === 'local')!;
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+
+    const idleChat = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Idle Local',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const busyChat = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Busy Local',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    await tick(30);
+    const [, pBusy1] = procs.get(localAcc.id)!;
+    await cmd({ type: 'send', chatId: busyChat.id, text: 'in flight' });
+    await tick(20);
+
+    // Edit baseUrl and contextWindow in Setup.
+    await cmd({
+      type: 'rename_account',
+      accountId: localAcc.id,
+      name: 'Ollama',
+      look: localAcc.look,
+      local: ollamaConfig({ baseUrl: 'http://127.0.0.1:22434', contextWindow: 32_768, maxConcurrent: 2 }),
+    });
+    await tick(40);
+
+    // Idle chat must have restarted immediately with the new baseUrl.
+    const startedAfter = procs.get(localAcc.id)!.slice(2);
+    expect(startedAfter.length).toBe(1);
+    expect(startedAfter[0]!.startOpts?.account.local?.baseUrl).toBe('http://127.0.0.1:22434');
+    await cmd({ type: 'send', chatId: idleChat.id, text: 'after edit' });
+    await tick(20);
+    expect(startedAfter[0]!.prompts).toEqual(['after edit']);
+
+    // Busy chat finishes its old turn, then restarts before taking its next message.
+    pBusy1!.finishTurn('old reply');
+    await tick(40);
+    const allProcs = procs.get(localAcc.id)!;
+    expect(allProcs.length).toBe(4);
+    expect(allProcs[3]!.startOpts?.account.local?.baseUrl).toBe('http://127.0.0.1:22434');
+    await cmd({ type: 'send', chatId: busyChat.id, text: 'new reply' });
+    await tick(20);
+    expect(allProcs[3]!.prompts).toEqual(['new reply']);
+  });
+
+  it('releases the local slot after a forced interrupt timeout (#3)', async () => {
+    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 1, interruptMs: 30 });
+    await engine.probeAccounts();
+    const snap = engine.snapshot();
+    const claudeAcc = snap.accounts.find((a) => a.provider === 'claude')!;
+    const localAcc = snap.accounts.find((a) => a.provider === 'local')!;
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+
+    const lead = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Lead',
+      accountId: claudeAcc.id, model: 'opus', effort: 'high', permissionMode: 'auto', firstMessage: null,
+    })) as Chat;
+    const stuck = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: lead.id, name: 'Stuck',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const next = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Next',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    await tick(30);
+    const [pStuck, pNext] = procs.get(localAcc.id)!;
+    pStuck!.hangInterrupt = true;
+
+    await cmd({ type: 'send', chatId: stuck.id, text: 'hang' });
+    await cmd({ type: 'send', chatId: next.id, text: 'run me next' });
+    await tick(20);
+    expect(pNext!.prompts).toEqual([]);
+
+    // Forced interrupt times out and kills Stuck -> Next must get the slot and run!
+    await engine.toolInterrupt(lead.id, { chat: 'Stuck', reason: 'hung' });
+    await tick(40);
+    expect(pStuck!.killed).toBe(1);
+    expect(pNext!.prompts).toEqual(['run me next']);
+  });
+
+  it('unblocks the local queue when the head chat fails to start (#4)', async () => {
+    let failCount = 0;
+    const { engine, cmd, repo, procs } = makeFakeEngine({
+      maxConcurrent: 1,
+      onStart: (o) => {
+        if (o.account.provider === 'local' && failCount > 0) {
+          failCount--;
+          throw new Error('boom on start');
+        }
+      },
+    });
+    await engine.probeAccounts();
+    const localAcc = engine.snapshot().accounts.find((a) => a.provider === 'local')!;
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+
+    const c1 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Busy',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const c2 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Fails',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const c3 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'After',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    await tick(30);
+    const [p1, p2, p3] = procs.get(localAcc.id)!;
+
+    // c1 holds slot; c2 and c3 wait behind it.
+    await cmd({ type: 'send', chatId: c1.id, text: 'one' });
+    await cmd({ type: 'send', chatId: c2.id, text: 'two' });
+    await cmd({ type: 'send', chatId: c3.id, text: 'three' });
+    await tick(30);
+    expect(p2!.prompts).toEqual([]);
+    expect(p3!.prompts).toEqual([]);
+
+    // c2 is at the head of the queue; trigger a restart that fails on start.
+    // Right after start fails, c2 must leave the queue (queuedTurns drops from 2 to 1, c3 becomes 1 ahead).
+    failCount = 1;
+    p2!.restartOnModel = true;
+    await cmd({ type: 'set_model', chatId: c2.id, model: 'lfm3:1.7b' });
+    await tick(30);
+    expect(engine.snapshot().accounts.find((a) => a.id === localAcc.id)!.localStatus?.queuedTurns).toBe(1);
+    expect(engine.snapshot().chats.find((c) => c.id === c3.id)!.step?.text).toBe('Waiting for Ollama (1 ahead)');
+    // Finishing c1 must unblock c3!
+    p1!.finishTurn('done 1');
+    await tick(40);
+    expect(p3!.prompts).toEqual(['three']);
+  });
+
+  it('restarts and drains queued work after start_fresh_chat (#5)', async () => {
+    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 1 });
+    await engine.probeAccounts();
+    const localAcc = engine.snapshot().accounts.find((a) => a.provider === 'local')!;
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+
+    const c1 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Holder',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const c2 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Queued',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    await tick(30);
+    const [p1] = procs.get(localAcc.id)!;
+
+    // c1 holds the slot; c2 has a queued message waiting.
+    await cmd({ type: 'send', chatId: c1.id, text: 'hold' });
+    await cmd({ type: 'send', chatId: c2.id, text: 'must not hang' });
+    await tick(30);
+
+    // Owner presses "Start fresh with a summary" on c2 while c2 is queued (!inTurn).
+    await cmd({ type: 'start_fresh_chat', chatId: c2.id });
+    p1!.finishTurn('released');
+    await tick(50);
+
+    // c2 must start a fresh process and deliver its queued message.
+    const freshProc = procs.get(localAcc.id)!.at(-1)!;
+    expect(freshProc).not.toBe(p1);
+    expect(freshProc.prompts.some((p) => p.includes('must not hang'))).toBe(true);
+  });
+
+  it('keeps local slot held when an app card is left open from an earlier turn, and refuses/clamps accept_edits on Gemini (#9)', async () => {
+    const { engine, cmd, repo, procs } = makeFakeEngine({ maxConcurrent: 1 });
+    await engine.probeAccounts();
+    const snap = engine.snapshot();
+    const claudeAcc = snap.accounts.find((a) => a.provider === 'claude')!;
+    const geminiAcc = snap.accounts.find((a) => a.provider === 'gemini')!;
+    const localAcc = snap.accounts.find((a) => a.provider === 'local')!;
+    const proj = (await cmd({ type: 'create_project', name: 'P', repoPath: repo, baseBranch: 'main' })) as { id: Id };
+
+    // Gemini refuses accept_edits on open_chat, set_permission_mode, and clamps on move_chat_account.
+    await expect(
+      cmd({
+        type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Bad Gem',
+        accountId: geminiAcc.id, model: 'opus', effort: null, permissionMode: 'accept_edits', firstMessage: null,
+      }),
+    ).rejects.toThrow(/Accept edits/i);
+
+    const localChat = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local Move',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'accept_edits', firstMessage: null,
+    })) as Chat;
+    const moved = (await cmd({ type: 'move_chat_account', chatId: localChat.id, accountId: geminiAcc.id })) as Chat;
+    expect(moved.permissionMode).toBe('manual');
+
+    // Stale app GIVE_WORK card left open from an earlier turn must NOT cause isTurnWaiting to release the local slot on the next turn.
+    const autoTarget = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Auto Peer',
+      accountId: claudeAcc.id, model: 'opus', effort: 'high', permissionMode: 'auto', firstMessage: null,
+    })) as Chat;
+    const c1 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local A',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    const c2 = (await cmd({
+      type: 'open_chat', projectId: proj.id, taskId: null, parentId: null, name: 'Local B',
+      accountId: localAcc.id, model: 'qwen3.5:4b', effort: null, permissionMode: 'manual', firstMessage: null,
+    })) as Chat;
+    await tick(30);
+    const localProcs = procs.get(localAcc.id)!.slice(-2);
+    const [pA, pB] = localProcs;
+
+    // Turn 1 of c1 opens a GIVE_WORK pair card, then ends without answering it (leaving the app card open).
+    await cmd({ type: 'send', chatId: c1.id, text: 'turn 1' });
+    await tick(20);
+    const askBlocked = engine.toolAsk(c1.id, { chat: autoTarget.name, message: 'do work', reason: 'test', summary: 'work' }).catch(() => {});
+    await tick(20);
+    pA!.finishTurn('turn 1 ended with card open');
+    await askBlocked;
+    await tick(20);
+    expect(engine.snapshot().chats.find((c) => c.id === c1.id)!.openRequests?.length).toBe(1);
+
+    // Turn 2 of c1 runs while the earlier-turn app card is still open -> c2 MUST wait (slot held by c1!).
+    await cmd({ type: 'send', chatId: c1.id, text: 'turn 2' });
+    await cmd({ type: 'send', chatId: c2.id, text: 'must wait' });
+    await tick(30);
+    expect(pA!.prompts).toContain('turn 2');
+    expect(pB!.prompts).toEqual([]);
   });
 });

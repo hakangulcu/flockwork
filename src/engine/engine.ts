@@ -1466,6 +1466,7 @@ export class Engine {
       const start = adapter.start({
         account,
         cwd: chat.cwd,
+        repoPath: this.projects.get(chat.projectId)?.repoPath,
         ...runs,
         readOnly: !chat.isCoder,
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
@@ -1551,6 +1552,7 @@ export class Engine {
         this.log(`${this.who(chat.id, chat)} could not start: ${factsIn(String(err), 'in the chat')}`);
         this.transcript(chat.id, { type: 'error', text });
         chat.state = 'crashed';
+        this.letGo(chat, r);
         this.saveChat(chat);
         this.notify(chat, `${chat.name} could not start`, text);
         this.failPending(chat.id, `"${chat.name}" could not start.`);
@@ -1649,6 +1651,7 @@ export class Engine {
           r.permissionRequests.add(event.item.requestId);
           // The adapters report the state first, which shows it already: one notification, not two.
           if (!r.needsPermission) this.showPermission(chat, r);
+          else this.syncLocalSlotForTurn(chat, r);
         } else if (event.item.type === 'question') {
           r.userQuestions.set(event.item.requestId, event.item.questions);
           // An open permission request shows first; the question shows once it is answered.
@@ -1842,7 +1845,8 @@ export class Engine {
     }
   }
 
-  // The engine uses this process no more: it has ended, or is being ended.
+  // The engine uses this process no more: it has ended, failed to start, or is being ended.
+  // Always releases any local concurrency slot or queue entry so no path can strand an account.
   private letGo(chat: Chat, r: Runtime): void {
     r.unsubscribe?.();
     r.unsubscribe = null;
@@ -1851,6 +1855,8 @@ export class Engine {
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
     r.aside = false;
+    if (chat.step?.text.startsWith('Waiting for ')) this.showStep(chat, null);
+    this.releaseLocalSlot(chat.id);
     if (r.agents.stop()) this.showAgents(chat, r);
     if (r.over) this.settleSoon(chat, r);
   }
@@ -1864,7 +1870,7 @@ export class Engine {
   }
 
   private restartIfFree(chat: Chat, r: Runtime): boolean {
-    if (!r.restart || !r.proc || this.atWork(r) || r.interrupting || this.closing || !r.proc.canRestart?.()) return false;
+    if (!r.restart || !r.proc || this.atWork(r) || r.interrupting || this.closing || r.proc.canRestart?.() === false) return false;
     this.restartProcess(chat, r);
     return true;
   }
@@ -2643,10 +2649,10 @@ export class Engine {
       this.drain(target.id);
     } else if (r.proc === proc) {
       this.log(`${this.who(target.id)} did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
-      this.letGo(target, r);
       r.inTurn = false;
       r.given = null;
       r.interrupting = false;
+      this.letGo(target, r);
       this.clearPermissions(r, `"${caller.name}" interrupted you`);
       this.clearStep(target, r);
       target.state = 'idle';
@@ -3583,7 +3589,13 @@ export class Engine {
 
       const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, this.rulesFor(chat.projectId, chat.taskId));
       const nextPermissionMode: PermissionMode =
-        freshTo.provider === 'local' && chat.permissionMode === 'auto' ? (chat.isCoder ? 'accept_edits' : 'manual') : chat.permissionMode;
+        freshTo.provider === 'local' && chat.permissionMode === 'auto'
+          ? chat.isCoder
+            ? 'accept_edits'
+            : 'manual'
+          : freshTo.provider === 'gemini' && chat.permissionMode === 'accept_edits'
+            ? 'manual'
+            : chat.permissionMode;
       this.releaseLocalSlot(chat.id, fromAccount.id);
       this.store.atomic(() => {
         this.saveHandoff(chat.id, { ...(nextHandoff ?? {}), ...(nextLeft.length ? { geminiLeft: nextLeft } : {}) });
@@ -3755,6 +3767,9 @@ export class Engine {
     } finally {
       this.moving.delete(chat.id);
     }
+    if (!wasStopped && !this.closing && r.queue.some((d) => !d.restored)) {
+      this.ensureProcess(chat);
+    }
     return { ...chat };
   }
 
@@ -3798,14 +3813,10 @@ export class Engine {
   }
 
   // True while a running turn is paused waiting on a live ask/ask_many call or on the owner.
+  // App PairRequest cards left open from an earlier turn do not block the running CLI.
   private isTurnWaiting(r: Runtime): boolean {
-    return (
-      r.needsPermission ||
-      r.userQuestions.size > 0 ||
-      r.permissionRequests.size > 0 ||
-      this.heldCalls(r).length > 0 ||
-      r.outgoing.some((a) => a.call !== null)
-    );
+    const cliPerm = [...r.permissionRequests].some((id) => !r.pairs.has(id));
+    return cliPerm || r.userQuestions.size > 0 || this.heldCalls(r).length > 0 || r.outgoing.some((a) => a.call !== null);
   }
 
   // Holds a local concurrency slot only while the model can actually be working: releases it while waiting on a
@@ -3919,13 +3930,21 @@ export class Engine {
       const nextId = queue[0]!;
       const nextChat = this.chats.get(nextId);
       const r = nextChat ? this.runtimes.get(nextId) : undefined;
-      if (!nextChat || nextChat.accountId !== accountId || nextChat.state === 'stopped' || !r?.queue.some((d) => !d.restored)) {
+      if (
+        !nextChat ||
+        nextChat.accountId !== accountId ||
+        nextChat.state === 'stopped' ||
+        nextChat.state === 'crashed' ||
+        this.moving.has(nextId) ||
+        !r?.queue.some((d) => !d.restored) ||
+        (!r.proc && !r.starting)
+      ) {
         queue.shift();
         if (nextChat && r && !r.inTurn && nextChat.step?.text.startsWith('Waiting for ')) this.showStep(nextChat, null);
         this.syncLocalLoad(accountId);
         continue;
       }
-      if (!r.proc || r.inTurn || r.starting || r.interrupting || this.heldByMerge(nextChat) || this.moving.has(nextId)) break;
+      if (!r.proc || r.inTurn || r.starting || r.interrupting || this.heldByMerge(nextChat)) break;
       const before = active;
       this.drainNow(nextId);
       const after = this.localActive.get(accountId)?.size ?? 0;
@@ -5399,7 +5418,9 @@ export class Engine {
         ? args.coder
           ? 'accept_edits'
           : 'manual'
-        : caller.permissionMode;
+        : account.provider === 'gemini' && caller.permissionMode === 'accept_edits'
+          ? 'manual'
+          : caller.permissionMode;
     const card: ChatCard = { knows: args.purpose, sendMe: args.sendMe ?? '', asksUserFirst: args.asksUserFirst ?? '' };
     const chat = this.createChat({
       name: args.name.trim(),
@@ -6734,6 +6755,9 @@ export class Engine {
       chat.effort = cmd.effort;
       if (!byRules) chat.effortByUser = true;
     } else {
+      if (cmd.mode === 'accept_edits' && acc?.provider === 'gemini') {
+        throw new Error(`${acc.name} does not support Accept edits. Choose Auto or Ask first.`);
+      }
       if (cmd.mode === 'auto') {
         if (acc?.provider === 'local') {
           throw new Error(`${acc.name} does not support Auto mode. Choose Accept edits or Ask first.`);
@@ -6985,6 +7009,9 @@ export class Engine {
         if (account.provider === 'local' && cmd.permissionMode === 'auto') {
           throw new Error(`${account.name} does not support Auto mode. Choose Accept edits or Ask first.`);
         }
+        if (account.provider === 'gemini' && cmd.permissionMode === 'accept_edits') {
+          throw new Error(`${account.name} does not support Accept edits. Choose Auto or Ask first.`);
+        }
         const chat = this.createChat({
           name: cmd.name.trim(),
           accountId: cmd.accountId,
@@ -7171,10 +7198,12 @@ export class Engine {
         }
         let nextLocal: LocalAccountConfig | undefined = account.local ?? undefined;
         let localUrlChanged = false;
+        let localContextChanged = false;
         let localConcurrencyChanged = false;
         if (account.provider === 'local' && cmd.local) {
           nextLocal = normalizeLocalConfig(cmd.local);
           localUrlChanged = nextLocal.baseUrl !== account.local?.baseUrl || nextLocal.kind !== account.local?.kind;
+          localContextChanged = nextLocal.contextWindow !== account.local?.contextWindow;
           localConcurrencyChanged = nextLocal.maxConcurrent !== account.local?.maxConcurrent;
         }
         this.saveAccount({
@@ -7190,6 +7219,29 @@ export class Engine {
         this.store.putAccount(accountKey(account), { ...account, auth: null });
         this.emit({ type: 'account', account });
         if (localUrlChanged) void this.probeAccount(account);
+        if (localUrlChanged || localContextChanged) {
+          for (const c of this.chats.values()) {
+            if (c.accountId !== account.id) continue;
+            if (localContextChanged && nextLocal) {
+              c.contextWindow = nextLocal.contextWindow;
+              this.saveChat(c);
+            }
+            const cr = this.runtimes.get(c.id);
+            if (!cr) continue;
+            if (cr.starting) {
+              const inFlight = cr.startPromise;
+              cr.startGen++;
+              cr.starting = false;
+              cr.startPromise = null;
+              this.letGo(c, cr);
+              if (inFlight) cr.killed = Promise.all([cr.killed, inFlight.then((p) => p && this.end(c.id, p))]);
+              if (c.state !== 'stopped' && !this.closing) this.ensureProcess(c);
+            } else if (cr.proc) {
+              cr.restart = true;
+              this.restartIfFree(c, cr);
+            }
+          }
+        }
         if (localConcurrencyChanged) {
           this.syncLocalLoad(account.id);
           this.drainLocalQueue(account.id);

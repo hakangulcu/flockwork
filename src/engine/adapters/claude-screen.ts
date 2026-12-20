@@ -27,6 +27,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
+import { permissionRank } from '../../shared/local.js';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
 import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
@@ -130,7 +131,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private shown: { model: string | null; effort: string | null; mode: PermissionMode }; // as the CLI last reported them
 
   private chosen: PermissionMode; // the mode outside of plan mode
-  private manualAt = 0; // when the CLI said, unasked, that it asks first
+  private stricterAt = 0; // when the CLI said, unasked, that it asks (manual or accept_edits)
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
   private readonly lookTimer: NodeJS.Timeout;
@@ -547,13 +548,21 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (typeof now.model === 'string' && !this.mayPlan) this.shown.model = now.model;
     if (typeof now.effort === 'string') this.shown.effort = now.effort;
     if (typeof now.mode === 'string') {
-      const mode = ['auto', 'bypassPermissions'].includes(now.mode) ? 'auto' : 'manual';
+      const mode: PermissionMode = ['auto', 'bypassPermissions'].includes(now.mode)
+        ? 'auto'
+        : now.mode === 'acceptEdits'
+          ? 'accept_edits'
+          : 'manual';
       // Asking less is the user's choice: a key of the user's comes before it, or somebody else called the hook.
-      if (mode === 'manual' || this.chosen === 'auto' || this.line.lastKey > this.manualAt) {
+      const allowed =
+        permissionRank(mode) <= permissionRank(this.shown.mode) ||
+        permissionRank(mode) <= permissionRank(this.chosen) ||
+        this.line.lastKey > this.stricterAt;
+      if (allowed) {
         this.shown.mode = mode;
         if (!this.mayPlan) this.chosen = mode;
       }
-      if (mode === 'manual' && Date.now() - this.line.lastKey > CHOICE_MS) this.manualAt = Date.now();
+      if (mode !== 'auto' && Date.now() - this.line.lastKey > CHOICE_MS) this.stricterAt = Date.now();
     }
     const { model, effort, mode } = this.shown;
     const changed = {

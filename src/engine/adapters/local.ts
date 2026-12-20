@@ -13,7 +13,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
@@ -93,9 +93,46 @@ function minimalCliEnv(home: string, baseEnv: NodeJS.ProcessEnv = process.env): 
   return env;
 }
 
-// Reads the owner's `~/.claude/settings.json` (`permissions.deny`, `permissions.ask`, `hooks.PreToolUse` only) and
-// `<cwd>/.claude/settings.json` + `<cwd>/.claude/settings.local.json` (`permissions.deny`, `permissions.ask`, `hooks`),
-// carrying them into `--settings` alongside the pinned local env and `autoCompactEnabled: false`.
+// Rewrites a single leading `/` in a non-Bash permission rule (e.g. `Edit(/infra/**)`) to an absolute
+// Claude Code path (`Edit(//Users/.../infra/**)`), because `--settings` is written into a temp folder.
+// Leaves `//x`, `~/x`, `./x`, bare names, and `Bash(...)` untouched.
+export function rewritePermissionRule(rule: string, baseDir: string): string {
+  const m = /^([A-Za-z_][A-Za-z0-9_-]*)\((.*)\)$/.exec(rule);
+  if (!m) return rule;
+  const [, tool, spec] = m;
+  if (tool === 'Bash') return rule;
+  if (!spec!.startsWith('/') || spec!.startsWith('//')) return rule;
+  const absBase = path.resolve(baseDir).replace(/\/+$/, '');
+  return `${tool}(/${absBase}${spec})`;
+}
+
+// Resolves the main checkout root when `cwd` is a git worktree: prefers `repoPath` passed by the engine,
+// else reads `<cwd>/.git`'s `gitdir:` pointer without spawning a git process.
+function resolveMainRepoRoot(cwd: string, repoPath?: string): string | null {
+  const resolvedCwd = path.resolve(cwd);
+  if (repoPath) {
+    const resolvedRepo = path.resolve(repoPath);
+    return resolvedRepo === resolvedCwd ? null : resolvedRepo;
+  }
+  const dotGit = path.join(resolvedCwd, '.git');
+  try {
+    if (!statSync(dotGit).isFile()) return null;
+    const text = readFileSync(dotGit, 'utf8');
+    const m = /^gitdir:\s*(.+)$/m.exec(text);
+    if (!m) return null;
+    const gitdir = path.resolve(resolvedCwd, m[1]!.trim());
+    const wt = /^(.*)[/\\]\.git[/\\]worktrees[/\\][^/\\]+[/\\]?$/.exec(gitdir);
+    if (!wt || !wt[1]) return null;
+    const root = path.resolve(wt[1]);
+    return root === resolvedCwd ? null : root;
+  } catch {
+    return null;
+  }
+}
+
+// Reads the owner's `~/.claude/settings.json` (`permissions.deny`, `permissions.ask`, `hooks.PreToolUse` only),
+// plus `<cwd>/.claude/settings*.json` and (for task worktrees) the main checkout's `.claude/settings*.json`,
+// carrying them into `--settings` alongside the pinned local env, `autoCompactEnabled: false`, and `skipWebFetchPreflight: true`.
 // Never copies `env`, `permissions.allow`, or helper commands. Fails closed if any existing file cannot be read or parsed.
 export function buildLocalSettings(
   cwd: string,
@@ -103,6 +140,7 @@ export function buildLocalSettings(
   model: string,
   readOnly: boolean,
   home: string = os.homedir(),
+  repoPath?: string,
 ): Record<string, unknown> {
   const checked = validateLocalBaseUrl(local.baseUrl);
   if (!checked.ok) throw new Error(checked.error);
@@ -110,21 +148,65 @@ export function buildLocalSettings(
   const deny: string[] = [];
   const ask: string[] = [];
   const hooks: Record<string, unknown[]> = {};
-  const addUnique = (target: string[], items: string[]) => {
-    for (const s of items) if (!target.includes(s)) target.push(s);
+  const hookSeen = new Map<string, Set<string>>();
+  const addRules = (target: string[], items: string[], baseDirs: string[]) => {
+    for (const rawRule of items) {
+      for (const baseDir of baseDirs) {
+        const rewritten = rewritePermissionRule(rawRule, baseDir);
+        if (!target.includes(rewritten)) target.push(rewritten);
+      }
+    }
+  };
+  const addHooks = (eventName: string, entries: unknown[]) => {
+    let seen = hookSeen.get(eventName);
+    if (!seen) {
+      seen = new Set();
+      hookSeen.set(eventName, seen);
+    }
+    const list = (hooks[eventName] ??= []);
+    for (const entry of entries) {
+      const key = JSON.stringify(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(entry);
+    }
   };
 
-  const userSettingsFile = path.resolve(path.join(home, '.claude', 'settings.json'));
-  const repoFiles = [
-    path.resolve(path.join(cwd, '.claude', 'settings.json')),
-    path.resolve(path.join(cwd, '.claude', 'settings.local.json')),
+  const resolvedCwd = path.resolve(cwd);
+  const mainRoot = resolveMainRepoRoot(resolvedCwd, repoPath);
+  const userClaudeDir = path.resolve(path.join(home, '.claude'));
+  const userSettingsFile = path.join(userClaudeDir, 'settings.json');
+  const mainFiles = mainRoot
+    ? [path.join(mainRoot, '.claude', 'settings.json'), path.join(mainRoot, '.claude', 'settings.local.json')]
+    : [];
+  const cwdFiles = [
+    path.join(resolvedCwd, '.claude', 'settings.json'),
+    path.join(resolvedCwd, '.claude', 'settings.local.json'),
   ];
-  const sources: { file: string; label: string; onlyPreToolUse: boolean }[] = [
-    ...(repoFiles.includes(userSettingsFile) ? [] : [{ file: userSettingsFile, label: 'your ~/.claude/settings.json', onlyPreToolUse: true }]),
-    ...repoFiles.map((file) => ({ file, label: "the repository's rules", onlyPreToolUse: false })),
+  const allRepoFiles = new Set([...mainFiles, ...cwdFiles]);
+
+  const sources: { file: string; label: string; onlyPreToolUse: boolean; baseDirs: string[] }[] = [
+    ...(allRepoFiles.has(userSettingsFile)
+      ? []
+      : [{ file: userSettingsFile, label: 'your ~/.claude/settings.json', onlyPreToolUse: true, baseDirs: [userClaudeDir] }]),
+    ...mainFiles.map((file) => ({
+      file,
+      label: "the main repository's rules",
+      onlyPreToolUse: false,
+      baseDirs: [resolvedCwd, mainRoot!],
+    })),
+    ...cwdFiles.map((file) => ({
+      file,
+      label: "the repository's rules",
+      onlyPreToolUse: false,
+      baseDirs: [resolvedCwd],
+    })),
   ];
 
-  for (const { file, label, onlyPreToolUse } of sources) {
+  const seenFiles = new Set<string>();
+  for (const { file, label, onlyPreToolUse, baseDirs } of sources) {
+    if (seenFiles.has(file)) continue;
+    seenFiles.add(file);
     let raw: string;
     try {
       raw = readFileSync(file, 'utf8');
@@ -149,13 +231,13 @@ export function buildLocalSettings(
         if (!Array.isArray(parsed.permissions.deny) || !parsed.permissions.deny.every((x) => typeof x === 'string')) {
           throw new Error(`Invalid "permissions.deny" in ${file}. Refusing to start local chat without ${label}.`);
         }
-        addUnique(deny, parsed.permissions.deny);
+        addRules(deny, parsed.permissions.deny, baseDirs);
       }
       if (parsed.permissions.ask !== undefined) {
         if (!Array.isArray(parsed.permissions.ask) || !parsed.permissions.ask.every((x) => typeof x === 'string')) {
           throw new Error(`Invalid "permissions.ask" in ${file}. Refusing to start local chat without ${label}.`);
         }
-        addUnique(ask, parsed.permissions.ask);
+        addRules(ask, parsed.permissions.ask, baseDirs);
       }
     }
     if (parsed.hooks !== undefined) {
@@ -167,14 +249,14 @@ export function buildLocalSettings(
           if (!Array.isArray(parsed.hooks.PreToolUse)) {
             throw new Error(`Invalid "hooks.PreToolUse" in ${file}. Refusing to start local chat without ${label}.`);
           }
-          hooks.PreToolUse = [...(hooks.PreToolUse ?? []), ...parsed.hooks.PreToolUse];
+          addHooks('PreToolUse', parsed.hooks.PreToolUse);
         }
       } else {
         for (const [eventName, entries] of Object.entries(parsed.hooks)) {
           if (!Array.isArray(entries)) {
             throw new Error(`Invalid "hooks.${eventName}" in ${file}. Refusing to start local chat without ${label}.`);
           }
-          hooks[eventName] = [...(hooks[eventName] ?? []), ...entries];
+          addHooks(eventName, entries);
         }
       }
     }
@@ -182,11 +264,12 @@ export function buildLocalSettings(
 
   // Subagents are disabled on Ollama accounts via --tools, so the reader SubagentStart hook is only needed on servers.
   if (readOnly && local.kind !== 'ollama') {
-    hooks.SubagentStart = [...(hooks.SubagentStart ?? []), { hooks: [READER_SUBAGENT_HOOK] }];
+    addHooks('SubagentStart', [{ hooks: [READER_SUBAGENT_HOOK] }]);
   }
 
   const out: Record<string, unknown> = {
     autoCompactEnabled: false,
+    skipWebFetchPreflight: true,
     env: localPinnedEnv(checked.baseUrl, localAuthToken(local), model),
   };
   if (deny.length || ask.length) {
@@ -436,8 +519,8 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       if (!command) throw new Error(CLAUDE_MISSING);
       if (!wanted.account.configDir) throw new Error('Local account is missing its isolated config folder.');
 
-      // Build settings first: fail closed if ~/.claude/settings.json or repo .claude/settings*.json cannot be read/parsed.
-      const settingsObj = buildLocalSettings(wanted.cwd, local, wanted.model, wanted.readOnly, home);
+      // Build settings first: fail closed if ~/.claude/settings.json or repo/worktree .claude/settings*.json cannot be read/parsed.
+      const settingsObj = buildLocalSettings(wanted.cwd, local, wanted.model, wanted.readOnly, home, wanted.repoPath);
       const env = localEnv(wanted.account, wanted.model, home);
 
       // Seed loaded models from account's last probe if we haven't cached this URL yet.

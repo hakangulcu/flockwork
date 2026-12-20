@@ -92,7 +92,15 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
           ? 'high'
           : (mi?.efforts[mi.efforts.length - 1] ?? null);
   const isLocal = acc?.provider === 'local';
-  const effectiveMode: PermissionMode = isLocal && mode === 'auto' ? (canCode && coder ? 'accept_edits' : 'manual') : mode;
+  const isGemini = acc?.provider === 'gemini';
+  const effectiveMode: PermissionMode =
+    isLocal && mode === 'auto'
+      ? canCode && coder
+        ? 'accept_edits'
+        : 'manual'
+      : isGemini && mode === 'accept_edits'
+        ? 'manual'
+        : mode;
 
   const submit = async () => {
     if (none || !acc) return setError(none ?? 'No account is offered here.');
@@ -241,7 +249,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
               Permissions
               <select value={effectiveMode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
                 {!isLocal && <option value="auto">Auto</option>}
-                <option value="accept_edits">Accept edits</option>
+                {!isGemini && <option value="accept_edits">Accept edits</option>}
                 <option value="manual">Ask first</option>
               </select>
             </label>
