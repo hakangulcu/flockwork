@@ -121,7 +121,7 @@ export interface MappedSettings {
 function claudeFamily(id: string): string | null {
   const full = /^claude-([a-z]+)-/i.exec(id);
   if (full) return full[1]!.toLowerCase();
-  const alias = /^(opus|sonnet|haiku)(?:[\s-]|$)/i.exec(id.trim());
+  const alias = /^(opus|fable|sonnet|haiku)(?:[\s-]|$)/i.exec(id.trim());
   return alias ? alias[1]!.toLowerCase() : null;
 }
 
@@ -133,21 +133,15 @@ function matchInList(model: string, list: ModelInfo[]): ModelInfo | undefined {
   if (byLabel) return byLabel;
   const fam = claudeFamily(model);
   if (!fam) return undefined;
-  return list.find((m) => m.id.toLowerCase().includes(fam) || m.label.toLowerCase().includes(fam));
-}
-
-// Coarse tier hint when mapping across providers: 0 = strongest, 0.5 = balanced, 1 = lightest.
-function tierOf(model: string, list: ModelInfo[]): number {
-  const idx = list.findIndex((m) => m.id === model);
-  if (idx >= 0 && list.length > 1) return idx / (list.length - 1);
-  if (/\b(haiku|flash[_-]?lite|lite|mini|small)\b/i.test(model)) return 1;
-  if (/\b(opus|pro|ultra|heavy|max)\b/i.test(model)) return 0;
-  if (/\b(sonnet|flash)\b/i.test(model)) return 0.5;
-  return 0;
+  return (
+    list.find((m) => m.id.toLowerCase() === fam) ??
+    list.find((m) => m.id.toLowerCase().includes(fam) || m.label.toLowerCase().includes(fam))
+  );
 }
 
 // Maps (model, effort) from one account to another. Same provider prefers exact or family match;
-// cross-provider uses the rule default if listed on the target, else matches the model-list tier.
+// cross-provider uses the rule default if listed on the target, else the same Claude family when moving a
+// Claude model to a Claude account, else the target account's own default (the first model it lists).
 export function mapModelAndEffort(
   from: Account,
   to: Account,
@@ -165,9 +159,10 @@ export function mapModelAndEffort(
     picked = matchInList(model, list) ?? (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ?? list[0];
     targetModel = picked!.id;
   } else {
+    const claudeMatch = to.provider === 'claude' && claudeFamily(model) ? matchInList(model, list) : undefined;
     picked =
       (rules.defaults.model ? list.find((m) => m.id === rules.defaults.model) : undefined) ??
-      list[Math.round(tierOf(model, from.models) * (list.length - 1))] ??
+      claudeMatch ??
       list[0];
     targetModel = picked!.id;
   }

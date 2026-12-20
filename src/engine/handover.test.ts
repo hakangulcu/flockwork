@@ -18,14 +18,26 @@ const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Ac
 });
 
 const claudeModels: Account['models'] = [
-  { id: 'opus', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'max'], contextWindow: 1_000_000 },
+  { id: 'default', label: 'Default (Opus 5.5)', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'opus', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 1_000_000 },
+  { id: 'fable', label: 'Fable', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
   { id: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
   { id: 'haiku', label: 'Haiku 5.5', efforts: ['low', 'medium'], contextWindow: 200_000 },
+  { id: 'claude-opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
+  { id: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
+  { id: 'claude-opus-4-7', label: 'Opus 4.7', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
+  { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['low', 'medium'], contextWindow: 200_000 },
 ];
 const geminiModels: Account['models'] = [
-  { id: 'gemini-pro', label: 'Gemini Pro', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 },
-  { id: 'gemini-flash', label: 'Gemini Flash', efforts: ['low', 'medium'], contextWindow: 1_000_000 },
-  { id: 'gemini-lite', label: 'Gemini Lite', efforts: [], contextWindow: 500_000 },
+  { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 },
+  { id: 'gemini-4-carbon', label: 'Gemini Carbon', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 },
+  { id: 'gemini-helium', label: 'Gemini Helium', efforts: ['low', 'medium'], contextWindow: 1_000_000 },
+  { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', efforts: ['low', 'medium'], contextWindow: 1_000_000 },
+  { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator Neon', efforts: [], contextWindow: 1_000_000 },
+  { id: 'gemini-pro-orchestrator', label: 'Orchestrator', efforts: [], contextWindow: 1_000_000 },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'], contextWindow: 1_000_000 },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], contextWindow: 200_000 },
 ];
 
 describe('mapModelAndEffort', () => {
@@ -45,37 +57,58 @@ describe('mapModelAndEffort', () => {
       effort: 'medium',
       contextWindow: 200_000,
     });
+    expect(mapModelAndEffort(work, personal, 'claude-opus-4-8', 'high', noRules)).toEqual({
+      model: 'claude-opus-4-8',
+      effort: 'high',
+      contextWindow: 200_000,
+    });
   });
 
-  it('maps cross-provider tiers and honors a rule default listed on the target', () => {
-    expect(mapModelAndEffort(work, gem, 'opus', 'max', noRules)).toEqual({
-      model: 'gemini-pro',
+  it('between providers uses rule default, else same Claude family on Claude, else the target account default (never guesses by list position)', () => {
+    // Claude -> Gemini without a rule default always lands on the first listed Gemini model (never carbon/helium/orchestrator).
+    for (const model of ['opus', 'sonnet', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-4-6']) {
+      expect(mapModelAndEffort(work, gem, model, 'max', noRules)).toEqual({
+        model: 'gemini-4-neon',
+        effort: 'high',
+        contextWindow: 1_000_000,
+      });
+    }
+
+    // Gemini -> Claude without a rule default: non-Claude models land on Claude's first listed model (never fable/haiku/older).
+    for (const model of ['gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen']) {
+      expect(mapModelAndEffort(gem, work, model, 'medium', noRules)).toEqual({
+        model: 'default',
+        effort: 'medium',
+        contextWindow: 1_000_000,
+      });
+    }
+
+    // Gemini running a Claude model -> Claude matches the same Claude family (not default or an older full id).
+    expect(mapModelAndEffort(gem, work, 'claude-opus-5-5', 'high', noRules)).toEqual({
+      model: 'opus',
       effort: 'high',
       contextWindow: 1_000_000,
     });
-    expect(mapModelAndEffort(work, gem, 'sonnet', 'medium', noRules)).toEqual({
-      model: 'gemini-flash',
-      effort: 'medium',
-      contextWindow: 1_000_000,
+    expect(mapModelAndEffort(gem, work, 'claude-sonnet-5-5', 'high', noRules)).toEqual({
+      model: 'sonnet',
+      effort: 'high',
+      contextWindow: 200_000,
     });
-    expect(mapModelAndEffort(work, gem, 'haiku', 'low', noRules)).toEqual({
-      model: 'gemini-lite',
-      effort: null,
-      contextWindow: 500_000,
-    });
+
+    // Rule default listed on the target wins cross-provider, and effort clamps to nearest offered.
     const withDefault = mergeRules([
       {
         scope: { level: 'app' },
         allowedAccounts: null,
         allowedProviders: null,
-        defaults: { accountId: null, model: 'gemini-flash', effort: null },
+        defaults: { accountId: null, model: 'gemini-helium', effort: null },
         mayPublish: null,
         maxChatAgeMinutes: null,
         text: '',
       },
     ]);
     expect(mapModelAndEffort(work, gem, 'opus', 'high', withDefault)).toEqual({
-      model: 'gemini-flash',
+      model: 'gemini-helium',
       effort: 'medium',
       contextWindow: 1_000_000,
     });

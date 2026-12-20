@@ -269,7 +269,9 @@ export class DemoEngine implements Connection {
           moved: { fromAccountId: c.accountId, at: now, why: 'user', mode },
           ...(c.state === 'account_limit' ? { state: 'idle', limitResetsAt: null } : {}),
         });
-        const text = `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'}`;
+        const pickedModel = to.models.find((m) => m.id === model);
+        const nowOn = `Now on ${pickedModel?.label ?? model}${c.effort ? `, ${c.effort}` : ''}.`;
+        const text = `Moved from ${from?.name ?? 'another account'} to ${to.name}. Moved by you. ${mode === 'fork' ? 'Session copied.' : 'Started fresh with a summary.'} ${nowOn}`;
         this.addTranscript(c.id, { type: 'note', text });
         this.emit({
           type: 'message',
