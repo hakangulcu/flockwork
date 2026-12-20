@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
+import type { BranchList, Chat, EngineEvent, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, MergeState, Message, PairCount, Project, RepoEntry, Task, TranscriptItem, WindowCommandBody } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
@@ -455,49 +455,24 @@ export class DemoEngine implements Connection {
         return chat;
       }
       case 'continue_chat': {
-        const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === body.accountId && c.sessionId === body.sessionId);
-        if (back) {
-          const chat: Chat = { ...back, projectId: body.projectId, taskId: body.taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
-          this.emit({ type: 'chat', chat });
-          return chat;
+        return this.demoImportOne(body.projectId, body.taskId, { accountId: body.accountId, sessionId: body.sessionId }, now);
+      }
+      case 'import_chats': {
+        const imported: Chat[] = [];
+        const failed: ImportChatFailure[] = [];
+        for (const item of body.items) {
+          try {
+            imported.push(this.demoImportOne(body.projectId, body.taskId, item, now));
+          } catch (err) {
+            failed.push({
+              accountId: item.accountId,
+              sessionId: item.sessionId,
+              title: item.name?.trim() || item.sessionId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
-        const ex = this.data.existing[body.accountId]?.find((e) => e.sessionId === body.sessionId);
-        if (!ex) throw new Error('That chat is no longer on this Mac.');
-        const account = this.app.accounts.find((a) => a.id === body.accountId);
-        const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
-        const chat: Chat = {
-          id: `c-${Date.now()}`,
-          name: ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title,
-          accountId: body.accountId,
-          projectId: body.projectId,
-          taskId: body.taskId,
-          parentId: null,
-          isCoder: false,
-          model: model?.id ?? '',
-          effort: model?.efforts.includes('high') ? 'high' : null,
-          permissionMode: 'auto',
-          cwd: ex.cwd,
-          sessionId: ex.sessionId,
-          state: 'idle',
-          waitingFor: null,
-          step: null,
-          quietSince: null,
-          card: { knows: ex.title, sendMe: 'Questions about its earlier work.', asksUserFirst: 'Pushing, deleting files.' },
-          contextTokens: 64_000,
-          contextWindow: model?.contextWindow ?? null,
-          lastTurnAt: ex.lastUsedAt,
-          warmUntil: null,
-          openElsewhere: ex.openElsewhere,
-          limitResetsAt: null,
-          unread: false,
-          openReason: null,
-          commands: [],
-          imageInput: this.app.accounts.find((a) => a.id === body.accountId)?.provider === 'claude' ? true : null,
-          createdAt: now,
-          removedAt: null,
-        };
-        this.emit({ type: 'chat', chat });
-        return chat;
+        return { imported, failed } satisfies ImportChatsResult;
       }
       case 'set_own_screen':
         this.emit({ type: 'own_screen', provider: body.provider, on: body.on });
@@ -529,11 +504,13 @@ export class DemoEngine implements Connection {
         this.olderGiven = true;
         return this.data.older.slice(-body.limit);
       }
-      case 'list_existing_chats':
-        return [
-          ...this.app.removedChats
-            .filter((c) => c.accountId === body.accountId && c.sessionId)
-            .map((c): ExistingChat => ({
+      case 'list_existing_chats': {
+        const accountIds = body.accountId ? [body.accountId] : this.app.accounts.map((a) => a.id);
+        const projectOf = (cwd: string) => this.app.projects.find((p) => cwd === p.repoPath || cwd.startsWith(p.repoPath + '/'))?.id ?? null;
+        const rows: ExistingChat[] = [];
+        for (const aid of accountIds) {
+          for (const c of this.app.removedChats.filter((x) => x.accountId === aid && x.sessionId)) {
+            rows.push({
               accountId: c.accountId,
               sessionId: c.sessionId!,
               cwd: c.cwd,
@@ -541,10 +518,19 @@ export class DemoEngine implements Connection {
               model: c.model,
               lastUsedAt: c.lastTurnAt ?? c.createdAt,
               openElsewhere: false,
+              inAppChat: null,
               removedProject: c.removedAt ? null : (this.removed.find((r) => r.project.id === c.projectId)?.project.name ?? null),
-            })),
-          ...(this.data.existing[body.accountId] ?? []),
-        ];
+              removedChat: c.removedAt ? c.name : null,
+              projectId: projectOf(c.cwd),
+            });
+          }
+          for (const e of this.data.existing[aid] ?? []) {
+            const holder = this.app.chats.find((c) => c.accountId === aid && c.sessionId === e.sessionId);
+            rows.push({ ...e, inAppChat: holder?.name ?? null, removedProject: null, removedChat: null, projectId: e.projectId ?? projectOf(e.cwd) });
+          }
+        }
+        return rows.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+      }
       case 'remove_project': {
         const { app } = this;
         const project = app.projects.find((p) => p.id === body.projectId);
@@ -585,5 +571,60 @@ export class DemoEngine implements Connection {
         return project;
       }
     }
+  }
+
+  private demoImportOne(projectId: Id, taskId: Id | null, item: ImportChatItem, now: string): Chat {
+    const back = this.app.removedChats.find((c) => c.removedAt && c.accountId === item.accountId && c.sessionId === item.sessionId);
+    if (back) {
+      const chat: Chat = { ...back, projectId, taskId, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null };
+      this.emit({ type: 'chat', chat });
+      return chat;
+    }
+    const ex = this.data.existing[item.accountId]?.find((e) => e.sessionId === item.sessionId);
+    if (!ex) throw new Error('That chat is no longer on this Mac.');
+    const account = this.app.accounts.find((a) => a.id === item.accountId);
+    const model = account?.models.find((m) => m.id === ex.model) ?? account?.models[0];
+    const task = taskId ? this.app.tasks.find((t) => t.id === taskId) : undefined;
+    const isCoder = !!(item.coder && task && !task.coderChatId);
+    const targetCwd = task?.worktreePath ?? ex.cwd;
+    const relocated = !!task?.worktreePath && task.worktreePath !== ex.cwd;
+    const copied = relocated || (account?.provider === 'claude' && ex.openElsewhere && !!item.forkOpen);
+    const chat: Chat = {
+      id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name?.trim() || (ex.title.length > 32 ? `${ex.title.slice(0, 31)}…` : ex.title),
+      accountId: item.accountId,
+      projectId,
+      taskId,
+      parentId: null,
+      isCoder,
+      model: model?.id ?? '',
+      effort: model?.efforts.includes('high') ? 'high' : null,
+      permissionMode: 'auto',
+      cwd: targetCwd,
+      sessionId: copied ? null : ex.sessionId,
+      ...(copied ? { importedFrom: { accountId: item.accountId, sessionId: ex.sessionId } } : {}),
+      state: 'idle',
+      waitingFor: null,
+      step: null,
+      quietSince: null,
+      card: { knows: item.knows?.trim() || `An earlier chat: ${ex.title}`, sendMe: '', asksUserFirst: '' },
+      contextTokens: 64_000,
+      contextWindow: model?.contextWindow ?? null,
+      lastTurnAt: ex.lastUsedAt,
+      warmUntil: null,
+      openElsewhere: copied ? false : ex.openElsewhere,
+      limitResetsAt: null,
+      unread: false,
+      openReason: null,
+      commands: [],
+      imageInput: account?.provider === 'claude' ? true : null,
+      createdAt: now,
+      removedAt: null,
+    };
+    this.emit({ type: 'chat', chat });
+    if (isCoder && task) this.emit({ type: 'task', task: { ...task, coderChatId: chat.id } });
+    this.addTranscript(chat.id, { type: 'user_text', text: ex.title, from: 'user' });
+    this.addTranscript(chat.id, { type: 'assistant_text', text: `Imported earlier notes from "${ex.title}".` });
+    return chat;
   }
 }

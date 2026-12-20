@@ -228,6 +228,13 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   finish with what they have. Writing to either of them also lets them go on. Answers do not count. Setup > **Chats that write
   to each other** > **Never ask** turns it off; two chats can then loop. Not covered: one chat's own long turn, its
   subagents, and three or more chats that take turns so that no two of them reach 20.
+- **Import.** **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the
+  current project's repository and worktrees. Sessions the app itself made (including removed chats) and subagent files
+  are left out of the outside list. Pick one or several and put them in Shared or an open task: each joins the map with
+  its recent messages and a card built from its title, branch and recent prompts. A chat in Shared keeps its own folder;
+  a chat put into a task works in the task's worktree (Claude copies and forks the session there; Gemini starts fresh
+  with a summary of what was said). For a Claude chat still open in a terminal, you can copy it so you can write at once
+  or link it read-only until closed there. Original outside session files are never modified or deleted.
 - **Folding tasks and keyboard shortcuts.** Click a task's arrow (on the map or in the list), the empty part of its
   header, or **Fold** in its panel to tuck it into a summary card; Option+click (or `Cmd+Option+[` / `Cmd+Option+]`)
   folds or unfolds every open task in the project. Folded state and whether Messages is shut stay across restarts. A
@@ -236,8 +243,9 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
   opens New chat, and `Cmd+0`/`+`/`-` fits or zooms the map (never inside text fields, dialogs or a CLI's own screen).
 - **Stop and Remove.** Stop ends a chat's turn, its CLI and the commands it runs, and keeps the chat on the map. It goes
   on only when you write to it, or write to another chat that then uses it. Remove also takes it out of the app;
-  its session stays with its CLI, and **Existing chats** can bring it back. **Remove project** does the same for a
-  project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
+  its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back. **Remove project**
+  does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again
+  brings it back.
 - Closing the window does not stop working chats. Quitting (Cmd+Q) asks first, stops them, and they can be
   continued when the app opens again.
 
@@ -255,9 +263,10 @@ whose CLI is missing or signed out is never offered for a new chat, and the app 
 - **The data folder** `~/Library/Application Support/Orchestrator`. Delete it to forget every project, chat and
   message.
 
-When a Claude chat moves to another Claude account, the app temporarily copies that one session's `.jsonl` file into
-the target config folder's `projects/` directory (without overwriting any existing file) and removes that copy once Claude
-has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or agy's settings itself.
+When a Claude chat moves to another Claude account or is imported into a task's worktree, the app temporarily copies
+that one session's `.jsonl` file into the target folder under `projects/` (without overwriting any existing file) and
+removes that copy once Claude has forked it. Otherwise the app writes nothing into `~/.claude*`, `~/.claude.json` or
+agy's settings itself.
 
 ## Licence
 

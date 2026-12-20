@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id, Message, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
-import { ExistingDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
+import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
@@ -915,7 +915,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       )}
       {stoppingCover}
       {dialog === 'existing' && (
-        <ExistingDialog
+        <ImportDialog
           model={model}
           projectId={view === 'all' ? null : view}
           run={run}

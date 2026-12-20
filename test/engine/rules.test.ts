@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Chat, RuleSet } from '../../src/shared/protocol.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
@@ -613,6 +613,399 @@ describe('existing chats', () => {
     expect(chat.model).toBe('gemini-neon');
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 })).map((e) => e.item);
     expect(items).toEqual([{ type: 'note', text: 'The CLI does not say which model this chat used, so it continues on gemini-neon.' }]);
+  });
+
+  it('lists all accounts with project/branch/removedChat and imports several chats without one failure stopping the rest', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({ Active: 'Claude Work' }, { task: true });
+    const work = h.account('Claude Work').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    await h.cmd({ type: 'send', chatId: h.chat('Active').id, text: 'hi' });
+    const activeSid = await h.waitFor(() => h.chat('Active').sessionId, 'active session');
+
+    h.claude.existing = [
+      { accountId: work, sessionId: activeSid, cwd: h.repo, title: 'Active', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-c', cwd: task.worktreePath!, title: 'Worktree work', model: 'sonnet', lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-gone', cwd: '/nonexistent/folder-for-import-test', title: 'Missing dir', model: 'sonnet', lastUsedAt: '2026-12-16T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'ext-g', cwd: h.repo, title: 'Gemini outside', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    h.claude.transcripts.set('ext-c', {
+      entries: [
+        { at: '2026-12-18T00:00:00Z', item: { type: 'user_text', text: 'Refactor login flow', from: 'user' } },
+        { at: '2026-12-18T00:00:05Z', item: { type: 'assistant_text', text: 'Done refactoring.' } },
+      ],
+      truncated: false,
+      userPrompts: ['Refactor login flow'],
+    });
+
+    const all = await h.cmd<{ sessionId: string; projectId: string | null; branch: string | null; matchingTaskId: string | null; inAppChat: string | null }[]>({
+      type: 'list_existing_chats',
+    });
+    expect(all.map((e) => [e.sessionId, e.projectId, e.matchingTaskId, e.inAppChat])).toEqual([
+      ['ext-g', projectId, null, null],
+      ['ext-c', projectId, taskId, null],
+      [activeSid, projectId, null, 'Active'],
+      ['ext-gone', null, null, null],
+    ]);
+    expect(all.find((e) => e.sessionId === 'ext-c')!.branch).toBe(task.branch);
+
+    const res = await h.cmd<{ imported: { id: string; name: string; isCoder: boolean; cwd: string; card: { knows: string } }[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [
+        { accountId: work, sessionId: 'ext-c', coder: true },
+        { accountId: work, sessionId: 'ext-gone' },
+        { accountId: work, sessionId: activeSid },
+        { accountId: gem, sessionId: 'ext-g' },
+      ],
+    });
+    // ext-gone imports into the task's worktree even though its old folder is gone; activeSid still fails alone.
+    expect(res.imported.map((c) => [c.name, c.isCoder, c.cwd])).toEqual([
+      ['Worktree work', true, task.worktreePath],
+      ['Missing dir', false, task.worktreePath],
+      ['Gemini outside', false, task.worktreePath],
+    ]);
+    expect(res.imported[0]!.card.knows).toContain('Refactor login flow');
+    expect(res.failed.map((f) => f.sessionId)).toEqual([activeSid]);
+    const goneNotes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: res.imported[1]!.id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(goneNotes.some((n) => n?.includes('old folder no longer exists'))).toBe(true);
+    // Without a task (Shared), a chat whose folder is gone is still refused.
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-gone-shared', cwd: '/nonexistent/folder-for-import-test', title: 'Missing shared', model: 'sonnet', lastUsedAt: '2026-12-15T00:00:00Z', openElsewhere: false });
+    const sharedGone = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [{ accountId: work, sessionId: 'ext-gone-shared' }],
+    });
+    expect(sharedGone.imported).toEqual([]);
+    expect(sharedGone.failed[0]).toMatchObject({ sessionId: 'ext-gone-shared', error: expect.stringContaining('Folder no longer exists') });
+
+    expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBe(res.imported[0]!.id);
+    const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: res.imported[0]!.id, afterSeq: 0 })).map((e) => e.item);
+    expect(items).toEqual([
+      { type: 'user_text', text: 'Refactor login flow', from: 'user' },
+      { type: 'assistant_text', text: 'Done refactoring.' },
+    ]);
+  });
+
+  it('bringing back a removed chat marks removedChat and appends only transcript items newer than what was stored', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Old: 'Claude Work' });
+    const work = h.account('Claude Work').id;
+    await h.cmd({ type: 'send', chatId: h.chat('Old').id, text: 'inside turn' });
+    const sid = await h.waitFor(() => (h.chat('Old').state === 'idle' || h.chat('Old').unread ? h.chat('Old').sessionId : null), 'turn');
+    const id = h.chat('Old').id;
+    await h.cmd({ type: 'remove_chat', chatId: id });
+
+    h.claude.existing = [{ accountId: work, sessionId: sid, cwd: h.repo, title: 'Old', model: 'sonnet', lastUsedAt: '2099-01-01T00:00:00Z', openElsewhere: false }];
+    h.claude.transcripts.set(sid, {
+      entries: [
+        { at: '2020-01-01T00:00:00Z', item: { type: 'user_text', text: 'old duplicate', from: 'user' } },
+        { at: '2099-01-01T00:00:00Z', item: { type: 'user_text', text: 'added outside', from: 'user' } },
+      ],
+      truncated: false,
+      userPrompts: ['added outside'],
+    });
+
+    expect(await h.cmd({ type: 'list_existing_chats' })).toMatchObject([{ sessionId: sid, removedChat: 'Old', inAppChat: null }]);
+    const res = await h.cmd<{ imported: { id: string }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [{ accountId: work, sessionId: sid }],
+    });
+    expect(res.failed).toEqual([]);
+    expect(res.imported[0]!.id).toBe(id);
+    const texts = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'user_text')
+      .map((e) => e.item.text);
+    expect(texts).toEqual(['inside turn', 'added outside']);
+  });
+
+  it('imports Claude into a task worktree via fork (recovering model from transcript), Gemini via brief, and handles openElsewhere, duplicates and undo', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    // Write a real Claude .jsonl in repo folder so prepareFork can stage it into task.worktreePath.
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'ext-c1.jsonl');
+    fs.writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'outside work' } }) + '\n');
+
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-c1', cwd: h.repo, title: 'Outside Claude', model: null, lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: true },
+    ];
+    h.claude.transcripts.set('ext-c1', {
+      entries: [{ at: '2026-12-18T00:00:00Z', item: { type: 'user_text', text: 'outside work', from: 'user' } }],
+      truncated: false,
+      userPrompts: ['outside work'],
+      model: 'haiku', // recovered from 2 MB tail when list had null
+    });
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'ext-g1', cwd: h.repo, title: 'Outside Gemini', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.transcripts.set('ext-g1', {
+      entries: [{ at: '2026-12-19T00:00:00Z', item: { type: 'user_text', text: 'gemini notes', from: 'user' } }],
+      truncated: false,
+      userPrompts: ['gemini notes'],
+      model: null,
+    });
+
+    // 1. Import Claude into task (relocates into worktreePath via prepareFork), then undo BEFORE turn 1.
+    const first = await h.cmd<{ imported: { id: string; cwd: string; model: string; openElsewhere: boolean; sessionId: string | null }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-c1', coder: true }],
+    });
+    expect(first.failed).toEqual([]);
+    const copy1 = first.imported[0]!;
+    expect(copy1).toMatchObject({ cwd: task.worktreePath, model: 'haiku', openElsewhere: false, sessionId: null });
+    const stagedPath = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(fs.realpathSync(task.worktreePath!)), 'ext-c1.jsonl');
+    expect(fs.existsSync(stagedPath)).toBe(true);
+    // Counts as in the app before its first turn, and importing again is refused.
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')!.inAppChat).toBe('Outside Claude');
+    const dup = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-c1' }],
+    });
+    expect(dup.failed[0]!.error).toContain('already in the app');
+
+    // Undo before turn 1 cleans up stagedPath, leaves source untouched, and lets the outside session be imported again.
+    await h.cmd({ type: 'remove_chat', chatId: copy1.id });
+    expect(fs.existsSync(stagedPath)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null; removedChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')).toMatchObject({ inAppChat: null, removedChat: null });
+
+    // 2. Re-import Claude (as coder) and Gemini into task, and run first turn on both.
+    const second = await h.cmd<{ imported: { id: string; cwd: string; isCoder: boolean }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [
+        { accountId: work, sessionId: 'ext-c1', coder: true },
+        { accountId: gem, sessionId: 'ext-g1' },
+      ],
+    });
+    expect(second.failed).toEqual([]);
+    const [cChat, gChat] = second.imported;
+    expect(cChat!.cwd).toBe(task.worktreePath);
+    expect(cChat!.isCoder).toBe(true);
+    expect(gChat!.cwd).toBe(task.worktreePath);
+
+    await h.cmd({ type: 'send', chatId: cChat!.id, text: 'continue' });
+    const forkedSid = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.id === cChat!.id)?.sessionId, 'forked session');
+    expect(forkedSid).not.toBe('ext-c1');
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: 'ext-c1', forkSession: true, readOnly: false });
+    expect(fs.existsSync(stagedPath)).toBe(false);
+    expect(fs.existsSync(srcFile)).toBe(true);
+    // Still counts original ext-c1 as in the app after turn 1.
+    expect((await h.cmd<{ sessionId: string; inAppChat: string | null }[]>({ type: 'list_existing_chats' })).find((e) => e.sessionId === 'ext-c1')!.inAppChat).toBe('Outside Claude');
+
+    // Gemini starts fresh in task.worktreePath with the brief prepended to its first prompt.
+    await h.cmd({ type: 'send', chatId: gChat!.id, text: 'go on' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Outside Gemini'), 'gemini first turn');
+    expect(h.gemini.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: null });
+    expect(h.turns.find((t) => t.chat === 'Outside Gemini')!.prompt).toContain('gemini notes');
+  });
+
+  it('splits imported Gemini model+effort, falls back on unoffered models, and keeps moving an imported copy to another account and back as a fork in the worktree', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const personal = h.account('Claude Personal').id;
+    const gem = h.account('Gemini').id;
+    const task = h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+
+    // 1. Gemini log records "<base>-<level>" -> splits into base model + effort; unoffered model falls back with note.
+    h.gemini.existing = [
+      { accountId: gem, sessionId: 'g-level', cwd: h.repo, title: 'Gem level', model: null, lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+      { accountId: gem, sessionId: 'g-bad', cwd: h.repo, title: 'Gem bad', model: null, lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+    ];
+    h.gemini.transcripts.set('g-level', { entries: [], truncated: false, userPrompts: [], model: 'gemini-neon-high' });
+    h.gemini.transcripts.set('g-bad', { entries: [], truncated: false, userPrompts: [], model: 'gemini-other-9-high' });
+    const gRes = await h.cmd<{ imported: { id: string; model: string; effort: string | null }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId: null,
+      items: [
+        { accountId: gem, sessionId: 'g-level' },
+        { accountId: gem, sessionId: 'g-bad' },
+      ],
+    });
+    expect(gRes.failed).toEqual([]);
+    expect(gRes.imported[0]).toMatchObject({ model: 'gemini-neon', effort: 'high' });
+    expect(gRes.imported[1]).toMatchObject({ model: 'gemini-neon', effort: null });
+    const badNotes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: gRes.imported[1]!.id, afterSeq: 0 })).map((e) => e.item);
+    expect(badNotes).toEqual([{ type: 'note', text: 'Gemini does not offer model gemini-other-9-high, so it continues on gemini-neon.' }]);
+
+    // 2. Imported Claude chat in a task moved Work -> Personal -> Work before turn 1 must stage into worktree folder
+    //    and fork again (never setting sessionId to the outside session itself).
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'ext-move.jsonl');
+    fs.writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'move me' } }) + '\n');
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-move', cwd: h.repo, title: 'Move copy', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+    ];
+    const imp = await h.cmd<{ imported: { id: string }[]; failed: unknown[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-move' }],
+    });
+    const chatId = imp.imported[0]!.id;
+    const wtFolder = encodeClaudeFolder(fs.realpathSync(task.worktreePath!));
+    const personalStaged = path.join(claudeConfigRoot({ configDir: '~/.claude-personal' }, h.dataDir), 'projects', wtFolder, 'ext-move.jsonl');
+    const workStaged = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', wtFolder, 'ext-move.jsonl');
+
+    const movedToPersonal = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: personal });
+    expect(movedToPersonal.sessionId).toBeNull();
+    expect(fs.existsSync(personalStaged)).toBe(true);
+    expect(fs.existsSync(workStaged)).toBe(false);
+
+    const movedBack = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: work });
+    expect(movedBack.sessionId).toBeNull(); // never resumes ext-move directly
+    expect(fs.existsSync(personalStaged)).toBe(false);
+    expect(fs.existsSync(workStaged)).toBe(true);
+    expect(fs.existsSync(srcFile)).toBe(true);
+
+    // 3. Failure while writing transcript/handoff rolls back both the chat and the staged copy.
+    const srcFile2 = path.join(srcDir, 'ext-fail.jsonl');
+    fs.writeFileSync(srcFile2, JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'boom' } }) + '\n');
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-fail', cwd: h.repo, title: 'Boom', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false });
+    const spy = vi.spyOn(Store.prototype, 'putHandoff').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    const failedImp = await h.cmd<{ imported: unknown[]; failed: { sessionId: string; error: string }[] }>({
+      type: 'import_chats',
+      projectId,
+      taskId,
+      items: [{ accountId: work, sessionId: 'ext-fail', coder: true }],
+    });
+    spy.mockRestore();
+    expect(failedImp.imported).toEqual([]);
+    expect(failedImp.failed[0]).toMatchObject({ sessionId: 'ext-fail', error: 'disk full' });
+    expect(h.engine.snapshot().chats.some((c) => c.name === 'Boom')).toBe(false);
+    expect(h.engine.snapshot().tasks.find((t) => t.id === taskId)!.coderChatId).toBeNull();
+    expect(fs.existsSync(path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', wtFolder, 'ext-fail.jsonl'))).toBe(false);
+  });
+
+  it('imported Claude chat subtracts its outside cost-state total on its first turn, and follows growth of the resumed file', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Claude Personal', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const work = h.account('Claude Work').id;
+    const personal = h.account('Claude Personal').id;
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    const copiedFile = path.join(srcDir, 'ext-cost-copy.jsonl');
+    fs.writeFileSync(
+      copiedFile,
+      [
+        JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'work' } }),
+        JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-copy', totalCostUSD: 1.2002920000000001 }),
+      ].join('\n') + '\n',
+    );
+    const linkedFile = path.join(srcDir, 'ext-cost-link.jsonl');
+    fs.writeFileSync(
+      linkedFile,
+      [
+        JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'link' } }),
+        JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-link', totalCostUSD: 1.2002920000000001 }),
+      ].join('\n') + '\n',
+    );
+    h.claude.existing = [
+      { accountId: work, sessionId: 'ext-cost-copy', cwd: h.repo, title: 'Copied cost', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false },
+      { accountId: work, sessionId: 'ext-cost-link', cwd: h.repo, title: 'Linked cost', model: 'sonnet', lastUsedAt: '2026-12-18T00:00:00Z', openElsewhere: false },
+    ];
+    h.claude.transcripts.set('ext-cost-copy', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.2002920000000001 });
+    h.claude.transcripts.set('ext-cost-link', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.2002920000000001 });
+
+    // Simulate Claude's cumulative total_cost_usd reporting (1.2251788 -> delta = newTotal - sessionCostUsd).
+    const origStart = h.claude.start.bind(h.claude);
+    h.claude.start = async (opts) => {
+      const base = opts.sessionCostUsd ?? 0;
+      const reported = opts.resumeSessionId === 'ext-cost-link' ? 1.9 : 1.2251788;
+      h.claude.turnUsage = { costUsd: reported >= base ? reported - base : reported, sessionCostUsd: reported };
+      return origStart(opts);
+    };
+
+    const copiedRes = await h.cmd<{ imported: { id: string }[] }>({
+      type: 'import_chats', projectId, taskId, items: [{ accountId: work, sessionId: 'ext-cost-copy' }],
+    });
+    const linkedRes = await h.cmd<{ imported: { id: string }[] }>({
+      type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: 'ext-cost-link' }],
+    });
+
+    // Outside chats keep running after import: copied chat's staged file stays frozen at 1.200292,
+    // while linked chat's resumed file grows to 1.85.
+    fs.appendFileSync(copiedFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-copy', totalCostUSD: 2.5 }) + '\n');
+    fs.appendFileSync(linkedFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-cost-link', totalCostUSD: 1.85 }) + '\n');
+
+    await h.cmd({ type: 'send', chatId: copiedRes.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Copied cost'), 'copied turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(1.200292, 6);
+    const copiedEnd = (await h.cmd<{ item: { type: string; costUsd?: number | null } }[]>({ type: 'get_transcript', chatId: copiedRes.imported[0]!.id, afterSeq: 0 }))
+      .find((e) => e.item.type === 'turn_end')!.item;
+    expect(copiedEnd.costUsd).toBeCloseTo(1.2251788 - 1.200292, 6);
+
+    await h.cmd({ type: 'send', chatId: linkedRes.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Linked cost'), 'linked turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(1.85, 6);
+    const linkedEnd = (await h.cmd<{ item: { type: string; costUsd?: number | null } }[]>({ type: 'get_transcript', chatId: linkedRes.imported[0]!.id, afterSeq: 0 }))
+      .find((e) => e.item.type === 'turn_end')!.item;
+    expect(linkedEnd.costUsd).toBeCloseTo(0.05, 6);
+
+    // Moving a staged copy to another account re-stages from the updated source (now 2.50).
+    const restageFile = path.join(srcDir, 'ext-restage.jsonl');
+    fs.writeFileSync(restageFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-restage', totalCostUSD: 1.0 }) + '\n');
+    h.claude.existing.push({ accountId: work, sessionId: 'ext-restage', cwd: h.repo, title: 'Restage', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false });
+    h.claude.transcripts.set('ext-restage', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: 1.0 });
+    const restaged = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId, items: [{ accountId: work, sessionId: 'ext-restage' }] });
+    fs.appendFileSync(restageFile, JSON.stringify({ type: 'cost-state', sessionId: 'ext-restage', totalCostUSD: 2.5 }) + '\n');
+    await h.cmd({ type: 'move_chat_account', chatId: restaged.imported[0]!.id, accountId: personal });
+    await h.cmd({ type: 'send', chatId: restaged.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Restage'), 'restaged turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeCloseTo(2.5, 6);
+  });
+
+  it('imported Claude file without a cost-state line leaves sessionCostUsd unset', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const srcDir = path.join(claudeConfigRoot({ configDir: null }, h.dataDir), 'projects', encodeClaudeFolder(h.repo));
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'ext-nocost.jsonl'), JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'hi' } }) + '\n');
+    h.claude.existing = [{ accountId: work, sessionId: 'ext-nocost', cwd: h.repo, title: 'No cost', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false }];
+    h.claude.transcripts.set('ext-nocost', { entries: [], truncated: false, userPrompts: [], model: 'sonnet', costUsd: null });
+    const res = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: work, sessionId: 'ext-nocost' }] });
+    await h.cmd({ type: 'send', chatId: res.imported[0]!.id, text: 'go' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'No cost'), 'no-cost turn');
+    expect(h.claude.started.at(-1)!.options.sessionCostUsd).toBeUndefined();
   });
 });
 

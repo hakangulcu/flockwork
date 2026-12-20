@@ -70,7 +70,7 @@ export function TopBar(props: {
           Setup
         </button>
         <button className="btn" onClick={props.onExisting}>
-          Existing chats
+          Import
         </button>
         <button className="btn" disabled={view === 'all'} title={view === 'all' ? 'Open a project first' : 'Base branch, setup command and files to copy'} onClick={props.onProject}>
           Project

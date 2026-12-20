@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { git, makeRepo } from '../../test/engine/harness.js';
-import { findRepos, listBranches } from './repos.js';
+import { findRepos, gitPlace, listBranches } from './repos.js';
+import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
+import { encodeClaudeFolder, removeStagedFork } from './adapters/claude-common.js';
 import { remoteBranches } from './worktrees.js';
 
 const made: string[] = [];
@@ -144,5 +146,140 @@ describe('the branches to pick a base from', () => {
     }
     expect(existsSync(pid)).toBe(true);
     expect(() => process.kill(Number(readFileSync(pid, 'utf8')), 0)).toThrow('ESRCH');
+  });
+});
+
+describe('outside chat annotation and card', () => {
+  it('resolves repo, linked worktree, branch, matching task and builds card from title, branch and recent prompts', async () => {
+    const home = realpathSync(dir());
+    const repo = path.join(home, 'code', 'shop');
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const wt = path.join(home, '.orchestrator', 'worktrees', 'shop', 'fix-auth');
+    git(repo, 'worktree', 'add', '-q', '-b', 'task/fix-auth', wt);
+    const other = path.join(home, 'code', 'other');
+    mkdirSync(other, { recursive: true });
+
+    expect(await gitPlace(repo, home)).toEqual({ repoPath: repo, worktreePath: repo, branch: 'main' });
+    expect(await gitPlace(wt, home)).toEqual({ repoPath: repo, worktreePath: wt, branch: 'task/fix-auth' });
+
+    const annotated = await annotateExistingChats(
+      [
+        { accountId: 'a1', sessionId: 's1', cwd: repo, title: 'Investigate auth', model: 'sonnet', lastUsedAt: '2026-12-01T10:00:00Z', openElsewhere: false },
+        { accountId: 'a2', sessionId: 's2', cwd: wt, title: 'Fix token refresh', model: null, lastUsedAt: '2026-12-02T10:00:00Z', openElsewhere: false },
+        { accountId: 'a1', sessionId: 's3', cwd: other, title: 'Scratch', model: null, lastUsedAt: '2026-12-03T10:00:00Z', openElsewhere: false },
+      ],
+      {
+        projects: [{ id: 'p1', name: 'Shop', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [] }],
+        openTasks: [{ id: 't1', projectId: 'p1', name: 'fix-auth', status: 'open', baseBranch: 'main', worktreePath: wt, branch: 'task/fix-auth', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' }],
+        home,
+        inAppChat: () => null,
+        removedProject: () => null,
+        removedChat: (_a, s) => (s === 's1' ? 'Old Auth' : null),
+      },
+    );
+    expect(annotated.map((c) => [c.sessionId, c.projectId, c.branch, c.matchingTaskId, c.removedChat])).toEqual([
+      ['s3', null, null, null, null],
+      ['s2', 'p1', 'task/fix-auth', 't1', null],
+      ['s1', 'p1', 'main', null, 'Old Auth'],
+    ]);
+
+    const card = defaultImportedCard(annotated[1]!, {
+      entries: [],
+      truncated: false,
+      userPrompts: ['Fix token refresh', 'Check why refresh loops', 'Add unit test'],
+    });
+    expect(card.knows).toBe('An earlier chat: Fix token refresh (branch task/fix-auth). Recent: Check why refresh loops; Add unit test');
+  });
+
+  it('prepareImportTarget keeps folder in Shared, forks Claude into a task worktree or for openElsewhere, and uses brief for Gemini or copy failure', () => {
+    const home = realpathSync(dir());
+    const repo = path.join(home, 'code', 'shop');
+    const wt = path.join(home, '.orchestrator', 'worktrees', 'shop', 't1');
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    const srcDir = path.join(home, '.claude', 'projects', encodeClaudeFolder(repo));
+    mkdirSync(srcDir, { recursive: true });
+    const srcFile = path.join(srcDir, 'sid-1.jsonl');
+    writeFileSync(srcFile, JSON.stringify({ type: 'user', cwd: repo, message: { role: 'user', content: 'hi' } }) + '\n');
+
+    const claudeAcc = { id: 'ac', name: 'Claude', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const }, installed: true, signedIn: true, plan: null, models: [], cliVersion: null, testedVersion: null };
+    const gemAcc = { ...claudeAcc, id: 'ag', name: 'Gemini', provider: 'gemini' as const };
+    const task = { id: 't1', projectId: 'p1', name: 't1', status: 'open' as const, baseBranch: 'main', worktreePath: wt, branch: 'task/t1', codeBranch: null, codeWorktreePath: null, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: '2026-12-01T00:00:00Z' };
+    const ex = { accountId: 'ac', sessionId: 'sid-1', cwd: repo, title: 'Auth', model: 'sonnet', lastUsedAt: '2026-12-01T00:00:00Z', openElsewhere: true };
+
+    // Shared without forkOpen keeps folder and openElsewhere.
+    expect(prepareImportTarget(claudeAcc, ex, null, false, home)).toMatchObject({ cwd: repo, sessionId: 'sid-1', openElsewhere: true, isCopy: false, fork: null });
+
+    // Shared openElsewhere with forkOpen=true forks in place without staging a new file.
+    const openCopy = prepareImportTarget(claudeAcc, ex, null, true, home);
+    expect(openCopy).toMatchObject({ cwd: repo, sessionId: null, openElsewhere: false, isCopy: true, needsBrief: false });
+    expect(openCopy.fork).toMatchObject({ sourceSessionId: 'sid-1', sourcePath: srcFile, stagedPath: null });
+
+    // Task with different worktree stages copy into worktree folder, leaving source untouched.
+    const moved = prepareImportTarget(claudeAcc, ex, task, false, home);
+    expect(moved).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, needsBrief: false });
+    expect(moved.fork?.stagedPath).toBe(path.join(home, '.claude', 'projects', encodeClaudeFolder(wt), 'sid-1.jsonl'));
+    expect(existsSync(moved.fork!.stagedPath!)).toBe(true);
+    expect(existsSync(srcFile)).toBe(true);
+    removeStagedFork(moved.fork!.stagedPath, moved.fork!.sourcePath);
+    expect(existsSync(srcFile)).toBe(true);
+
+    // Missing source .jsonl falls back to brief with note.
+    const fallback = prepareImportTarget(claudeAcc, { ...ex, sessionId: 'missing-sid' }, task, false, home);
+    expect(fallback).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
+    expect(fallback.note).toContain('Could not copy');
+
+    // Missing old folder into a task still imports into the task's worktree and notes that the old folder is gone.
+    const goneOld = prepareImportTarget(claudeAcc, { ...ex, cwd: path.join(home, 'gone-old-folder') }, task, false, home);
+    expect(goneOld).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true });
+    expect(goneOld.note).toContain('old folder no longer exists');
+    if (goneOld.fork) removeStagedFork(goneOld.fork.stagedPath, goneOld.fork.sourcePath);
+
+    // Gemini into a different task worktree starts fresh with brief.
+    const gemMoved = prepareImportTarget(gemAcc, { ...ex, accountId: 'ag', openElsewhere: false }, task, false, home);
+    expect(gemMoved).toMatchObject({ cwd: wt, sessionId: null, openElsewhere: false, isCopy: true, fork: null, needsBrief: true });
+
+    const brief = buildImportBrief({
+      chat: { id: 'c1', name: 'Auth', accountId: 'ag', projectId: 'p1', taskId: 't1', parentId: null, isCoder: false, model: 'gemini-neon', effort: null, permissionMode: 'auto', cwd: wt, sessionId: null, state: 'idle', waitingFor: null, step: null, quietSince: null, card: { knows: 'Auth work', sendMe: '', asksUserFirst: '' }, contextTokens: null, contextWindow: null, lastTurnAt: null, warmUntil: null, openElsewhere: false, limitResetsAt: null, unread: false, openReason: null, commands: [], imageInput: null, createdAt: '2026-12-01T00:00:00Z', removedAt: null },
+      account: gemAcc,
+      project: { id: 'p1', name: 'Shop', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [] },
+      task,
+      existing: { ...ex, accountId: 'ag' },
+      transcript: [{ chatId: 'c1', seq: 1, at: '2026-12-01T00:00:00Z', item: { type: 'user_text', text: 'Check auth', from: 'user' } }],
+      historyPath: null,
+    });
+    expect(brief).toContain('imported from an outside session');
+    expect(brief).toContain('Check auth');
+  });
+
+  it('resolveImportedModel splits Gemini model+effort and falls back with a note for unoffered models on any provider', () => {
+    const gemAcc = {
+      id: 'ag', name: 'Gemini', provider: 'gemini' as const, configDir: null,
+      look: { color: 'green' as const, icon: 'star' as const }, installed: true, signedIn: true, plan: null,
+      models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'high'] as ('low' | 'high')[], contextWindow: null }],
+      cliVersion: null, testedVersion: null,
+    };
+    const claudeAcc = {
+      ...gemAcc, id: 'ac', name: 'Claude Work', provider: 'claude' as const,
+      models: [
+        { id: 'default', label: 'Opus 5.5', efforts: ['low', 'medium', 'high'] as ('low' | 'medium' | 'high')[], contextWindow: null },
+        { id: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high'] as ('low' | 'medium' | 'high')[], contextWindow: null },
+      ],
+    };
+    expect(resolveImportedModel(gemAcc, 'gemini-4-neon-high')).toEqual({ model: 'gemini-4-neon', effort: 'high', note: null });
+    expect(resolveImportedModel(gemAcc, 'gemini-4-neon-xhigh')).toEqual({ model: 'gemini-4-neon', effort: 'high', note: null });
+    expect(resolveImportedModel(gemAcc, 'gemini-unknown-high')).toEqual({
+      model: 'gemini-4-neon',
+      effort: null,
+      note: 'Gemini does not offer model gemini-unknown-high, so it continues on gemini-4-neon.',
+    });
+    expect(resolveImportedModel(claudeAcc, 'claude-sonnet-5-5')).toEqual({ model: 'sonnet', effort: null, note: null });
+    expect(resolveImportedModel(claudeAcc, 'claude-legacy-1')).toEqual({
+      model: 'default',
+      effort: null,
+      note: 'Claude Work does not offer model claude-legacy-1, so it continues on default.',
+    });
   });
 });
