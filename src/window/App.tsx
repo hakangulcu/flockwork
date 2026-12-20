@@ -69,6 +69,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
+  const panelRef = useRef<Panel>(panel);
+  panelRef.current = panel;
+  const rulesGuard = useRef<((proceed: () => void, what: string) => boolean) | null>(null);
+  const leaveRules = useCallback((proceed: () => void, what: string) => {
+    if (panelRef.current === 'rules' && rulesGuard.current?.(proceed, what)) return;
+    proceed();
+  }, []);
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const openChat = panel === 'chat' ? sel : null;
@@ -246,18 +253,20 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     (id: Id) => {
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
-      if (c.projectId !== view) {
-        setView(c.projectId);
-        setFitKey((k) => k + 1);
-      }
-      setAgentOf(null);
-      setSel(id);
-      setShowKey((k) => k + 1);
-      setPanel('chat');
-      loadTranscript(id);
-      if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
+      leaveRules(() => {
+        if (c.projectId !== view) {
+          setView(c.projectId);
+          setFitKey((k) => k + 1);
+        }
+        setAgentOf(null);
+        setSel(id);
+        setShowKey((k) => k + 1);
+        setPanel('chat');
+        loadTranscript(id);
+        if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
+      }, `open ${c.name}`);
     },
-    [app, view, conn, loadTranscript],
+    [app, view, conn, loadTranscript, leaveRules],
   );
 
   const openRef = useRef(open);
@@ -271,23 +280,35 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
-        setSel('t:' + id);
-        setPanel('task');
+        leaveRules(() => {
+          setSel('t:' + id);
+          setPanel('task');
+        }, 'open the task');
       })
       .catch(() => {})
       .finally(() => setStartingTasks((x) => new Set([...x].filter((t) => t !== id))));
   };
   const go = (v: string) => {
-    setView(v);
-    setSel(null);
-    setPanel('');
-    setFitKey((k) => k + 1);
+    leaveRules(() => {
+      setView(v);
+      setSel(null);
+      setPanel('');
+      setFitKey((k) => k + 1);
+    }, 'switch views');
   };
   const goTask = (projectId: Id, taskId: Id) => {
-    setView(projectId);
-    setSel('t:' + taskId);
-    setPanel('task');
-    setFitKey((k) => k + 1);
+    leaveRules(() => {
+      setView(projectId);
+      setSel('t:' + taskId);
+      setPanel('task');
+      setFitKey((k) => k + 1);
+    }, 'open the task');
+  };
+  const openTask = (taskId: Id) => {
+    leaveRules(() => {
+      setSel('t:' + taskId);
+      setPanel('task');
+    }, 'open the task');
   };
   const toggleFold = (taskId: Id, all = false) => {
     const task = model?.task(taskId);
@@ -322,20 +343,26 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setDialog('new');
   };
   const shutAll = () => {
-    setSel(null);
-    setPanel('');
+    leaveRules(() => {
+      setSel(null);
+      setPanel('');
+    }, 'close Rules');
   };
   // A message from the log or its line on the map: the exchange it belongs to opens in the side panel. Again closes it.
   const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
   const pickMessage = (id: Id) => {
     const e = model?.exchange(id);
     if (!e || e.id === exchange?.id) return shutAll();
-    setSel('m#' + e.id);
-    setPanel('message');
+    leaveRules(() => {
+      setSel('m#' + e.id);
+      setPanel('message');
+    }, 'open that message');
   };
   const openAgent = (chatId: Id, agentId: Id | null) => {
-    open(chatId);
-    setAgentOf({ chatId, agentId });
+    leaveRules(() => {
+      open(chatId);
+      setAgentOf({ chatId, agentId });
+    }, 'open that agent');
   };
   // The list goes with the chat's next message: then the chat itself shows again.
   const hasAgents = agentOf?.chatId === openChat && !!model?.chat(openChat)?.agents?.length;
@@ -348,8 +375,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     setTerm(t);
   };
   const openFull = (id: Id) => {
-    open(id);
-    setFull(true);
+    leaveRules(() => {
+      open(id);
+      setFull(true);
+    }, 'open that chat');
   };
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
@@ -640,8 +669,16 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       ? 'No account can run a chat yet: Setup says what to install or sign in to.'
       : 'Chats need Claude Code (claude) or the Antigravity CLI (agy), installed and signed in. Setup says how.';
   const openSetup = () => {
-    setSel(null);
-    setPanel('setup');
+    leaveRules(() => {
+      setSel(null);
+      setPanel('setup');
+    }, 'open Setup');
+  };
+  const openProjectSettings = () => {
+    leaveRules(() => {
+      setSel(null);
+      setPanel('project');
+    }, 'open Project settings');
   };
   const openNewChat = () => {
     if (view === 'all' && projectForNew) setView(projectForNew);
@@ -681,8 +718,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         openSetup();
         return;
       case 'project_settings':
-        setSel(null);
-        setPanel('project');
+        openProjectSettings();
         return;
       case 'next_needs': {
         const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
@@ -722,10 +758,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         onExisting={() => setDialog('existing')}
         onNewProject={() => setDialog('project')}
         onNewTask={openNewTask}
-        onProject={() => {
-          setSel(null);
-          setPanel('project');
-        }}
+        onProject={openProjectSettings}
         onNew={openNewChat}
       />
       <div className="body" ref={bodyRef}>
@@ -741,10 +774,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onFull={openFull}
           onGo={go}
           onGoTask={goTask}
-          onTask={(id) => {
-            setSel('t:' + id);
-            setPanel('task');
-          }}
+          onTask={openTask}
           onToggleFold={toggleFold}
           onOnly={setOnly}
           onNeedsOnly={setNeedsOnly}
@@ -815,10 +845,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onFullChat={openFull}
             onOpenAgent={openAgent}
             onPickMsg={pickMessage}
-            onPickTask={(id) => {
-              setSel('t:' + id);
-              setPanel('task');
-            }}
+            onPickTask={openTask}
             onToggleFold={toggleFold}
             onNewChatIn={newChatIn}
             onGo={go}
@@ -905,6 +932,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
           folded={folded}
           onToggleFold={toggleFold}
+          rulesGuard={rulesGuard}
           starting={startingTasks}
           onStartTask={startSuggested}
           onNewChatIn={newChatIn}
@@ -948,12 +976,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             setDialog('');
             forget('newtask:');
           }}
-          onCreated={(id) =>
-            setTimeout(() => {
-              setSel('t:' + id);
-              setPanel('task');
-            }, 50)
-          }
+          onCreated={(id) => setTimeout(() => openTask(id), 50)}
         />
       )}
       {dialog === 'project' && (

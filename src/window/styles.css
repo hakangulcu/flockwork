@@ -404,3 +404,32 @@ dialog.pal::backdrop{background:rgb(0 0 0/.35)}
 .pal-main strong{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pal-main small{color:var(--soft);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pal-empty{padding:14px 16px}
+
+/* rank 9: calm Setup rows, New chat collapsible defaults line, and inline unsaved Rules bar */
+.acct-row{display:flex;align-items:center;gap:8px;min-height:38px}
+.acct-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:4px 4px 4px 0;border-radius:4px;text-align:left}
+.acct-toggle:hover{background:var(--hover)}
+.acct-toggle svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
+.acct-toggle[aria-expanded=true] svg.ic{transform:rotate(90deg)}
+.acct-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.acct-meta{font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct-meta.bad{color:var(--bad)}
+.acct-handover{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 9px;border-radius:5px;background:var(--needbg);font-size:12px;color:var(--need)}
+.acct-handover span{flex:1;min-width:0}
+.acct-body{margin-top:8px;padding:8px 0 0 22px;border-top:1px solid var(--line)}
+.acct-edit{margin-top:8px}
+.acct-foot{display:flex;align-items:center;gap:6px;margin-top:4px}
+
+.fold-line{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:var(--card);font-size:12px;text-align:left}
+.fold-line:hover{background:var(--hover);border-color:var(--line2)}
+.fold-line svg.ic{width:14px;height:14px;stroke-width:2;color:color-mix(in srgb,var(--ink) 74%,var(--soft));transition:transform .15s ease-out}
+.fold-line[aria-expanded=true] svg.ic{transform:rotate(90deg)}
+.fold-sum{flex:1;min-width:0;display:flex;align-items:center;gap:7px;overflow:hidden;white-space:nowrap;color:var(--soft)}
+.fold-sum>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.fold-act{color:var(--accent);flex:none}
+.fold-box{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.err-inline{color:var(--bad);font-weight:600}
+
+.unsaved-bar{padding:9px 14px;background:var(--needbg);border-bottom:1px solid var(--need);display:flex;flex-direction:column;gap:7px;flex:none}
+.unsaved-bar p{font-size:12.5px;color:var(--ink)}.unsaved-bar b{font-weight:600;color:var(--need)}
+.unsaved-bar>div{display:flex;gap:6px;flex-wrap:wrap}

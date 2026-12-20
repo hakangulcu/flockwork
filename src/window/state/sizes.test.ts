@@ -3,6 +3,7 @@ import { ALLOW_HOLD_MS, mayAllow } from '../allowGuard';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
+import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
 import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail, stableOrder } from '../triage';
@@ -130,6 +131,35 @@ describe('panel sizes', () => {
     const approvedAt = t0 + 2_000;
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS - 1)).toBe(false);
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS)).toBe(true);
+  });
+
+  it('detects unsaved Rules edits and finds active limit-handover rules missing an account', () => {
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const state = makeDemo(now).events.reduce(reduce, initialState);
+    const appRule = state.app!.rules.find((r) => r.scope.level === 'app')!;
+    // Undefined vs null handover is not treated as an unsaved edit.
+    expect(rulesEqual({ ...appRule, handover: undefined }, { ...appRule, handover: null })).toBe(true);
+    expect(rulesEqual(appRule, { ...appRule, text: appRule.text + ' extra' })).toBe(false);
+
+    // No handover rule on -> nothing flagged.
+    const baseModel = new Model(state.app!, state.transcripts, new Set(), now);
+    expect(handoverRulesMissing(baseModel, baseModel.account('acc-gemini'))).toEqual([]);
+    expect(handoverRulesForNewAccount(baseModel, 'claude')).toEqual([]);
+
+    // Active handover rule listing only acc-work flags acc-personal and new Claude accounts, and adds cleanly.
+    const withHandover = {
+      ...state.app!,
+      rules: state.app!.rules.map((r) =>
+        r.scope.level === 'app' ? { ...r, handover: { mode: 'most_weekly' as const, accounts: ['acc-work'] } } : r,
+      ),
+    };
+    const m = new Model(withHandover, state.transcripts, new Set(), now);
+    expect(handoverRulesMissing(m, m.account('acc-work'))).toEqual([]);
+    const missing = handoverRulesMissing(m, m.account('acc-personal'));
+    expect(missing).toHaveLength(1);
+    expect(handoverRulesForNewAccount(m, 'claude')).toHaveLength(1);
+    const updated = withAccountInHandover(missing[0]!, 'acc-personal');
+    expect(updated.handover?.accounts).toEqual(['acc-work', 'acc-personal']);
   });
 
   it('triage queue keeps existing row order stable under the mouse as chats arrive and leave, and exposes full command text', () => {
