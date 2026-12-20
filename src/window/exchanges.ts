@@ -54,6 +54,9 @@ export interface Incoming {
 
 const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|Answer to your ask, ticket [^\]\n]*\] From chat "[^\n]*)\n/;
 
+// The frame around a local model's answer (engine/ranks.ts) is for the chat that reads it, not for the user.
+const MATERIAL = /^\[Output of the local model [^\n]* with (\w+)\.\]\n([^]*)\n\[End of output \1\]$/;
+
 // Who wrote it: the app also writes some in the name of the user.
 export const senderOf = (m: Message): Id | 'user' | 'app' => (m.byApp ? 'app' : m.from);
 // Its words without its name, which stands beside them.
@@ -77,6 +80,6 @@ export function readIncoming(text: string, sender?: string): Incoming {
     how: head[0].includes('[Answer to your ask') ? 'answer' : 'message',
     notes: text.slice(0, head.index).replaceAll('[Note from the app] ', '').trim(),
     summary,
-    text: rest.trim(),
+    text: rest.trim().replace(MATERIAL, '$2'),
   };
 }
