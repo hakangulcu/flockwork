@@ -1103,4 +1103,212 @@ describe('moving a chat to another account', () => {
     h = await startHarness({ dataDir, accounts });
     expect(h.engine.snapshot().limits.find((l) => l.accountId === workId)?.blockedUntil).toBe('2099-01-01T00:00:00Z');
   });
+
+  it('a failed move ends at account_limit with the reason and keeps unread work; exit between account_limit and turn_end still hands over', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+    ];
+    h = await startHarness({ accounts });
+    const { projectId } = await h.setup({ Master: 'Claude Personal', A: 'Claude Work', B: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [personalId] } }) });
+
+    // Cause moveChatAccount to throw mid-move (during await r.killed): ban Personal while A's old proc is stopping.
+    h.claude.silent = true;
+    const procA = h.proc('A');
+    const origStop = procA.stop.bind(procA);
+    procA.stop = async () => {
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: [workId] }) });
+      return origStop();
+    };
+    h.scripts.set('A', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    const ask = h.engine.toolAsk(h.chat('Master').id, { chat: 'A', message: 'do important work', reason: 'test' });
+    const reply = await ask;
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('could not move to Claude Personal');
+    // Must end in account_limit (NOT stuck in 'working'), with its reset time and unread message kept.
+    await h.waitFor(() => h.chat('A').state === 'account_limit', 'A ends at account_limit after failed move');
+    expect(h.chat('A').limitResetsAt).toBe('2099-01-01T00:00:00Z');
+    const notesA = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notesA.some((t) => t?.includes('Could not move to Claude Personal'))).toBe(true);
+
+    // Re-allow Personal for B, then simulate a process that exits right after account_limit WITHOUT emitting turn_end.
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'project', projectId }, allowedAccounts: null }) });
+    h.claude.silent = false;
+    h.scripts.set('B', (_p, ctx) => {
+      if (h.chat('B').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        ctx.emit({ type: 'exit', code: 1, error: 'exited early' });
+        return new Promise<string>(() => {}); // never emits turn_end
+      }
+      return 'continued after early exit';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('B').id, text: 'survive early exit' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'B' && t.result === 'continued after early exit'), 'B handed over after early exit');
+    expect(h.chat('B').accountId).toBe(personalId);
+  });
+
+  it('during a merge says the merge reason instead of no limit left, and moves the coder once the merge finishes', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+    const coder = await h.cmd<Chat>({
+      type: 'open_chat',
+      projectId,
+      taskId,
+      parentId: null,
+      name: 'Coder',
+      accountId: workId,
+      model: 'sonnet',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+      coder: true,
+    });
+    await h.waitFor(() => h.chat('Coder').state === 'idle', 'coder started');
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+
+    // Hold pickNextAccount on a slow Gemini readLimits while a merge starts on the task.
+    const slow = gate();
+    h.gemini.readLimits = async () => {
+      await slow.promise;
+      return { fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    h.claude.silent = true;
+    h.scripts.set('Coder', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: coder.id, text: 'hits limit' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder' && t.result !== null), 'coder hit limit');
+
+    // Simulate an active merge on the task while handoverAfterCut is awaiting slow.promise.
+    const mergeGate = gate();
+    const landing = (h.engine as unknown as { landing: Map<string, { what: 'merge' | 'push'; stop: AbortController; done: Promise<void> }> }).landing;
+    landing.set(taskId!, { what: 'merge', stop: new AbortController(), done: mergeGate.promise });
+    slow.open();
+    await h.waitFor(() => h.chat('Coder').state === 'account_limit', 'coder held at limit during merge');
+    const notify = h.events.filter((e) => e.type === 'notify' && e.chatId === coder.id).at(-1) as { body: string } | undefined;
+    expect(notify?.body).toContain('merged');
+    expect(notify?.body).not.toContain('No allowed account has limit left');
+    const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: coder.id, afterSeq: 0 }))
+      .filter((e) => e.item.type === 'note')
+      .map((e) => e.item.text);
+    expect(notes.some((t) => t?.includes('merged'))).toBe(true);
+    expect(notes.some((t) => t?.includes('No allowed account has limit left'))).toBe(false);
+
+    // End the merge via real land/cancel_merge: coder must automatically move once the merge is done.
+    landing.delete(taskId!);
+    mergeGate.open();
+    await h.cmd({ type: 'cancel_merge', taskId: taskId! }).catch(() => {});
+    await h.waitFor(() => h.chat('Coder').accountId !== workId, 'coder moved after merge finished');
+    expect(h.chat('Coder').state).not.toBe('account_limit');
+  });
+
+  it('recordLimits clears blockedUntil only on a reading taken after the rejection, not one started before it', async () => {
+    let now = Date.parse('2026-12-20T12:00:00Z');
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts, now: () => now });
+    await h.setup({ Gem: 'Gemini' });
+    const gemId = h.account('Gemini').id;
+
+    // Start a standalone readLimits BEFORE the rejection (at T0).
+    const beforeRead = gate();
+    let reads = 0;
+    h.gemini.readLimits = async () => {
+      reads++;
+      if (reads === 1) await beforeRead.promise;
+      return {
+        fiveHour: { usedPct: 10, resetsAt: new Date(now + 3600_000).toISOString() },
+        weekly: { usedPct: 20, resetsAt: new Date(now + 86_400_000).toISOString() },
+      };
+    };
+    const staleRefresh = (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Gemini'));
+
+    // At T0 + 1s, Gemini hits account_limit while that earlier read is still in flight.
+    now += 1_000;
+    h.gemini.silent = true;
+    h.scripts.set('Gem', (_p, ctx) => {
+      ctx.emit({ type: 'account_limit', resetsAt: new Date(now + 5 * 3600_000).toISOString() });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hit limit' });
+    await h.waitFor(() => h.chat('Gem').state === 'account_limit', 'Gem hit limit');
+    const blockedUntil = h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil;
+    expect(blockedUntil).toBeTruthy();
+
+    // Now the earlier read (started BEFORE the rejection) returns with room in both windows: must NOT clear blockedUntil.
+    now += 1_000;
+    beforeRead.open();
+    await staleRefresh;
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil).toBe(blockedUntil);
+
+    // A fresh read started AFTER the rejection shows room in both windows: MUST clear blockedUntil.
+    now += 1_000;
+    await (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Gemini'));
+    expect(h.engine.snapshot().limits.find((l) => l.accountId === gemId)?.blockedUntil ?? null).toBeNull();
+  });
+
+  it('reads an unused Claude account weekly limit before picking in most_weekly and skips post-turn standalone reads once turns report limits', async () => {
+    const accounts = [
+      { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+      { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+      { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
+    ];
+    h = await startHarness({ accounts, limitsPoll: { afterTurnMs: 20, intervalMs: 60_000 } });
+    await h.setup({ WorkChat: 'Claude Work' });
+    const workId = h.account('Claude Work').id;
+    const personalId = h.account('Claude Personal').id;
+    const gemId = h.account('Gemini').id;
+
+    let claudeReads = 0;
+    h.claude.readLimits = async (acc) => {
+      claudeReads++;
+      if (acc.id === personalId) {
+        return { fiveHour: { usedPct: 0, resetsAt: null }, weekly: { usedPct: 10, resetsAt: '2099-01-07T00:00:00Z' } };
+      }
+      return { fiveHour: { usedPct: 50, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 50, resetsAt: '2099-01-07T00:00:00Z' } };
+    };
+    h.gemini.readLimits = async () => ({
+      fiveHour: { usedPct: 10, resetsAt: '2099-01-01T00:00:00Z' },
+      weekly: { usedPct: 60, resetsAt: '2099-01-07T00:00:00Z' },
+    });
+
+    // Enable most_weekly across Personal and Gemini: Claude Personal has 90% left (read via readLimits) vs Gemini 40% left -> picks Personal!
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [personalId, gemId] } }) });
+    h.claude.silent = true;
+    h.scripts.set('WorkChat', (_p, ctx) => {
+      if (h.chat('WorkChat').accountId === workId) {
+        ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+        return '';
+      }
+      // Turn reports fresh limits on Personal: should not trigger another standalone readLimits after afterTurnMs.
+      ctx.emit({ type: 'limits', fiveHour: { usedPct: 5, resetsAt: '2099-01-01T00:00:00Z' }, weekly: { usedPct: 11, resetsAt: '2099-01-07T00:00:00Z' } });
+      return 'done on personal';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('WorkChat').id, text: 'move to best weekly' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'WorkChat' && t.result === 'done on personal'), 'moved to Personal');
+    expect(h.chat('WorkChat').accountId).toBe(personalId);
+    const readsAfterPick = claudeReads;
+    expect(readsAfterPick).toBeGreaterThanOrEqual(1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(claudeReads).toBe(readsAfterPick); // turn limits kept standalone poll quiet
+  });
 });

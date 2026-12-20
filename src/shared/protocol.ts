@@ -70,6 +70,7 @@ export interface AccountLimits {
   reported?: boolean; // false: this account's CLI cannot report limits at all
   // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
   blockedUntil?: IsoTime | null;
+  blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
 }
 
 /* ---------- projects and tasks ---------- */
