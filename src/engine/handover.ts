@@ -120,6 +120,7 @@ export interface PickHandoverInput {
   limits: ReadonlyMap<Id, AccountLimits>;
   triedAccounts: ReadonlySet<Id>;
   cannotRun: (account: Account) => string | null;
+  isWalled?: (fromAccountId: Id, toAccountId: Id) => boolean;
   now: number;
   // When set (single-model limit), only pick accounts where the same model has room; never switch models silently.
   requiredModel?: string | null;
@@ -156,6 +157,7 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
       continue;
     }
     if (accountRefusal(input.rules, account)) continue;
+    if (input.currentAccountId && input.isWalled?.(input.currentAccountId, id)) continue;
     if (input.cannotRun(account)) continue;
     const lim = input.limits.get(id);
     if (isAccountFull(lim, input.now).full) continue;

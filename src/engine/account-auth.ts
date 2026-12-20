@@ -161,7 +161,14 @@ export class AccountAuth {
     return this.jobs.get(accountId)?.kind ?? null;
   }
 
-  async addAccount(cmd: { provider: Provider; name: string; shareSettings: boolean; signIn: boolean; local?: LocalAccountConfig }): Promise<Account> {
+  async addAccount(cmd: {
+    provider: Provider;
+    name: string;
+    shareSettings: boolean;
+    sharing?: { settings: boolean; tools: boolean; sessions?: boolean };
+    signIn: boolean;
+    local?: LocalAccountConfig;
+  }): Promise<Account> {
     const name = cmd.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const badName = nameProblem(name);
@@ -227,10 +234,16 @@ export class AccountAuth {
       if (isGemini && removedSame.configDir) {
         const realDir = geminiHome(removedSame, this.host.home);
         const existingManifest = readManagedManifestState(realDir);
+        const shareRules = cmd.sharing ? cmd.sharing.settings === true : cmd.shareSettings;
+        const shareTools = cmd.sharing ? cmd.sharing.tools === true : cmd.shareSettings;
+        const shareSettings = shareRules || shareTools;
         if (existingManifest.status === 'missing') {
-          writeManagedManifest(realDir, { shareSettings: cmd.shareSettings, hashes: {} });
-        } else if (existingManifest.status === 'ok' && existingManifest.manifest.shareSettings !== cmd.shareSettings) {
-          writeManagedManifest(realDir, { ...existingManifest.manifest, shareSettings: cmd.shareSettings });
+          writeManagedManifest(realDir, { shareSettings, shareRules, shareTools, hashes: {} });
+        } else if (existingManifest.status === 'ok') {
+          const prev = existingManifest.manifest;
+          if (prev.shareSettings !== shareSettings || prev.shareRules !== shareRules || prev.shareTools !== shareTools) {
+            writeManagedManifest(realDir, { ...prev, shareSettings, shareRules, shareTools });
+          }
         }
       }
       const account = this.host.restoreManagedAccount(removedSame, { name });
@@ -242,9 +255,10 @@ export class AccountAuth {
       return account;
     }
 
+    const shareArg = cmd.sharing ?? cmd.shareSettings;
     const { created, configDir } = isGemini
-      ? createGeminiAccountFolder(dir, this.host.home, cmd.shareSettings)
-      : createClaudeAccountFolder(dir, this.host.home, cmd.shareSettings);
+      ? createGeminiAccountFolder(dir, this.host.home, shareArg)
+      : createClaudeAccountFolder(dir, this.host.home, shareArg);
     const look = pickNewAccountLook(cmd.provider, configDir, this.host.allAccounts());
     const entry: AccountEntry = { name, provider: cmd.provider, configDir, look };
     const account = this.host.addManagedAccount(entry);
