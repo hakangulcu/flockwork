@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" is yes), noHooks?: true, slowHook?: ms before a prompt's hook,
+// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, arrows move), noHooks?: true, slowHook?: ms before a prompt's hook,
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
@@ -431,7 +431,7 @@ async function screen() {
   const trusted = new Promise((resolve) => (begin = resolve));
   if (scenario.trust) {
     process.stdout.write('Do you trust this folder?');
-    dialog = (k) => k === 'y' && begin();
+    dialog = (k) => (k === 'y' || k === '\r') && begin();
   } else begin();
   process.stdin.on('data', (data) => {
     record({ kind: 'keys', data });
