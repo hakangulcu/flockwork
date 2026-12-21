@@ -267,20 +267,34 @@ export function MapView(props: MapProps) {
   const L = useMemo(() => routeMap(input, board, ps), [board, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
 
+  // Cards say as much as fits at this size, in text that is never under 11 px on the screen. That lays out every card again,
+  // so a zoom with the fingers does it when it rests, and a long one twice a second; between, the map only grows and shrinks.
   const zoomed = useRef(0);
-  const move = (ease: boolean) => {
+  const settle = useRef<{ rest?: ReturnType<typeof setTimeout>; most?: ReturnType<typeof setTimeout> }>({});
+  const fitText = () => {
+    clearTimeout(settle.current.rest);
+    clearTimeout(settle.current.most);
+    settle.current = {};
+    const w = worldRef.current;
+    const { scale } = t.current;
+    if (!w || zoomed.current === scale) return;
+    zoomed.current = scale;
+    w.dataset.lod = scale >= 0.85 ? 'near' : scale >= 0.65 ? 'mid' : 'far';
+    w.toggleAttribute('data-dots', scale < 0.3); // not even a name fits
+    w.style.setProperty('--up', (1.125 ** Math.max(0, Math.ceil(Math.log(1 / scale) / Math.log(1.125) - 1e-9))).toFixed(3)); // in steps: a small zoom changes nothing
+  };
+  useEffect(() => () => [settle.current.rest, settle.current.most].forEach(clearTimeout), []);
+  // going: more of the same movement is about to come.
+  const move = (ease: boolean, going = false) => {
     const w = worldRef.current;
     const m = mapRef.current;
     if (!w || !m) return;
     w.classList.toggle('ease', ease);
-    if (zoomed.current !== t.current.scale) {
-      // Cards say as much as fits at this size, in text that is never under 11 px on the screen. In steps, so that a zoom
-      // does not lay out every card again for each of its frames.
-      const { scale } = t.current;
-      zoomed.current = scale;
-      w.dataset.lod = scale >= 0.85 ? 'near' : scale >= 0.65 ? 'mid' : 'far';
-      w.toggleAttribute('data-dots', scale < 0.3); // not even a name fits
-      w.style.setProperty('--up', (1.125 ** Math.max(0, Math.ceil(Math.log(1 / scale) / Math.log(1.125) - 1e-9))).toFixed(3));
+    if (!going) fitText();
+    else if (zoomed.current !== t.current.scale) {
+      clearTimeout(settle.current.rest);
+      settle.current.rest = setTimeout(fitText, 120);
+      settle.current.most ??= setTimeout(fitText, 500);
     }
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
@@ -333,6 +347,7 @@ export function MapView(props: MapProps) {
 
   const zoom = (f: number, x?: number, y?: number) => {
     const b = mapRef.current!.getBoundingClientRect();
+    const fingers = x !== undefined;
     x ??= b.width / 2;
     y ??= b.height / 2;
     const s = Math.max(0.35, Math.min(2, t.current.scale * f));
@@ -341,7 +356,7 @@ export function MapView(props: MapProps) {
     t.current.scale = s;
     t.current.manual = true;
     t.current.hold = false;
-    move(false);
+    move(false, fingers);
   };
 
   useEffect(() => {

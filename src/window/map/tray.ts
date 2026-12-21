@@ -37,9 +37,9 @@ export interface Tray {
 
 export const CLUSTER = 7;
 const LEVELS = 3;
-const ROOMS = [AGENTS_FOOT, 126, 206]; // one, three and five rows
-const ROW = 80; // and by two rows more, only for what the user unfolded
-const NODE = 32;
+const ROOMS = [AGENTS_FOOT, 146, 242]; // one, three and five rows
+const ROW = 96; // and by two rows more, only for what the user unfolded
+const NODE = 40;
 const GAP = 8;
 const TITLE = 20;
 const RIGHT = W - 6;

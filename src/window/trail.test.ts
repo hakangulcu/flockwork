@@ -18,6 +18,12 @@ it('lists the steps that a filter finds with everybody above them, else what is 
   const drawn = (...x: Parameters<typeof trailLines>) => trailLines(...x).map((l) => `${'  '.repeat(l.depth)}${l.step.id}${l.now ? ' *' : ''}`);
   expect(drawn(trail, 'all', open)).toEqual(['root', '  done', '  busy', '    running *']);
   expect(drawn(trail, 'problem', open)).toEqual(['root *', '  done', '    failed']);
+  // Many commands in a row are one line. What failed, a commit, what the user ran and the chosen one stay in sight.
+  const run = [...Array.from({ length: 6 }, (_, i) => step(`c${i}`, 'root')), step('bad', 'root', { state: 'failed' }), step('push', 'root', { kind: 'commit' }), step('mine', 'root', { by: 'user' }), step('c6', 'root')];
+  const long = { ...trail, steps: [steps[0]!, ...run] };
+  expect(drawn(long, 'all', new Map([['root', true]]), 'c2')).toEqual(['root *', '  g:c0', '    c2', '    bad', '    push', '  mine', '  c6']);
+  expect(trailLines(long, 'all', new Map([['root', true]]))[1]!.step.text).toBe('Ran 8 commands, 1 failed');
+  expect(drawn(long, 'all', new Map([['root', true], ['g:c0', true]]))).toHaveLength(12);
   // The one the user came for is unfolded down to it.
   expect(opensAt({ ...trail, at: 'failed' })(steps[1]!)).toBe(true);
 });

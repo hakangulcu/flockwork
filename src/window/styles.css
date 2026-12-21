@@ -112,7 +112,7 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .tray{position:absolute;left:0;right:0;top:100%;font-size:var(--small-up);line-height:14px;color:var(--second);white-space:nowrap;cursor:pointer}
 .tray svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}.tray path{stroke:var(--line)}
 .an,.agc,.agt{position:absolute}.an,.agc{border-radius:var(--s8);background:var(--card)}.region~.node .an{box-shadow:none}.an:hover,.agc:hover{box-shadow:0 0 0 1px var(--line)}
-.an{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:center;align-items:center;column-gap:var(--s8);padding:0 var(--s8)}.an small{grid-column:2/-1;font-size:inherit}
+.an{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:center;align-items:center;column-gap:var(--s8);padding:0 var(--s12)}.an small{grid-column:2/-1;font-size:inherit}
 .tray .ui-sign{width:10px;height:10px}
 .an :is(b,small){overflow:hidden;text-overflow:ellipsis}.an em{font-style:normal}.tray b{font-weight:500;color:var(--text)}.an.failed small,.agt .failed{color:var(--stuck)}.an.done b{font-weight:400;color:var(--second)}
 .agt{display:flex;align-items:center;height:20px;padding:0 var(--s8);line-height:20px;overflow:hidden}.agt:hover b{text-decoration:underline}

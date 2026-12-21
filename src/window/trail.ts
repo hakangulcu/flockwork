@@ -1,8 +1,10 @@
 // The trail of an order as the window lists it: which steps show with this filter and these folds, and the words for them.
 // Pure: no React, no I/O.
 import type { Trail, TrailKind, TrailStep, TrailTag } from '../shared/protocol';
+import { toolArgs } from '../shared/describe';
 import { callKind, editedFile, isReading, readOf } from '../shared/trail';
-import { toolName, type ToolCall } from './rows';
+import type { Shape } from './model';
+import { mainArg, toolName, type ToolCall } from './rows';
 
 export type TrailFilter = 'all' | TrailTag;
 export const FILTERS: { id: TrailFilter; label: string; none: string }[] = [
@@ -11,6 +13,7 @@ export const FILTERS: { id: TrailFilter; label: string; none: string }[] = [
   { id: 'change', label: 'Changes', none: 'No file was changed with an edit tool, and nothing was committed or merged. A command can still have changed files.' },
   { id: 'problem', label: 'Problems', none: 'Nothing failed or was refused, and every question was answered, as far as the app knows.' },
 ];
+const MANY = 6; // more commands in a row than this are one line
 const ALL_OPEN = 60; // a trail with no more steps than this shows unfolded
 
 export interface TrailLine {
@@ -19,6 +22,7 @@ export interface TrailLine {
   kids: boolean;
   open: boolean;
   now: boolean; // at work, and no step below it in the list is
+  rails: boolean[]; // for each step above it: does its line go on below this one?
 }
 
 // Somebody who worked on the order, not a step of theirs.
@@ -32,7 +36,46 @@ export function opensAt(trail: Trail, at: string | null = trail.at): (s: TrailSt
   return (s) => trail.steps.length <= ALL_OPEN || !s.parentId || path.has(s.id) || s.state === 'working' || s.state === 'waiting';
 }
 
-export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<string, boolean>): TrailLine[] {
+// Commands of one worker that stand in a row, more than a few: the step that stands for them, by the id of each.
+function runsOf(steps: readonly TrailStep[]): Map<string, TrailStep> {
+  const rows = new Map<string, TrailStep[]>(); // the last row of each worker
+  const all: TrailStep[][] = [];
+  for (const s of steps) {
+    if (s.parentId === null) continue;
+    if ((s.kind !== 'command' && s.kind !== 'commit') || s.by === 'user') rows.delete(s.parentId);
+    else if (rows.has(s.parentId)) rows.get(s.parentId)!.push(s);
+    else {
+      const row = [s];
+      rows.set(s.parentId, row);
+      all.push(row);
+    }
+  }
+  const out = new Map<string, TrailStep>();
+  for (const row of all) {
+    if (row.length <= MANY) continue;
+    const first = row[0]!;
+    const failed = row.filter((s) => s.state === 'failed').length;
+    const spans = row.flatMap((s) => s.rows?.ranges ?? []);
+    const times = row.map((s) => s.ms).filter((ms) => ms !== null);
+    const run: TrailStep = {
+      ...first,
+      id: `g:${first.id}`,
+      kind: 'command',
+      text: `Ran ${row.length} commands${failed ? `, ${failed} failed` : ''}`,
+      state: row.some((s) => s.state === 'working') ? 'working' : 'done',
+      ms: times.length ? times.reduce((a, b) => a + b, 0) : null,
+      count: undefined,
+      tags: undefined,
+      notes: undefined,
+      ...(first.rows && spans.length ? { rows: { chatId: first.rows.chatId, ranges: [[Math.min(...spans.map((r) => r[0])), Math.max(...spans.map((r) => r[1]))]], calls: row.flatMap((s) => s.rows?.calls ?? []) } } : {}),
+    };
+    for (const s of row) out.set(s.id, run);
+  }
+  return out;
+}
+export const isRun = (s: TrailStep): boolean => s.id.startsWith('g:');
+
+export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<string, boolean>, picked: string | null = null): TrailLine[] {
   const byId = new Map(trail.steps.map((s) => [s.id, s]));
   let keep: Set<string> | null = null;
   if (filter !== 'all') {
@@ -42,6 +85,8 @@ export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<
   const parents = new Set(trail.steps.flatMap((s) => (!keep || keep.has(s.id) ? (s.parentId ?? []) : [])));
   const depth = new Map<string, number>();
   const lines: TrailLine[] = [];
+  const runs = keep ? new Map<string, TrailStep>() : runsOf(trail.steps);
+  const at = (step: TrailStep, d: number, kids: boolean, open: boolean) => lines.push({ step, depth: d, kids, open, now: step.state === 'working', rails: [] });
   for (const step of trail.steps) {
     if (keep && !keep.has(step.id)) continue;
     const up = step.parentId;
@@ -49,7 +94,23 @@ export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<
     if (up !== null && (!depth.has(up) || (!keep && !open.get(up)))) continue;
     depth.set(step.id, up === null ? 0 : depth.get(up)! + 1);
     const kids = parents.has(step.id);
-    lines.push({ step, depth: depth.get(step.id)!, kids, open: kids && (!!keep || !!open.get(step.id)), now: step.state === 'working' });
+    const run = runs.get(step.id);
+    if (run) {
+      if (!depth.has(run.id)) {
+        depth.set(run.id, depth.get(step.id)!);
+        at(run, depth.get(run.id)!, true, !!open.get(run.id));
+      }
+      // Shut, it still shows what failed or goes on, what the user did, commits, and the chosen one.
+      if (!open.get(run.id) && step.kind === 'command' && step.state === 'done' && step.id !== picked) continue;
+      depth.set(step.id, depth.get(run.id)! + 1);
+    }
+    at(step, depth.get(step.id)!, kids, kids && (!!keep || !!open.get(step.id)));
+  }
+  const goes: boolean[] = [];
+  for (const l of lines.toReversed()) {
+    goes.length = Math.min(goes.length, l.depth + 1);
+    l.rails = Array.from({ length: l.depth }, (_, i) => !!goes[i + 1]);
+    goes[l.depth] = true;
   }
   for (const [i, l] of lines.entries()) if (l.now) for (let k = i + 1; k < lines.length && lines[k]!.depth > l.depth; k++) if (lines[k]!.now) l.now = false;
   return lines;
@@ -67,7 +128,7 @@ export function verbOf(s: TrailStep): string {
 
 export const STATE_WORDS: Record<TrailStep['state'], string> = { queued: 'Not read yet', working: 'Working', waiting: 'Waiting', done: 'Finished', failed: 'Failed', stopped: 'Not finished' };
 // The dot of a step, as chats have them.
-export const STATE_DOT: Record<TrailStep['state'], string> = { queued: 'starting', working: 'working', waiting: 'waiting', done: 'done', failed: 'crashed', stopped: 'paused' };
+export const STATE_DOT: Record<TrailStep['state'], Shape> = { queued: 'starting', working: 'working', waiting: 'waiting', done: 'done', failed: 'crashed', stopped: 'paused' };
 
 // "8 s", "4 min", "1 h 20 min"; nothing for less than a second.
 export function took(ms: number | null): string {
@@ -107,4 +168,19 @@ export function didOf(calls: readonly ToolCall[]): Did {
   did.files = [...files].map(([path, list]) => ({ path, calls: list }));
   did.reads = [...reads].map(([text, times]) => ({ text, times }));
   return did;
+}
+
+// A call in one line, and how many more its text has.
+export function lineOf(t: ToolCall): { text: string; more: number } {
+  const text = mainArg(t.name, t.input);
+  const whole = Object.values(toolArgs(t.input)).find((v): v is string => typeof v === 'string' && v.trimStart().startsWith(text)) ?? text;
+  return { text, more: whole.split('\n').filter((l) => l.trim()).length - 1 };
+}
+
+// Why a call failed, in one line of what it printed.
+export function whyFailed(t: ToolCall): string {
+  if (/^The user refused this/.test(t.result ?? '')) return 'You refused it';
+  const lines = (t.result ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !/^(exit code \d+|>.*)$/i.test(l));
+  const line = lines.find((l) => /\b(fail|error|not found|denied|cannot)/i.test(l)) ?? lines[0];
+  return line ? `Failed: ${line.replace(/^(FAIL(ED)?|Error)\b:?\s*/i, '').slice(0, 120) || line}` : 'Failed';
 }
