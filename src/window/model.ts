@@ -19,7 +19,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
-import { agentsAtWork, describeTool as describe, span } from '../shared/describe';
+import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
@@ -68,14 +68,20 @@ export const needOf = (c: Chat): string | null => {
   const n = c.needs?.length ?? 0;
   return n ? `Needs you: ${c.needs![n - 1]!.what}${n > 1 ? ` · and ${n - 1} more` : ''}` : null;
 };
+// Where a found chat is open, which the app only shows.
+export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : `${its} terminal`);
+// A found chat that asks the user something there.
+export const asksThere = (c: Chat) => !!c.found && c.step?.text === WAITS_FOR_USER;
+// The engine's words for that name a terminal window, also when it is open in an app.
+export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c, 'its')}` : c.step?.text);
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
-export const restsOnYou = (c: Chat) => !!c.needs?.length && (rests(c) || c.state === 'waiting_for_chat');
+export const restsOnYou = (c: Chat) => asksThere(c) || (!!c.needs?.length && (rests(c) || c.state === 'waiting_for_chat'));
 const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';
 // Its turn is over, but its agents go on.
 const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 // At work now, also when only its agents are. One that waits for the user on its screen, such as at the question whether it
-// may trust the folder, is not.
-export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits;
+// may trust the folder, is not; nor is a found chat that asks something where it is open.
+export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat' || agentsGoOn(c));
@@ -480,18 +486,25 @@ export class Model {
   get accounts() {
     return this.app.accounts;
   }
+  private sorted: { projects?: Project[]; messages?: Message[] } = {};
+  // The user's own first.
   get projects() {
-    return this.app.projects;
+    return (this.sorted.projects ??= [...this.ownProjects, ...this.app.projects.filter((p) => p.found)]);
+  }
+  // Those that take tasks and chats.
+  get ownProjects() {
+    return this.app.projects.filter((p) => !p.found);
   }
   get tasks() {
     return this.app.tasks;
   }
+  // By their time: what two found chats wrote each other before the app knew them comes in late.
   get messages() {
-    return this.app.messages;
+    return (this.sorted.messages ??= [...this.app.messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
   }
   private paired: Exchange[] | null = null;
   get exchanges(): Exchange[] {
-    return (this.paired ??= exchanges(this.app.messages));
+    return (this.paired ??= exchanges(this.messages));
   }
   // The exchange a message belongs to, by the question's or the answer's id.
   exchange(messageId: Id): Exchange | undefined {
@@ -624,7 +637,7 @@ export class Model {
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
     if (this.offline) return null;
-    if (c.step?.text.startsWith('Waiting for ')) return c.step.text;
+    if (c.step?.text.startsWith('Waiting for ')) return stepText(c)!;
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
@@ -719,6 +732,7 @@ export class Model {
     if (this.offline) return 'Not known: not connected to the engine';
     if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
+    if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
@@ -777,12 +791,12 @@ export class Model {
       if (it.type === 'tool_call' && it.subagentOf) continue; // its agent's line says it
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
       // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
-      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (c.step?.text ?? 'Thinking') : 'Done';
+      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (stepText(c) ?? 'Thinking') : 'Done';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
       if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Done';
     }
-    return c.state === 'working' ? (c.step?.text ?? 'Working') : c.lastTurnAt ? 'Done' : SIGNS.new.label;
+    return c.state === 'working' ? (stepText(c) ?? 'Working') : c.lastTurnAt ? 'Done' : SIGNS.new.label;
   }
 
   // Jobs a master gave its chats: to a chat it had already (an ask or tell) or to a new one (open_chat).

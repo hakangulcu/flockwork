@@ -1,5 +1,6 @@
 // Says when the app could not read a part of what a CLI wrote: once in the chat for each run of the CLI, once to the user
-// for each version of it, and in the log with the kinds of line and how many. Never what stood in them.
+// for each version of it (never for a found chat, which sends no notifications), and in the log with the kinds of line and
+// how many. Never what stood in them.
 
 import type { Chat, Id, Provider } from '../shared/protocol.js';
 import type { UnreadableLine } from './adapters/unreadable.js';
@@ -44,9 +45,10 @@ export class Unreadable {
     if (!first) return;
     const cli = provider === 'gemini' ? 'agy' : 'Claude Code';
     const part = `The app could not read part of what ${cli} wrote (version ${version ?? 'unknown'}), so something may be missing`;
-    this.deps.note(chat, `${part} here. ${WHERE[how]}`);
+    const inApp = chat.found && chat.found !== 'terminal';
+    this.deps.note(chat, `${part} here. ${inApp ? 'The app it is open in shows everything.' : WHERE[how]}`);
     const key = `unreadable:${provider}:${version}`;
-    if (this.deps.store.setting(key)) return;
+    if (chat.found || this.deps.store.setting(key)) return;
     this.deps.store.putSetting(key, 'told');
     this.deps.notify(chat, `Something may be missing in ${chat.name}`, `${part}. Each chat that this happens in says so.`);
   }

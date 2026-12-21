@@ -6,7 +6,7 @@ import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, alternateModel, inputText, modelLimitLabel, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
+import { Model, alternateModel, asksThere, foundPlace, inputText, modelLimitLabel, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AgentTray } from './AgentTray';
@@ -852,7 +852,7 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
         </div>
         <div className="d">
           <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
-          <span title={info.doing}>{model.does(c)}</span>
+          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${model.does(c)}` : model.does(c)}</span>
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={act.remove} />}
         </div>
         {!pending && c.state !== 'crashed' && c.state !== 'account_limit' && <Meter model={model} c={c} jobs={info.jobs} />}

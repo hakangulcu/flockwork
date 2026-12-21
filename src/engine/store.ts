@@ -231,6 +231,10 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)').run(project.id, JSON.stringify(project));
   }
 
+  deleteProject(id: Id): void {
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  }
+
   listTasks(): Task[] {
     return (this.db.prepare('SELECT data FROM tasks').all() as Row[]).map((r) => parse<Task>(r)!);
   }
@@ -248,6 +252,30 @@ export class Store {
   putChat(chat: Chat): void {
     const { agents: _, ...kept } = chat; // they end with the engine
     this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
+  }
+
+  // The app's copy of a chat, with all that it wrote and got.
+  deleteChat(id: Id): void {
+    this.atomic(() => {
+      this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
+      this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(`follow:${id}`, `untitled:${id}`);
+      this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
+    });
+  }
+
+  // Who the chat wrote with: chats, 'user' or 'app'.
+  wroteWith(id: Id): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").all(id, id) as Row[];
+    return rows.map((r) => String(r.a === id ? r.b : r.a));
+  }
+
+  // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts).
+  usedChats(): Set<Id> {
+    const rows = this.db
+      .prepare("SELECT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE NOT (kind = 'tell' AND json_extract(data, '$.reason') IS NULL AND json_extract(data, '$.from') NOT IN ('user', 'app'))")
+      .all() as Row[];
+    return new Set(rows.flatMap((r) => [String(r.a), String(r.b)]));
   }
 
   toldRules(chatId: Id): string | undefined {

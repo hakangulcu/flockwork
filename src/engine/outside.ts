@@ -10,6 +10,7 @@
 import fs, { type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
+import { WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
@@ -26,7 +27,6 @@ const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
-export const WAITS_FOR_USER = 'Waiting for your answer in its terminal window';
 export const RUNS_BEHIND = 'A background command runs';
 const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question'];
 // If a single append burst exceeds this (e.g. long app downtime), jump to the last 2 MB tail.
@@ -206,7 +206,7 @@ export interface OutsideDeps {
   emitChat(chat: Chat): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
-  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void; // new lines of an outside run
+  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   log(line: string): void;
 }
@@ -708,7 +708,7 @@ export class OutsideFollower {
     const mode = read.status === 'appended' ? 'append' : 'replace';
     const state = { lastAt: prev?.file || prev?.floor ? prev.lastAt : new Date(read.mtimeMs).toISOString(), inTurn: prev?.inTurn ?? false, step: prev?.step ?? null, seenKeys: prev?.seenKeys ?? [], lines: prev?.lines };
     const place = { file, dev: read.dev, ino: read.ino, offset: read.offset, lastActivityMs: read.mtimeMs, ...(prev?.agents ? { agents: prev.agents } : {}) };
-    let parsed: { entries: ImportedTranscriptEntry[]; unreadable: { at: string; n: number; line: UnreadableLine }[]; lastTurnAt: string | null };
+    let parsed: { entries: ImportedTranscriptEntry[]; unreadable: { at: string; n: number; line: UnreadableLine }[]; lastTurnAt: string | null; model: string | null };
     let next: FollowCursor;
     let costUsd: number | null = null;
     let contextTokens: number | null | undefined = undefined;
@@ -784,7 +784,7 @@ export class OutsideFollower {
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
       this.deps.saveChat(chat);
     }
-    if (fresh.length) this.deps.wrote(chat, fresh);
+    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
     if (followed && provider === 'gemini' && fresh.length) this.agyStarts(chat, entry, file, fresh);
     return true;
   }

@@ -1,6 +1,8 @@
 // The demo at full work (open the window with ?swarm): three projects, 16 tasks and about 50 chats in every state; one chat has 50
-// agents on three levels, others 2 to 6, and agents start and end while you watch. Every name here is made up.
+// agents on three levels, others 2 to 6, and agents start and end while you watch. Two more are only shown: they are open outside
+// the app, one of them in a folder that is no project. Every name here is made up.
 import type { Chat, ChatAgent, ChatState, EngineEvent, Id, Message, MessageKind, Project, Task, TranscriptItem } from '../../shared/protocol';
+import { WAITS_FOR_USER } from '../../shared/describe';
 import type { DemoData } from './data';
 
 const MIN = 60_000;
@@ -118,6 +120,11 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
     });
     send(`${p.id}-x0`, `${tasks.at(-1)!.id}-lead`, 'ask', 'Is the old config still read anywhere?', 8);
   });
+
+  const found: Project = { id: 'found-notes', name: 'notes', repoPath: '/Users/demo/notes', baseBranch: 'main', setupCommand: null, copyFiles: [], found: true };
+  projects.push(found);
+  chat('found-1', 'Why is the build slow', projects[0]!, null, null, 'working', { found: 'terminal', openElsewhere: true, card: undefined });
+  chat('found-2', 'Plan the week', found, null, null, 'working', { found: 'claude_app', openElsewhere: true, card: undefined, accountId: 'acc-personal', model: 'sonnet-5.5', step: { text: WAITS_FOR_USER, since: ago(4) } });
 
   for (const [id, n] of most) {
     const c = chats.find((x) => x.id === id)!;

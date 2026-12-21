@@ -48,8 +48,8 @@ import { lineDiff } from './diff.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { GeminiAgents } from './gemini-agents.js';
-import { geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
-import { geminiOpenElsewhereIds, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
+import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
+import { geminiOpenElsewhereIds, geminiOpenSessions, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
@@ -350,6 +350,14 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
 
     openElsewhereIds(account, sessionIds, opts) {
       return geminiOpenElsewhereIds(account, home, sessionIds, { ...options.presence, ...opts });
+    },
+
+    openSessions: (accounts, processes) => geminiOpenSessions(accounts, home, processes, options.presence),
+
+    async describeSession(account, { sessionId, cwd }) {
+      const brain = geminiBrainDir(account, home);
+      const [title, st] = await Promise.all([firstGeminiPrompt(brain, sessionId), fs.promises.stat(logOf(brain, sessionId)).catch(() => null)]);
+      return st && { accountId: account.id, sessionId, cwd, title: title ?? 'Untitled chat', model: null, lastUsedAt: st.mtime.toISOString(), openElsewhere: true, ...(title ? {} : { untitled: true }) };
     },
 
     sessionFile(account, sessionId) {

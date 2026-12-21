@@ -34,7 +34,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
 - **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Setup).
 - **Live rules**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
-- **Import outside chats**: bring terminal Claude or Gemini chats onto the map without modifying original session files.
+- **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. Import one to go on with it here; original session files are never modified.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.
 
 <img src="docs/triage-queue.png" width="440" alt="The Needs you queue showing waiting chats across projects, a full command preview, and Allow and Deny buttons">
@@ -60,6 +60,6 @@ npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
 
 - [Setup, accounts, data and removal](docs/setup-and-accounts.md)
 - [How chats, subagents, tasks and Git work](docs/chats-and-tasks.md)
-- [Screens, subagents, import, shell and shortcuts](docs/interface.md)
+- [Screens, subagents, chats open elsewhere, shell and shortcuts](docs/interface.md)
 
 MIT licence, see [LICENSE](LICENSE).

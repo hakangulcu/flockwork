@@ -13,9 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
-import { EDIT_TOOLS, encodeClaudeFolder, num, toolResult } from './claude-common.js';
-import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, sanitizeValue } from './common.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OutsideStatus, PeerLine } from './types.js';
+import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
+import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
+import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 const HEAD_BYTES = 64 * 1024;
@@ -25,6 +25,7 @@ const TRANSCRIPT_MAX_ITEMS = 500;
 const TOOL_TEXT_MAX = 4_000;
 const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
+const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
@@ -32,9 +33,89 @@ const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to ano
 type Json = Record<string, any>;
 
 // Fast per-account check of which Claude session ids are running in an outside process (reads only sessions/*.json + ps).
-export function claudeRunningSessions(account: Account, home: string, ownPids: ReadonlySet<number>, only?: ReadonlySet<string>): Promise<Set<string>> {
-  const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
-  return runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids, only);
+// look: one of the regular looks, which shares its read of the folder with the others of the same moment.
+export function claudeRunningSessions(account: Account, home: string, ownPids: ReadonlySet<number>, only?: ReadonlySet<string>, look = false): Promise<Set<string>> {
+  return runningSessions(recordDirs([account], home), ownPids, only, look);
+}
+
+const recordDirs = (accounts: readonly Account[], home: string): string[] => [path.join(home, '.claude', 'sessions'), ...accounts.map((a) => path.join(claudeConfigRoot(a, home), 'sessions'))];
+
+const SEARCH_MS = 30_000; // a session whose file is not in its folder's place is looked for in all folders after this
+const owners = new Map<string, { accountId: string; file: string }>(); // process and session -> the account whose folder holds its file
+const searched = new Map<string, number>(); // sessions without a file: when all folders were looked through
+
+// The sessions that Claude Code processes outside the app have open now. A record does not say whose the session is (the
+// accounts may share the folder of records): the account whose projects folder holds the session file does. Null while that
+// is not certain, see ownerOf.
+export async function claudeOpenSessions(accounts: readonly Account[], home: string, ownPids: ReadonlySet<number>, processes: readonly Process[]): Promise<OpenSession[]> {
+  const byPid = new Map(processes.map((p) => [p.pid, p]));
+  const open: OpenSession[] = [];
+  for (const r of await sessionRecords(recordDirs(accounts, home), true)) {
+    const p = byPid.get(r.pid);
+    // Alive: one of the app that ended since the list was read is not in ownPids any more.
+    if (!p || ownPids.has(r.pid) || !isPidAlive(r.pid) || (typeof r.procStart === 'string' && squash(r.procStart) !== squash(p.startedAt))) continue;
+    checked.set(checkedKey(r), Date.now()); // the look at the chats that the app follows needs no ps of its own
+    recordOf.set(r.sessionId, r.file);
+    const cwd = typeof r.cwd === 'string' ? r.cwd : home;
+    const entry = typeof r.entrypoint === 'string' ? r.entrypoint : 'cli';
+    open.push({
+      pid: r.pid,
+      sessionId: r.sessionId,
+      accountId: ownerOf(accounts, home, r.sessionId, cwd, p),
+      cwd,
+      name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
+      where: p.tty || entry === 'cli' ? 'terminal' : entry === 'claude-desktop' ? 'claude_app' : 'other_app',
+      // A command of a chat inherits what the chat's record says of itself, so its command line and terminal count too.
+      headless: (typeof r.kind === 'string' && r.kind !== 'interactive') || entry.startsWith('sdk') || runsPrint(p.command) || (entry === 'cli' && !p.tty),
+    });
+  }
+  return open;
+}
+
+// Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
+// file. The process writes to its own, so the last line says it, once it has written one.
+function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {
+  const key = `${p.pid} ${p.startedAt} ${sessionId}`;
+  const known = owners.get(key);
+  if (known && accounts.some((a) => a.id === known.accountId) && fs.existsSync(known.file)) return known.accountId;
+  const everywhere = !(Date.now() - (searched.get(sessionId) ?? 0) < SEARCH_MS);
+  const files = new Map<string, { accountId: string; file: string }>(); // accounts may share the folder too
+  for (const a of accounts) {
+    const root = claudeConfigRoot(a, home);
+    const file = everywhere ? findTranscript(root, sessionId, cwd)?.file : path.join(root, 'projects', encodeClaudeFolder(cwd), `${sessionId}.jsonl`);
+    if (file && fs.existsSync(file) && !files.has(realPath(file))) files.set(realPath(file), { accountId: a.id, file });
+  }
+  let [owner] = files.values();
+  if (files.size > 1) {
+    const [last, next] = [...files.values()].map((f) => ({ ...f, at: lastLineAt(f.file) })).sort((a, b) => b.at - a.at);
+    owner = last!.at > next!.at && last!.at >= Date.parse(`${squash(p.startedAt)} UTC`) ? last : undefined;
+  } else if (everywhere) searched.set(sessionId, Date.now());
+  if (!owner) return null;
+  searched.delete(sessionId);
+  owners.set(key, { accountId: owner.accountId, file: owner.file });
+  return owner.accountId;
+}
+
+// The time in the last line that has one; 0: none has.
+function lastLineAt(file: string): number {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, TAIL_BYTES));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    const at = [...buf.toString('utf8').matchAll(/"timestamp":"([^"]{1,40})"/g)].at(-1)?.[1];
+    return Date.parse(at ?? '') || 0;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null }): Promise<DescribedSession | null> {
+  const file = findTranscript(claudeConfigRoot(account, home), s.sessionId, s.cwd)?.file;
+  const chat = file && (await readChat(file, s.cwd).catch(() => null));
+  if (!chat) return null;
+  const untitled = chat.title === UNTITLED;
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}) };
 }
 
 const recordOf = new Map<string, string>(); // session -> the record of the process that has it open
@@ -60,7 +141,7 @@ export async function claudeOutsideStatus(sessionId: string): Promise<OutsideSta
 export async function listClaudeChats(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<ExistingChat[]> {
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
   const files = await sessionFiles(path.join(root, 'projects'));
-  const running = await runningSessions([path.join(home, '.claude', 'sessions'), path.join(root, 'sessions')], ownPids);
+  const running = await runningSessions(recordDirs([account], home), ownPids);
 
   // Deduplicate by sessionId so a staged fork copy in another folder never appears alongside the original.
   const byId = new Map<string, { chat: ExistingChat; file: string }>();
@@ -114,26 +195,42 @@ async function sessionFiles(projectsDir: string): Promise<string[]> {
 const CHECKED_MS = 60_000;
 const checked = new Map<string, number>(); // pid and start time that ps confirmed, and when: no ps at every look
 
-async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>, only?: ReadonlySet<string>): Promise<Set<string>> {
-  const seen = new Set<string>();
+const checkedKey = (r: Json) => `${r.pid} ${r.procStart}`;
+const LOOK_SHARED_MS = 1_000;
+const lastRead = new Map<string, { at: number; records: Promise<Json[]> }>(); // by folder
+
+// The records in these folders, each folder once however many accounts link to it. shared: one read for all looks of a moment.
+async function sessionRecords(dirs: string[], shared: boolean): Promise<Json[]> {
+  const real = await Promise.all(dirs.map((d) => fs.promises.realpath(d).catch(() => null)));
+  const lists = await Promise.all(
+    [...new Set(real)].map((dir) => {
+      if (!dir) return [];
+      const last = lastRead.get(dir);
+      if (shared && last && Math.abs(Date.now() - last.at) < LOOK_SHARED_MS) return last.records;
+      const records = readRecords(dir);
+      lastRead.set(dir, { at: Date.now(), records });
+      return records;
+    }),
+  );
+  return lists.flat();
+}
+
+async function readRecords(dir: string): Promise<Json[]> {
+  const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'));
+  const records = await Promise.all(
+    names.map(async (name) => {
+      const file = path.join(dir, name);
+      const r = await fs.promises.readFile(file, 'utf8').then((t) => JSON.parse(t) as Json).catch(() => null);
+      return r && typeof r.sessionId === 'string' && typeof r.pid === 'number' ? { ...r, file } : null;
+    }),
+  );
+  return records.filter((r) => r !== null);
+}
+
+async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>, only?: ReadonlySet<string>, look = false): Promise<Set<string>> {
   const running = new Set<string>();
-  const live: Json[] = [];
-  for (const dir of dirs) {
-    const real = await fs.promises.realpath(dir).catch(() => null);
-    if (!real || seen.has(real)) continue;
-    seen.add(real);
-    const names = await fs.promises.readdir(real).catch(() => [] as string[]);
-    for (const name of names.filter((n) => n.endsWith('.json'))) {
-      const entry = await fs.promises
-        .readFile(path.join(real, name), 'utf8')
-        .then((t) => JSON.parse(t) as Json)
-        .catch(() => null);
-      if (!entry || typeof entry.sessionId !== 'string' || typeof entry.pid !== 'number') continue;
-      if (only && !only.has(entry.sessionId)) continue;
-      if (!ownPids.has(entry.pid) && isPidAlive(entry.pid)) live.push({ ...entry, file: path.join(real, name) });
-    }
-  }
-  const key = (e: Json) => `${e.pid} ${e.procStart}`;
+  const live = (await sessionRecords(dirs, look)).filter((e) => (!only || only.has(e.sessionId)) && !ownPids.has(e.pid) && isPidAlive(e.pid));
+  const key = checkedKey;
   const unsure = live.filter((e) => !(Date.now() - (checked.get(key(e)) ?? 0) < CHECKED_MS));
   const started = await processStartTimes(unsure.map((e) => e.pid));
   for (const entry of live) {
@@ -173,7 +270,8 @@ function squash(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-async function readChat(file: string): Promise<Omit<ExistingChat, 'accountId' | 'openElsewhere'> | null> {
+// folder: where it runs, for a file that does not say it.
+async function readChat(file: string, folder?: string): Promise<Omit<ExistingChat, 'accountId' | 'openElsewhere'> | null> {
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
@@ -214,13 +312,14 @@ async function readChat(file: string): Promise<Omit<ExistingChat, 'accountId' | 
         model = m.message.model;
       }
     }
+    cwd ??= folder ?? null;
     if (!cwd) return null;
     if (entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
     return {
       sessionId: path.basename(file, '.jsonl'),
       cwd,
-      title: customTitle ?? aiTitle ?? (firstMessage ? shorten(firstMessage) : 'Untitled chat'),
+      title: customTitle ?? aiTitle ?? (firstMessage ? shorten(firstMessage) : UNTITLED),
       model,
       lastUsedAt: mtime.toISOString(),
     };
@@ -574,8 +673,47 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       userPrompts: parsed.userPrompts,
       model: parsed.model,
       costUsd: parsed.costUsd,
+      contextTokens: parsed.contextTokens,
       cursor: baseCursor(startPos + end, parsed.state),
     };
+  } finally {
+    await handle.close();
+  }
+}
+
+const PEER_CHUNK = 4 * 1024 * 1024;
+const PEER_LINE = /"SendMessage"|"msg_id"/;
+
+// The messages between this session and other Claude chats since a time, from the end of its file back, a chunk at a time:
+// a day of a long chat can be hundreds of MB, and only these lines of it are parsed. Read only.
+export async function readClaudePeers(account: Account, home: string, sessionId: string, sinceMs: number): Promise<ImportedTranscriptEntry[]> {
+  const file = findTranscript(claudeConfigRoot(account, home), sessionId)?.file;
+  if (!file) return [];
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { size, mtimeMs } = await handle.stat();
+    if (mtimeMs < sinceMs) return [];
+    let lines: string[] = [];
+    let tail: Buffer = Buffer.alloc(0); // the end of a line that begins in an earlier chunk
+    for (let end = size; end > 0; ) {
+      const start = Math.max(0, end - PEER_CHUNK);
+      const chunk = Buffer.alloc(end - start);
+      await handle.read(chunk, 0, chunk.length, start);
+      const buf = Buffer.concat([chunk, tail]);
+      const cut = start === 0 ? 0 : buf.indexOf(0x0a) + 1;
+      end = start;
+      if (start > 0 && cut === 0) {
+        tail = buf;
+        continue;
+      }
+      tail = buf.subarray(0, cut);
+      const here = buf.subarray(cut).toString('utf8').split('\n');
+      lines = [...here.filter((l) => PEER_LINE.test(l)), ...lines];
+      const first = here.map((l) => /"timestamp":"([^"]+)"/.exec(l)?.[1]).find(Boolean);
+      if (first && Date.parse(first) < sinceMs) break;
+    }
+    const { entries } = parseClaudeLines(lines, { lastAt: new Date(mtimeMs).toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'replace');
+    return entries.filter((e) => e.peer && Date.parse(e.at) >= sinceMs);
   } finally {
     await handle.close();
   }

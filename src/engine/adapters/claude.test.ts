@@ -8,7 +8,7 @@ import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
-import { isPidAlive } from './common.js';
+import { isPidAlive, runsPrint } from './common.js';
 import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
 
@@ -1635,4 +1635,9 @@ describe('claude adapter', () => {
       for (const cb of exitCbs) cb({ exitCode: 0 });
     }
   });
+});
+
+it('knows from a command line whether a CLI runs one prompt and ends', () => {
+  for (const line of ['claude -p', 'claude --model opus -p "fix it"', '/bin/claude --print', 'agy -r abc -p go', 'agy --prompt=go', 'claude --dangerously-skip-permissions -p go']) expect(runsPrint(line), line).toBe(true);
+  for (const line of ['claude', 'claude --resume abc', 'claude what does -p do', 'agy -i what does -p do', 'claude --permission-mode plan', 'claude --resume abc what does -p do']) expect(runsPrint(line), line).toBe(false);
 });

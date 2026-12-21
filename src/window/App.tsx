@@ -93,7 +93,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => {
     if (guideAutoChecked.current || !client.app) return;
     guideAutoChecked.current = true;
-    if (client.app.projects.length === 0 && client.app.setup && !client.app.setup.completedAt) {
+    if (!client.app.projects.some((p) => !p.found) && client.app.setup && !client.app.setup.completedAt) {
       setGuideOpen(true);
     }
   }, [client.app]);
@@ -186,6 +186,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
+  // Where a new chat or task goes: the project shown, or the user's first one.
+  const projectForNew = (view && view !== 'all' && !model?.project(view)?.found ? view : model?.ownProjects[0]?.id) ?? '';
 
   const loadTranscript = useCallback(
     (chatId: Id) => {
@@ -442,10 +444,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           return;
         }
         case 'new_chat': {
-          if (!model.projects.length) return;
+          if (!projectForNew) return;
           e.preventDefault();
-          const targetProject = view === 'all' ? (model.projects[0]?.id ?? '') : view;
-          if (view === 'all' && targetProject) setView(targetProject);
+          if (view !== projectForNew) setView(projectForNew);
           setDialog('new');
           return;
         }
@@ -672,7 +673,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const sideRoom = sideLimits(width);
   const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
-  const projectForNew = view === 'all' ? (model.projects[0]?.id ?? '') : view;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
   const emptyProject =
@@ -698,11 +698,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     }, 'open Project settings');
   };
   const openNewChat = () => {
-    if (view === 'all' && projectForNew) setView(projectForNew);
+    if (projectForNew && view !== projectForNew) setView(projectForNew);
     setDialog('new');
   };
   const openNewTask = () => {
-    if (view === 'all' && projectForNew) setView(projectForNew);
+    if (projectForNew && view !== projectForNew) setView(projectForNew);
     setDialog('task');
   };
   const runPalette = (a: PaletteAction) => {

@@ -3,6 +3,8 @@ import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Messa
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { needsDetail } from './triage';
+import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
@@ -219,6 +221,17 @@ describe('chats that need the user', () => {
     const [counts, dot, label, doing] = shown(with_('working', 'Allow the deploy'));
     expect([counts, dot, label]).toEqual([true, 'working', 'Working']);
     expect(doing).toMatch(/^(?!Needs you).+ · Needs you: Allow the deploy$/);
+  });
+
+  it('are found chats that ask something where they are open, and the panel says where to answer', () => {
+    const s = start();
+    const chat = { ...s.app!.chats.find((c) => c.id === 'c-tcode')!, state: 'working' as const, found: 'claude_app' as const, step: { text: WAITS_FOR_USER, since: at } };
+    const waits = reduce(s, { type: 'chat', chat });
+    expect(needs(waits)).toBe(true);
+    const m = new Model(waits.app!, waits.transcripts, new Set(), NOW, waits.answered);
+    expect([m.dot(chat), m.word(chat), m.does(chat), m.longStep(chat), isWorking(chat)]).toEqual(['waiting', 'Needs you', 'answer it in the Claude app', 'Waiting for your answer in the Claude app', false]);
+    expect(needsDetail(m, chat).body).toBe('Answer it in the Claude app.');
+    expect(needs(reduce(s, { type: 'chat', chat: { ...chat, step: { text: 'Thinking', since: at } } }))).toBe(false);
   });
 
   it('are those that crashed, were cut off by a quit or give no sign, not only those that ask', () => {

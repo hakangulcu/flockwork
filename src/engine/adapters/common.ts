@@ -353,6 +353,46 @@ export function processStart(pid: number): Promise<string | null> {
   });
 }
 
+export interface Process {
+  pid: number;
+  ppid: number;
+  tty: string | null; // null: it has no terminal
+  startedAt: string; // as processStart gives it
+  command: string; // with its arguments, joined by spaces
+}
+
+// Every process on this Mac, from one call of ps. Empty when ps failed.
+export function listProcesses(): Promise<Process[]> {
+  return new Promise((resolve) => {
+    execFile(
+      '/bin/ps',
+      ['-A', '-ww', '-o', 'pid=,ppid=,tty=,lstart=,command='],
+      { timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: { LC_ALL: 'C', TZ: 'UTC' } },
+      (_error, stdout) =>
+        resolve(
+          String(stdout ?? '')
+            .split('\n')
+            .flatMap((line) => {
+              const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s*(.*)$/.exec(line);
+              return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), tty: m[3]!.startsWith('?') ? null : m[3]!, startedAt: m[4]!, command: m[5]! }] : [];
+            }),
+        ),
+    );
+  });
+}
+
+// Is this the command line of a CLI that runs one prompt and ends (-p)? What follows the first word that is neither an
+// option nor what may be an option's value is the user's text.
+export function runsPrint(command: string): boolean {
+  const words = command.split(/\s+/).slice(1);
+  for (const [i, word] of words.entries()) {
+    if (/^(-[a-z]?p|--?print|--prompt)(=|$)/.test(word)) return true;
+    if (word === '--' || word === '-i' || word === '--prompt-interactive') return false;
+    if (!word.startsWith('-') && !words[i - 1]?.startsWith('-')) return false;
+  }
+  return false;
+}
+
 function trySignal(target: number, signal: NodeJS.Signals): void {
   try {
     process.kill(target, signal);
@@ -433,6 +473,38 @@ export function parseLsofOutput(stdout: string, ownPids: ReadonlySet<number>): M
     }
   }
   return held;
+}
+
+export interface OpenFiles {
+  cwd: string | null;
+  files: string[];
+}
+
+// What these processes hold open, and the folder each runs in, from one read-only `lsof` call. Null when it cannot tell.
+export function openFilesOf(pids: readonly number[], opts: { lsofCommand?: string; timeoutMs?: number } = {}): Promise<Map<number, OpenFiles> | null> {
+  return new Promise((resolve) => {
+    execFile(
+      opts.lsofCommand ?? 'lsof',
+      ['-n', '-P', '-w', '-F', 'pfn0', '-p', pids.join(',')],
+      { timeout: opts.timeoutMs ?? 5_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        // It ends with 1 when one of the processes is gone.
+        if (error && (error.killed || error.signal || error.code !== 1)) return resolve(null);
+        const held = new Map<number, OpenFiles>();
+        let at: OpenFiles | null = null;
+        let fd = '';
+        for (const raw of String(stdout).split('\0')) {
+          const field = raw.replace(/^\n/, '');
+          const value = field.slice(1);
+          if (field[0] === 'p') held.set(Number(value), (at = { cwd: null, files: [] }));
+          else if (field[0] === 'f') fd = value;
+          else if (field[0] === 'n' && at && fd === 'cwd') at.cwd = value;
+          else if (field[0] === 'n' && at) at.files.push(value);
+        }
+        resolve(held);
+      },
+    );
+  });
 }
 
 // Runs one read-only `lsof` call. Returns null when `lsof` cannot tell (missing, timed out, or errored).

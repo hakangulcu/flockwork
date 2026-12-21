@@ -545,6 +545,9 @@ export class DemoEngine implements Connection {
       case 'set_loop_brake':
         this.emit({ type: 'loop_brake', on: body.on });
         return null;
+      case 'set_show_open_chats':
+        this.emit({ type: 'show_open_chats', on: body.on });
+        return null;
       case 'open_screen':
         queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));
         return null;

@@ -78,11 +78,11 @@ export function TopBar(props: {
         <i />
       </div>
       <div className="tabs" role="tablist" aria-label="Projects" ref={tabs}>
-        {[{ id: 'all', name: 'All projects' }, ...model.projects].map((p, i) => {
+        {[{ id: 'all', name: 'All projects', found: false }, ...model.projects].map((p, i) => {
           const cs = live.filter((c) => c.projectId === p.id);
           const q = cs.filter((c) => model.needsYou(c)).length;
           return (
-            <button key={p.id} className="tab" role="tab" aria-selected={view === p.id} title={i < 9 ? `${p.name} (⌘${i + 1})` : p.name} onClick={() => props.onGo(p.id)}>
+            <button key={p.id} className={p.found ? 'tab found' : 'tab'} role="tab" aria-selected={view === p.id} title={`${p.name}${i < 9 ? ` (⌘${i + 1})` : ''}${p.found ? ': here while a chat is open in its folder' : ''}`} onClick={() => props.onGo(p.id)}>
               {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : cs.length ? 'done' : '')} />}
               {p.name}
               {q > 0 && (
@@ -141,11 +141,11 @@ export function TopBar(props: {
           </button>
           {menu === 'new' && (
             <div className="menu" role="menu" aria-label="New">
-              <button type="button" role="menuitem" disabled={!model.projects.length} onClick={act(props.onNew)}>
+              <button type="button" role="menuitem" disabled={!model.ownProjects.length} onClick={act(props.onNew)}>
                 <span>New chat</span>
                 <kbd>⌘N</kbd>
               </button>
-              <button type="button" role="menuitem" disabled={!model.projects.length} onClick={act(props.onNewTask)}>
+              <button type="button" role="menuitem" disabled={!model.ownProjects.length} onClick={act(props.onNewTask)}>
                 <span>New task</span>
               </button>
               <button type="button" role="menuitem" onClick={act(props.onNewProject)}>

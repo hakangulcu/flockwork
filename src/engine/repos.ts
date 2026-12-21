@@ -44,6 +44,8 @@ const TEMP_FOLDERS = ['/tmp', '/private', '/var'];
 const CHATS_WAIT_MS = 5_000; // an account that takes longer to list its chats is left out
 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
+// Not in the user's own home: a home can lie in such a folder.
+export const inTempFolder = (dir: string, home: string): boolean => !inside(dir, home) && TEMP_FOLDERS.some((t) => inside(dir, t));
 const exists = (p: string) => fs.lstat(p).then(() => true, () => false);
 
 // The git repositories on this Mac, the one used last first: the folders the CLIs' chats ran in, the projects' own, and
@@ -60,7 +62,7 @@ export async function findRepos(from: {
   const worktrees = await fs.realpath(from.worktrees).catch(() => from.worktrees);
   // Not the user's own repositories: what this and other apps keep for themselves, and temporary folders.
   const kept = [worktrees, path.join(home, '.orchestrator'), path.join(home, 'Library')];
-  const left = (dir: string) => kept.some((k) => inside(dir, k)) || (!inside(dir, home) && TEMP_FOLDERS.some((t) => inside(dir, t)));
+  const left = (dir: string) => kept.some((k) => inside(dir, k)) || inTempFolder(dir, home);
 
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never[]>((resolve) => (timer = setTimeout(resolve, from.waitMs ?? CHATS_WAIT_MS, [])));

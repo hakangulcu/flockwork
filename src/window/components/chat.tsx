@@ -7,7 +7,7 @@ import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type F
 import { onlyAnswers } from '../../shared/ranks';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, accountBlocked, alternateModel, effectiveRules, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
+import { Model, accountBlocked, alternateModel, asksThere, clock, effectiveRules, foundPlace, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
@@ -135,6 +135,7 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
   const short = useShort();
   const [open, setOpen] = useSession('about', false);
   const pct = model.ctxPct(c);
+  if (c.found) return null; // nothing of it can be set here
   return (
     <>
       {short && (
@@ -290,7 +291,24 @@ async function readImage(file: File): Promise<Pasted> {
   return { mimeType: type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' };
 }
 
-export function Composer(props: {
+// In place of the text box of a chat that the app only shows.
+function OnlyShown({ model, c }: { model: Model; c: Chat }) {
+  const pct = model.ctxPct(c);
+  return (
+    <div className="say">
+      <b>{c.closedAt ? `Closed in ${foundPlace(c)} at ${clock(c.closedAt)}` : `Open in ${foundPlace(c)}`}</b>
+      <p>
+        {[c.closedAt ? 'Open it there again to go on.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+      </p>
+    </div>
+  );
+}
+
+export function Composer(props: ComposerProps) {
+  return props.c.found ? <OnlyShown model={props.model} c={props.c} /> : <TextBox {...props} />;
+}
+
+interface ComposerProps {
   model: Model;
   c: Chat;
   run: Run;
@@ -302,7 +320,9 @@ export function Composer(props: {
   term?: boolean; // the prompt of the terminal
   onApp(what: 'new' | 'resume', c: Chat): void; // "/new" and "/resume": the app's dialogs
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
-}) {
+}
+
+function TextBox(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
   const [draft, setDraft] = useSession(`composer:${c.id}`, '');
   const [images, setImages] = useState<Pasted[]>([]);

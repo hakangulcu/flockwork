@@ -53,7 +53,7 @@ export function ChatView(props: {
       }),
     [],
   );
-  const stoppable = !c.openElsewhere && c.state !== 'stopped' && c.state !== 'crashed';
+  const stoppable = !c.openElsewhere && !c.found && c.state !== 'stopped' && c.state !== 'crashed';
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
@@ -163,7 +163,7 @@ export function ChatView(props: {
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
-      {c.openElsewhere && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />

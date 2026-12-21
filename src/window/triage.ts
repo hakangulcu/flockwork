@@ -1,7 +1,7 @@
 // Pure helpers for the "Needs you" triage queue: keeps row order stable while
 // chats arrive or leave so nothing jumps under the mouse.
 import type { Chat, Id } from '../shared/protocol';
-import { Model, awaitsAnswer, isQuiet, restsOnYou, wantsTo } from './model';
+import { Model, asksThere, awaitsAnswer, foundPlace, isQuiet, restsOnYou, wantsTo } from './model';
 
 // Initial ordering when the popover opens: active prompts first, then other waiting/quiet/trouble chats.
 export function needsRank(model: Model, c: Chat): number {
@@ -54,6 +54,7 @@ export function needsDetail(model: Model, c: Chat): {
     }
     return { headline: 'Asked you', body: ask.raw ?? 'Open the chat to answer.', pending: null, questions: [] };
   }
+  if (asksThere(c)) return { headline: 'Asks you something', body: `Answer it in ${foundPlace(c, 'its')}.`, pending: null, questions: [] };
   if (c.screenWaits) return { headline: 'Waiting on its screen', body: c.screenWaits, pending: null, questions: [] };
   if (c.needs?.length) {
     return {

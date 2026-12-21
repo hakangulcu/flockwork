@@ -64,6 +64,18 @@ describe('reduce', () => {
     expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length);
   });
 
+  it('takes a found chat that left off the map, and what found chats wrote before is not live news', () => {
+    const s0 = apply(start(), { type: 'message', message: msg('n1', '2026-12-17T12:01:00Z') });
+    const chat = { ...app(s0).chats[0]!, found: 'terminal' as const, leftAt: '2026-12-17T12:00:00Z' };
+    const left = reduce(s0, { type: 'chat', chat });
+    expect([app(left).chats, app(left).removedChats].map((l) => l.some((c) => c.id === chat.id))).toEqual([false, true]);
+    const back = reduce(left, { type: 'chat', chat: { ...chat, leftAt: null } });
+    expect([app(back).chats, app(back).removedChats].map((l) => l.some((c) => c.id === chat.id))).toEqual([true, false]);
+    const past = reduce(s0, { type: 'message', message: msg('p1', '2026-12-17T11:59:00Z') });
+    expect(app(past).messages.some((m) => m.id === 'p1')).toBe(true);
+    expect(past.liveMessageId).toBe('n1');
+  });
+
   it('ignores an update to a message older than the ones it keeps: not added, not live, not counted', () => {
     const s0 = start();
     expect(app(s0).messagesHidden).toBeGreaterThan(0);
