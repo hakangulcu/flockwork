@@ -855,7 +855,7 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
         </div>
         <div className="d">
           <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
-          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${model.does(c)}` : model.does(c)}</span>
+          <span title={info.doing}>{c.found && !asksThere(c) ? [c.closedAt ? `Closed at ${clock(c.closedAt)}` : `In ${foundPlace(c)}`, model.does(c)].filter(Boolean).join(' · ') : model.does(c)}</span>
           {c.found && (
             <button className="mini" title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `Still open in ${foundPlace(c)}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
               Continue here{c.closedAt ? '' : '…'}

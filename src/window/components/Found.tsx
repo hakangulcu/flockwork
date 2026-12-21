@@ -52,7 +52,7 @@ export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: 
       ) : (
         <>
           <p>
-            <b>Still open in {foundPlace(c)}</b>, and so is its real screen. To go on here, close it there first{copies ? ', or go on in a copy' : ''}.{reads}
+            <b>Still open in {foundPlace(c)}</b>, with its real screen. To go on here, close it there first{copies ? ', or go on in a copy' : ''}.{reads}
           </p>
           <button className="btn main" disabled={goOn.busy} onClick={() => goOn.onWait(true)}>
             Continue here once closed
@@ -132,7 +132,7 @@ const agoText = (iso: string, now: number) => (ago(iso, now) === 'now' ? 'just n
 export function FirstStart({ chats, onGuide, onDismiss }: { chats: Chat[]; onGuide(): void; onDismiss(): void }) {
   const accounts = new Set(chats.map((c) => c.accountId)).size;
   return (
-    <div className="first" role="status">
+    <div className="found-line" role="status">
       <span>
         Found {chatsText(chats.length)} on {accounts} {accounts === 1 ? 'account' : 'accounts'}.
       </span>

@@ -636,8 +636,7 @@ export function Tree(props: {
           )}
         </>
       )}
-      <h3>Closed</h3>
-      <button className={'tr' + (props.history ? ' on' : '')} data-tree-row="" data-tree-id="history" title="Chats that were open on this Mac and are closed now" onClick={props.onHistory}>
+      <button className={'tr hist-row' + (props.history ? ' on' : '')} data-tree-row="" data-tree-id="history" title="Chats that were open on this Mac and are closed now" onClick={props.onHistory}>
         <span className="n">History</span>
         <span className="q">{chatsText(model.history(view).reduce((n, g) => n + g.chats.length, 0))}</span>
       </button>
