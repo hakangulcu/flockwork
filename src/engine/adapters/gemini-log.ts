@@ -339,7 +339,7 @@ export async function firstGeminiPrompt(brain: string, sessionId: string): Promi
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
     const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
     const { userPrompts } = parseGeminiLines(lines, sessionId, { lastAt: new Date(0).toISOString(), inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] }, 'replace');
-    return userPrompts[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null;
+    return userPrompts[0]?.trim().replace(/[^\S\n]+/g, ' ').replace(/\s*\n\s*/g, '\n').slice(0, 200) ?? null;
   } finally {
     await handle.close();
   }

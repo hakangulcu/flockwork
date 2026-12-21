@@ -134,7 +134,6 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
 export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
   const short = useShort();
   const [open, setOpen] = useSession('about', false);
-  const pct = model.ctxPct(c);
   if (c.found) return null; // nothing of it can be set here
   return (
     <>
@@ -142,7 +141,7 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
         <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="chev">{open ? '▾' : '▸'}</span>
           <span>
-            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), model.ctxText(c)].filter(Boolean).join(' · ')}
           </span>
           <span>Settings</span>
         </button>
@@ -293,12 +292,11 @@ async function readImage(file: File): Promise<Pasted> {
 
 // In place of the text box of a chat that the app only shows.
 function OnlyShown({ model, c }: { model: Model; c: Chat }) {
-  const pct = model.ctxPct(c);
   return (
     <div className="say">
       <b>{c.closedAt ? `Closed in ${foundPlace(c)} at ${clock(c.closedAt)}` : `Open in ${foundPlace(c)}`}</b>
       <p>
-        {[c.closedAt ? 'Open it there again to go on.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+        {[c.closedAt ? 'Open it there again to go on.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(' · ')}
       </p>
     </div>
   );

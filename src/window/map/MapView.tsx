@@ -6,7 +6,7 @@ import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, alternateModel, asksThere, foundPlace, inputText, modelLimitLabel, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
+import { Model, alternateModel, asksThere, foundPlace, inputText, modelLimitLabel, jobsText, shortPath, taskRun, tok, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AgentTray } from './AgentTray';
@@ -163,10 +163,16 @@ export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number 
   return (
     <div className={'ctx' + (warn ? ' full' : '')} title={ctxTitle}>
       <span>Context</span>
-      <u>
-        <i style={{ width: `${pct ?? 0}%` }} />
-      </u>
-      <span>{pct == null ? '?' : `${pct}%`}</span>
+      {pct == null && c.contextTokens ? (
+        <span style={{ flex: 1 }}>{tok(c.contextTokens)}</span>
+      ) : (
+        <>
+          <u>
+            <i style={{ width: `${pct ?? 0}%` }} />
+          </u>
+          <span>{pct == null ? '?' : `${pct}%`}</span>
+        </>
+      )}
       <span>{jobsText(jobs)}</span>
       {heat && (
         <span

@@ -133,7 +133,7 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
+import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { ChatFinder } from './finder.js';
@@ -550,6 +550,7 @@ export class Engine {
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private showOpenChats: boolean;
+  private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   private readonly loopMessages: number;
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
   private readonly localActive = new Map<Id, Set<Id>>();
@@ -654,6 +655,7 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
+    this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
     this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
     this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
@@ -740,7 +742,8 @@ export class Engine {
         },
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries, model) => {
-          if (chat.found && model && this.setFoundModel(chat, model)) this.saveChat(chat);
+          const other = !!chat.found && !!model && this.setFoundModel(chat, model);
+          if (this.windowFromOthers(chat) || other) this.saveChat(chat);
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
         },
@@ -1686,13 +1689,38 @@ export class Engine {
         changed = true;
       }
     }
-    // The app found these before it knew.
-    for (const c of this.chats.values()) {
-      if (!c.found || c.contextWindow || c.accountId !== account.id) continue;
-      c.contextWindow = contextWindowOf(account, c.model);
-      if (c.contextWindow) this.saveChat(c);
-    }
+    for (const c of this.chats.values()) if (this.windowFromOthers(c)) this.saveChat(c);
     return changed;
+  }
+
+  // A turn or a screen of the app said how large the context of the chat's model is.
+  private reportedWindow(chat: Chat, size: number): void {
+    chat.contextWindow = size;
+    const account = this.accountOf(chat);
+    const key = account.provider === 'local' ? null : modelKey(account, chat.model);
+    if (key && this.contextWindows[key] !== size) {
+      this.contextWindows[key] = size;
+      this.store.putSetting('contextWindows', JSON.stringify(this.contextWindows));
+    }
+    if (this.fillContextWindows(account, chat.model, size)) this.emit({ type: 'account', account });
+  }
+
+  // The files of a chat outside the app do not say it: what the chats of the app reported of its model counts, but not for
+  // one that has held more than that. True: it changed.
+  private windowFromOthers(chat: Chat): boolean {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || !(chat.found || chat.openElsewhere)) return false;
+    let size = contextWindowOf(account, chat.model, this.contextWindows) ?? (chat.found ? null : chat.contextWindow);
+    if (size) {
+      const key = `held:${chat.id}`;
+      const before = Number(this.store.setting(key) ?? 0);
+      const held = Math.max(before, chat.contextTokens ?? 0);
+      if (held > size) size = null;
+      if (!size && held > before) this.store.putSetting(key, String(held));
+    }
+    if (chat.contextWindow === size) return false;
+    chat.contextWindow = size;
+    return true;
   }
 
   snapshot(): AppState {
@@ -2912,11 +2940,7 @@ export class Engine {
       const at = this.now();
       chat.lastTurnAt = new Date(at).toISOString();
       if (contextTokens != null) chat.contextTokens = contextTokens;
-      if (contextWindow != null) {
-        chat.contextWindow = contextWindow;
-        const account = this.accountOf(chat);
-        if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
-      }
+      if (contextWindow != null) this.reportedWindow(chat, contextWindow);
       if (!(!hit.resetsAt && this.limitReads.has(chat.accountId))) this.scheduleLimitsRefresh(chat.accountId);
       const activeJobs = r.jobs.filter((j) => j.active);
       for (const j of activeJobs) j.active = false;
@@ -2961,11 +2985,7 @@ export class Engine {
     chat.lastTurnAt = new Date(at).toISOString();
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
     if (contextTokens != null) chat.contextTokens = contextTokens;
-    if (contextWindow != null) {
-      chat.contextWindow = contextWindow;
-      const account = this.accountOf(chat);
-      if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
-    }
+    if (contextWindow != null) this.reportedWindow(chat, contextWindow);
     const localCtx = this.localContextState(chat);
     if (localCtx && localCtx.pct >= LOCAL_CONTEXT_WARN_PCT) {
       if (!r.contextWarned75) {
@@ -7893,6 +7913,7 @@ export class Engine {
       if (listed.untitled) this.store.putSetting(`untitled:${chat.id}`, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
+      this.windowFromOthers(chat);
       chat.lastTurnAt = transcript?.entries.at(-1)?.at ?? null;
       this.saveChat(chat);
       this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
@@ -7922,7 +7943,7 @@ export class Engine {
     if (!listed || listed.untitled || !chat.found || !this.chats.has(chat.id)) return;
     this.store.putSetting(key, '');
     if (chat.name !== given) return;
-    chat.name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId)), chat);
+    chat.name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
     chat.card = defaultImportedCard(listed, null);
     this.saveChat(chat);
   }
@@ -7957,7 +7978,7 @@ export class Engine {
     const listed = account?.provider === 'gemini' ? resolveImportedModel(account, raw) : null; // agy's names hold the level
     const { model, effort } = listed && !listed.note ? listed : { model: raw, effort: null };
     if (chat.model === model && chat.effort === effort) return false;
-    Object.assign(chat, { model, effort, contextWindow: account ? contextWindowOf(account, model) : null });
+    Object.assign(chat, { model, effort });
     return true;
   }
 
@@ -9387,6 +9408,7 @@ export class Engine {
       }
       if (!brief) {
         chat.contextTokens = transcript?.contextTokens ?? null;
+        this.windowFromOthers(chat);
         this.saveChat(chat);
       }
       this.store.atomic(() => {
