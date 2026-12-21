@@ -170,7 +170,7 @@ const Needs = memo(function Needs({ cards, room, act }: { cards: NeedCard[]; roo
   const [over, setOver] = useState(false);
   const [writing, setWriting] = useState(false);
   const [wide, setWide] = useState<Id | null>(null); // the card that shows a whole question or command
-  const was = useRef<Slots>({ slots: [], rest: [], folded: false });
+  const was = useRef<Slots>({ slots: [], rest: [], folded: false, all: false });
   const place = placeCards(was.current, cards.map((c) => c.id), room, all, over || writing);
   useLayoutEffect(() => {
     was.current = place;

@@ -33,14 +33,18 @@ export function useLookedAt(now: number, fixed?: string): string {
       });
     const front = () => save((l) => ({ since: lookedAt(l, Date.now()), left: null }));
     const back = () => save((l) => (l.left ? l : { ...l, left: new Date().toISOString() }));
+    // Hidden without a blur: a locked screen, or another window over all of it.
+    const seen = () => (document.visibilityState === 'hidden' ? back() : document.hasFocus() && front());
     if (document.hasFocus()) front();
     addEventListener('focus', front);
     addEventListener('blur', back);
     addEventListener('pagehide', back);
+    document.addEventListener('visibilitychange', seen);
     return () => {
       removeEventListener('focus', front);
       removeEventListener('blur', back);
       removeEventListener('pagehide', back);
+      document.removeEventListener('visibilitychange', seen);
     };
   }, [fixed]);
   return fixed ?? lookedAt(look, now);

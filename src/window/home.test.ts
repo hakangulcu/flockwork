@@ -63,21 +63,22 @@ describe('needs you', () => {
 });
 
 describe('the places of the cards', () => {
-  const start: Slots = { slots: [], rest: [], folded: false };
+  const start: Slots = { slots: [], rest: [], folded: false, all: false };
   it('fold what does not fit into the last one', () => {
-    expect(placeCards(start, ['a', 'b', 'c', 'd'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false });
-    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true });
+    expect(placeCards(start, ['a', 'b', 'c', 'd'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false, all: false });
+    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true, all: false });
     expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, true, false).slots).toHaveLength(5);
   });
 
   it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
     const full = placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false);
     const held = placeCards(full, ['e', 'c', 'x', 'a', 'd'], 4, false, true);
-    expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['e', 'x', 'd'], folded: true });
+    expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['e', 'x', 'd'], folded: true, all: false });
     expect(placeCards(held, ['e', 'c', 'x', 'a', 'd'], 4, false, false).slots).toEqual(['e', 'c', 'x']);
     // With room for it, a new one goes to the free place at the end; without, it waits, and no card turns into the list.
     const three = placeCards(start, ['a', 'b', 'c'], 4, false, false);
-    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c', 'x'], rest: ['y'], folded: false });
+    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c', 'x'], rest: ['y'], folded: false, all: false });
+    expect(placeCards(held, ['a', 'c', 'd', 'e', 'x'], 4, true, true).slots).toHaveLength(5); // the user's own click on Show all
   });
 });
 

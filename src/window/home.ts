@@ -157,18 +157,19 @@ export interface Slots {
   slots: (Id | null)[];
   rest: Id[];
   folded: boolean; // the last place lists the rest
+  all: boolean; // the user asked for all of them
 }
 
 export function placeCards(was: Slots, ids: readonly Id[], room: number, all: boolean, held: boolean): Slots {
-  if (!held || !was.slots.length) {
+  if (!held || !was.slots.length || was.all !== all) {
     const folded = !all && ids.length > room;
     const slots = folded ? ids.slice(0, room - 1) : [...ids];
-    return { slots, rest: folded ? ids.slice(room - 1) : [], folded };
+    return { slots, rest: folded ? ids.slice(room - 1) : [], folded, all };
   }
   const slots = was.slots.map((id) => (id && ids.includes(id) ? id : null));
   const others = ids.filter((id) => !slots.includes(id));
   if (!was.folded) while (others.length && (all || slots.length < room)) slots.push(others.shift()!);
-  return { slots, rest: others, folded: was.folded };
+  return { slots, rest: others, folded: was.folded, all };
 }
 
 /* ---------- at work ---------- */

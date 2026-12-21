@@ -7,7 +7,7 @@ import { Home, type HomeAct } from './components/Home';
 import { Bare, TopBar, type Page } from './components/TopBar';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
-import { FirstStart, type GoOn } from './components/Found';
+import { type GoOn } from './components/Found';
 import { Log } from './components/messages';
 import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
@@ -713,8 +713,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
-  // Until the user has a project or closes the line.
-  const firstFound = model.app.setup && !model.app.setup.completedAt && !model.ownProjects.length ? model.chats.filter((c) => c.found) : [];
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
   const emptyProject =
     view !== 'all' &&
@@ -914,7 +912,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         )}
         {/* The map stays mounted under the full view, so coming back finds it as it was. */}
         {page === 'map' && <div className="mid" hidden={!!fullChat}>
-          {firstFound.length > 0 && <FirstStart chats={firstFound} onGuide={() => setGuideOpen(true)} onDismiss={() => void run({ type: 'complete_setup', skipped: true }).catch(() => {})} />}
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}

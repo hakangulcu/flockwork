@@ -1,5 +1,5 @@
-// The chats that the app shows because they were open on this Mac (Chat.found): how one goes on here, the list of the
-// closed ones, and what the window says on the first start.
+// The chats that the app shows because they were open on this Mac (Chat.found): how one goes on here, and the list of
+// the closed ones.
 import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
@@ -147,21 +147,3 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
 }
 
 const agoText = (iso: string, now: number) => (ago(iso, now) === 'now' ? 'just now' : `${ago(iso, now)} ago`);
-
-// On the first start, above the map: what the app found, and the guided setup for who wants it.
-export function FirstStart({ chats, onGuide, onDismiss }: { chats: Chat[]; onGuide(): void; onDismiss(): void }) {
-  const accounts = new Set(chats.map((c) => c.accountId)).size;
-  return (
-    <div className="found-line" role="status">
-      <span>
-        Found {chatsText(chats.length)} on {accounts} {accounts === 1 ? 'account' : 'accounts'}.
-      </span>
-      <button className="mini" title="Sign in to more accounts and choose what they share. Nothing changes before you apply it." onClick={onGuide}>
-        Guided setup
-      </button>
-      <button className="x" aria-label="Dismiss" title="The guided setup stays in Setup" onClick={onDismiss}>
-        ×
-      </button>
-    </div>
-  );
-}
