@@ -1,6 +1,7 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { startsOnScreen } from '../../shared/screen';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
@@ -961,7 +962,20 @@ export class DemoEngine implements Connection {
         } else if (!sessions && prev?.sessions.on) {
           ops.push({ kind: 'unlink', path: `${folder}/sessions`, target: `${primary}/sessions`, item: 'sessions', capability: 'sessions', unclaimed: prev.sessions.linkedAlready, label: prev.sessions.linkedAlready ? `Remove link ${folder}/sessions (linked already)` : `Remove link ${folder}/sessions` });
         }
-      } else if (isSecondary && provider === 'gemini') {
+      }
+      const rule = prev?.otherChats;
+      if (provider === 'claude' && rule?.status === 'own' && t.choices.otherChats !== undefined && t.choices.otherChats !== rule.on) {
+        const on = t.choices.otherChats;
+        ops.push({
+          kind: 'rule_block',
+          path: rule.file,
+          on,
+          capability: 'otherChats',
+          text: OTHER_CHATS_RULE_BLOCK,
+          label: on ? `Add the "My other chats" rule to ${rule.file}` : `Remove the "My other chats" rule from ${rule.file} (only its marked lines)`,
+        });
+      }
+      if (isSecondary && provider === 'gemini') {
         if (isNew) {
           ops.push({ kind: 'write', path: `${folder}/.zshenv`, key: '.zshenv', capability: 'always', label: `Write ${folder}/.zshenv` });
         }
@@ -1015,7 +1029,14 @@ export class DemoEngine implements Connection {
         configDir: isSecondary ? folder : null,
         folder,
         isNew,
-        choices: { settings, tools, sessions, separate, handover: separate ? false : t.choices.handover },
+        choices: {
+          settings,
+          tools,
+          sessions,
+          separate,
+          handover: separate ? false : t.choices.handover,
+          ...(t.choices.otherChats !== undefined ? { otherChats: t.choices.otherChats } : {}),
+        },
         fingerprint: `demo-${existing?.id ?? name}-${ops.length}`,
         ops,
         warnings: [],
@@ -1068,6 +1089,9 @@ export class DemoEngine implements Connection {
         settings: { on: !separate && plan.choices.settings, linkedAlready: false },
         tools: { on: !separate && plan.choices.tools, linkedAlready: false },
         sessions: { on: !separate && plan.provider === 'claude' && plan.choices.sessions, linkedAlready: false },
+        ...(prev?.otherChats
+          ? { otherChats: { ...prev.otherChats, on: prev.otherChats.status === 'own' ? plan.choices.otherChats ?? prev.otherChats.on : prev.otherChats.on } }
+          : {}),
         separate,
         group: separate ? `separate:${id}` : 'default',
         decidedAt: now,

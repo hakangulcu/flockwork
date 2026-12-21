@@ -13,6 +13,7 @@ import type {
   SharingPlan,
   SharingPlanTarget,
 } from '../../shared/protocol';
+import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
 import { Model, shortPath } from '../model';
 import { AccountSignInRow, AddAccountForm, AddLocalAccountForm } from './accounts';
@@ -34,6 +35,7 @@ const CAPABILITY_LABEL: Record<SharingCapability, string> = {
   sessions: 'Terminal Claude sessions seeing each other',
   chatsCrossAccount: 'Chats talking across accounts',
   handover: 'Move chats at a limit',
+  otherChats: 'Terminal Claude chats work for each other',
 };
 
 function defaultFolderFor(provider: Provider, name: string): string {
@@ -64,7 +66,54 @@ function initialChoicesForAccount(a: Account, model: Model): AccountSharingChoic
     sessions: !separate && isSecondary && a.provider === 'claude' ? (s ? s.sessions.on : false) : false,
     separate,
     ...(isLocal ? {} : { handover: !separate && appHandoverIncludes(model, a.id) }),
+    ...(a.provider === 'claude' ? { otherChats: s?.otherChats?.on === true } : {}),
   };
+}
+
+// The opt-in that writes the marked "My other chats" rule into the account's own CLAUDE.md, with its full text.
+function OtherChatsOption({
+  state,
+  isSecondary,
+  settingsOn,
+  checked,
+  onChange,
+  strong,
+}: {
+  state: AccountSharingState['otherChats'];
+  isSecondary: boolean;
+  settingsOn: boolean;
+  checked: boolean;
+  onChange(on: boolean): void;
+  strong: boolean;
+}) {
+  const fromPrimary = state?.status === 'from_primary' || (isSecondary && settingsOn);
+  const blocked = fromPrimary || state?.status === 'user_rule' || state?.status === 'unreadable';
+  const file = state?.file ?? 'CLAUDE.md';
+  const title = 'Terminal Claude chats work for each other';
+  return (
+    <label className="sg-chk">
+      <input type="checkbox" disabled={!state || blocked} checked={!fromPrimary && checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        {strong ? <strong>{title}</strong> : title}
+        {state?.status === 'user_rule' && <span className="sg-badge">You have your own rule</span>}
+        <small className="note">
+          {fromPrimary
+            ? `Comes from ~/.claude/CLAUDE.md with Settings and rules: set it on the main Claude account.`
+            : state?.status === 'unreadable'
+              ? `${state.message ?? `Cannot read ${file}.`} Left as it is.`
+              : state?.status === 'user_rule'
+                ? `${file} already has a "## My other chats" heading, so nothing is written.`
+                : `Adds a marked "My other chats" rule to ${file}: a terminal Claude chat does read-only work another of your chats asks for, without asking you, and still asks you for anything else. Unticking removes exactly that block. Terminal chats that are already open read it only after they restart.`}
+        </small>
+        {!blocked && (
+          <details>
+            <summary>Show the full text</summary>
+            <pre className="sg-rule-text">{OTHER_CHATS_RULE_BLOCK}</pre>
+          </details>
+        )}
+      </span>
+    </label>
+  );
 }
 
 function initialChoicesForQueued(): AccountSharingChoices {
@@ -101,6 +150,7 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
               {p.ops.map((op, i) => (
                 <li key={i} className={`sg-op sg-op-${op.kind}`}>
                   {op.label}
+                  {op.kind === 'rule_block' && op.on && <pre className="sg-rule-text">{op.text}</pre>}
                 </li>
               ))}
             </ul>
@@ -613,6 +663,19 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                         </label>
                       </div>
                     )}
+
+                    {item.provider === 'claude' && !item.isQueued && (
+                      <div className="sg-opts" style={{ marginTop: 6 }}>
+                        <OtherChatsOption
+                          state={item.sharing?.otherChats}
+                          isSecondary={item.isSecondary}
+                          settingsOn={!c.separate && c.settings}
+                          checked={c.otherChats === true}
+                          onChange={(on) => setChoice(item.key, { otherChats: on })}
+                          strong
+                        />
+                      </div>
+                    )}
                   </section>
                 );
               })}
@@ -703,6 +766,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     sharing?.settings.on,
     sharing?.tools.on,
     sharing?.sessions.on,
+    sharing?.otherChats?.on,
     sharing?.separate,
     sharing?.decidedAt,
   ]);
@@ -714,6 +778,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     choices.tools !== current.tools ||
     choices.sessions !== current.sessions ||
     (choices.handover ?? false) !== (current.handover ?? false) ||
+    (choices.otherChats ?? false) !== (current.otherChats ?? false) ||
     sharing?.needsReview === true ||
     (sharing?.unansweredCapabilities.length ?? 0) > 0;
 
@@ -863,6 +928,19 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
               <small className="note">Continue a limited chat on another ticked account.</small>
             </span>
           </label>
+        </div>
+      )}
+
+      {a.provider === 'claude' && (
+        <div className="sg-opts" style={{ marginTop: 4 }}>
+          <OtherChatsOption
+            state={sharing?.otherChats}
+            isSecondary={isSecondary}
+            settingsOn={!choices.separate && choices.settings}
+            checked={choices.otherChats === true}
+            onChange={(on) => update({ otherChats: on })}
+            strong={false}
+          />
         </div>
       )}
 

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SharingCapability } from '../shared/protocol.js';
 import { loadAccountEntries, unusableAccountFolders } from './accounts.js';
 import { syncSecondaryGeminiConfig, writeManagedManifest } from './adapters/gemini-common.js';
+import { OTHER_CHATS_RULE_BLOCK } from '../shared/other-chats-rule.js';
 import {
   APP_VERSION,
   applySharing,
@@ -686,5 +687,82 @@ describe('sharing planner, writer, undo and recovery', () => {
     expect(applySharing(planSharing(account, choices, home), home).ok).toBe(true);
     const undo = planSharing(account, { ...choices, settings: false }, home);
     expect(undo.ops).toContainEqual(expect.objectContaining({ kind: 'unlink', unclaimed: true, label: expect.stringContaining('(linked already)') }));
+  });
+});
+
+describe('"My other chats" rule in a Claude account\'s CLAUDE.md', () => {
+  const choices = (otherChats: boolean, settings = false) => ({ settings, tools: false, sessions: false, separate: false, otherChats });
+
+  it('writes the block once, changes nothing on a second apply, and on untick removes only the block', () => {
+    const home = makeHome();
+    const md = path.join(home, '.claude', 'CLAUDE.md');
+    fs.mkdirSync(path.dirname(md), { recursive: true });
+    const mine = '# My rules\n\n- be short\n';
+    fs.writeFileSync(md, mine);
+    const main = { id: 'c-main', name: 'Claude', provider: 'claude' as const, configDir: null };
+
+    const plan = planSharing(main, choices(true), home);
+    expect(plan.ops).toEqual([expect.objectContaining({ kind: 'rule_block', on: true, path: md, text: OTHER_CHATS_RULE_BLOCK })]);
+    expect(fs.readFileSync(md, 'utf8')).toBe(mine); // the preview writes nothing
+    expect(applySharing(plan, home).ok).toBe(true);
+    expect(fs.readFileSync(md, 'utf8')).toBe(`${mine}\n${OTHER_CHATS_RULE_BLOCK}`);
+    expect(inspectAccountSharing(main, home, undefined, null).otherChats).toMatchObject({ on: true, status: 'own', file: '~/.claude/CLAUDE.md' });
+
+    const again = planSharing(main, choices(true), home);
+    expect(again.ops).toEqual([]);
+    expect(applySharing(again, home).ok).toBe(true);
+    expect(fs.readFileSync(md, 'utf8')).toBe(`${mine}\n${OTHER_CHATS_RULE_BLOCK}`);
+
+    // The user writes more after the block; turning it off takes out the block and nothing else.
+    const after = '\n## Later\nkeep me\n';
+    fs.appendFileSync(md, after);
+    const off = planSharing(main, choices(false), home);
+    expect(off.ops).toEqual([expect.objectContaining({ kind: 'rule_block', on: false })]);
+    expect(applySharing(off, home).ok).toBe(true);
+    expect(fs.readFileSync(md, 'utf8')).toBe(mine + after);
+    expect(inspectAccountSharing(main, home, undefined, null).otherChats?.on).toBe(false);
+
+    const store = recordAccountConsent(emptyConsentStore(), main, home, choices(true), true, '2026-12-21T10:00:00Z');
+    const record = Object.values(parseSharingConsent(serializeSharingConsent(store)).accounts)[0]!;
+    expect(record.choices.otherChats).toBe(true);
+    expect(record.decidedItems).toContain('otherChats');
+  });
+
+  it('writes a symlinked CLAUDE.md at its target, takes it from the main folder when linked there, and leaves the user\'s own rule alone', () => {
+    const home = makeHome();
+    const kit = path.join(home, 'code', 'kit', 'CLAUDE.md');
+    fs.mkdirSync(path.dirname(kit), { recursive: true });
+    fs.writeFileSync(kit, '# Kit\n');
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Main\n');
+    const work = path.join(home, '.claude-work');
+    fs.mkdirSync(work, { recursive: true });
+    fs.symlinkSync(kit, path.join(work, 'CLAUDE.md'));
+    const acc = { id: 'c-work', name: 'Work', provider: 'claude' as const, configDir: work };
+
+    const plan = planSharing(acc, choices(true), home);
+    expect(plan.ops).toEqual([expect.objectContaining({ kind: 'rule_block', path: fs.realpathSync(kit), label: 'Add the "My other chats" rule to ~/code/kit/CLAUDE.md' })]);
+    expect(applySharing(plan, home).ok).toBe(true);
+    expect(fs.lstatSync(path.join(work, 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(kit, 'utf8')).toBe(`# Kit\n\n${OTHER_CHATS_RULE_BLOCK}`);
+
+    // Linked to ~/.claude/CLAUDE.md through "Settings and rules": the rule comes from there, nothing is written here.
+    const personal = path.join(home, '.claude-personal');
+    fs.mkdirSync(personal, { recursive: true });
+    fs.symlinkSync(path.join(home, '.claude', 'CLAUDE.md'), path.join(personal, 'CLAUDE.md'));
+    const pAcc = { id: 'c-p', name: 'Personal', provider: 'claude' as const, configDir: personal };
+    expect(inspectAccountSharing(pAcc, home, undefined, null).otherChats).toMatchObject({ status: 'from_primary', file: '~/.claude/CLAUDE.md' });
+    expect(planSharing(pAcc, choices(true, true), home).ops).toEqual([]);
+
+    // The user's own "## My other chats": nothing is written, and the plan says why.
+    const own = '# Main\n\n## My other chats\n- my own words\n';
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), own);
+    const main = { id: 'c-main', name: 'Claude', provider: 'claude' as const, configDir: null };
+    const ownPlan = planSharing(main, choices(true), home);
+    expect(ownPlan.ops).toEqual([]);
+    expect(ownPlan.warnings[0]?.message).toMatch(/^You have your own rule/);
+    expect(applySharing(ownPlan, home).ok).toBe(true);
+    expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe(own);
+    expect(inspectAccountSharing(main, home, undefined, null).otherChats?.status).toBe('user_rule');
   });
 });
