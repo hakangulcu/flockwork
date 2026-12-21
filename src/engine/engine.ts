@@ -333,7 +333,7 @@ interface Runtime {
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
   during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
   sentNow: Delivery[]; // what was given to the CLI during this turn
-  toldBy: Set<Id>; // the tells of other chats its turns read: the reply of the turn that ends goes back to each teller
+  toldBy: Map<Id, 'owed' | 'waits'>; // the tells its turns got, until their tellers have a reply; 'waits': a turn that got it did nothing with it, and the teller knows
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -1820,7 +1820,7 @@ export class Engine {
         jobs: [],
         during: [],
         sentNow: [],
-        toldBy: new Set(),
+        toldBy: new Map(),
         given: null,
         failed: new Set(),
         shown: new Set(),
@@ -2868,9 +2868,9 @@ export class Engine {
     }
     if (!r.interrupting) {
       this.tellsRead(r);
-      // An interrupted turn leaves them to the next one, which goes on after the interrupt.
+      // A turn that ended on a ticket has not finished what it was told: the turn that reads that answer replies.
       const end = error ? { why: `"${chat.name}" ended its turn with an error${this.onlyAnswers(chat) ? '.' : `: ${error}`}` } : { text: whole };
-      this.replyToTells(chat, r, end, new Set(answered.map((a) => a.from)));
+      if (error || !this.awaitsAnswer(r)) this.replyToTells(chat, r, end, new Set(answered.map((a) => a.from)));
     }
     r.turnEnded?.();
 
@@ -3365,6 +3365,8 @@ export class Engine {
       r.queue.unshift(...unread.filter((d) => d.from === 'user' && !d.shell));
       r.queue.push(...unread.filter((d) => d.from !== 'user' || d.shell).map((d) => ({ ...d, restored: true })));
       this.restore(target); // also what its calls held, or what it had not begun to work on
+      // The next turn may be about something else: what this one was told ends here. The caller knows.
+      this.replyToTells(target, r, { why }, new Set([caller.id]));
     };
     if (inTime && r.proc === proc) {
       // The next turn waits until the CLI has said what it had not read; if it does not say, it gets all of it again:
@@ -4869,7 +4871,7 @@ export class Engine {
     const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
     r.turnWaiters = [d, ...restored].flatMap((q) => q.waiter ?? []);
     r.given = [...restored, d].flatMap((q) => q.messageId ?? []);
-    for (const id of r.given) r.toldBy.add(id); // its tells among them are answered by the end of the turn that reads them
+    for (const id of r.given) if (!r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
     if (typed) r.sentNow = [...restored];
     const shown = (id: Id | null) => !!id && (r.shown.has(id) || !r.shown.add(id));
     for (const rec of r.turnWaiters.filter((a) => a.parked)) {
@@ -5288,9 +5290,9 @@ export class Engine {
     for (const rec of recs) this.failAsk(rec, reason);
     const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
     if (!chat) return;
-    this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
     if (!this.doneText(chat)) this.restore(chat);
     else for (const d of this.waiting(chatId)) this.undelivered(chat, d.messageId, reason);
+    this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
   }
 
   // Asks and tells to a chat whose account is at its limit are answered at once and recorded as failed.
@@ -6125,7 +6127,7 @@ export class Engine {
     this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
     if (this.sendInto(target, d)) {
-      this.runtime(target.id).toldBy.add(message.id);
+      this.runtime(target.id).toldBy.set(message.id, 'owed');
       return { text: `Delivered to "${target.name}": it is in a turn and reads your message at its next step.` };
     }
     const how = this.deliver(target, d);
@@ -6152,23 +6154,35 @@ export class Engine {
     return true;
   }
 
-  // A turn that read tells of other chats has ended: its reply goes back to each teller once, as the answer to the last tell
-  // it read from it, and wakes it as the answer to an ask would; a teller in a turn reads it at its next step. `why`: the turn
-  // gave no reply (an error, a stop, a crash, a limit), and the teller reads why. Not to a teller that got this turn's end as
-  // the answer to its ask already, nor for a tell that the chat has not read yet: the turn that reads it answers it. A tell
-  // that answers a question, or that a turn held back, has a replyTo; a reply is an answer: neither gets a reply.
-  private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, answered: ReadonlySet<Id>): void {
+  // Does a turn of this chat still follow that reads the answer to an ask of its own? Not counting a chat that gives no sign:
+  // it may hang for ever (as in finishJobs).
+  private awaitsAnswer(r: Runtime): boolean {
+    return r.queue.some((d) => d.answerTo) || r.outgoing.some((a) => !a.done && !a.call && !a.parked && !this.chats.get(a.to)?.quietSince);
+  }
+
+  // What a chat was told is over: its reply goes back to each teller once, as the answer to the last tell it read from it,
+  // and wakes it as the answer to an ask would; a teller in a turn reads it at its next step. `why`: there is no reply (an
+  // error, a stop, a crash, a limit, an interrupt), and the teller reads why, once also for a tell that the chat did nothing
+  // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way. A tell that a
+  // turn held back has a replyTo, and a reply is an answer: neither gets a reply.
+  private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, knows: ReadonlySet<Id>): void {
     const last = new Map<Id, Message>();
-    for (const id of r.toldBy) {
+    for (const [id, state] of [...r.toldBy]) {
       const m = this.store.getMessage(id);
-      if (m?.kind === 'tell' && !m.replyTo && m.status === 'delivered' && m.from !== chat.id && !answered.has(m.from)) last.set(m.from, m);
+      const waits = m?.status === 'queued';
+      if (!waits) r.toldBy.delete(id);
+      else if ('text' in end || state === 'waits') continue;
+      else r.toldBy.set(id, 'waits');
+      if (m && (waits || m.status === 'delivered') && !m.replyTo && !knows.has(m.from)) last.set(m.from, m);
     }
-    r.toldBy.clear();
     for (const tell of last.values()) {
       const teller = this.chats.get(tell.from);
       if (!teller || !this.canChatsTalk(teller.accountId, chat.accountId)) continue;
       const m = this.store.atomic(() => {
-        if (!('text' in end)) return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text: `[No reply to your message to "${chat.name}"] ${end.why}`, replyTo: tell.id, status: 'queued' });
+        if ('why' in end) {
+          const text = `[No reply to your message to "${chat.name}"] ${end.why}${tell.status === 'queued' ? ' It had not begun with your message, which waits for its next turn: do not send it again.' : ''}`;
+          return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued' });
+        }
         this.setMessageStatus(tell.id, 'answered');
         return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: end.text, replyTo: tell.id, status: 'queued' });
       });
@@ -7550,6 +7564,11 @@ export class Engine {
       tr.outgoing.push(rec);
     }
     this.updateWaiting(from.id);
+    // So do the replies to what it told its team.
+    for (const child of team) {
+      const owed = [...this.runtime(child.id).toldBy.keys()].flatMap((id) => this.store.getMessage(id) ?? []);
+      for (const m of [...owed, ...this.store.messagesTo(child.id, 'tell', 'queued')]) if (m.from === from.id && !m.replyTo) this.saveMessage({ ...m, from: to.id });
+    }
 
     // The heir goes on with the job, so it hears the merges the old master waits for. What else that needs is its own.
     const merges = (from.needs ?? []).filter((n) => n.mergeOf);
