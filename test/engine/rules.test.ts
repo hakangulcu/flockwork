@@ -2545,6 +2545,50 @@ describe('moving a chat to another account', () => {
       h = undefined!;
     });
 
+    it('never in a loop of short turns either: work in each try does not end the wait', async () => {
+      after = new Set();
+      await start(['Loop'], { 'Claude Work': FAR, 'Claude Personal': FAR }, { limitRetryMs: 60_000 });
+      const before = h.turns.length;
+      h.claude.readLimits = async () => ({ fiveHour: { usedPct: 60, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      for (const until = Date.now() + 700; Date.now() < until; await wait(5)) {
+        after.add('Loop');
+        await Promise.all(NAMES.map(read));
+      }
+      expect(h.turns.length - before).toBe(1);
+      expect(told().length).toBeLessThanOrEqual(4);
+    });
+
+    it("a cut turn goes on in front of what another chat's message brings, and the reply to a tell comes from the turn that ends it", async () => {
+      h = await startHarness({ accounts: [...TWO_CLAUDES, { ...TWO_CLAUDES[1]!, name: 'Third', configDir: '~/.claude-third' }], limitRetryMs: 60_000 });
+      await h.setup({ Boss: 'Third', Told: 'Claude Work' });
+      full = { 'Claude Work': soon(700), 'Claude Personal': FAR };
+      after = new Set(['Told']);
+      limited('Told');
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [h.account('Claude Work').id] } }) });
+      h.scripts.set('Boss', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Told', message: 'do the job' })).text : 'read'));
+      await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'go' });
+      await h.waitFor(() => h.chat('Told').state === 'account_limit', 'cut');
+      full = {};
+      const boss = () => [...turnsOf('Boss').map((t) => t.prompt), ...h.proc('Boss').sentNow].join('\n');
+      await h.waitFor(() => /\[Reply to your message\][^]*done on Claude Work/.test(boss()), 'the reply');
+      expect(boss()).toMatch(/\[No reply yet to your message to "Told"\][^]*goes on by itself/);
+
+      // It is cut again, and room on the other account comes to light only while a message of another chat moves it.
+      full = { 'Claude Work': FAR };
+      after.add('Told');
+      await h.cmd({ type: 'send', chatId: h.chat('Told').id, text: 'next job' });
+      await h.waitFor(() => h.chat('Told').state === 'account_limit', 'cut again');
+      const limits = (h.engine as unknown as { limits: Map<string, unknown> }).limits;
+      limits.set(h.account('Claude Personal').id, { accountId: h.account('Claude Personal').id, fiveHour: null, weekly: null, updatedAt: new Date(0).toISOString(), blockedUntil: FAR, blockedAt: new Date(0).toISOString() });
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: NAMES.map((n) => h.account(n).id) } }) });
+      h.claude.readLimits = async (a) => ({ fiveHour: { usedPct: a.name === 'Claude Work' ? 100 : 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      h.scripts.set('Boss', async (_p, ctx) => (await ctx.call('ask', { chat: 'Told', message: 'a question' })).text);
+      const n = doneBy('Told').length;
+      await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'ask' });
+      await h.waitFor(() => doneBy('Told').length === n + 2, 'both turns');
+      expect(doneBy('Told').slice(n)).toEqual([expect.stringMatching(/^Claude Personal: .*Continue from where you left off/s), expect.stringMatching(/a question$/)]);
+    });
+
     it('after a restart: not at the start when the reset passed meanwhile, but when it passes with the app open, also for a cut turn', async () => {
       const restart = async (meanwhile: number) => {
         const { dataDir } = h;
@@ -2861,6 +2905,36 @@ describe('moving a chat to another account', () => {
     await h.waitFor(() => h.chat('Coder').accountId !== workId, 'coder moved after merge finished');
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder' && t.result === 'went on'), 'coder goes on');
     expect(h.turns.filter((t) => t.chat === 'Coder').map((t) => t.prompt)).toEqual(['hits limit', expect.stringMatching(/hits limit$/)]);
+
+    // By what the app last knew no account has room at the end of the merge: new readings show it while the coder looks for one.
+    const at = h.chat('Coder').accountId;
+    const engine = h.engine as unknown as { limits: Map<string, unknown>; roomAgain(): void };
+    const FAR = '2099-01-01T00:00:00Z';
+    const OLD = new Date(0).toISOString();
+    h.gemini.readLimits = undefined;
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'most_weekly', accounts: [workId, personalId, gemId] } }) });
+    for (const accountId of [workId, personalId, gemId]) engine.limits.set(accountId, { accountId, fiveHour: null, weekly: null, updatedAt: OLD, blockedUntil: FAR, blockedAt: OLD });
+    engine.limits.delete(at);
+    h.scripts.set('Coder', (_p, ctx) => {
+      if (h.chat('Coder').accountId !== at) return 'went on again';
+      ctx.emit({ type: 'works' });
+      ctx.emit({ type: 'account_limit', resetsAt: FAR });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId: coder.id, text: 'cut in the turn' });
+    await h.waitFor(() => h.chat('Coder').state === 'account_limit', 'cut');
+    landing.set(taskId!, { what: 'merge', stop: new AbortController(), done: Promise.resolve() });
+    engine.roomAgain(); // as any reading during the merge does
+    const read = (ms: number) => async () => {
+      await new Promise((r) => setTimeout(r, ms));
+      return { fiveHour: { usedPct: 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } };
+    };
+    h.claude.readLimits = read(5);
+    h.gemini.readLimits = read(40);
+    landing.delete(taskId!);
+    await h.cmd({ type: 'cancel_merge', taskId: taskId! }).catch(() => {});
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder' && t.result === 'went on again'), 'its cut turn goes on');
+    expect(h.turns.filter((t) => t.chat === 'Coder').slice(3).map((t) => t.prompt)).toEqual([expect.stringContaining('Continue from where you left off')]);
   });
 
   it('recordLimits clears blockedUntil only on a reading taken after the rejection, not one started before it', async () => {
