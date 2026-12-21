@@ -9,6 +9,7 @@ import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { launchEngine, type EngineProcess } from './engine.js';
+import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 
@@ -104,6 +105,13 @@ function commit(): string {
 function main() {
   log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
   process.on('uncaughtExceptionMonitor', (e) => log(`uncaught: ${appError(e)}`)); // what happens then stays as it is
+  process.on('unhandledRejection', (e) => log(`unhandled rejection: ${appError(e)}`)); // Electron only prints a warning
+  // The GPU's process and other helpers; the window's own has its line in createWindow.
+  app.on('child-process-gone', (_e, { type, reason, exitCode, serviceName }) => {
+    if (reason !== 'clean-exit') log(`a helper process ended: ${serviceName ?? type}, ${reason} (code ${exitCode})`);
+  });
+  const run = startRun(app.getPath('userData'), log);
+  let endNotice = run.notice; // until the window has shown it
   let win: BrowserWindow | null = null;
   let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
   let connection: ConnectionInfo | null = null;
@@ -115,7 +123,7 @@ function main() {
   let quitting = false; // no restarts from here on
   let asking = false;
   let askAbort: AbortController | null = null; // closes the quit dialog
-  let noAsking = false; // a SIGTERM, logout or shutdown: quit like a confirmed Cmd+Q, without the dialog
+  let noAsking: string | null = null; // SIGTERM, logout or shutdown: quit like a confirmed Cmd+Q, without the dialog
   let stopping = false;
   let exitNow = false;
   let build: string | null = null; // the one this app runs
@@ -332,7 +340,12 @@ function main() {
     });
     win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => log(`the window's process ended: ${reason} (code ${exitCode})`));
     // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
-    win.once('show', () => Notification.isSupported());
+    win.once('show', () => {
+      Notification.isSupported();
+      if (!endNotice || !win) return;
+      void dialog.showMessageBox(win, { type: 'info', message: endNotice, detail: `Your chats are kept. The log is in ${path.join(app.getPath('userData'), 'logs')}.` });
+      endNotice = null;
+    });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     // Closing the window only hides it: the engine and its chats keep running, the Dock icon reopens it.
@@ -391,6 +404,7 @@ function main() {
       log('starting again');
       app.relaunch({ args: sameArgs }); // starts once this process is gone, so both locks are free
     }
+    run.end(noAsking ?? (restart ? 'restart for a new version' : 'quit by the user'));
     app.exit(0);
   }
 
@@ -413,7 +427,7 @@ function main() {
   // without the dialog. One that comes while the dialog shows closes it and quits.
   const quitWithoutAsking = (why: string) => {
     log(`${why}: quitting without asking`);
-    noAsking = true;
+    noAsking = why;
     if (exitNow || stopping) return;
     if (asking) askAbort?.abort();
     else void stopAndQuit();
