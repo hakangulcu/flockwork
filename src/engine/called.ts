@@ -1,16 +1,22 @@
-// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, or
-// writes to or hears from with Claude Code's own messaging (peers.ts), so that
-// the user can add them with one click. A chat counts as called only when there is no doubt: its full session id stands in
-// a command that runs agy or claude, or in what that command printed, exactly one account has that session, and its file
-// was written since the call, and no wall between accounts (Keep separate) stands between the two chats. agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing.
+// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, where
+// the app did not see the process itself (started.ts), or writes to or hears from with Claude Code's own messaging (peers.ts).
+// - A called chat comes into the app by itself, under the chat that called it. While the user has the switch for open chats
+//   off, and for messaging, the user can add it with one click instead.
+// - A chat counts as called only when its full session id stands in a command that runs agy or claude, or in what that
+//   command printed, exactly one account has that session, its file was written since the call, and no wall between
+//   accounts (Keep separate) stands between the two chats. The app says "probably", unless the command resumes that session
+//   or is a run of one prompt that prints it as its own.
+// - agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing here.
 import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
 import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
+import { runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
 const RUNS_CLI = /\b(agy|claude)\b/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
+const RUNS_PROMPT = /\b(?:agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;
 const LOOK_MS = 30 * 60_000; // a call that started longer ago is history
 
@@ -24,15 +30,18 @@ export interface CalledDeps {
   listExisting(accountId: Id): Promise<ExistingChat[]>; // annotated
   canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
   saveChat(chat: Chat): void;
+  started: StartedChats;
+  // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
+  show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false>;
   log(line: string): void;
 }
 
 const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
 export class CalledChats {
-  private readonly calls = new Map<string, { command: string; at: number }>(); // chat and call id -> a command that runs a CLI
+  private readonly calls = new Map<string, Call & { command: string }>(); // chat and call id -> a command that runs a CLI
   // Not written since the call yet. sure: the chat named its session itself, so its file need not be written since.
-  private readonly pending = new Map<string, { chat: Chat; sessionId: string; at: number; sure?: boolean }>();
+  private readonly pending = new Map<string, { chat: Chat; sessionId: string; at: number; sure?: boolean; call?: Call; doubt?: boolean }>();
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
 
@@ -59,11 +68,16 @@ export class CalledChats {
         const input = item.input as Record<string, unknown> | null;
         const command = input?.command ?? input?.CommandLine;
         if (typeof command !== 'string' || !RUNS_CLI.test(command) || now - Date.parse(at) > LOOK_MS) continue;
-        this.calls.set(`${chat.id} ${item.callId}`, { command, at: Date.parse(at) });
-        this.found(chat, command, Date.parse(at));
+        const call = { command, callId: item.callId, at: Date.parse(at), to: null };
+        this.calls.set(`${chat.id} ${item.callId}`, call);
+        this.found(chat, command, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(command));
       } else if (item.type === 'tool_result') {
         const call = this.calls.get(`${chat.id} ${item.callId}`);
-        if (call) this.found(chat, item.text, call.at);
+        const behind = runsBehind(item.text);
+        if (call && behind) call.behind = true;
+        else if (call) call.to = Date.parse(at);
+        this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
+        if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(call.command) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }
     for (const [key, call] of this.calls) if (now - call.at > LOOK_MS) this.calls.delete(key);
@@ -88,6 +102,11 @@ export class CalledChats {
     this.drop(chat, sessionId);
   }
 
+  // Did the user say no to it?
+  ignored(sessionId: string): boolean {
+    return this.deps.store.setting(ignoredKey(sessionId)) !== undefined;
+  }
+
   // A wall went up: what it stands between is offered no more.
   prune(): void {
     for (const chat of this.deps.chats()) {
@@ -105,18 +124,22 @@ export class CalledChats {
     this.deps.saveChat(chat);
   }
 
-  private found(chat: Chat, text: string, at: number): void {
+  private found(chat: Chat, text: string, call: Call, doubted: (id: string) => boolean): void {
     for (const id of new Set(text.match(IDS) ?? [])) {
       const sessionId = id.toLowerCase();
+      const doubt = doubted(id);
+      const inApp = this.deps.chats().find((c) => c.sessionId === sessionId);
+      if (inApp && !doubt) this.deps.started.called(chat, inApp, call, false);
       if (this.known(chat, sessionId)) continue;
-      this.pending.set(`${chat.id} ${sessionId}`, { chat, sessionId, at });
+      const key = `${chat.id} ${sessionId}`;
+      this.pending.set(key, { chat, sessionId, at: call.at, call, doubt: doubt && this.pending.get(key)?.doubt !== false });
     }
   }
 
   private known(chat: Chat, sessionId: string): boolean {
     return (
       chat.called?.some((x) => x.sessionId === sessionId) ||
-      this.deps.store.setting(ignoredKey(sessionId)) !== undefined ||
+      this.ignored(sessionId) ||
       this.deps.chats().some((c) => c.sessionId === sessionId || c.importedFrom?.sessionId === sessionId)
     );
   }
@@ -136,13 +159,22 @@ export class CalledChats {
           const st = file ? await fs.promises.stat(file).catch(() => null) : null;
           if (st && (p.sure || st.mtimeMs >= p.at)) owners.push(account);
         }
-        if (owners.length !== 1) continue;
+        if (owners.length !== 1) {
+          if (p.doubt && p.call?.to) this.pending.delete(key); // the command is over and has not run it, e.g. it only listed sessions
+          continue;
+        }
         this.pending.delete(key);
         const [owner] = owners;
         if (!this.deps.canTalk(p.chat.accountId, owner!.id)) continue;
         const e = (await this.deps.listExisting(owner!.id)).find((x) => x.sessionId === p.sessionId);
         // removedChat, removedProject: the user took it out of the app.
-        if (!e || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(p.chat, p.sessionId)) continue;
+        if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(p.chat, p.sessionId)) continue;
+        if (p.call) {
+          const shown = await this.deps.show(p.chat, owner!, p.sessionId, e, !!p.doubt);
+          if (shown) this.deps.started.called(p.chat, shown, p.call, !!p.doubt);
+          if (shown !== false) continue;
+        }
+        if (!e) continue;
         p.chat.called = [...(p.chat.called ?? []), { accountId: owner!.id, sessionId: p.sessionId, title: e.name ?? e.title }];
         this.deps.saveChat(p.chat);
       }

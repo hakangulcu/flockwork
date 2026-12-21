@@ -1233,8 +1233,9 @@ describe('existing chats', () => {
     expect(await notes()).toEqual([expect.stringContaining('Its terminal window shows everything.')]);
   });
 
-  it('offers a Gemini chat that an outside chat called, adds it with one click, and not again after a no', async () => {
+  it('offers a Gemini chat that an outside chat called while open chats do not show, adds it with one click, and not again after a no', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    await h.cmd({ type: 'set_show_open_chats', on: false });
     const { projectId } = await h.setup({});
     const work = h.account('Claude Work').id;
     const gem = h.account('Gemini').id;

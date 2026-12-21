@@ -148,6 +148,7 @@ export async function geminiOpenElsewhereIds(
 
 const ASK_AGAIN_MS = 30_000; // a process that had no session open is asked again after this
 const STARTS_MS = 10_000; // and at every look while it is this new
+const PRINT_STARTS_MS = 60_000; // one that runs a prompt has its conversation open only near its end
 // agy's commands that open no conversation.
 const NO_CHAT = /^\S*\bagy\s+(acp|agents?|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugins?|remote-control|server|update|usage)\b/;
 
@@ -161,12 +162,13 @@ interface Asked {
 const asked = new Map<string, Asked>();
 let presenceSign = '';
 
-// The conversations that `agy` processes in terminal windows have open now. A process holds the presence file of its
-// conversation in the folder of its account.
-export async function geminiOpenSessions(accounts: readonly Account[], realHome: string, processes: readonly Process[], opts: GeminiPresenceOptions = {}): Promise<OpenSession[]> {
+// The conversations that `agy` processes in terminal windows have open now, and those that nobody sits at when `wanted` says
+// so. A process holds the presence file of its conversation in the folder of its account.
+export async function geminiOpenSessions(accounts: readonly Account[], realHome: string, processes: readonly Process[], opts: GeminiPresenceOptions = {}, wanted: (p: Process) => boolean = () => false): Promise<OpenSession[]> {
   const own = opts.ownPids ?? ownGeminiPids;
   const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
-  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && p.tty && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && !runsPrint(p.command));
+  const headless = (p: Process) => !p.tty || runsPrint(p.command);
+  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
   const keys = new Set(running.map(keyOf));
   for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
   if (!running.length) return [];
@@ -178,7 +180,7 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
     const known = asked.get(keyOf(p));
     if (!known || sign !== presenceSign) return true; // a new conversation has a new presence file
     if (known.lock) return leftSince(known.lock.file, p.pid, known.at);
-    return now - Date.parse(`${p.startedAt} UTC`) < STARTS_MS || now - known.at > ASK_AGAIN_MS;
+    return now - Date.parse(`${p.startedAt} UTC`) < (headless(p) ? PRINT_STARTS_MS : STARTS_MS) || now - known.at > ASK_AGAIN_MS;
   });
   if (unsure.length) {
     const held = await openFilesOf(unsure.map((p) => p.pid), opts);
@@ -188,7 +190,7 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   }
   return running.map((p) => {
     const a = asked.get(keyOf(p));
-    return { pid: p.pid, sessionId: a?.lock?.sessionId ?? null, accountId: a?.lock?.accountId ?? null, cwd: a?.cwd ?? realHome, name: null, where: 'terminal', headless: false };
+    return { pid: p.pid, sessionId: a?.lock?.sessionId ?? null, accountId: a?.lock?.accountId ?? null, cwd: a?.cwd ?? realHome, name: null, where: p.tty ? 'terminal' : 'other_app', headless: headless(p) };
   });
 }
 

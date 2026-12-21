@@ -303,8 +303,9 @@ export interface Adapter {
   // ownUntil: when the app itself last wrote a session (ms).
   openElsewhereIds?(account: Account, sessionIds: readonly string[], opts?: { look?: boolean; ownUntil?: ReadonlyMap<string, number> }): Promise<ReadonlySet<string>>;
   // What this provider's CLIs outside the app have open now, on any of these accounts. Asked at every look: read only, and
-  // cheap while nothing changes. Throws when it cannot tell.
-  openSessions?(accounts: readonly Account[], processes: readonly Process[]): Promise<OpenSession[]>;
+  // cheap while nothing changes. Throws when it cannot tell. asked: which of those nobody sits at are worth asking for,
+  // where that costs something; without it, none.
+  openSessions?(accounts: readonly Account[], processes: readonly Process[], asked?: (p: Process) => boolean): Promise<OpenSession[]>;
   // One of them, as listExisting gives it. Null: there is nothing to show yet.
   describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<DescribedSession | null>;
   // Claude: what a session wrote to other Claude chats, and got from them, since this time (ms).

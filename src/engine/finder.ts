@@ -1,23 +1,26 @@
 // Shows the chats that are open on this Mac outside the app (Claude, also in its app, and agy) by themselves, in the project
 // of the folder they run in. Only a view: nothing here starts a turn, writes to a CLI's file or sends a message to a chat.
-// - A look every two seconds reads the list of processes and what the CLIs say of themselves. A session that nobody sits at
-//   (claude -p, a program) is left out.
+// - A look every two seconds, or every second while a chat works, reads the list of processes and what the CLIs say of
+//   themselves. A session that nobody sits at (claude -p, a program) is left out, unless a chat of the app started it
+//   (started.ts): then it stands under that chat, in its project and task, wherever it runs.
 // - A chat found once is followed like any outside chat (outside.ts), which also says when it is closed there. It leaves the
 //   map 30 minutes later, or at once when its terminal went on with another session (/clear, /resume). Opened again, it is
 //   the same chat. 14 days after it was closed the app drops its copy, unless it holds more than the CLI's file does.
 // - What the user took out of the app, a chat or a project, is not found again.
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, Id, Project } from '../shared/protocol.js';
 import { realPath, type Process } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
 import { gitPlace, inTempFolder } from './repos.js';
+import type { StartedChats } from './started.js';
 
 const LOOK_MS = 2_000;
 const CLOSED_STAYS_MS = 30 * 60_000;
 const COPY_KEPT_MS = 14 * 24 * 60 * 60_000;
 const NO_PLACE_MS = 30_000; // a session that has no place in the app is looked at again after this
+const LATE_MS = 30_000; // a run that ended before its file could be read is looked for this long
 
 type Known = OpenSession & { accountId: Id; sessionId: string };
 
@@ -26,16 +29,20 @@ export interface FinderDeps {
   now(): number;
   closing(): boolean;
   on(): boolean; // the switch in Setup
+  busy(): boolean; // a chat works: it may start another one, which can be over in seconds
+  started: StartedChats;
   processes(): Promise<Process[]>;
   accounts(): Account[];
   adapterOf(account: Account): Adapter | undefined;
   foundChats(): Chat[]; // on the map
   leftChats(): Chat[]; // found ones that are not
+  chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
   holds(accountId: Id, sessionId: string): boolean; // a chat of the app, or one the user took out of it
   goneWorktree(cwd: string): string | null | undefined; // the repository of a task whose worktree held this folder; null: not known; undefined: it held none
   removedProjectAt(folder: string): Project | undefined;
-  // Puts it on the map, or back on it: in the user's project that holds it, else in a found one for `folder`.
-  show(session: Known, chat: DescribedSession, folder: string): Promise<Chat | null>;
+  // Puts it on the map, or back on it: where the chat that started it is, else in the user's project that holds it, else in
+  // a found one for the folder.
+  show(session: Known, chat: DescribedSession, place: string | Chat): Promise<Chat | null>;
   shown(chat: Chat, session: Known): Promise<void>; // it is on the map and open now
   leave(chats: Chat[]): void;
   closed(chat: Chat): void; // one off the map is not open now
@@ -46,11 +53,14 @@ export interface FinderDeps {
 
 export class ChatFinder {
   private timer: NodeJS.Timeout | null = null;
+  private skipped = false; // every second look, while nothing works
   private running: Promise<void> | null = null;
   private readonly openIn = new Map<string, string>(); // process -> the session it had open at the last look
   private readonly noPlace = new Map<string, number>(); // session -> when to look at it again
   private readonly kept = new Set<Id>(); // off the map, and never dropped
   private readonly failed = new Set<string>(); // what was logged already
+  // Runs whose session is not on the map yet, by process: some are over before their file is there.
+  private readonly late = new Map<string, { s: OpenSession & { sessionId: string }; process: Process; adapter: Adapter; until: number }>();
 
   constructor(
     private readonly deps: FinderDeps,
@@ -58,7 +68,10 @@ export class ChatFinder {
   ) {}
 
   start(): void {
-    this.timer ??= setInterval(() => void this.look(), this.lookMs);
+    this.timer ??= setInterval(() => {
+      this.skipped = !this.skipped && !this.deps.busy();
+      if (!this.skipped) void this.look();
+    }, this.lookMs / 2);
     this.timer.unref();
     void this.look();
   }
@@ -73,7 +86,11 @@ export class ChatFinder {
     this.noPlace.clear();
     for (const c of this.deps.leftChats()) c.closedAt = null; // it did not look meanwhile: the 14 days begin now
     if (this.deps.on()) void this.look();
-    else this.deps.leave(this.deps.foundChats());
+    else {
+      this.late.clear();
+      this.deps.leave(this.deps.foundChats());
+      void this.deps.started.settle(null);
+    }
   }
 
   look(): Promise<void> {
@@ -94,29 +111,40 @@ export class ChatFinder {
     if (!byProvider.size) return;
     const processes = await this.deps.processes();
     if (!processes.length) return;
-    const fresh: Chat[] = [];
+    const { started } = this.deps;
+    const byPid = new Map(processes.map((p) => [p.pid, p]));
+    const all: { adapter: Adapter; s: OpenSession }[] = [];
     for (const [adapter, accounts] of byProvider) {
       let open: OpenSession[];
       try {
-        open = await adapter.openSessions!(accounts, processes);
+        open = await adapter.openSessions!(accounts, processes, started.belowCli(processes));
       } catch (err) {
         this.logOnce(`looking for open ${accounts[0]!.provider} chats failed: ${appError(err)}`);
         continue;
       }
       if (!this.goesOn()) return;
-      const all = new Set(open.map((s) => s.sessionId));
-      open = open.filter((s) => !s.headless);
-      this.leaveReplaced(accounts, open);
-      const seen = new Set<string>();
-      for (const s of open) {
-        if (!s.sessionId || !s.accountId || seen.has(s.sessionId)) continue;
-        seen.add(s.sessionId);
-        const chat = await this.found(adapter, s as Known).catch((err: unknown) => this.logOnce(`showing an open chat failed: ${appError(err)}`));
-        if (!this.goesOn()) return;
-        if (chat) fresh.push(chat);
-      }
-      this.dropOld(this.deps.leftChats().filter((c) => accounts.some((a) => a.id === c.accountId) && !all.has(c.sessionId)));
+      this.leaveReplaced(accounts, open.filter((s) => !s.headless));
+      all.push(...open.map((s) => ({ adapter, s })));
+      const now = new Set(open.map((s) => s.sessionId));
+      this.dropOld(this.deps.leftChats().filter((c) => accounts.some((a) => a.id === c.accountId) && !now.has(c.sessionId)));
     }
+    started.look(processes, all.map(({ s }) => s));
+    const depth = (s: OpenSession) => (byPid.has(s.pid) ? started.depth(byPid.get(s.pid)!) : 0);
+    all.sort((a, b) => depth(a.s) - depth(b.s)); // a chat before those that it started
+
+    const fresh: Chat[] = [];
+    for (const { adapter, s } of all) {
+      const p = byPid.get(s.pid);
+      const caller = p ? started.callerOf(p, s.accountId) : null;
+      if (!s.sessionId || (s.headless && !caller)) continue;
+      const known = { ...s, sessionId: s.sessionId };
+      if (s.headless) this.late.set(`${p!.pid} ${p!.startedAt}`, { s: known, process: p!, adapter, until: Date.now() + LATE_MS });
+      if (s.accountId) await this.take(adapter, { ...known, accountId: s.accountId }, p, caller, fresh);
+      if (!this.goesOn()) return;
+    }
+    await this.takeLate(byPid, fresh);
+    if (!this.goesOn()) return;
+    await started.settle(processes);
     // Once all of them are here: a message belongs to two.
     for (const chat of fresh) if (this.goesOn()) await this.deps.pastMessages(chat);
   }
@@ -125,24 +153,49 @@ export class ChatFinder {
     return !this.deps.closing() && this.deps.on();
   }
 
+  // Shows one session, with what the chat that started it asked it.
+  private async take(adapter: Adapter, s: Known, p: Process | undefined, caller: Chat | null, fresh: Chat[]): Promise<void> {
+    const { started, chatWith } = this.deps;
+    const chat = await this.found(adapter, s, caller).catch((err: unknown) => this.logOnce(`showing an open chat failed: ${appError(err)}`));
+    if (!this.goesOn()) return;
+    if (chat) fresh.push(chat);
+    const shown = chatWith(s.accountId, s.sessionId);
+    if (!shown || !p || !s.headless) return;
+    started.ran(shown, p);
+    this.late.delete(`${p.pid} ${p.startedAt}`);
+  }
+
+  // The runs that ended before they were on the map: their session files say whose they are.
+  private async takeLate(byPid: ReadonlyMap<number, Process>, fresh: Chat[]): Promise<void> {
+    for (const [key, { s, process, adapter, until }] of this.late) {
+      if (byPid.get(process.pid)?.startedAt === process.startedAt) continue;
+      if (Date.now() > until) this.late.delete(key);
+      const accounts = this.deps.accounts().filter((a) => this.deps.adapterOf(a) === adapter);
+      const owner = s.accountId ?? accounts.find((a) => existsSync(adapter.sessionFile?.(a, s.sessionId, s.cwd) ?? ''))?.id;
+      const caller = owner ? this.deps.started.callerOf(process, owner) : null;
+      if (owner && caller) await this.take(adapter, { ...s, accountId: owner }, process, caller, fresh);
+      if (!this.goesOn()) return;
+    }
+  }
+
   // The new chat, if there is one now.
-  private async found(adapter: Adapter, s: Known): Promise<Chat | null> {
+  private async found(adapter: Adapter, s: Known, caller: Chat | null): Promise<Chat | null> {
     const here = this.deps.foundChats().find((c) => c.accountId === s.accountId && c.sessionId === s.sessionId);
     if (here) {
       await this.deps.shown(here, s);
       return null;
     }
     const key = `${s.accountId} ${s.sessionId}`;
-    if ((this.noPlace.get(key) ?? 0) > this.deps.now() || this.deps.holds(s.accountId, s.sessionId)) return null;
+    if ((!caller && (this.noPlace.get(key) ?? 0) > this.deps.now()) || this.deps.holds(s.accountId, s.sessionId)) return null;
     const account = this.deps.accounts().find((a) => a.id === s.accountId);
     const chat = account && (await adapter.describeSession?.(account, s));
     if (!chat) return null; // nothing is written yet
-    const folder = await this.folderOf(chat.cwd);
-    if (!folder) {
+    const place = caller ?? (await this.folderOf(chat.cwd));
+    if (!place) {
       this.noPlace.set(key, this.deps.now() + NO_PLACE_MS);
       return null;
     }
-    return this.goesOn() ? this.deps.show(s, chat, folder) : null;
+    return this.goesOn() ? this.deps.show(s, chat, place) : null;
   }
 
   // The repository of a folder, also when that is a worktree of it, else the folder itself; the nearest one that is still
