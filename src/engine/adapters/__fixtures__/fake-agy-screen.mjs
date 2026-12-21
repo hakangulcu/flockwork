@@ -5,7 +5,8 @@
 // Scenario: { record, home, trust?: true (asks first; Enter is yes), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustLag?: ms (from the answer until it has started), asksAfter?: ms (from its start until a question opens, in
-// front of the line), staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
+// front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
+// staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
 // keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: HOLD runs a
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
 // <ms> does so after another command, ASKFORGE does so and a program prints that it works, LATER prints that when the turn is
@@ -278,14 +279,25 @@ async function startMcp() {
     open.get(m.id)?.(m.result);
   });
   let id = 0;
-  const ask = (method, params) =>
+  const ask = (method, params, onResponse) =>
     new Promise((resolve) => {
-      open.set(++id, resolve);
+      open.set(++id, (result) => {
+        onResponse?.(result);
+        resolve(result);
+      });
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
   await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '0' } });
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-  mcp = { ask, tools: (await ask('tools/list', {})).tools };
+  mcp = {
+    ask,
+    tools: (
+      await ask('tools/list', {}, () => {
+        askOn('listed');
+        record({ kind: 'listed' });
+      })
+    ).tools,
+  };
 }
 
 function enter(now) {
@@ -293,8 +305,18 @@ function enter(now) {
   line = '';
   if (!text.trim()) return;
   const [command, rest] = text.trim().split(' ');
-  const menu = () => (dialog = (key) => key === '\x1b' && (dialog = null));
-  if (command === '/mcp') return mcp || void startMcp(), void menu();
+  const menu = (onClose) =>
+    (dialog = (key) => {
+      if (key !== '\x1b') return;
+      dialog = null;
+      onClose?.();
+    });
+  if (command === '/mcp') {
+    if (!mcp) void startMcp();
+    menu(() => askOn('esc'));
+    askOn('send');
+    return;
+  }
   if (command === '/usage') return void menu();
   if (command === '/exit') process.exit(0);
   if (command === '/clear') {
@@ -319,10 +341,29 @@ function asks(answer) {
   };
 }
 
+function openPermission() {
+  const under = dialog; // the menu that is open then
+  asks((key) => {
+    if (key !== '1' && key !== '\r' && key !== '\x1b') return;
+    dialog = under;
+    say('idle');
+  });
+  say('blocked', 'permission', 'Approve Bash: rm x');
+}
+let askedOnce = false;
+function askOn(moment) {
+  if (askedOnce || scenario.asksOn !== moment) return;
+  askedOnce = true;
+  openPermission();
+}
+
 function press(k) {
   if (dialog) return dialog(k);
   if (k.endsWith('.png\x1b[201~')) images++;
-  else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
+  else if (k.startsWith('\x1b[200~')) {
+    line += k.slice(6, -6);
+    if (k.slice(6, -6) === '/mcp') askOn('paste');
+  }
   else if ((k === '\r' || k === '\x1bm') && scenario.losesEnter && line && line !== '/mcp') scenario.losesEnter = false;
   else if (k === '\r' || k === '\x1bm') enter(k !== '\r');
   else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
@@ -361,15 +402,7 @@ if (scenario.trust) {
 say('idle');
 draw();
 if (scenario.asksAfter) {
-  setTimeout(() => {
-    const under = dialog; // the menu that is open then
-    asks((key) => {
-      if (key !== '1' && key !== '\r' && key !== '\x1b') return;
-      dialog = under;
-      say('idle');
-    });
-    say('blocked', 'permission', 'Approve Bash: rm x');
-  }, scenario.asksAfter);
+  setTimeout(openPermission, scenario.asksAfter);
 }
 setTimeout(() => {
   stale = false;

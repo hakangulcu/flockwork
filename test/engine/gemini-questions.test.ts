@@ -48,13 +48,19 @@ it('a program that prints "working" over an open permission gets no message type
   await answered('done: later');
 });
 
-it.each([30, 100, 250, 400])('a question that opens %i ms after the start gets none of the keys that the app types then', async (asksAfter) => {
-  await begin(['A'], { asksAfter });
+it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %s during the start gets none of the keys that the app types then', async (asksOn) => {
+  await begin(['A'], { asksOn });
   await waitsFor('It asks for your permission');
+  if (asksOn === 'send') await h.waitFor(() => records().some((r) => r.kind === 'listed'), 'listed');
   await sleep(800);
   expect(answers()).toEqual([]);
   await keys('1');
-  await ready(1);
+  const expected = asksOn === 'paste' ? 2 : 1;
+  await ready(expected);
+  await h.waitFor(() => {
+    const typed = records().flatMap((r) => (r.kind === 'keys' ? [r.data as string] : [])).join('');
+    return h.chat('A').screenWaits === null && typed.split('\x15\x15').length - 1 >= expected;
+  }, 'the line cleared');
   await send('TOOL now');
   await until('the call', async () => (await said()).some((t) => t.startsWith('called: ')));
   expect(answers()).toEqual(['1']);

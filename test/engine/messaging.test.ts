@@ -744,6 +744,7 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     h.scripts.set('Heir', (p) => `Heir answers: ${p.split('\n').at(-1)}`);
     const busy = h.chat('Busy').id;
     await h.cmd({ type: 'send', chatId: busy, text: 'long job' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Busy' && t.prompt === 'long job'), 'Busy starts long job');
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
     await h.waitFor(() => h.proc('Busy')?.sentNow[0], 'the question goes in');
     if (what === 'is stopped') await h.cmd({ type: 'stop_chat', chatId: busy });
@@ -771,7 +772,7 @@ describe('a turn that ends while an ask of its own is still open', () => {
     `[Before it had every answer it waited for]\n${replies.slice(0, -1).join('\n\n')}\n\n[Then, its final reply]\n${replies.at(-1)}`;
   // Top asks Lead, Lead asks Worker, gets a ticket (the wait limit) and ends its turn.
   const carried = async (opts: Parameters<typeof startHarness>[0] = {}) => {
-    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, ...opts });
+    h = await startHarness({ geminiAskWaitMs: 30, ...opts });
     const ids = await h.setup({ Top: 'Claude Work', Lead: 'Gemini', Worker: 'Claude Personal', Heir: 'Gemini' });
     const work = gate();
     h.scripts.set('Top', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'the result?' })).text);
@@ -1522,6 +1523,29 @@ describe('hand over master', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(3);
   });
+
+  it('to a chat it manages: a queued note about the user writing to the heir is dropped, not sent to the heir', async () => {
+    h = await startHarness();
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
+    (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('Heir').id)!.parentId = h.chat('Old').id;
+    h.scripts.set('Heir', () => 'ok');
+    await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'MSG-FOR-HEIR' });
+    await h.waitFor(resultOf('Heir', 0), 'Heir first turn');
+    const firstMsg = h.engine.snapshot().messages.find((m) => m.kind === 'user' && m.text === 'MSG-FOR-HEIR')!;
+    expect(h.engine.snapshot().messages.find((m) => m.kind === 'note' && m.replyTo === firstMsg.id)).toMatchObject({
+      to: h.chat('Old').id,
+      status: 'queued',
+    });
+
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'NEXT-FOR-HEIR' });
+    await h.waitFor(resultOf('Heir', 1), 'Heir second turn');
+
+    const secondPrompt = h.turns.filter((t) => t.chat === 'Heir')[1]!.prompt;
+    expect(secondPrompt).not.toContain('The user wrote to your chat "Heir"');
+    expect(secondPrompt).not.toContain('MSG-FOR-HEIR');
+    expect(h.engine.snapshot().messages.find((m) => m.kind === 'note' && m.replyTo === firstMsg.id)?.status).not.toBe('queued');
+  });
 });
 
 describe('permission requests', () => {
@@ -1973,7 +1997,7 @@ describe('an Ask first chat that gives an Auto chat work', () => {
 describe('two chats that write to each other without a word from the user', () => {
   const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
   // Outside a turn: a turn from the user would be their word.
-  const tellAs = (from: string, chat: string, message: string) => h.engine.toolTell(h.chat(from).id, { chat, message, reason: 'r' });
+  const tellAs = (from: string, chat: string, message: string, signal?: AbortSignal) => h.engine.toolTell(h.chat(from).id, { chat, message, reason: 'r' }, signal);
   const pause = () => new Promise((r) => setTimeout(r, 50));
   const start = async (opts: Parameters<typeof startHarness>[0] = {}) => {
     h = await startHarness({ loopMessages: 2, ...opts });
@@ -2161,11 +2185,20 @@ describe('two chats that write to each other without a word from the user', () =
   });
 
   it.each(['is stopped', 'crashes', 'hits its limit', 'is interrupted', 'is closed with the app'])('when the chat with the card %s, the other one, whose call has returned, hears that the request is gone', async (how) => {
-    await start({ askWaitMs: 100 });
+    await start();
     await twice('X', 'Y');
-    const late = [tellAs('X', 'Y', 'three'), tellAs('Y', 'X', 'three')].map((p) => p.catch((e: Error) => e.message));
-    expect(await late[1]).toContain('Their answer comes to you as a new message');
-    await late[0];
+    const pairWaiting = (min: number) => {
+      const r = (h.engine as unknown as { runtimes: Map<string, { pairs: Map<string, { waiting: Set<unknown> }> }> }).runtimes.get(h.chat('X').id);
+      return !!r && [...r.pairs.values()].some((p) => p.waiting.size >= min);
+    };
+    const stop = new AbortController();
+    const first = tellAs('X', 'Y', 'three', stop.signal).catch((e: Error) => e.message);
+    await h.waitFor(() => card('X').length === 1, 'X opens the card');
+    const second = tellAs('Y', 'X', 'three', stop.signal).catch((e: Error) => e.message);
+    await h.waitFor(() => pairWaiting(2), 'both wait on the card');
+    stop.abort();
+    expect(await second).toContain('Their answer comes to you as a new message');
+    expect(await first).toContain('Their answer comes to you as a new message');
     const before = turnsOf('Y').length;
     if (how === 'is stopped') await h.cmd({ type: 'stop_chat', chatId: h.chat('X').id });
     else if (how === 'crashes') h.proc('X').emit({ type: 'exit', code: 1, error: null });
@@ -2174,10 +2207,7 @@ describe('two chats that write to each other without a word from the user', () =
       (h.engine as unknown as { chats: Map<string, { parentId: string | null }> }).chats.get(h.chat('X').id)!.parentId = h.chat('Z').id; // as if Z had opened it
       h.scripts.set('X', async (_p, ctx) => (await ctx.call('tell', { chat: 'Y', message: 'again' })).text);
       await tellAs('Z', 'X', 'go');
-      await h.waitFor(() => {
-        const r = (h.engine as unknown as { runtimes: Map<string, { pairs: Map<string, { waiting: Set<unknown> }> }> }).runtimes.get(h.chat('X').id);
-        return r && [...r.pairs.values()].some((p) => p.waiting.size > 0);
-      }, 'X tries again and waits on the card');
+      await h.waitFor(() => pairWaiting(1), 'X tries again and waits on the card');
       await h.engine.toolInterrupt(h.chat('Z').id, { chat: 'X', reason: 'r' });
     } else {
       const { dataDir } = h;
