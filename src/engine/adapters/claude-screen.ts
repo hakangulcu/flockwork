@@ -36,7 +36,7 @@ import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, to
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
@@ -522,7 +522,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 
   private started(): void {
-    this.ready = true;
+    this.nowReady();
     this.setWaits(null);
     this.options.commands().then(
       (commands) => this.emit({ type: 'commands', commands }),
@@ -544,10 +544,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.pump();
   }
 
+  protected onTrust(open: boolean): void {
+    this.setWaits(open ? TRUST : null);
+  }
+
   private notStarted(): void {
     if (this.ready) return;
     const status = this.status(); // it has one once it is past its questions
-    if (status !== 'waiting' || !this.account?.mine) this.setWaits(status === 'idle' ? NO_HOOKS : ASKS_FIRST);
+    if (!this.start.trust && (status !== 'waiting' || !this.account?.mine)) this.setWaits(status === 'idle' ? NO_HOOKS : ASKS_FIRST);
     this.after(2_000, () => this.notStarted());
   }
 

@@ -1749,9 +1749,9 @@ export class Engine {
   }
 
   // `shown`: the chat says it too.
-  private logEnd(chat: Chat, { code, signal, error, byUser }: Extract<ChatProcessEvent, { type: 'exit' }>, shown: boolean): void {
+  private logEnd(chat: Chat, { code, signal, error, byUser, asked }: Extract<ChatProcessEvent, { type: 'exit' }>, shown: boolean): void {
     const how = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
-    const why = byUser ? ', by the user on its screen' : error === null ? ', as the app asked' : `, not asked for: ${factsIn(error, shown ? 'in the chat' : 'kept nowhere')}`;
+    const why = byUser ? ', by the user on its screen' : asked ? ', at a question on its screen, before it had started' : error === null ? ', as the app asked' : `, not asked for: ${factsIn(error, shown ? 'in the chat' : 'kept nowhere')}`;
     this.log(`${this.who(chat.id, chat)}: its CLI ended (${how})${why}`);
   }
 
@@ -2243,9 +2243,7 @@ export class Engine {
         const ready = () => {
           r.starting = false;
           if (r.proc !== proc) return; // it ended meanwhile
-          // One that was started again goes back to what it was.
-          if (chat.state === 'starting') chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
-          this.saveChat(chat);
+          this.showStarted(chat, r);
           this.drain(chat.id);
         };
         const late = this.setLate(chat, r, proc, runs);
@@ -2282,6 +2280,25 @@ export class Engine {
       .catch((err: unknown) => this.log(`starting ${this.who(chat.id, chat)} failed: ${appError(err)}`));
   }
 
+  // A CLI on a screen that has not begun may ask something first: its chat only starts until then, whatever waits for it.
+  private begun(r: Runtime): boolean {
+    return !r.proc?.screen || r.proc.sessionOpened !== false;
+  }
+
+  // One that was started again goes back to what it was.
+  private showStarted(chat: Chat, r: Runtime): void {
+    if (chat.state === 'starting' && this.begun(r)) {
+      chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : chat.unread ? 'finished_unread' : 'idle';
+      if (r.inTurn) chat.step = this.stepNow(chat, r);
+    }
+    this.saveChat(chat);
+  }
+
+  // Of a chat in a turn. While the user has to act on its screen it does nothing else: no step, so nothing reads "Thinking".
+  private stepNow(chat: Chat, r: Runtime): Chat['step'] {
+    return chat.screenWaits ? null : ([...r.calls.values()].at(-1) ?? { text: this.begun(r) ? 'Thinking' : 'Starting', since: this.iso() });
+  }
+
   // What was set while the CLI started, which it was not started with. Null: nothing. No turn begins before it counts.
   private setLate(chat: Chat, r: Runtime, proc: ChatProcess, runs: Pick<Chat, 'model' | 'effort' | 'permissionMode'>): Promise<void> | null {
     const { model, effort, permissionMode } = chat;
@@ -2306,6 +2323,9 @@ export class Engine {
     this.sign(chat, r);
     switch (event.type) {
       case 'alive':
+        return;
+      case 'started':
+        if (!r.starting) this.showStarted(chat, r);
         return;
       case 'unreadable':
         this.unreadable.got(chat, event.lines, proc.screen ? 'screen' : 'plain');
@@ -2346,10 +2366,9 @@ export class Engine {
         if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
         else if (chat.screenWaits) this.log(`${this.who(chatId)} waits for the user no more`);
         chat.screenWaits = event.why;
-        // While the user has to act on its screen it does nothing else: no step, so nothing reads "Thinking". Once
-        // they did, what it does shows again.
+        // Once the user did it, what the chat does shows again.
         if (event.why) chat.step = null;
-        else if (r.inTurn && chat.state === 'working' && !chat.step) chat.step = [...r.calls.values()].at(-1) ?? { text: 'Thinking', since: this.iso() };
+        else if (r.inTurn && ['working', 'starting'].includes(chat.state) && !chat.step) chat.step = this.stepNow(chat, r);
         this.saveChat(chat);
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
@@ -2410,7 +2429,7 @@ export class Engine {
           r.aside = event.state === 'working';
           return this.betweenTurns(chat, r);
         }
-        if (event.state === 'idle' || chat.waitingFor || r.needsPermission || r.userQuestions.size) return;
+        if (event.state === 'idle' || chat.waitingFor || r.needsPermission || r.userQuestions.size || !this.begun(r)) return;
         chat.state = event.state;
         this.saveChat(chat);
         return;
@@ -2503,9 +2522,9 @@ export class Engine {
         if (proc.pid) this.store.dropProcess(proc.pid);
         this.letGo(chat, r);
         this.settleFork(chat);
-        if (event.byUser && !r.stopping) {
+        if ((event.byUser || event.asked) && !r.stopping) {
           r.hitLimit = null;
-          this.transcript(chatId, { type: 'note', text: 'You ended it on its screen.' });
+          this.transcript(chatId, { type: 'note', text: event.byUser ? 'You ended it on its screen.' : 'It was closed at its question on its screen, before it had started. Write to it to start it again.' });
           void this.stopChat(chat, `The user ended "${chat.name}".`);
           return;
         }
@@ -5192,7 +5211,7 @@ export class Engine {
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
     if (!typed || d.text) r.agents.nextMessage();
     chat.agents = r.agents.shown;
-    chat.step = chat.screenWaits ? null : { text: 'Thinking', since: this.iso() };
+    chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
     const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
@@ -5234,7 +5253,7 @@ export class Engine {
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
     for (const q of [...restored, d]) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}) });
-    if (!chat.waitingFor && !r.needsPermission) chat.state = 'working';
+    if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
       if (!typed) r.proc!.prompt(text, images.length ? images : undefined);

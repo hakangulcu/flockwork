@@ -193,6 +193,18 @@ it('a folder that agy asks about first: the app says so, answers nothing and sen
   expect(h.chat('A').screenWaits).toBeNull();
 });
 
+it('reads the question about the folder from the screen when agy does not tell of it; closed there, the chat is stopped', async () => {
+  await begin(['A'], { trust: true, quietTrust: true });
+  await send('hello');
+  await waitsFor('trust this folder');
+  expect(h.chat('A').state).toBe('starting');
+  await keys('2');
+  await h.waitFor(() => !h.chat('A').runs && h.chat('A').state !== 'starting', 'the end');
+  expect(h.chat('A').state).toBe('stopped');
+  expect((await items()).filter((i) => i.type === 'error')).toEqual([]);
+  expect(status('hello')).toBe('queued');
+});
+
 it('says that a line of the log could not be read, and reads the ones after it', async () => {
   await begin(['A', 'B']);
   const notes = async (chat: string) => (await items(chat)).flatMap((i) => (i.type === 'note' && i.text.includes('could not read part of what agy wrote') ? [i.text] : []));

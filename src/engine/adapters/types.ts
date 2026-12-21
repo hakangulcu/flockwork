@@ -150,7 +150,9 @@ export type ChatProcessEvent =
   | { type: 'image_input'; supported: boolean } // whether prompts may carry images (Gemini: as agy advertises)
   // byUser: the user ended it on its screen (/exit); else, without a stop() call, this means crashed
   // signal: what ended it, when one did; a screen gives its number
-  | { type: 'exit'; code: number | null; signal?: string | number; error: string | null; byUser?: boolean }
+  // asked: it ended before it had started, at a question on its screen
+  | { type: 'exit'; code: number | null; signal?: string | number; error: string | null; byUser?: boolean; asked?: boolean }
+  | { type: 'started' } // a CLI on a screen is past what it asks first: `sessionOpened` is true from here on
   | { type: 'unreadable'; lines: UnreadableLine[] } // of what the CLI wrote; the ones after them are read
   // Only a CLI with a screen of its own sends these, as the user can use it there without the app:
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI

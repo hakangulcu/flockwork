@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
@@ -47,7 +47,6 @@ const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes o
 const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
-const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
 const SIGN_IN = 'agy asks you to sign in: do it on its screen.';
 const NO_SIGNAL = 'agy runs, but does not tell the app what it does. Choose "No screen" for Gemini chats in Setup.';
 const NO_TOOLS = 'The app\'s tools did not start in this chat, so it cannot reach other chats. Stop it and start it again; on its screen, /mcp shows why.';
@@ -75,9 +74,6 @@ export interface GeminiScreenOptions {
 
 export class GeminiScreen extends CliScreen implements ChatProcess {
   readonly provider = 'gemini' as const;
-  get sessionOpened(): boolean {
-    return this.ready;
-  }
   protected readonly cli = 'agy';
   protected readonly line: AgyLine;
   private readonly lookTimer: NodeJS.Timeout;
@@ -397,9 +393,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.ready) {
       const { at } = this.signal;
       const ask = (why: string) => {
-        if (this.signal.at !== at) return;
-        this.held = null; // what was pressed before goes nowhere; from here on the user sees what the keys answer
-        this.waitsFor(why);
+        if (this.signal.at === at && !this.start.trust) this.asksUser(why);
       };
       if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
       else ask(TRUST);
@@ -410,6 +404,21 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer on its screen.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
     else this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer on its screen.`);
+  }
+
+  // What was pressed before goes nowhere; from here on the user sees what the keys answer.
+  private asksUser(why: string): void {
+    this.held = null;
+    this.waitsFor(why);
+  }
+
+  protected onTrust(open: boolean): void {
+    if (open) this.asksUser(TRUST);
+    else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
+  }
+
+  protected override asksFirst(): boolean {
+    return this.asking !== null;
   }
 
   // What agy waits for goes before what a message of the app waits for.
@@ -427,7 +436,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   // panel opens: the app opens it, and closes it again. A question can open here too, and the user may have typed already.
   private async started(): Promise<void> {
     if (this.starting) return;
-    this.starting = this.ready = true;
+    this.starting = true;
+    this.nowReady();
     this.keysFrom = Date.now();
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const listed = () => existsSync(path.join(this.options.dir, 'listed'));

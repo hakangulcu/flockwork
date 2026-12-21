@@ -9,6 +9,7 @@ import type { IPty } from 'node-pty';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, killTree, parseLine, stopProcess } from './common.js';
 import { PtyScreen } from './pty-screen.js';
+import { StartScreen } from './start-screen.js';
 import type { ChatProcessEvent, PromptImage } from './types.js';
 import { NOT_JSON, type UnreadableLine } from './unreadable.js';
 
@@ -18,6 +19,7 @@ const LATE_MS = 10_000; // a message the app gave up on can still be taken withi
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 
 export const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
+export const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
 export const INTERRUPTED = 'You interrupted it on its screen.';
 
 // As the app types it: without colours, and no text can end its own paste.
@@ -115,7 +117,7 @@ export abstract class CliScreen {
   private waits: string | null = null;
   protected late: { text: string; at: number }[] = []; // typed, and given back to the engine before the CLI took them
   private lastAlive = 0;
-  private firstOutput = ''; // until it has started: why it could not
+  protected readonly start: StartScreen; // until it has started
   private readonly timers = new Set<NodeJS.Timeout>();
   private pumpTimer: NodeJS.Timeout | undefined;
   private confirmTimer: NodeJS.Timeout | undefined;
@@ -126,8 +128,9 @@ export abstract class CliScreen {
   ) {
     this.child = Object.assign(new EventEmitter(), { pid: pty.pid, exitCode: null, signalCode: null, stdin: { end: () => this.terminate() } });
     this.screen = new PtyScreen(pty, (data) => this.userTyped(data));
+    this.start = new StartScreen(() => this.screen.size, (open) => this.onTrust(open), () => this.asksFirst());
     this.screen.onData((data) => {
-      if (!this.ready) this.firstOutput = (this.firstOutput + data).slice(-4_000);
+      if (!this.ready) this.start.draw(data);
       else this.alive(); // it draws all the time while it works
     });
     pty.onExit(({ exitCode, signal }) => this.ended(exitCode, signal ?? 0));
@@ -135,6 +138,10 @@ export abstract class CliScreen {
 
   get pid(): number | null {
     return this.pty.pid;
+  }
+
+  get sessionOpened(): boolean {
+    return this.ready;
   }
 
   on(listener: (event: ChatProcessEvent) => void): () => void {
@@ -168,6 +175,7 @@ export abstract class CliScreen {
       this.held += keys;
       return;
     }
+    if (!this.ready) this.start.key();
     this.line.push(keys);
     this.onKeys(keys);
     this.pty.write(keys);
@@ -236,6 +244,20 @@ export abstract class CliScreen {
 
   /* ---------- the process ---------- */
 
+  // The question whether the user trusts the folder stands on its screen, or no more. The user answers it there.
+  protected abstract onTrust(open: boolean): void;
+
+  // Does the CLI say itself, and not only on its screen, that it asks something before it starts?
+  protected asksFirst(): boolean {
+    return false;
+  }
+
+  protected nowReady(): void {
+    this.ready = true;
+    this.start.close();
+    this.emit({ type: 'started' });
+  }
+
   protected abstract onEnd(): void; // reads what the CLI still wrote, and lets go of what is the adapter's own
 
   private ended(code: number, signal: number): void {
@@ -245,10 +267,15 @@ export abstract class CliScreen {
     for (const t of this.timers) clearTimeout(t);
     clearTimeout(this.pumpTimer);
     clearTimeout(this.confirmTimer);
-    const byUser = !this.stopping && this.ready && code === 0 && !signal;
-    const said = this.ready ? '' : stripVTControlCharacters(this.firstOutput).split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).slice(-5).join('\n');
-    this.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error: this.stopping || byUser ? null : said || `${this.cli} exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})`, ...(byUser ? { byUser } : {}) });
-    this.child.emit('exit');
+    const tell = (how: { byUser?: boolean; asked?: boolean; said?: string }) => {
+      const { byUser, asked, said } = how;
+      const error = this.stopping || byUser || asked ? null : said || `${this.cli} exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`})`;
+      this.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error, ...(byUser ? { byUser } : {}), ...(asked ? { asked } : {}) });
+      this.child.emit('exit');
+    };
+    if (!this.ready && !this.stopping) return this.start.end(tell);
+    this.start.close();
+    tell({ byUser: !this.stopping && code === 0 && !signal });
   }
 
   private terminate(): void {

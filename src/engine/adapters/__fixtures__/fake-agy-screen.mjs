@@ -2,7 +2,7 @@
 // runs the "title" command of --settings, in the order the real one does (1.6.0). It starts the MCP server of the app's
 // plugin for real, when /mcp opens.
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
-// Scenario: { record, home, trust?: true (asks first; Enter is yes), slowStep?: true (what Alt+M sends never reaches the
+// Scenario: { record, home, trust?: true (asks first; Enter is yes, "2" is no), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustLag?: ms (from the answer until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
@@ -398,9 +398,10 @@ process.stdin.on('data', (data) => {
 process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.rows}\r\n${signal('blocked', 'auth', 'Sign in required')}`);
 await sleep(30);
 if (scenario.trust) {
-  const yes = new Promise((resolve) => (dialog = (key) => key === '\r' && resolve()));
-  process.stdout.write(`Do you trust this folder?${signal('blocked', 'permission', 'Trust this folder?')}`);
+  const yes = new Promise((resolve) => (dialog = (key) => (key === '2' ? process.exit(1) : key === '\r' && resolve())));
+  process.stdout.write(`${process.cwd()}\r\n\r\nDo you trust this folder?\r\n\r\n> 1. Yes, I trust this folder\r\n  2. No, exit\r\n${scenario.quietTrust ? '' : signal('blocked', 'permission', 'Trust this folder?')}`);
   await yes;
+  process.stdout.write('\x1b[2J\x1b[H');
   dialog = null;
   await sleep(scenario.trustLag ?? 0);
 }

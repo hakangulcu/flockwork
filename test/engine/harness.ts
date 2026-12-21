@@ -515,7 +515,7 @@ export async function startHarness(
           firstMessage: null,
         });
       }
-      await h.waitFor(() => Object.keys(chats).every((n) => h.chat(n).state === 'idle'), 'chats started');
+      await h.waitFor(() => Object.keys(chats).every((n) => h.chat(n).state === 'idle' || h.chat(n).runs === 'screen'), 'chats started'); // a CLI on a screen may ask something first
       return { projectId: project.id, taskId: task?.id ?? null };
     },
     async holdForUser(name) {

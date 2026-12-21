@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, arrows move), noHooks?: true, slowHook?: ms before a prompt's hook,
+// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook,
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
@@ -472,8 +472,13 @@ async function screen() {
   let begin;
   const trusted = new Promise((resolve) => (begin = resolve));
   if (scenario.trust) {
-    process.stdout.write('Do you trust this folder?');
-    dialog = (k) => (k === 'y' || k === '\r') && begin();
+    process.stdout.write(`\x1b[1mAccessing\x1b[1Cworkspace:\x1b[0m\r\n\r\n${process.cwd()}\r\n\r\nIs this a project you created or one you trust?\r\n\r\n❯\x1b[1C1.\x1b[1CYes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder\r\n  2. No, exit\r\n\r\nEnter to confirm · Esc to cancel`);
+    dialog = (k) => {
+      if (k === '2') process.exit(1);
+      if (k !== 'y' && k !== '\r') return;
+      process.stdout.write('\x1b[2J\x1b[H');
+      begin();
+    };
   } else begin();
   process.stdin.on('data', (data) => {
     record({ kind: 'keys', data });
@@ -484,6 +489,10 @@ async function screen() {
     for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
   });
   await trusted;
+  if (scenario.fails) {
+    process.stdout.write('\x1b]0;claude\x07\x1b[31mError:\x1b[0m\x1b[1Cits\x1b[1Csettings\x08s\x07 are broken\r\n');
+    process.exit(1);
+  }
   dialog = null;
   process.stdout.write(`\x1b[?2004hClaude ${process.stdout.columns}x${process.stdout.rows}\r\n`);
   process.stdout.on('resize', () => process.stdout.write(`\r\nnow ${process.stdout.columns}x${process.stdout.rows}\r\n`));
