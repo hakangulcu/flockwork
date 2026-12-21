@@ -7,6 +7,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { TranscriptEvent } from '../../src/shared/protocol.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -304,3 +308,216 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   await h.cmd({ type: 'send', chatId: id, text: 'go on' });
   await h.waitFor(() => h.turns.find((t) => t.result === 'on it'), 'it goes on in the app');
 });
+
+/* ---------- chats that another chat started with a command ---------- */
+
+let script = 900_000;
+// What a command of a chat runs: a shell, a script in it, and in that one the CLI.
+async function runs(callerPid: number, command: string, sid: string, cwd: string) {
+  const cli = await open(sid, cwd, `-p go`, { entrypoint: 'sdk-cli' });
+  const [sh, py] = [++script, ++script];
+  const startedAt = processes.at(-1)!.startedAt;
+  Object.assign(processes.at(-1)!, { ppid: py, tty: null });
+  processes.push({ pid: sh, ppid: callerPid, tty: null, startedAt, command: `/bin/zsh -c source ~/x.sh && eval '${command}'` }, { pid: py, ppid: sh, tty: null, startedAt, command: 'python3 ask.py' });
+  return {
+    close: () => {
+      cli.close();
+      processes = processes.filter((p) => p.pid !== sh && p.pid !== py);
+    },
+  };
+}
+const messages = () => h.engine.snapshot().messages.filter((m) => m.kind === 'ask' || m.kind === 'answer').sort((a, b) => a.at.localeCompare(b.at));
+const exchanged = () => messages().map((m) => [m.kind, m.text, m.kind === 'ask' ? m.status : '']);
+const calls = (id: string, command: string) => ({ type: 'assistant', uuid: `c-${id}`, message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+const result = (id: string, content: string) => ({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+
+it('shows a chat that another one started through scripts under it, with one ask and one answer for each run', async () => {
+  await start();
+  const { taskId } = await h.setup({}, { task: true });
+  const tree = h.engine.snapshot().tasks[0]!.worktreePath!;
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  session('s-a', tree, 'Alpha');
+  const alpha = await open('s-a', tree);
+  await h.waitFor(() => h.chat('Alpha'), 'the caller');
+  // Two agents of it run commands. The file of an agent names the call that started it.
+  const agents = path.join(fileOf('s-a', tree).replace('.jsonl', ''), 'subagents');
+  const agent = (n: string, name: string) => ({ type: 'tool_use', id: n, name: 'Agent', input: { description: name, prompt: 'x' } });
+  write(fileOf('s-a', tree), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [agent('ag1', 'Reader'), agent('ag2', 'Critic')] } });
+  await until(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Alpha').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_call'), 'the agents');
+  await looks();
+  for (const [n, command] of [['ag1', 'python3 other.py'], ['ag2', 'python3 ask.py "review"']] as const) {
+    fs.mkdirSync(agents, { recursive: true });
+    fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n }));
+    write(path.join(agents, `agent-${n}.jsonl`), { ...calls(`k-${n}`, command), isSidechain: true });
+  }
+
+  const file = fileOf('s-b', temp);
+  const ask = (n: number, text: string) => write(file, { ...said(temp, `q${n}`, text), entrypoint: 'sdk-cli' });
+  const first = await runs(alpha.pid, 'python3 ask.py "review"', 's-b', temp);
+  await looks(); // its file is not there yet
+  ask(1, '<task>Review the plan</task>');
+  await h.waitFor(() => messages().length === 1, 'the ask');
+  const beta = h.engine.snapshot().chats.find((c) => c.sessionId === 's-b')!;
+  expect(beta).toMatchObject({ parentId: h.chat('Alpha').id, projectId: h.chat('Alpha').projectId, taskId, isCoder: false, unread: false });
+  expect(beta.found).toBeTruthy();
+  expect(messages()[0]).toMatchObject({ from: h.chat('Alpha').id, to: beta.id, status: 'delivered', reason: 'Its agent "Critic" ran the command.' });
+  write(file, { type: 'assistant', uuid: 'a0', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Let me look' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } }, result('t', 'text'), answered('a1', 'The plan is fine'));
+  first.close();
+  await h.waitFor(() => messages().length === 2, 'the answer');
+  expect(exchanged()).toEqual([['ask', '<task>Review the plan</task>', 'answered'], ['answer', 'The plan is fine', '']]);
+  expect(messages()[1]).toMatchObject({ from: beta.id, to: h.chat('Alpha').id, replyTo: messages()[0]!.id });
+
+  // The same conversation goes on. The app restarts in the middle of a run.
+  const second = await runs(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
+  ask(2, 'And the risks?');
+  await h.waitFor(() => messages().length === 3, 'the second ask');
+  await h.close(true);
+  write(file, answered('a2', 'None'));
+  second.close();
+  await start();
+  await h.waitFor(() => messages().length === 4, 'the second answer');
+  // Killed, and stopped by the account's limit.
+  const third = await runs(alpha.pid, 'python3 ask.py "more"', 's-b', temp);
+  ask(3, 'More?');
+  await h.waitFor(() => messages().length === 5, 'the third ask');
+  third.close();
+  await h.waitFor(() => messages()[4]!.status === 'failed', 'the failure');
+  const fourth = await runs(alpha.pid, 'python3 ask.py "last"', 's-b', temp);
+  ask(4, 'Last?');
+  write(file, { type: 'assistant', uuid: 'a4', isApiErrorMessage: true, message: { model: '<synthetic>', content: [{ type: 'text', text: 'You have hit your limit' }] } });
+  await h.waitFor(() => messages().length === 6, 'the fourth ask');
+  fourth.close();
+  await h.waitFor(() => messages()[5]?.status === 'failed', 'the limit');
+  await looks();
+  fs.rmSync(temp, { recursive: true });
+  expect(exchanged().slice(2)).toEqual([['ask', 'And the risks?', 'answered'], ['answer', 'None', ''], ['ask', 'More?', 'failed'], ['ask', 'Last?', 'failed']]);
+  expect(messages().slice(4).map((m) => m.statusReason)).toEqual(['It ended before it answered.', 'You have hit your limit']);
+  expect(chats()).toHaveLength(2);
+  expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
+  expect([...h.claude.started, ...h.turns]).toEqual([]);
+  expect(h.engine.snapshot().messages.filter((m) => m.kind === 'note')).toEqual([]);
+});
+
+// agy's processes as its adapter reports them, and its real files.
+const agyRuns: OpenSession[] = [];
+const GEMINI = 'aaaaaaaa-1111-4222-8333-444444444444';
+const useAgy = () => {
+  agyRuns.length = 0;
+  const { describeSession, readTranscript, sessionFile } = createGeminiAdapter({ home, command: 'false' });
+  Object.assign(h.gemini, { describeSession, readTranscript, sessionFile, openSessions: async () => [...agyRuns], openElsewhereIds: async () => new Set(agyRuns.map((s) => s.sessionId!)) });
+};
+const agyLog = (...lines: Record<string, unknown>[]) => agyLogOf(GEMINI, ...lines);
+const agyLogOf = (id: string, ...lines: Record<string, unknown>[]) => {
+  const file = logOf(geminiBrainDir({ configDir: null }, home), id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, lines.map((l, i) => JSON.stringify({ step_index: i, created_at: new Date().toISOString(), status: 'DONE', ...l }) + '\n').join(''));
+};
+const agy = (callerPid: number, where: Partial<OpenSession> = {}) => {
+  const pid = ++script;
+  const startedAt = new Date().toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) ([\d:]+) GMT$/, '$1 $3 $2 $5 $4');
+  processes.push({ pid, ppid: callerPid, tty: null, startedAt, command: 'agy -p go' });
+  agyRuns.push({ pid, sessionId: GEMINI, accountId: h.account('Gemini').id, cwd: home, name: null, where: 'other_app', headless: true, ...where });
+  return () => {
+    processes = processes.filter((p) => p.pid !== pid);
+    agyRuns.length = 0;
+  };
+};
+
+it('keeps a Gemini chat under the first chat that called it, also one of the app, and gives each its own messages', async () => {
+  const dir = repo('code/app');
+  session('s-c', dir, 'Caller');
+  await start();
+  useAgy();
+  const cli = spawn('sleep', ['60'], { stdio: 'ignore' });
+  running.push(cli);
+  h.claude.pid = cli.pid!;
+  await h.setup({ Alpha: 'Claude Work' });
+  processes.push({ pid: cli.pid!, ppid: 1, tty: null, startedAt: (await processStart(cli.pid!))!, command: 'claude' });
+  const caller = await open('s-c', dir);
+  await h.waitFor(() => h.chat('Caller'), 'the second caller');
+  const stray = agy(1); // nobody that the app knows started it
+  agyLog({ type: 'USER_INPUT', content: 'From a script' }, { type: 'PLANNER_RESPONSE', content: 'ok' });
+  await looks();
+  stray();
+  expect(chats()).toHaveLength(2);
+
+  // Over before its file is there.
+  fs.rmSync(logOf(geminiBrainDir({ configDir: null }, home), GEMINI));
+  const over = agy(cli.pid!);
+  await looks();
+  over();
+  await looks();
+  agyLog({ type: 'USER_INPUT', content: 'One word' }, { type: 'PLANNER_RESPONSE', content: 'Yes' });
+  await h.waitFor(() => messages().length === 2, 'the first exchange');
+  const second = agy(caller.pid);
+  agyLog({ type: 'USER_INPUT', content: 'Another' }, { type: 'PLANNER_RESPONSE', content: 'No' });
+  await looks();
+  second();
+  await h.waitFor(() => messages().length === 4, 'the second exchange');
+  const [alpha, other, gem] = ['Alpha', 'Caller', 'One word'].map((n) => h.chat(n)) as [ReturnType<typeof h.chat>, ReturnType<typeof h.chat>, ReturnType<typeof h.chat>];
+  expect(gem).toMatchObject({ parentId: alpha.id, projectId: alpha.projectId });
+  expect(messages().map((m) => [m.from, m.to, m.text])).toEqual([[alpha.id, gem.id, 'One word'], [gem.id, alpha.id, 'Yes'], [other.id, gem.id, 'Another'], [gem.id, other.id, 'No']]);
+
+  // Alpha neither sees it nor can use it.
+  const replies: ToolReply[] = [];
+  h.scripts.set('Alpha', async (_p, ctx) => {
+    replies.push(await ctx.call('list_chats'), await ctx.call('ask', { chat: gem.id, message: 'more' }));
+    return 'done';
+  });
+  await h.cmd({ type: 'send', chatId: alpha.id, text: 'go' });
+  await h.waitFor(() => replies.length === 2, 'the replies');
+  expect(replies[0]!.text).not.toContain('One word');
+  expect(replies[1]).toMatchObject({ isError: true });
+
+  // The user's removal wins.
+  await h.cmd({ type: 'remove_chat', chatId: gem.id });
+  const third = agy(cli.pid!);
+  await looks();
+  third();
+  expect(chats()).toHaveLength(2);
+});
+
+it('adds a chat that only a command names under its caller, and says so when it is not sure', async () => {
+  const dir = repo('code/app');
+  session('s-c', dir, 'Caller');
+  const caller = await open('s-c', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => h.chat('Caller'), 'the caller');
+  h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: GEMINI, cwd: dir, title: 'Helper', model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false }];
+  const file = fileOf('s-c', dir);
+  // A script says the id. Then a command has it.
+  write(file, calls('k1', 'python3 ~/agy/ask.py'));
+  await looks();
+  agyLog({ type: 'USER_INPUT', content: 'Look at the plan' }, { type: 'PLANNER_RESPONSE', content: 'Good' });
+  write(file, result('k1', `chat ${GEMINI}: Good`));
+  await h.waitFor(() => h.chat('Helper'), 'the chat');
+  expect(h.chat('Helper')).toMatchObject({ parentId: h.chat('Caller').id });
+  expect((await lines('Helper')).at(-1)).toContain('Probably started by "Caller"');
+  await h.waitFor(() => messages().length === 2, 'the exchange');
+  expect(messages()[0]).toMatchObject({ from: h.chat('Caller').id, text: 'Look at the plan', status: 'answered', reason: expect.stringContaining('Probably') });
+
+  write(file, calls('k2', `agy -r ${GEMINI} -p "And now?"`));
+  await looks();
+  agyLog({ type: 'USER_INPUT', content: 'And now?' }, { type: 'PLANNER_RESPONSE', content: 'Still good' });
+  write(file, result('k2', 'Still good'));
+  await h.waitFor(() => messages().length === 4, 'the second exchange');
+  expect(messages()[2]).toMatchObject({ text: 'And now?', status: 'answered', reason: null });
+  expect(h.chat('Caller').called ?? []).toEqual([]);
+
+  // A wall between the two accounts (Keep separate): nothing comes from behind it.
+  const accountId = h.account('Gemini').id;
+  const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+  const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
+  await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
+  const hidden = GEMINI.replaceAll('a', 'b');
+  const over = agy(caller.pid, { sessionId: hidden });
+  write(file, calls('k3', `agy -r ${hidden} -p "Secret"`));
+  await looks();
+  agyLogOf(hidden, { type: 'USER_INPUT', content: 'Secret' }, { type: 'PLANNER_RESPONSE', content: 'Yes' });
+  await looks();
+  over();
+  await looks();
+  expect(chats()).toHaveLength(2);
+  expect(messages()).toHaveLength(4);
+}, 20_000);
