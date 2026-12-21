@@ -3340,8 +3340,8 @@ describe('after a restart', () => {
     expect(turn.prompt).toContain(`${letterA}\n\n${letterB}`);
     const items = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
     expect(items.filter((i) => i.type === 'user_text').slice(-2)).toEqual([
-      { type: 'user_text', text: letterA, from: h.chat('A').id },
-      { type: 'user_text', text: letterB, from: h.chat('B').id },
+      { type: 'user_text', text: letterA, from: h.chat('A').id, messageId: expect.any(String) },
+      { type: 'user_text', text: letterB, from: h.chat('B').id, messageId: expect.any(String) },
     ]);
   });
 

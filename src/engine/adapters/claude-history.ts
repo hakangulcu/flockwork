@@ -14,6 +14,7 @@ import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
+import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
@@ -28,7 +29,6 @@ const TITLE_CHARS = 80;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
-export const INTERRUPTED = 'Interrupted in its terminal.';
 const CLI_TAG = /^<(?:command-|local-command-|bash-|task-notification|system-reminder)/; // what the CLI itself writes as the user
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
 
@@ -522,7 +522,7 @@ export function parseClaudeLines(
           } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
             hadContent = true;
             turn.said();
-            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
+            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX), ...(msg.stop_reason === 'tool_use' || calls.length ? { goesOn: true as const } : {}) } });
           } else if (block?.type === 'tool_use' && block.id && block.name) {
             hadToolUse = true;
             turn.said();
@@ -573,7 +573,7 @@ export function parseClaudeLines(
           inTurn = false;
           calls.length = 0;
           step = null;
-          if (emit) entries.push({ at, key, item: { type: 'note', text: INTERRUPTED } });
+          if (emit) entries.push({ at, key, item: { type: 'note', text: INTERRUPTED_THERE } });
           continue;
         }
         const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
@@ -588,7 +588,7 @@ export function parseClaudeLines(
               const stripped = stripBase64Images(block);
               const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
               const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
-              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) }, ...(peer ? { peer } : {}) });
+              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}) });
             }
           }
           inTurn = true;

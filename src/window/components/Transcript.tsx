@@ -9,7 +9,8 @@ const OVERSCAN = 900;
 // row wrapper contains its children's margins); the browser's scroll anchoring keeps the view still when a row
 // above it changes height. At the bottom, new rows keep the view there; but when the user opens or unfolds
 // something, the line they clicked stays where it was.
-export function Transcript({ rows, draw, empty, after: tail }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode }) {
+// place: the line of the chat to show first, when the user came for it.
+export function Transcript({ rows, draw, empty, after: tail, place }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState({ top: 0, height: 800 });
@@ -60,6 +61,26 @@ export function Transcript({ rows, draw, empty, after: tail }: { rows: Row[]; dr
     if (anchor.current) hold();
     else if (b && stick.current) b.scrollTop = b.scrollHeight;
   });
+  const goal = place === undefined ? -1 : rows.findLastIndex((r) => Number(/\d+$/.exec(r.key)?.[0]) <= place);
+  const went = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (goal < 0 || went.current === place) return;
+    went.current = place;
+    stick.current = false;
+    let [tries, next] = [0, 0];
+    // More than once: rows get their height only when they are drawn.
+    const go = () => {
+      const b = box.current;
+      if (!b) return;
+      const el = b.querySelector('.here');
+      if (el) b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - 12;
+      else b.scrollTop = goal * ROW_GUESS;
+      setView({ top: b.scrollTop, height: b.clientHeight });
+      if (++tries < 12) next = requestAnimationFrame(go);
+    };
+    go();
+    return () => cancelAnimationFrame(next);
+  }, [goal, place]);
   useLayoutEffect(() => {
     const b = box.current;
     if (!b) return;
@@ -109,9 +130,10 @@ export function Transcript({ rows, draw, empty, after: tail }: { rows: Row[]; dr
     >
       <div className="cvw">
         <div style={{ height: before }} aria-hidden="true" />
-        {rows.slice(start, end).map((row) => (
+        {rows.slice(start, end).map((row, i) => (
           <div
             key={row.key}
+            className={start + i === goal ? 'here' : undefined}
             data-key={row.key}
             ref={(el) => {
               if (!el) return;

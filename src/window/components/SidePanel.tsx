@@ -24,6 +24,7 @@ import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { ContinueHere, History, type GoOn } from './Found';
+import { TrailButton } from './TrailButton';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 import { AccountIcon, Actions, Button, Card, Check, Chip, Field, IconButton, Input, MessageBar, Segments, Select, Sign, Textarea, Word } from './parts';
 
@@ -173,6 +174,8 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, ${c.found || up.found ? 'started' : 'managed'} by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
+          {' · '}
+          <TrailButton of={{ chatId: c.id }} />
         </p>
       </header>
       {c.found ? (
@@ -205,6 +208,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                     <div key={seq} className="row you">
                       <div className="who">
                         <b>You</b>
+                        <TrailButton of={{ chatId: c.id, seq }} />
                       </div>
                       {item.text && <div className="txt">{item.text}</div>}
                       {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}

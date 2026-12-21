@@ -13,6 +13,7 @@ import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, Qu
 import { accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Segments } from './parts';
+import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
 const OUT_LINES = 4;
@@ -89,6 +90,7 @@ export function Terminal(props: {
                 ))}
               </div>
             )}
+            <TrailButton of={{ chatId: c.id }} row={row.key} />
           </Line>
         ) : (
           <From model={model} from={row.from} text={row.text} id={row.key} onOpen={props.onOpenChat} />
@@ -148,6 +150,7 @@ export function Terminal(props: {
         return (
           <p className="dim end">
             {[clock(row.at), row.costUsd != null && `$${row.costUsd.toFixed(3)}`, row.outputTokens != null && `${row.outputTokens.toLocaleString()} tokens out`].filter(Boolean).join(' · ')}
+            <TrailButton of={{ chatId: c.id }} row={row.key} />
           </p>
         );
     }
