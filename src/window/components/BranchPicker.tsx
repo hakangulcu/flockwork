@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BranchList, Id, WindowCommandBody } from '../../shared/protocol';
 import { FilterList } from './FilterList';
+import { Field, Input } from './parts';
 
 type Run = (body: WindowCommandBody) => Promise<unknown>;
 
@@ -57,9 +58,9 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
 
   if (list && !list.branches.length)
     return (
-      <label className={wide ? 'w' : undefined}>
+      <Field className={wide ? 'w' : undefined}>
         Base branch
-        <input
+        <Input
           required
           maxLength={100}
           value={value}
@@ -69,16 +70,16 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
           }}
         />
         <small>{list.problem}</small>
-      </label>
+      </Field>
     );
   return (
-    <div className={wide ? 'field w' : 'field'}>
+    <div className={wide ? 'ui-field pick-branch w' : 'ui-field pick-branch'}>
       <span id={id + 'l'}>Base branch</span>
       <button
         ref={button}
         id={id + 'b'}
         type="button"
-        className="combo"
+        className="ui-input combo"
         popoverTarget={id}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -96,7 +97,7 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
         ref={pop}
         id={id}
         popover="auto"
-        className="branches"
+        className="ui-pop branches"
         onToggle={(e) => setOpen(e.newState === 'open')}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return;

@@ -18,6 +18,7 @@ import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
 import { useShort } from '../state/sizes';
+import { Actions, Button, Chip, Field, IconButton, Input, MessageBar, Select, Textarea } from './parts';
 
 // done: what to say when it worked; false: the caller says it, also when it failed.
 export type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
@@ -62,9 +63,9 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
   const efforts = model.modelInfo(c)?.efforts ?? [];
   return (
     <div className="set">
-      <label>
+      <Field>
         Account
-        <select
+        <Select
           value={c.accountId}
           disabled={c.openElsewhere || busy || accounts.length <= 1}
           title={accountTitle}
@@ -78,24 +79,24 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
               {x.name}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
       {accountHint && <p className="hintw">{accountHint}</p>}
       {allowed.length < offered.length && <p className="hintw">It manages chats, so it cannot move to a local model: hand over its master role first.</p>}
-      <label>
+      <Field>
         Model
-        <select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
+        <Select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
           {models.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}
             </option>
           ))}
-        </select>
-      </label>
+        </Select>
+      </Field>
       <p className="hintw">A new model re-reads the whole chat.</p>
-      <label>
+      <Field>
         Effort
-        <select
+        <Select
           value={c.effort ?? ''}
           disabled={c.openElsewhere || !efforts.length}
           onChange={(e) => void run({ type: 'set_effort', chatId: c.id, effort: e.target.value as Effort })}
@@ -108,11 +109,11 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
               {x}
             </option>
           ))}
-        </select>
-      </label>
-      <label>
+        </Select>
+      </Field>
+      <Field>
         Permissions
-        <select
+        <Select
           value={c.permissionMode}
           disabled={c.openElsewhere}
           onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
@@ -120,8 +121,8 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
           {!isLocal && <option value="auto">Auto</option>}
           {a.provider !== 'gemini' && <option value="accept_edits">Accept edits</option>}
           <option value="manual">Ask first</option>
-        </select>
-      </label>
+        </Select>
+      </Field>
       {c.permissionMode === 'accept_edits' && <p className="hintw">{ACCEPT_EDITS_NOTE}</p>}
       {a.provider === 'gemini' && c.permissionMode === 'manual' && <p className="hintw">{GEMINI_ASK_FIRST}</p>}
       {children}
@@ -139,11 +140,11 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
     <>
       {short && (
         <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="chev">{open ? '▾' : '▸'}</span>
+          <Icon name="chevron" />
           <span>
             {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), model.ctxText(c)].filter(Boolean).join(' · ')}
           </span>
-          <span>Settings</span>
+          <span className="lnk">Settings</span>
         </button>
       )}
       {(!short || open) && (
@@ -162,12 +163,17 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
 // What the chat said it waits for. A message to it closes these too; Done closes one without a word to the chat.
 export function Needs({ c, run }: { c: Chat; run: Run }) {
   return c.needs?.map((n) => (
-    <div key={n.id} className="ro" role="status">
-      <button className="mini" title="Takes this away. The chat gets no message: write to it when it should go on." onClick={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
-        Done
-      </button>
-      Needs you: {n.what}
-    </div>
+    <MessageBar
+      key={n.id}
+      tone="needs"
+      actions={
+        <Button small title="Takes this away. The chat gets no message: write to it when it should go on." onClick={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
+          Done
+        </Button>
+      }
+    >
+      <b>Needs you:</b> {n.what}
+    </MessageBar>
   ));
 }
 
@@ -176,26 +182,32 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   return c.called?.map((x) => (
-    <div key={x.sessionId} className="ro live" role="status">
-      <button className="mini" title="Do not offer this chat again" onClick={() => void run({ type: 'ignore_called', chatId: c.id, sessionId: x.sessionId })}>
-        No
-      </button>
-      <button
-        className="mini"
-        title="Adds it to this project and follows it live"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          void run({ type: 'import_chats', projectId: c.projectId, taskId: null, items: [{ accountId: x.accountId, sessionId: x.sessionId }] })
-            .then((r) => setFailed((r as ImportChatsResult | null)?.failed[0]?.error ?? ''))
-            .catch(() => {})
-            .finally(() => setBusy(false));
-        }}
-      >
-        Add
-      </button>
+    <MessageBar
+      key={x.sessionId}
+      actions={
+        <>
+          <Button
+            small
+            title="Adds it to this project and follows it live"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void run({ type: 'import_chats', projectId: c.projectId, taskId: null, items: [{ accountId: x.accountId, sessionId: x.sessionId }] })
+                .then((r) => setFailed((r as ImportChatsResult | null)?.failed[0]?.error ?? ''))
+                .catch(() => {})
+                .finally(() => setBusy(false));
+            }}
+          >
+            Add
+          </Button>
+          <Button small title="Do not offer this chat again" onClick={() => void run({ type: 'ignore_called', chatId: c.id, sessionId: x.sessionId })}>
+            No
+          </Button>
+        </>
+      }
+    >
       {model.account(x.accountId).provider === 'gemini' ? 'Gemini' : 'Claude'} chat “{x.title}” was called from here. {failed}
-    </div>
+    </MessageBar>
   ));
 }
 
@@ -207,28 +219,32 @@ export function LimitBanner({ model, c, run }: { model: Model; c: Chat; run: Run
   const alt = alternateModel(model, c);
   const next = freeMoveAccount(model, c);
   return (
-    <div className="ro lim-bar" role="status">
-      <span>
-        {modelLimitLabel(c.limitModel)} limit on {acc.name}
-        {at ? `, resets ${resetTime(at, model.now)}` : ''}.
-      </span>
-      {alt && (
-        <button
-          className="mini"
-          onClick={() => void run({ type: 'set_model', chatId: c.id, model: alt.id, resume: true }, `Switched ${c.name} to ${alt.label}`)}
-        >
-          Use {alt.label}
-        </button>
-      )}
-      {next && (
-        <button
-          className="mini"
-          onClick={() => void run({ type: 'move_chat_account', chatId: c.id, accountId: next.id }, `Moved ${c.name} to ${next.name}`)}
-        >
-          Move to {next.name}
-        </button>
-      )}
-    </div>
+    <MessageBar
+      tone="stuck"
+      actions={
+        <>
+          {alt && (
+            <Button
+              small
+              onClick={() => void run({ type: 'set_model', chatId: c.id, model: alt.id, resume: true }, `Switched ${c.name} to ${alt.label}`)}
+            >
+              Use {alt.label}
+            </Button>
+          )}
+          {next && (
+            <Button
+              small
+              onClick={() => void run({ type: 'move_chat_account', chatId: c.id, accountId: next.id }, `Moved ${c.name} to ${next.name}`)}
+            >
+              Move to {next.name}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {modelLimitLabel(c.limitModel)} limit on {acc.name}
+      {at ? `, resets ${resetTime(at, model.now)}` : ''}.
+    </MessageBar>
   );
 }
 
@@ -525,9 +541,7 @@ function TextBox(props: ComposerProps) {
           {images.map((img, i) => (
             <span key={i}>
               <img src={img.url} alt={img.name} />
-              <button type="button" aria-label={`Remove ${img.name}`} onClick={() => setImages((list) => list.filter((_, j) => j !== i))}>
-                ×
-              </button>
+              <IconButton small type="button" icon="close" label={`Remove ${img.name}`} onClick={() => setImages((list) => list.filter((_, j) => j !== i))} />
             </span>
           ))}
         </div>
@@ -538,7 +552,7 @@ function TextBox(props: ComposerProps) {
             &gt;
           </span>
         )}
-        <textarea
+        <Textarea
           ref={box}
           rows={props.big ? 2 : 1}
           value={draft}
@@ -587,9 +601,9 @@ function TextBox(props: ComposerProps) {
           }}
         />
         {!term && (
-          <button className="btn main" disabled={c.openElsewhere}>
+          <Button kind="filled" disabled={c.openElsewhere}>
             {shell ? 'Run' : 'Send'}
-          </button>
+          </Button>
         )}
       </div>
       {note && (
@@ -640,12 +654,12 @@ export function PermissionCard({ requestId, tool, input, onAnswer }: { requestId
     <div className="permit">
       <p>Wants to {wantsTo(tool)}</p>
       <ToolInput tool={tool} input={input} />
-      <div>
-        <AllowButton requestKey={requestId ?? `${tool}:${inputText(input)}`} className="btn main" onAllow={() => onAnswer(true)} />
-        <button className="btn" onClick={() => onAnswer(false)}>
+      <Actions>
+        <AllowButton requestKey={requestId ?? `${tool}:${inputText(input)}`} onAllow={() => onAnswer(true)} />
+        <Button onClick={() => onAnswer(false)}>
           Deny
-        </button>
-      </div>
+        </Button>
+      </Actions>
     </div>
   );
 }
@@ -694,7 +708,7 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
                 {o.description && <small>{o.description}</small>}
               </button>
             ))}
-            <input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+            <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
           </div>
         </div>
       ))}
@@ -704,16 +718,16 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
           <pre>{raw ?? 'no details'}</pre>
         </div>
       )}
-      <div style={{ display: 'flex', gap: 6 }}>
+      <Actions>
         {questions.length > 0 && (
-          <button className="btn main" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+          <Button kind="filled" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
-          </button>
+          </Button>
         )}
-        <button className="btn" title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
+        <Button title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
           Skip
-        </button>
-      </div>
+        </Button>
+      </Actions>
     </div>
   );
 }
@@ -772,19 +786,18 @@ function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   );
   return (
     <div className="row2 w">
-      <label>
+      <Field>
         Hand over master to
-        <select value={heir} onChange={(e) => setHeir(e.target.value)}>
+        <Select value={heir} onChange={(e) => setHeir(e.target.value)}>
           <option value="">Choose a chat</option>
           {heirs.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name} ({model.account(x.accountId).name})
             </option>
           ))}
-        </select>
-      </label>
-      <button
-        className="btn"
+        </Select>
+      </Field>
+      <Button
         disabled={!heir}
         title="Its chats and open questions move too"
         onClick={() => {
@@ -795,7 +808,7 @@ function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
         }}
       >
         Hand over
-      </button>
+      </Button>
     </div>
   );
 }
@@ -808,10 +821,10 @@ function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Ru
   return (
     <div className="mem">
       {c.openReason && up && (
-        <p style={{ marginBottom: 9 }}>
-          <b style={{ color: 'var(--ink)' }}>New chat, opened by {up.name}.</b> {c.openReason}{' '}
+        <p>
+          <b>New chat, opened by {up.name}.</b> {c.openReason}{' '}
           {target && (
-            <button style={{ color: 'var(--accent)' }} onClick={() => onMerge(c.id, target.id)}>
+            <button className="lnk" onClick={() => onMerge(c.id, target.id)}>
               Use an open chat instead
             </button>
           )}
@@ -819,17 +832,17 @@ function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Ru
       )}
       {knows.length > 0 && (
         <>
-          <p style={{ marginBottom: 5 }}>Already knows</p>
+          <p>Already knows</p>
           <div className="tags">
             {knows.map((x) => (
-              <span key={x} className="tag">
+              <Chip small key={x}>
                 {x}
-              </span>
+              </Chip>
             ))}
           </div>
         </>
       )}
-      {c.card.asksUserFirst && <p style={{ marginBottom: 6 }}>Asks you first: {c.card.asksUserFirst}</p>}
+      {c.card.asksUserFirst && <p>Asks you first: {c.card.asksUserFirst}</p>}
       <Meter model={model} c={c} jobs={model.infoOf(c).jobs} />
       {(() => {
         const isLocal = model.account(c.accountId).provider === 'local';
@@ -841,17 +854,20 @@ function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Ru
             ? `Context is at ${pct}%: other chats will not send new work here. You can keep writing, or start fresh with a summary.`
             : `Context is at ${pct}%: consider starting fresh with a summary soon.`;
         return (
-          <div className="hint" style={{ marginTop: 8 }}>
-            <span>{msg}</span>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy || c.openElsewhere}
-              onClick={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}
-            >
-              Start fresh with a summary
-            </button>
-          </div>
+          <MessageBar
+            tone="needs"
+            actions={
+              <Button
+                type="button"
+                disabled={busy || c.openElsewhere}
+                onClick={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}
+              >
+                Start fresh with a summary
+              </Button>
+            }
+          >
+            {msg}
+          </MessageBar>
         );
       })()}
     </div>
@@ -920,7 +936,7 @@ export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
     <div className="diff">
       <div className="dh">
         <code>{shortPath(diff.path)}</code>
-        {diff.created && <span className="tag">new file</span>}
+        {diff.created && <Chip small>new file</Chip>}
         <span className="add">+{added}</span>
         <span className="del">−{removed}</span>
       </div>
@@ -953,9 +969,9 @@ export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
         })}
       </div>
       {!all && total > DIFF_LINES && (
-        <button className="more" onClick={() => showAll(true)}>
+        <Button small className="more" onClick={() => showAll(true)}>
           Show all {total} lines
-        </button>
+        </Button>
       )}
       {diff.truncated && <p className="note">The rest of this diff was too long to keep.</p>}
     </div>
@@ -983,9 +999,9 @@ export function Long({ id, height, children }: { id: string; height: number; chi
         <div ref={inner}>{children}</div>
       </div>
       {cut && (
-        <button className="more" onClick={() => showAll(true)}>
+        <Button small className="more" onClick={() => showAll(true)}>
           Show all
-        </button>
+        </Button>
       )}
     </>
   );
@@ -1010,9 +1026,9 @@ export function Folded({ text, lines, className, id, plus }: { text: string; lin
     <>
       {(all || f.shown) && <pre className={className}>{all ? text : f.shown}</pre>}
       {!all && f.hidden > 0 && (
-        <button className="more" onClick={() => showAll(true)}>
+        <Button small className="more" onClick={() => showAll(true)}>
           {plus ? `… +${f.hidden} lines` : `Show all (${f.hidden} more lines)`}
-        </button>
+        </Button>
       )}
     </>
   );

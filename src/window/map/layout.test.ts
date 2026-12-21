@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Chat, ChatAgent } from '../../shared/protocol';
-import { AGENTS_FOOT, FOLD_H, FOLD_W, W, chooseLayout, crosses, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { AGENTS_FOOT, FOLD_H, FOLD_W, LABEL_H, RHEAD, W, chooseLayout, crosses, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { mapRoom } from '../state/sizes';
 import { trayOf, type Tray } from './tray';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
-const AREA = { width: 1194, height: 676 };
+const AREA = mapRoom(1440, 900);
 
 const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, foot: 0 });
 const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
@@ -80,11 +81,11 @@ function expectClean(L: Layout, i: MapInput) {
     const box = {
       k: r.p.k,
       x: r.px - r.lw / 2,
-      y: r.py - 10.5,
+      y: r.py - LABEL_H / 2,
       w: r.lw,
-      h: 21,
+      h: LABEL_H,
     };
-    const heads = L.regs.filter((g) => !g.folded).map((g) => ({ ...g, h: 34 }));
+    const heads = L.regs.filter((g) => !g.folded).map((g) => ({ ...g, h: RHEAD }));
     for (const [k, b] of [...boxes, ...heads.map((h) => [h.t, h] as const)])
       expect(
         cuts([box.x, box.y], [box.x + box.w, box.y + box.h], {

@@ -10,6 +10,7 @@ import { needsDetail, needsRank, stableOrder } from '../triage';
 import { AllowButton } from './AllowButton';
 import { Icon, Own, accColor } from './icons';
 import { ToolInput } from './writePreview';
+import { AccountIcon, Button, Chip, IconButton, Input, MenuButton, MessageBar, Sign, Word, useDrop } from './parts';
 
 export function TopBar(props: {
   model: Model;
@@ -35,40 +36,15 @@ export function TopBar(props: {
     .sort((a, b) => needsRank(model, a) - needsRank(model, b) || a.id.localeCompare(b.id));
   const n = needing.length;
   const tabs = useRef<HTMLDivElement>(null);
-  const actsRef = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<'' | 'needs' | 'new' | 'more'>('');
+  const { ref: needsRef, open: needsOpen, setOpen: setNeedsOpen } = useDrop();
 
   useEffect(() => {
     tabs.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [view]);
 
   useEffect(() => {
-    if (menu === 'needs' && n === 0) setMenu('');
-  }, [menu, n]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => {
-      if (!actsRef.current?.contains(e.target as Node)) setMenu('');
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setMenu('');
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [menu]);
-
-  const act = (f: () => void) => () => {
-    setMenu('');
-    f();
-  };
+    if (n === 0) setNeedsOpen(false);
+  }, [n, setNeedsOpen]);
 
   return (
     <div className="bar">
@@ -83,116 +59,75 @@ export function TopBar(props: {
           const q = cs.filter((c) => model.needsYou(c)).length;
           return (
             <button key={p.id} className={p.found ? 'tab found' : 'tab'} role="tab" aria-selected={view === p.id} title={`${p.name}${i < 9 ? ` (⌘${i + 1})` : ''}${p.found ? ': here while a chat is open in its folder' : ''}`} onClick={() => props.onGo(p.id)}>
-              {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : cs.length ? 'done' : '')} />}
+              {p.id !== 'all' && <Sign is={cs.some(isWorking) ? 'working' : cs.length ? 'done' : 'new'} />}
               {p.name}
               {q > 0 && (
-                <span className="badge" title={`${q} ${q === 1 ? 'chat needs' : 'chats need'} you`}>
+                <Chip small tone="needs" title={`${q} ${q === 1 ? 'chat needs' : 'chats need'} you`}>
                   {q}
-                </span>
+                </Chip>
               )}
             </button>
           );
         })}
       </div>
-      <div className="acts" ref={actsRef}>
+      <div className="acts">
         {n > 0 && (
-          <div className="drop">
+          <div className="ui-drop" ref={needsRef}>
             <button
-              className="btn need"
-              aria-expanded={menu === 'needs'}
+              className="needs"
+              aria-expanded={needsOpen}
               aria-haspopup="dialog"
               title="Review chats that need you (⌘J jumps to next)"
-              onClick={() => setMenu((m) => (m === 'needs' ? '' : 'needs'))}
+              onClick={() => setNeedsOpen(!needsOpen)}
             >
+              <Sign is="waiting" />
               {n}
               {n === 1 ? ' needs you' : ' need you'}
-              <span className="caret" aria-hidden="true">
-                ▾
-              </span>
+              <Icon name="down" />
             </button>
-            {menu === 'needs' && (
+            {needsOpen && (
               <NeedsPopover
                 model={model}
                 needingIds={needing.map((c) => c.id)}
                 needsOnly={props.needsOnly}
                 onToggleNeedsOnly={props.onToggleNeedsOnly}
                 onOpen={(id) => {
-                  setMenu('');
+                  setNeedsOpen(false);
                   props.onOpenChat(id);
                 }}
                 onAnswer={props.onAnswer}
-                onClose={() => setMenu('')}
               />
             )}
           </div>
         )}
-        <div className="drop">
-          <button
-            className="btn main"
-            aria-expanded={menu === 'new'}
-            aria-haspopup="menu"
-            title="New chat (⌘N), new task, or new project"
-            onClick={() => setMenu((m) => (m === 'new' ? '' : 'new'))}
-          >
-            + New
-            <span className="caret" aria-hidden="true">
-              ▾
-            </span>
-          </button>
-          {menu === 'new' && (
-            <div className="menu" role="menu" aria-label="New">
-              <button type="button" role="menuitem" disabled={!model.ownProjects.length} onClick={act(props.onNew)}>
-                <span>New chat</span>
-                <kbd>⌘N</kbd>
-              </button>
-              <button type="button" role="menuitem" disabled={!model.ownProjects.length} onClick={act(props.onNewTask)}>
-                <span>New task</span>
-              </button>
-              <button type="button" role="menuitem" onClick={act(props.onNewProject)}>
-                <span>New project</span>
-              </button>
-            </div>
-          )}
-        </div>
-        <div className="drop">
-          <button
-            className="btn more-btn"
-            aria-label="More actions"
-            aria-expanded={menu === 'more'}
-            aria-haspopup="menu"
-            title="Import, project settings, rules, setup, command palette (⌘K)"
-            onClick={() => setMenu((m) => (m === 'more' ? '' : 'more'))}
-          >
-            ⋯
-          </button>
-          {menu === 'more' && (
-            <div className="menu" role="menu" aria-label="More actions">
-              <button type="button" role="menuitem" onClick={act(props.onPalette)}>
-                <span>Command palette</span>
-                <kbd>⌘K</kbd>
-              </button>
-              <button type="button" role="menuitem" onClick={act(props.onExisting)}>
-                <span>Import chats</span>
-              </button>
-              <hr />
-              <button
-                type="button"
-                role="menuitem"
-                disabled={view === 'all'}
-                title={view === 'all' ? 'Open a project first' : 'Base branch, setup command and files to copy'}
-                onClick={act(props.onProject)}
-              >
-                <span>Project settings</span>
-              </button>
-              <button type="button" role="menuitem" onClick={act(props.onRules)}>
-                <span>Rules</span>
-              </button>
-              <button type="button" role="menuitem" onClick={act(props.onSetup)}>
-                <span>Setup</span>
-              </button>
-            </div>
-          )}
-        </div>
+        <MenuButton
+          kind="filled"
+          label="+ New"
+          title="New chat (⌘N), new task, or new project"
+          items={[
+            { label: 'New chat', keys: '⌘N', disabled: !model.ownProjects.length, onPick: props.onNew },
+            { label: 'New task', disabled: !model.ownProjects.length, onPick: props.onNewTask },
+            { label: 'New project', onPick: props.onNewProject },
+          ]}
+        />
+        <MenuButton
+          icon="more"
+          label="More actions"
+          title="Import, project settings, rules, setup, command palette (⌘K)"
+          items={[
+            { label: 'Command palette', keys: '⌘K', onPick: props.onPalette },
+            { label: 'Import chats', onPick: props.onExisting },
+            'line',
+            {
+              label: 'Project settings',
+              disabled: view === 'all',
+              title: view === 'all' ? 'Open a project first' : 'Base branch, setup command and files to copy',
+              onPick: props.onProject,
+            },
+            { label: 'Rules', onPick: props.onRules },
+            { label: 'Setup', onPick: props.onSetup },
+          ]}
+        />
       </div>
     </div>
   );
@@ -207,7 +142,6 @@ function NeedsPopover(props: {
   onToggleNeedsOnly(): void;
   onOpen(id: Id): void;
   onAnswer(chatId: Id, requestId: string, allow: boolean): void;
-  onClose(): void;
 }) {
   const { model, needingIds, needsOnly } = props;
   const [order, setOrder] = useState<Id[]>(() => needingIds);
@@ -218,18 +152,18 @@ function NeedsPopover(props: {
   }, [idsKey]);
   const chats = order.map((id) => model.chat(id)).filter((c): c is Chat => !!c && model.needsYou(c));
   return (
-    <div className="pop triage" role="dialog" aria-label="Chats that need you">
+    <div className="ui-pop pop triage" role="dialog" aria-label="Chats that need you">
       <div className="tri-h">
-        <strong>Needs you ({chats.length})</strong>
-        <button
+        <h2>Needs you ({chats.length})</h2>
+        <Button
+          small
           type="button"
-          className="mini"
           aria-pressed={needsOnly}
           title="Show only chats that need you in the list at the left"
           onClick={() => props.onToggleNeedsOnly()}
         >
           {needsOnly ? 'Showing in list' : 'Filter list'}
-        </button>
+        </Button>
       </div>
       <div className="tri-list">
         {chats.map((c, rowIndex) => {
@@ -242,10 +176,10 @@ function NeedsPopover(props: {
             <div key={c.id} className="tri-row">
               <button type="button" className="tri-open" onClick={() => props.onOpen(c.id)}>
                 <div className="tri-top">
-                  <i className={'st ' + model.dot(c)} />
+                  <Sign is={model.dot(c)} />
                   <strong>{c.name}</strong>
                   <span className="tri-where">{where}</span>
-                  <Own account={a} />
+                  <AccountIcon account={a} />
                 </div>
                 <div className="tri-head">
                   {d.headline}
@@ -275,16 +209,16 @@ function NeedsPopover(props: {
                     <AllowButton
                       requestKey={`${c.id}:${d.pending.requestId}`}
                       place={rowIndex}
-                      className="mini go"
+                      small
                       onAllow={() => props.onAnswer(c.id, d.pending!.requestId, true)}
                     />
-                    <button
+                    <Button
+                      small
                       type="button"
-                      className="mini"
                       onClick={() => props.onAnswer(c.id, d.pending!.requestId, false)}
                     >
                       Deny
-                    </button>
+                    </Button>
                   </div>
                 </>
               )}
@@ -338,13 +272,13 @@ export function Tree(props: {
         onClick={() => props.onOpen(c.id)}
         onDoubleClick={() => props.onFull(c.id)}
       >
-        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+        <Sign is={model.dot(c)} title={model.label(c)} />
         <span className={'n' + (c.unread ? ' unread' : '')}>
           {c.name}
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
-        <span className={'sw ' + model.dot(c)}>{model.word(c)}</span>
-        <Own account={model.account(c.accountId)} all={model.accounts} />
+        <Word is={model.dot(c)}>{model.word(c)}</Word>
+        <AccountIcon account={model.account(c.accountId)} />
       </button>
     );
   };
@@ -397,16 +331,16 @@ export function Tree(props: {
     return (
       <div key={t.id} style={{ display: 'contents' }}>
         <div className={'tr task fold-row' + (sel === 't:' + t.id ? ' on' : '')} style={{ '--d': depth } as React.CSSProperties}>
-          <button
-            className="chev-btn"
+          <IconButton
+            small
+            icon="chevron"
+            className="chev"
             aria-expanded={!isFolded}
             aria-controls={listId}
-            aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${t.name}`}
+            label={`${isFolded ? 'Unfold' : 'Fold'} ${t.name}`}
             title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
             onClick={(e) => props.onToggleFold(t.id, e.altKey)}
-          >
-            <Icon name="chevron" />
-          </button>
+            />
           <button
             className="task-btn"
             data-tree-row=""
@@ -415,20 +349,21 @@ export function Tree(props: {
             title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
-            {isFolded ? <i className={'st ' + sum.dot} /> : <Icon name="branch" />}
+            {isFolded ? <Sign is={sum.dot} /> : <Icon name="branch" />}
             <span className="n">{t.name}</span>
             {isFolded && sum.needCount > 0 && (
-              <span
-                className={'badge' + (sum.border === 'bad' ? ' bad' : '')}
+              <Chip
+                small
+                tone={sum.border === 'bad' ? 'stuck' : 'needs'}
                 title={sum.border === 'bad' ? 'Crashed or at limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
-              </span>
+              </Chip>
             )}
             {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <span className="badge bad" title="Crashed or at limit">
+              <Chip small tone="stuck" title="Crashed or at limit">
                 !
-              </span>
+              </Chip>
             )}
             {t.merged && (
               <span className="q" title={`Its work is in ${t.baseBranch}`}>
@@ -480,7 +415,7 @@ export function Tree(props: {
       rows[rows.length - 1]?.focus();
     } else if (e.key === 'ArrowRight') {
       const chev = rowEl.previousElementSibling as HTMLButtonElement | null;
-      if (chev?.classList.contains('chev-btn')) {
+      if (chev?.classList.contains('chev')) {
         e.preventDefault();
         if (chev.getAttribute('aria-expanded') === 'false') chev.click();
         else rows.find((r) => r.dataset.treeParent === rowEl.dataset.treeId)?.focus();
@@ -493,7 +428,7 @@ export function Tree(props: {
       }
     } else if (e.key === 'ArrowLeft') {
       const chev = rowEl.previousElementSibling as HTMLButtonElement | null;
-      if (chev?.classList.contains('chev-btn') && chev.getAttribute('aria-expanded') === 'true') {
+      if (chev?.classList.contains('chev') && chev.getAttribute('aria-expanded') === 'true') {
         e.preventDefault();
         chev.click();
       } else if (rowEl.dataset.treeParent) {
@@ -509,7 +444,7 @@ export function Tree(props: {
   return (
     <nav className="tree" aria-label="Chats" ref={navRef} onKeyDown={onTreeKeyDown}>
       {(model.projects.length > 0 || filter) && (
-        <input
+        <Input
           ref={props.filterRef}
           type="search"
           className="filter"
@@ -528,17 +463,19 @@ export function Tree(props: {
       )}
       {(needChats.length > 0 || needsOnly) && (
         <div className="tree-bar">
-          <button
+          <Button
+            small
             type="button"
-            className={'tree-pill' + (needsOnly ? ' on' : '')}
             aria-pressed={needsOnly}
             title="Show only chats that need you in this list"
             onClick={() => props.onNeedsOnly(!needsOnly)}
           >
-            <i className="st waiting" />
-            <span>Needs you</span>
-            <span className="badge">{needChats.length}</span>
-          </button>
+            <Sign is="waiting" />
+            Needs you
+            <Chip small tone="needs">
+              {needChats.length}
+            </Chip>
+          </Button>
         </div>
       )}
       {found ? (
@@ -568,16 +505,16 @@ export function Tree(props: {
             return (
               <div key={p.id} style={{ display: 'contents' }}>
                 <div className="tr fold-row">
-                  <button
-                    className="chev-btn"
+                  <IconButton
+                    small
+                    icon="chevron"
+                    className="chev"
                     aria-expanded={projOpen}
                     aria-controls={listId}
-                    aria-label={`${projOpen ? 'Fold' : 'Unfold'} ${p.name}`}
+                    label={`${projOpen ? 'Fold' : 'Unfold'} ${p.name}`}
                     title={projOpen ? `Hide ${p.name} tasks and chats` : `Show ${p.name} tasks and chats`}
                     onClick={() => toggleProj(p.id)}
-                  >
-                    <Icon name="chevron" />
-                  </button>
+                    />
                   <button
                     className="task-btn"
                     data-tree-row=""
@@ -585,7 +522,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : '')} />
+                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -595,7 +532,7 @@ export function Tree(props: {
                     {pTasks.map((t) => renderTask(t, l, 1, 'p:' + p.id, () => props.onGoTask(p.id, t.id)))}
                     {pLone.filter(rootOf(null)).map((c) => leaf(c, 1, 'p:' + p.id))}
                     {!pTasks.length && !pLone.length && (
-                      <p className="note" style={{ paddingLeft: 32 }}>
+                      <p className="note in">
                         No open tasks or chats.
                       </p>
                     )}
@@ -680,15 +617,17 @@ export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
   if (!build || build.id === dismissed) return null;
   return (
-    <div className="proto" role="status">
+    <MessageBar
+      className="at-end"
+      actions={
+        <Button small kind="filled" onClick={() => bridge.restart()}>
+          Restart
+        </Button>
+      }
+      onDismiss={() => setDismissed(build.id)}
+    >
       <b>A new version is ready.</b>
-      <button className="mini go" onClick={() => bridge.restart()}>
-        Restart
-      </button>
-      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(build.id)}>
-        ×
-      </button>
-    </div>
+    </MessageBar>
   );
 }
 
@@ -699,15 +638,10 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   useEffect(() => bridge.onNotesOff(setWhy), [bridge]);
   if (!why || dismissed) return null;
   return (
-    <div className="proto" role="status">
-      <span>
-        <b>macOS is not showing notifications from Orchestrator.</b>{' '}
-        {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
-      </span>
-      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(true)}>
-        ×
-      </button>
-    </div>
+    <MessageBar className="at-end" onDismiss={() => setDismissed(true)}>
+      <b>macOS is not showing notifications from Orchestrator.</b>{' '}
+      {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
+    </MessageBar>
   );
 }
 
@@ -729,12 +663,12 @@ export function StatusBar({
     <div className={'status' + (many ? ' many' : '')}>
       {model.offline ? (
         <span className="conn">
-          <i className="st offline" />
+          <Sign is="offline" />
           {engineNote || (status === 'connecting' ? 'Not connected to the engine. Reconnecting…' : 'Not connected to the engine.')}
         </span>
       ) : (
         <span>
-          <i className="st working" />
+          <Sign is="working" />
           {live.filter(isWorking).length} working
         </span>
       )}

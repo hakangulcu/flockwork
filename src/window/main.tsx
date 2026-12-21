@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
+import { Empty } from './components/parts';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './look.css';
@@ -63,9 +64,7 @@ async function start() {
 function Waiting({ text }: { text: string }) {
   return (
     <div className="body">
-      <p className="note" style={{ margin: 'auto', maxWidth: 420, textAlign: 'center' }} role="status">
-        {text}
-      </p>
+      <Empty role="status">{text}</Empty>
     </div>
   );
 }

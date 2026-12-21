@@ -15,6 +15,7 @@ import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { ContinueHere, type GoOn } from './Found';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 import { Transcript } from './Transcript';
+import { Button, MessageBar, Sign } from './parts';
 
 export function ChatView(props: {
   model: Model;
@@ -90,7 +91,7 @@ export function ChatView(props: {
         return (
           <div className="row think">
             <button className="tl" aria-expanded={open.has(row.key)} onClick={() => toggle(row.key)}>
-              <Chevron open={open.has(row.key)} />
+              <Icon name="chevron" />
               <span className="arg">Thinking</span>
             </button>
             {open.has(row.key) && <Folded id={row.key} className="out" text={row.text} lines={40} />}
@@ -144,31 +145,32 @@ export function ChatView(props: {
         <span className="m">{a.plan ?? ''}</span>
       </div>
       <header className="cvh">
-        <button className="mini" title="Back to the map (Esc)" onClick={props.onBack}>
-          ← Map
-        </button>
-        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+        <Button small title="Back to the map (Esc)" onClick={props.onBack}>
+          <Icon name="back" />
+          Map
+        </Button>
+        <Sign is={model.dot(c)} title={model.label(c)} />
         <div>
           <h2>{c.name}</h2>
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
         <ViewSwitch c={c} term={props.term} onTerm={props.onTerm} {...props.agents} />
         {props.taskFolded && props.onUnfoldTask && (
-          <button className="mini" title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
+          <Button small title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
             Unfold task
-          </button>
+          </Button>
         )}
         {stoppable && (
-          <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+          <Button small title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop
-          </button>
+          </Button>
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.found ? (
         <ContinueHere model={model} c={c} goOn={props.goOn} />
       ) : (
-        c.openElsewhere && <div className="ro live">Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</div>
+        c.openElsewhere && <MessageBar>Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</MessageBar>
       )}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
@@ -206,10 +208,6 @@ export function ChatView(props: {
   );
 }
 
-function Chevron({ open }: { open: boolean }) {
-  return <span className="chev">{open ? '▾' : '▸'}</span>;
-}
-
 function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<string>; toggle(key: string): void; run: Run }) {
   const { item, open, toggle } = props;
   const isOpen = open.has(item.key);
@@ -220,7 +218,7 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
     return (
       <div className="tool-row">
         <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-          <Chevron open={isOpen} />
+          <Icon name="chevron" />
           <Status status={running ? 'running' : failed ? 'failed' : stopped ? 'stopped' : 'ok'} />
           <span className="arg">{groupLabel(item.tools)}</span>
           <span className="n">{item.tools.length}</span>
@@ -241,7 +239,7 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
   return (
     <div className="tool-row">
       <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-        <Chevron open={isOpen} />
+        <Icon name="chevron" />
         <Status status={t.status} />
         <b>{t.subagent ? 'Subagent' : toolName(t.name)}</b>
         <span className="arg" title={arg}>
@@ -288,15 +286,7 @@ function countCalls(items: ToolItem[]): number {
 }
 
 function Status({ status }: { status: ToolCall['status'] }) {
-  if (status === 'running') return <i className="st working" title="Running" />;
-  if (status === 'stopped') return <i className="st" title="Stopped before it finished" />;
-  return status === 'ok' ? (
-    <span className="ok" title="Done">
-      ✓
-    </span>
-  ) : (
-    <span className="bad" title="Failed">
-      ✕
-    </span>
-  );
+  if (status === 'running') return <Sign is="working" title="Running" />;
+  if (status === 'stopped') return <Sign is="new" title="Stopped before it finished" />;
+  return status === 'ok' ? <Sign is="done" title="Done" /> : <Sign is="crashed" title="Failed" />;
 }

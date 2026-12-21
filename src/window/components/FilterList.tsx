@@ -1,5 +1,6 @@
 // A list with a filter box on top: type to narrow it, arrow keys to move, Enter or a click to choose.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Input } from './parts';
 
 const SHOWN = 200; // rows drawn at once; typing finds the rest
 
@@ -30,7 +31,7 @@ export function FilterList<T>({ items, idOf, textOf, label, placeholder, selecte
 
   return (
     <>
-      <input
+      <Input
         className="filter"
         autoFocus
         role="combobox"

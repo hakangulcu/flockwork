@@ -2,15 +2,16 @@
 // Prevents double-clicks, held Enter/Space, or newly-appeared/shifted requests from approving by accident.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow } from '../allowGuard';
+import { Button } from './parts';
 
 export interface AllowButtonProps {
   requestKey: string; // unique per (chat, request) so "1 of 2" -> "2 of 2" resets the hold
   place?: string | number; // row slot/index when in a list, so a shifted row resets the hold
-  className: string;
+  small?: boolean;
   onAllow(): void;
 }
 
-export function AllowButton({ requestKey, place, className, onAllow }: AllowButtonProps) {
+export function AllowButton({ requestKey, place, small, onAllow }: AllowButtonProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const shownAt = useRef(Date.now());
   const prevPos = useRef<{ left: number; top: number } | null>(null);
@@ -52,10 +53,12 @@ export function AllowButton({ requestKey, place, className, onAllow }: AllowButt
   };
 
   return (
-    <button
+    <Button
       ref={ref}
       type="button"
-      className={armed ? className : `${className} cooling`}
+      kind="filled"
+      small={small}
+      className={armed ? undefined : 'cooling'}
       aria-disabled={!armed || undefined}
       title={armed ? undefined : 'Wait a moment before allowing'}
       onKeyDown={(e) => {
@@ -75,6 +78,6 @@ export function AllowButton({ requestKey, place, className, onAllow }: AllowButt
       }}
     >
       Allow
-    </button>
+    </Button>
   );
 }

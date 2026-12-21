@@ -24,7 +24,7 @@ describe('panel sizes', () => {
 
   it('the side panel leaves a strip of the map at every window width, also with a size from a bigger window', () => {
     for (const width of [480, 640, 860, 861, 900, 1080, 1081, 1440]) {
-      const tree = width > 860 ? 246 : 0; // hidden below that
+      const tree = width > 860 ? 256 : 0; // hidden below that
       expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
     }
     expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map

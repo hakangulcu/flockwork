@@ -254,6 +254,8 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
   useEffect(() => {
     const d = own.current!;
     if (!d.open) d.showModal();
+    // Ready to be filled in: the first control below the head, not the cross in it.
+    if (d.querySelector(':scope>header')) [...d.querySelectorAll<HTMLElement>(':is(input,select,textarea,button):enabled')].find((x) => !x.closest('header'))?.focus();
     const shut = () => close.current();
     d.addEventListener('close', shut);
     return () => d.removeEventListener('close', shut);

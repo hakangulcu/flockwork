@@ -23,6 +23,7 @@ import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
+import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface Toast {
   id: number;
@@ -638,9 +639,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           </div>
         </div>
         <div className="body">
-          <p className="note" style={{ margin: 'auto' }}>
-            {engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}
-          </p>
+          <Empty>{engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}</Empty>
         </div>
         {stoppingCover}
       </>
@@ -648,22 +647,24 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   }
 
   const offbar = offline && (
-    <div className="offbar" role="status">
-      <i className="st offline" />
-      <span>
-        {engineNote || 'Not connected to the engine. Reconnecting…'} Chat states are not known until it is back.
-      </span>
-      {engine?.state === 'failed' && bridge && (
-        <>
-          <button className="btn" onClick={() => bridge.retryEngine()}>
-            Try again
-          </button>
-          <button className="btn" onClick={() => bridge.useDemo()}>
-            Use demo data
-          </button>
-        </>
-      )}
-    </div>
+    <MessageBar
+      className="offbar"
+      tone="needs"
+      actions={
+        engine?.state === 'failed' && bridge ? (
+          <>
+            <Button small onClick={() => bridge.retryEngine()}>
+              Try again
+            </Button>
+            <Button small onClick={() => bridge.useDemo()}>
+              Use demo data
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      {engineNote || 'Not connected to the engine. Reconnecting…'} Chat states are not known until it is back.
+    </MessageBar>
   );
   const toastBox = (toast || undos.length > 0) && (
     <div className="toasts" onClick={(e) => e.stopPropagation()}>
@@ -676,7 +677,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <button onClick={t.undo}>Undo</button>
+            <Button small onClick={t.undo}>
+              Undo
+            </Button>
           </div>
         ))}
       </div>
@@ -686,7 +689,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
-  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) + 16 : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Until the user has a project or closes the line.
@@ -858,19 +861,21 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}
-              <div className="empty" style={{ position: 'absolute', inset: 0 }}>
+              <div className="over">
+                <Empty>
                 <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
-                <button className="btn main" title="First you choose the folder it works in" onClick={() => setDialog('first')}>
+                <Button kind="filled" title="First you choose the folder it works in" onClick={() => setDialog('first')}>
                   New chat
-                </button>
+                </Button>
                 {noAccount && (
                   <p>
                     {noAccount}{' '}
-                    <button className="btn" onClick={openSetup}>
+                    <Button onClick={openSetup}>
                       Open Setup
-                    </button>
+                    </Button>
                   </p>
                 )}
+                </Empty>
               </div>
               {toastBox}
             </main>
@@ -924,21 +929,22 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               <>
                 {offbar}
                 {emptyProject && (
-                  <div className="empty" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                    <h2>{model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}</h2>
+                  <div className="over pass">
+                    <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
                     <p>
                       Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
                       branch and worktree, and one chat in it writes the code.
                     </p>
-                    <p style={{ display: 'flex', gap: 8, pointerEvents: 'auto' }}>
-                      <button className="btn main" onClick={() => setDialog('new')}>
+                    <Actions>
+                      <Button kind="filled" onClick={() => setDialog('new')}>
                         New chat
-                      </button>
-                      <button className="btn" onClick={() => setDialog('task')}>
+                      </Button>
+                      <Button onClick={() => setDialog('task')}>
                         New task
-                      </button>
-                    </p>
-                    {noAccount && <p style={{ pointerEvents: 'auto' }}>{noAccount} <button className="btn" onClick={openSetup}>Open Setup</button></p>}
+                      </Button>
+                    </Actions>
+                    {noAccount && <p>{noAccount} <Button onClick={openSetup}>Open Setup</Button></p>}
+                    </Empty>
                   </div>
                 )}
                 {toastBox}
@@ -995,25 +1001,24 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo === null && lastRun && (
-        <div className="proto" role="status">
-          <span>{lastRun}</span>
-          <button className="x" aria-label="Dismiss" onClick={() => setLastRun(null)}>
-            ×
-          </button>
-        </div>
+        <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
+          {lastRun}
+        </MessageBar>
       )}
       {demo !== null && (
-        <div className="proto">
-          <span>
-            <b>Demo data.</b> Recorded sample events, not your chats. {demo}
-          </span>
-          <div className="acct-acts">
-            <button type="button" className="mini" onClick={() => setGuideOpen(true)}>
-              Guided setup
-            </button>
-            <ThemeSwitch />
-          </div>
-        </div>
+        <MessageBar
+          className="at-end proto"
+          actions={
+            <>
+              <Button small type="button" onClick={() => setGuideOpen(true)}>
+                Guided setup
+              </Button>
+              <ThemeSwitch />
+            </>
+          }
+        >
+          <b>Demo data.</b> Recorded sample events, not your chats. {demo}
+        </MessageBar>
       )}
       {guideOpen && <SetupGuide model={model} run={run} onClose={() => setGuideOpen(false)} />}
       {dialog === 'new' && projectForNew && (
@@ -1109,19 +1114,23 @@ export function EngineDown({ reason, bridge }: { reason: string; bridge: Orchest
         </div>
       </div>
       <div className="body">
-        <div className="empty" role="alert">
-          <h2>The engine is not running</h2>
+        <Empty
+          role="alert"
+          title="The engine is not running"
+          actions={
+            <>
+              <Button kind="filled" onClick={() => bridge.retryEngine()}>
+                Try again
+              </Button>
+              <Button onClick={() => bridge.useDemo()}>
+                Use demo data
+              </Button>
+            </>
+          }
+        >
           <p>{reason}</p>
           <p>Your chats are not shown because the engine could not be reached. Demo data shows recorded sample events, not your chats.</p>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn main" onClick={() => bridge.retryEngine()}>
-              Try again
-            </button>
-            <button className="btn" onClick={() => bridge.useDemo()}>
-              Use demo data
-            </button>
-          </div>
-        </div>
+        </Empty>
       </div>
     </>
   );

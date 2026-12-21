@@ -7,11 +7,12 @@ export interface Limits {
   max: number;
 }
 
-export const LOG_HEIGHT = 196;
-export const SIDE_WIDTH = 372;
+export const LOG_HEIGHT = 180;
+export const SIDE_WIDTH = 400;
 export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
 const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
-const TREE = 246;
+const TREE = 256;
+const BARS = 48 + 28; // the top bar and the status bar
 const MAP_HEIGHT = 170; // the map always keeps at least this much
 const MAP_WIDTH = 320; // beside the side panel
 const MAP_STRIP = 160; // next to the floating side panel: enough to see and click the map
@@ -28,7 +29,7 @@ export const sideLimits = (windowWidth: number): Limits => {
 // so a panel, a folded Messages list or a bar at the bottom moves none of them.
 export const mapRoom = (windowWidth: number, windowHeight: number) => ({
   width: windowWidth - (windowWidth > NO_TREE ? TREE : 0),
-  height: Math.max(MAP_HEIGHT, windowHeight - 60 - LOG_HEIGHT), // 60: the top bar and the status bar
+  height: Math.max(MAP_HEIGHT, windowHeight - BARS - LOG_HEIGHT),
 });
 
 // `wanted` can be anything a broken or old store holds.

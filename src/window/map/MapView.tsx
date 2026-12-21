@@ -12,6 +12,7 @@ import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AgentTray } from './AgentTray';
 import { LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
 import { trayOf, type Tray } from './tray';
+import { AccountIcon, Button, Chip, IconButton, Sign, Word } from '../components/parts';
 
 type MM = MapMsg & { msg: Message };
 
@@ -133,14 +134,14 @@ export function mapInput(model: Model, view: string, folded?: ReadonlySet<Id>, t
   };
 }
 
-// About how wide a message's label is on the map (11.5px text, CSS max-width 224px), so the layout can
+// About how wide a message's label is on the map (12px text, CSS max-width 224px), so the layout can
 // keep it off cards: the arrow or both account icons, the preview, and the round trips.
 export function labelWidth(model: Model, msg: Message, withText = true): number {
   const a = model.chat(msg.from);
   const b = model.chat(msg.to);
   const icons = a && b && a.accountId !== b.accountId ? 50 : 14;
   const trips = a && b ? model.roundTrips(a.id, b.id) : 0;
-  return Math.min(LABEL_W, Math.ceil(22 + icons + (withText ? gist(msg).length * 6.3 : 0) + (trips ? 26 : 0)));
+  return Math.min(LABEL_W, Math.ceil(22 + icons + (withText ? gist(msg).length * 6.6 : 0) + (trips ? 26 : 0)));
 }
 
 export function mapMessages(model: Model): MM[] {
@@ -165,7 +166,7 @@ export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number 
     <div className={'ctx' + (warn ? ' full' : '')} title={ctxTitle}>
       <span>Context</span>
       {pct == null && c.contextTokens ? (
-        <span style={{ flex: 1 }}>{tok(c.contextTokens)}</span>
+        <span className="tok">{tok(c.contextTokens)}</span>
       ) : (
         <>
           <u>
@@ -194,8 +195,8 @@ export function Meter({ model, c, jobs }: { model: Model; c: Chat; jobs: number 
 // Takes the chat out of the app; the window offers Undo for a moment before it tells the engine.
 export function RemoveButton({ c, onRemove }: { c: Chat; onRemove(id: Id): void }) {
   return (
-    <button
-      className="mini"
+    <Button
+      small
       title={`Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`}
       aria-label={`Remove ${c.name}`}
       onClick={(e) => {
@@ -204,7 +205,7 @@ export function RemoveButton({ c, onRemove }: { c: Chat; onRemove(id: Id): void 
       }}
     >
       Remove
-    </button>
+    </Button>
   );
 }
 
@@ -272,11 +273,13 @@ export function MapView(props: MapProps) {
     if (!w || !m) return;
     w.classList.toggle('ease', ease);
     if (zoomed.current !== t.current.scale) {
-      // Agents and their clusters say as much as fits at this size, in text that is never under 11 px on the screen.
+      // Cards say as much as fits at this size, in text that is never under 11 px on the screen. In steps, so that a zoom
+      // does not lay out every card again for each of its frames.
       const { scale } = t.current;
       zoomed.current = scale;
       w.dataset.lod = scale >= 0.85 ? 'near' : scale >= 0.65 ? 'mid' : 'far';
-      w.style.setProperty('--up', String(Math.max(1, Math.ceil(100 / scale) / 100)));
+      w.toggleAttribute('data-dots', scale < 0.3); // not even a name fits
+      w.style.setProperty('--up', (1.125 ** Math.max(0, Math.ceil(Math.log(1 / scale) / Math.log(1.125) - 1e-9))).toFixed(3));
     }
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
@@ -356,7 +359,7 @@ export function MapView(props: MapProps) {
     const map = mapRef.current!;
     let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
     const down = (e: PointerEvent) => {
-      if (e.button || (e.target as Element).closest('.tools,.toast,.mini,.name,.chev-btn,.lnk,.pill,.port,.proj,.node,.sugg,.first,.ask-pop')) return;
+      if (e.button || (e.target as Element).closest('.tools,.toast,.ui-bar,.ui-button,.ui-icon-button,.name,.lnk,.pill,.port,.proj,.node,.sugg,.first')) return;
       drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
     };
     const moveP = (e: PointerEvent) => {
@@ -501,19 +504,18 @@ export function MapView(props: MapProps) {
         onClick={isFolded ? guard(() => props.onToggleFold(r.t)) : (e) => e.stopPropagation()}
       >
         <div className="rhead" onClick={!isFolded ? guard(() => props.onToggleFold(r.t)) : undefined}>
-          <button
-            className="chev-btn"
+          <IconButton
+            small
+            icon="chevron"
             aria-expanded={!isFolded}
             aria-controls={bodyId}
-            aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${task.name}`}
+            label={`${isFolded ? 'Unfold' : 'Fold'} ${task.name}`}
             title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
             onClick={(e) => {
               e.stopPropagation();
               if (!skip.current) props.onToggleFold(r.t, e.altKey);
             }}
-          >
-            <Icon name="chevron" />
-          </button>
+          />
           <button className="name" title="Open task details" onClick={guard(() => props.onPickTask(r.t))}>
             {task.name}
           </button>
@@ -521,31 +523,31 @@ export function MapView(props: MapProps) {
             <Icon name="branch" />
             <span>{task.branch ?? 'no branch yet'}</span>
             {!isFolded && task.codeBranch && task.codeBranch !== task.branch && (
-              <span className="code" title="The branch the code is really on: another worktree the coder works in">
+              <Chip small tone="needs" title="The branch the code is really on: another worktree the coder works in">
                 code on {task.codeBranch}
-              </span>
+              </Chip>
             )}
           </span>
           {task.merged && (
-            <button className="mini merged" title={`Its work is in ${task.baseBranch}. Open the task to finish it.`} onClick={guard(() => props.onPickTask(r.t))}>
+            <Button small className="merged" title={`Its work is in ${task.baseBranch}. Open the task to finish it.`} onClick={guard(() => props.onPickTask(r.t))}>
               Merged
-            </button>
+            </Button>
           )}
           {!isFolded && !bare && (
-            <button className="mini" title="New chat in this task" onClick={guard(() => props.onNewChatIn(r.t))}>
+            <Button small title="New chat in this task" onClick={guard(() => props.onNewChatIn(r.t))}>
               + New chat
-            </button>
+            </Button>
           )}
           {run === 'Stop' && (
-            <button className="mini" title="Stop every chat in this task" onClick={guard(() => props.onStopTask(r.t))}>
+            <Button small title="Stop every chat in this task" onClick={guard(() => props.onStopTask(r.t))}>
               Stop
-            </button>
+            </Button>
           )}
         </div>
         {isFolded ? (
           <div id={bodyId} className="fbody">
             <div className="fsum">
-              <i className={'st ' + sum.dot} />
+              <Sign is={sum.dot} />
               <span>
                 {bare
                   ? 'No chats yet'
@@ -575,12 +577,12 @@ export function MapView(props: MapProps) {
             ) : (
               <div className="fbot">
                 {bare ? (
-                  <button className="mini go" onClick={guard(() => props.onNewChatIn(r.t))}>
+                  <Button small kind="filled" onClick={guard(() => props.onNewChatIn(r.t))}>
                     New chat
-                  </button>
+                  </Button>
                 ) : (() => {
                   const accs = model.accounts.map((a) => ({ a, list: cs.filter((c) => c.accountId === a.id) })).filter((x) => x.list.length > 0);
-                  const room = accs.length <= 3;
+                  const room = accs.length <= 2;
                   return accs.map(({ a, list }) => (
                     <span key={a.id} title={`${a.name}: ${chatsTitle(list, 'in this task')}`}>
                       <Own account={a} /> {room ? chatsText(list.length) : list.length}
@@ -595,9 +597,9 @@ export function MapView(props: MapProps) {
             {bare && (
               <div className="first">
                 <p>No chats yet</p>
-                <button className="btn main" onClick={guard(() => props.onNewChatIn(r.t))}>
+                <Button kind="filled" onClick={guard(() => props.onNewChatIn(r.t))}>
                   New chat
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -633,12 +635,12 @@ export function MapView(props: MapProps) {
           <p title={task.reason ?? ''}>{task.reason}</p>
           <div className="f">
             <span>{by ? <>from <Own account={model.account(by.accountId)} /> {by.name}</> : 'Suggested by a chat'}</span>
-            <button className="mini no" title="Not this task" disabled={props.starting.has(task.id)} onClick={guard(() => props.onDismissSuggested(task.id))}>
+            <Button small title="Not this task" disabled={props.starting.has(task.id)} onClick={guard(() => props.onDismissSuggested(task.id))}>
               Dismiss
-            </button>
-            <button className="mini go" title="Make its worktree and start it" disabled={props.starting.has(task.id)} onClick={guard(() => props.onStartSuggested(task.id))}>
+            </Button>
+            <Button small kind="filled" title="Make its worktree and start it" disabled={props.starting.has(task.id)} onClick={guard(() => props.onStartSuggested(task.id))}>
               {props.starting.has(task.id) ? 'Starting…' : 'Start'}
-            </button>
+            </Button>
           </div>
         </div>,
       );
@@ -677,16 +679,12 @@ export function MapView(props: MapProps) {
       >
         {a.id !== b.id ? (
           <b title={`${a.name} to ${b.name}`}>
-            <i style={{ color: accColor(a), display: 'flex' }}>
-              <Icon name={a.look.icon} />
-            </i>
+            <AccountIcon account={a} />
             →
-            <i style={{ color: accColor(b), display: 'flex' }}>
-              <Icon name={b.look.icon} />
-            </i>
+            <AccountIcon account={b} />
           </b>
         ) : (
-          r.ar
+          <i>{r.ar}</i>
         )}{' '}
         {r.lw - labelWidth(model, r.p.m.msg, false) >= 28 && <span>{gist(r.p.m.msg)}</span>}
         {trips > 0 && (
@@ -717,11 +715,10 @@ export function MapView(props: MapProps) {
         </svg>
       </div>
       <div className="tools" onClick={(e) => e.stopPropagation()}>
-        <div className="seg" role="group" aria-label="Zoom">
-          <button aria-label="Zoom out" title="Zoom out (⌘−)" onClick={() => zoom(1 / 1.2)}>
-            −
-          </button>
-          <button
+        <div className="zoom" role="group" aria-label="Zoom">
+          <IconButton small icon="minus" label="Zoom out" title="Zoom out (⌘−)" onClick={() => zoom(1 / 1.2)} />
+          <Button
+            small
             title="Fit map (⌘0)"
             onClick={() => {
               Object.assign(t.current, fitTransform(L, area, true), { manual: false, whole: true, hold: false });
@@ -729,10 +726,8 @@ export function MapView(props: MapProps) {
             }}
           >
             Fit
-          </button>
-          <button aria-label="Zoom in" title="Zoom in (⌘+)" onClick={() => zoom(1.2)}>
-            +
-          </button>
+          </Button>
+          <IconButton small icon="plus" label="Zoom in" title="Zoom in (⌘+)" onClick={() => zoom(1.2)} />
         </div>
         {(pairsHidden > 0 || allPairs) && (
           <span className="note">
@@ -849,7 +844,7 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
       </div>
       <div className="nb">
         <div className="t">
-          <i className={'st ' + model.dot(c)} title={model.label(c)} />
+          <Sign is={model.dot(c)} title={model.label(c)} />
           <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
           {c.isCoder ? (
             <span className="note" title={`The one chat that answers for the code in this task${props.manages ? `. It manages ${props.manages}` : ''}`}>
@@ -860,12 +855,12 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
           )}
         </div>
         <div className="d">
-          <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
+          <Word is={model.dot(c)}>{model.word(c)}</Word>
           <span title={info.doing}>{c.found && !asksThere(c) ? [c.found === 'command' ? model.whereFound(c) : c.closedAt ? `Closed at ${clock(c.closedAt)}` : `In ${foundPlace(c)}`, model.does(c)].filter(Boolean).join(' · ') : model.does(c)}</span>
           {c.found && (
-            <button className="mini" title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `${c.found === 'command' ? model.whereFound(c) : `Still open in ${foundPlace(c)}`}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
+            <Button small title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `${c.found === 'command' ? model.whereFound(c) : `Still open in ${foundPlace(c)}`}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
               Continue here{c.closedAt ? '' : '…'}
-            </button>
+            </Button>
           )}
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={act.remove} />}
         </div>
@@ -894,17 +889,19 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
             </div>
           )}
           <Wanted p={pending} of={info.open.length} pinned={askPin} onToggle={() => setAskPin((v) => !v)} />
-          <AllowButton requestKey={`${c.id}:${pending.requestId}`} className="mini" onAllow={() => act.answer(c, pending.requestId, true)} />
-          <button className="mini" onClick={() => act.answer(c, pending.requestId, false)}>
+          <AllowButton requestKey={`${c.id}:${pending.requestId}`} small onAllow={() => act.answer(c, pending.requestId, true)} />
+          <Button small onClick={() => act.answer(c, pending.requestId, false)}>
             Deny
-          </button>
+          </Button>
         </div>
       ) : c.state === 'crashed' ? (
         <div className="ask" onClick={(e) => e.stopPropagation()}>
-          <code title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>It keeps what it knew.</code>
-          <button className="mini" onClick={() => act.restart(c)}>
+          <span className="why" title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>
+            It keeps what it knew.
+          </span>
+          <Button small onClick={() => act.restart(c)}>
             Restart
-          </button>
+          </Button>
         </div>
       ) : (
         c.state === 'account_limit' && (() => {
@@ -915,47 +912,47 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
             return (
               <div className="ask" onClick={(e) => e.stopPropagation()}>
                 {!alt && (
-                  <code title={next ? `Move to ${next.name} (where ${label} still has room).` : `${label} is full on ${a.name}.`}>
+                  <span className="why" title={next ? `Move to ${next.name} (where ${label} still has room).` : `${label} is full on ${a.name}.`}>
                     {next ? `Move to ${next.name}` : `${label} limit`}
-                  </code>
+                  </span>
                 )}
                 {alt && (
-                  <button
-                    className="mini trim"
+                  <Button
+                    small className="trim"
                     title={`Continue with ${alt.label} on ${a.name}`}
                     onClick={() => act.switchModel(c, alt.id)}
                   >
                     Use {alt.label}
-                  </button>
+                  </Button>
                 )}
                 {next && (
-                  <button
-                    className="mini"
+                  <Button
+                    small
                     title={`Move this chat to ${next.name} (where ${label} still has room)`}
                     onClick={() => act.move(c, next.id)}
                   >
                     Move
-                  </button>
+                  </Button>
                 )}
-                <button className="mini" title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
+                <Button small title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
                   Rules
-                </button>
+                </Button>
               </div>
             );
           }
           return (
             <div className="ask" onClick={(e) => e.stopPropagation()}>
-              <code title={next ? `Move to ${next.name}, or set automatic handover in Rules.` : 'No other allowed account is free right now.'}>
+              <span className="why" title={next ? `Move to ${next.name}, or set automatic handover in Rules.` : 'No other allowed account is free right now.'}>
                 {next ? `Move to ${next.name}` : 'No other account free'}
-              </code>
+              </span>
               {next && (
-                <button className="mini" title={`Move this chat to ${next.name}`} onClick={() => act.move(c, next.id)}>
+                <Button small title={`Move this chat to ${next.name}`} onClick={() => act.move(c, next.id)}>
                   Move
-                </button>
+                </Button>
               )}
-              <button className="mini" title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
+              <Button small title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
                 Rules
-              </button>
+              </Button>
             </div>
           );
         })()
@@ -1004,7 +1001,7 @@ function ProjCard({
     return (
       <li key={key}>
         <button className="proj-row" title={chatsTitle(l, key === 'lone' ? `shared in ${p.name}` : `in ${n}`)} onClick={guard(onClick)}>
-          <i className={'st ' + sum.dot} />
+          <Sign is={sum.dot} />
           <span>{n}</span>
           <small>
             {chatsText(l.length)}
@@ -1024,9 +1021,9 @@ function ProjCard({
           {p.name}
         </button>
         {q > 0 && (
-          <span className="badge">
+          <Chip small tone="needs">
             {q} {q === 1 ? 'needs you' : 'need you'}
-          </span>
+          </Chip>
         )}
       </h3>
       <code title={shortPath(p.repoPath)}>{shortPath(p.repoPath)}</code>

@@ -12,6 +12,7 @@ import { sayIn, useBeside } from '../state/live';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
 import { accColor } from './icons';
 import { Markdown } from './Markdown';
+import { Segments } from './parts';
 import { Transcript } from './Transcript';
 
 const OUT_LINES = 4;
@@ -27,19 +28,16 @@ export interface AgentsView {
 export function ViewSwitch({ c, term, onTerm, agentId, onAgent }: AgentsView & { c: Chat; term: boolean; onTerm(term: boolean): void }) {
   const agents = agentId !== undefined;
   return (
-    <div className="seg" role="group" aria-label="Show as">
-      <button aria-pressed={!term && !agents} onClick={() => onTerm(false)}>
-        Chat
-      </button>
-      <button aria-pressed={term && !agents} onClick={() => onTerm(true)}>
-        Terminal
-      </button>
-      {!!c.agents?.length && (
-        <button aria-pressed={agents} title="The agents it started, and theirs" onClick={() => onAgent(null)}>
-          Agents
-        </button>
-      )}
-    </div>
+    <Segments
+      label="Show as"
+      value={agents ? 'agents' : term ? 'terminal' : 'chat'}
+      onChoose={(as) => (as === 'agents' ? onAgent(null) : onTerm(as === 'terminal'))}
+      options={[
+        { value: 'chat', label: 'Chat' },
+        { value: 'terminal', label: 'Terminal' },
+        ...(c.agents?.length ? [{ value: 'agents' as const, label: 'Agents', title: 'The agents it started, and theirs' }] : []),
+      ]}
+    />
   );
 }
 

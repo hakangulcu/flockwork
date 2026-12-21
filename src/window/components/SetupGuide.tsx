@@ -19,6 +19,7 @@ import { Model, shortPath } from '../model';
 import { AccountSignInRow, AddAccountForm, AddLocalAccountForm } from './accounts';
 import type { Run } from './chat';
 import { Own } from './icons';
+import { Actions, Button, Check, Chip, Dialog, MessageBar } from './parts';
 
 export interface QueuedAccount {
   key: string;
@@ -94,11 +95,9 @@ function OtherChatsOption({
   const file = state?.file ?? 'CLAUDE.md';
   const title = 'Terminal Claude chats work for each other';
   return (
-    <label className="sg-chk">
-      <input type="checkbox" disabled={!state || blocked} checked={!fromPrimary && checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>
+    <Check disabled={!state || blocked} checked={!fromPrimary && checked} onChange={(e) => onChange(e.target.checked)}>
         {strong ? <strong>{title}</strong> : title}
-        {state?.status === 'user_rule' && <span className="sg-badge">You have your own rule</span>}
+        {state?.status === 'user_rule' && <Chip small>You have your own rule</Chip>}
         <small className="note">
           {fromPrimary
             ? `Comes from ~/.claude/CLAUDE.md with Settings and rules: set it on the main Claude account.`
@@ -114,8 +113,7 @@ function OtherChatsOption({
             <pre className="sg-rule-text">{OTHER_CHATS_RULE_BLOCK}</pre>
           </details>
         )}
-      </span>
-    </label>
+      </Check>
   );
 }
 
@@ -133,7 +131,7 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
   const shown = omitLocal ? plans.filter((p) => p.provider !== 'local') : plans;
   if (shown.length === 0) {
     return (
-      <p className="note" style={{ margin: '4px 0 0' }}>
+      <p className="note">
         No files on disk will change.
       </p>
     );
@@ -158,14 +156,12 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
               ))}
             </ul>
           ) : (
-            <p className="note" style={{ margin: '4px 0 0' }}>
+            <p className="note">
               No files on disk will change.
             </p>
           )}
           {p.warnings.map((w, i) => (
-            <p key={i} className="acct-warn" role="status" style={{ marginTop: 6 }}>
-              <span>{w.message}</span>
-            </p>
+            <MessageBar key={i} tone="needs">{w.message}</MessageBar>
           ))}
           {p.ruleNotes.length > 0 && (
             <ul className="sg-rules">
@@ -200,14 +196,6 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
   const [applyBusy, setApplyBusy] = useState(false);
   const [error, setError] = useState('');
   const [staleNote, setStaleNote] = useState('');
-
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    const handleClose = () => onClose();
-    d.addEventListener('close', handleClose);
-    return () => d.removeEventListener('close', handleClose);
-  }, [onClose]);
 
   useEffect(() => {
     void run({ type: 'mark_setup_opened' }, false).catch(() => {});
@@ -391,7 +379,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
   );
 
   return (
-    <dialog ref={ref} className="setup-guide" aria-labelledby="sg-title">
+    <Dialog ref={ref} className="setup-guide" aria-labelledby="sg-title" onClose={onClose}>
       <div className="sg-head">
         <div>
           <h2 id="sg-title">{STEPS[step]}</h2>
@@ -409,9 +397,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
             ))}
           </ol>
         </div>
-        <button type="button" className="mini" onClick={() => void handleSkip()}>
+        <Button small type="button" onClick={() => void handleSkip()}>
           Skip for now
-        </button>
+        </Button>
       </div>
 
       <div className="sg-body">
@@ -430,12 +418,10 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                     <div key={a.id} className="sg-card">
                       <AccountSignInRow a={a} model={model} run={run} allowSignIn={false} showFolder />
                       {warn && (
-                        <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                          <span>{warn}</span>
-                        </p>
+                        <MessageBar tone="needs">{warn}</MessageBar>
                       )}
                       {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
-                        <p className="note" style={{ margin: '6px 0 0' }}>
+                        <p className="note">
                           Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
                         </p>
                       )}
@@ -450,17 +436,15 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                         <code>{u.folder}</code>
                       </div>
                     </div>
-                    <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                      <span>{u.reason}</span>
-                    </p>
+                    <MessageBar tone="needs">{u.reason}</MessageBar>
                   </div>
                 ))}
               </div>
             )}
-            <div style={{ marginTop: 10 }}>
-              <button type="button" className="btn" disabled={scanning || model.offline} onClick={() => void handleRescan()}>
+            <div>
+              <Button type="button" disabled={scanning || model.offline} onClick={() => void handleRescan()}>
                 {scanning ? 'Checking…' : 'Rescan'}
-              </button>
+              </Button>
             </div>
           </>
         )}
@@ -475,7 +459,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                 <div key={a.id} className="sg-card">
                   <AccountSignInRow a={a} model={model} run={run} allowSignIn showFolder />
                   {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
-                    <p className="note" style={{ margin: '6px 0 0' }}>
+                    <p className="note">
                       Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
                     </p>
                   )}
@@ -486,50 +470,51 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                   <div className="sg-card-head">
                     <div>
                       <strong>{q.name}</strong>{' '}
-                      <span className="sg-badge">Queued</span>
+                      <Chip small>Queued</Chip>
                       <div className="note">
                         <code>{q.folder}</code> · folder will be created on Apply
                       </div>
                     </div>
-                    <div className="acct-acts">
-                      <button
+                    <Actions>
+                      <Button
+                        small
+                        kind="filled"
                         type="button"
-                        className="mini go"
                         disabled={signingQueued === q.key || model.offline}
                         onClick={() => void signInQueued(q)}
                       >
                         {signingQueued === q.key ? 'Creating…' : 'Sign in'}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        small
                         type="button"
-                        className="mini"
                         disabled={signingQueued === q.key}
                         onClick={() => setQueued((prev) => prev.filter((item) => item.key !== q.key))}
                       >
                         Remove
-                      </button>
-                    </div>
+                      </Button>
+                    </Actions>
                   </div>
                 </div>
               ))}
             </div>
-            <div className="acct-add" style={{ marginTop: 12 }}>
+            <div className="acct-add">
               {adding === 'local' ? (
                 <AddLocalAccountForm model={model} run={run} onClose={() => setAdding('')} />
               ) : adding ? (
                 <AddAccountForm provider={adding} model={model} run={run} onQueue={queueAccount} onClose={() => setAdding('')} />
               ) : (
-                <div className="acct-acts">
-                  <button type="button" className="btn" onClick={() => setAdding('claude')}>
+                <Actions>
+                  <Button type="button" onClick={() => setAdding('claude')}>
                     + Add Claude account
-                  </button>
-                  <button type="button" className="btn" onClick={() => setAdding('gemini')}>
+                  </Button>
+                  <Button type="button" onClick={() => setAdding('gemini')}>
                     + Add Gemini account
-                  </button>
-                  <button type="button" className="btn" onClick={() => setAdding('local')}>
+                  </Button>
+                  <Button type="button" onClick={() => setAdding('local')}>
                     + Add local model
-                  </button>
-                </div>
+                  </Button>
+                </Actions>
               )}
             </div>
           </>
@@ -538,19 +523,14 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
         {step === 2 && (
           <>
             <section className="sg-card sg-global">
-              <label className="sg-chk">
-                <input
-                  type="checkbox"
+              <Check
                   checked={chatsCrossAccount}
-                  onChange={(e) => setChatsCrossAccount(e.target.checked)}
-                />
-                <span>
+                  onChange={(e) => setChatsCrossAccount(e.target.checked)}>
                   <strong>Chats talking across accounts</strong>
                   <small className="note">
                     Chats in the app can message across accounts. Work chat text can reach a personal account.
                   </small>
-                </span>
-              </label>
+                </Check>
             </section>
 
             <div className="sg-list">
@@ -564,21 +544,16 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                         {item.account ? <Own account={item.account} full /> : <strong>{item.name}</strong>}
                         <code title={item.account?.configDir ?? item.folder}>{item.folder}</code>
                       </div>
-                      <label className="sg-sep">
-                        <input
-                          type="checkbox"
+                      <Check className="sg-sep"
                           checked={c.separate}
-                          onChange={(e) => setChoice(item.key, { separate: e.target.checked })}
-                        />
+                          onChange={(e) => setChoice(item.key, { separate: e.target.checked })}>
                         Keep separate
-                      </label>
+                      </Check>
                     </div>
                     {item.sharing?.warning && (
-                      <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                        <span>{item.sharing.warning}</span>
-                      </p>
+                      <MessageBar tone="needs">{item.sharing.warning}</MessageBar>
                     )}
-                    <p className="note" style={{ margin: '4px 0 8px' }}>
+                    <p className="note">
                       {c.separate
                         ? item.provider === 'local'
                           ? 'Keep this local model apart from other accounts (no cross-account messages, moves or small-jobs suggestions).'
@@ -594,81 +569,61 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
                     {item.isSecondary && (
                       <div className="sg-opts">
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
+                        <Check
                             disabled={c.separate}
                             checked={!c.separate && c.settings}
-                            onChange={(e) => setChoice(item.key, { settings: e.target.checked })}
-                          />
-                          <span>
+                            onChange={(e) => setChoice(item.key, { settings: e.target.checked })}>
                             <strong>Settings and rules</strong>
-                            {item.sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
+                            {item.sharing?.settings.linkedAlready && <Chip small>Linked already</Chip>}
                             <small className="note">
                               {item.provider === 'claude'
                                 ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
                                 : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks from ~/.gemini always stay on.`}
                             </small>
-                          </span>
-                        </label>
+                          </Check>
 
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
+                        <Check
                             disabled={c.separate}
                             checked={!c.separate && c.tools}
-                            onChange={(e) => setChoice(item.key, { tools: e.target.checked })}
-                          />
-                          <span>
+                            onChange={(e) => setChoice(item.key, { tools: e.target.checked })}>
                             <strong>Skills, plugins and tools</strong>
-                            {item.sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
+                            {item.sharing?.tools.linkedAlready && <Chip small>Linked already</Chip>}
                             <small className="note">
                               {item.provider === 'claude'
                                 ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
                                 : `Writes mcp_config.json and links plugins, skills and workflows folders from ${primaryLabel}.`}
                             </small>
-                          </span>
-                        </label>
+                          </Check>
 
                         {item.provider === 'claude' && (
-                          <label className="sg-chk">
-                            <input
-                              type="checkbox"
+                          <Check
                               disabled={c.separate}
                               checked={!c.separate && c.sessions}
-                              onChange={(e) => setChoice(item.key, { sessions: e.target.checked })}
-                            />
-                            <span>
+                              onChange={(e) => setChoice(item.key, { sessions: e.target.checked })}>
                               <strong>Terminal Claude sessions seeing each other</strong>
-                              {item.sharing?.sessions.linkedAlready && <span className="sg-badge">Linked already</span>}
+                              {item.sharing?.sessions.linkedAlready && <Chip small>Linked already</Chip>}
                               <small className="note">
                                 Links sessions to ~/.claude/sessions so outside Claude Code chats can message across accounts (shares local sockets and keys).
                               </small>
-                            </span>
-                          </label>
+                            </Check>
                         )}
                       </div>
                     )}
 
                     {item.provider !== 'local' && (
-                      <div className="sg-opts" style={{ marginTop: item.isSecondary ? 6 : 0 }}>
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
+                      <div className="sg-opts">
+                        <Check
                             disabled={c.separate}
                             checked={!c.separate && c.handover === true}
-                            onChange={(e) => setChoice(item.key, { handover: e.target.checked })}
-                          />
-                          <span>
+                            onChange={(e) => setChoice(item.key, { handover: e.target.checked })}>
                             <strong>Move chats at a limit</strong>
                             <small className="note">Continue a limited chat on another ticked account via session copy or summary.</small>
-                          </span>
-                        </label>
+                          </Check>
                       </div>
                     )}
 
                     {item.provider === 'claude' && !item.isQueued && (
-                      <div className="sg-opts" style={{ marginTop: 6 }}>
+                      <div className="sg-opts">
                         <OtherChatsOption
                           state={item.sharing?.otherChats}
                           isSecondary={item.isSecondary}
@@ -692,9 +647,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
               Nothing has been written yet. Pressing Apply and start makes only the changes listed below.
             </p>
             {staleNote && (
-              <p className="acct-warn" role="alert">
-                <span>{staleNote}</span>
-              </p>
+              <MessageBar tone="needs" role="alert">{staleNote}</MessageBar>
             )}
             {planLoading ? (
               <p className="note">Checking folders…</p>
@@ -705,7 +658,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
         )}
 
         {error && (
-          <p className="err" role="alert" style={{ marginTop: 8 }}>
+          <p className="err" role="alert">
             {error}
           </p>
         )}
@@ -713,36 +666,36 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
       <div className="sg-foot">
         {step > 0 ? (
-          <button type="button" className="btn" disabled={applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
+          <Button type="button" disabled={applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
             Back
-          </button>
+          </Button>
         ) : (
           <span />
         )}
-        <div className="acct-acts">
+        <Actions>
           {step < 2 && (
-            <button type="button" className="btn main" onClick={() => setStep((s) => (s + 1) as 1 | 2)}>
+            <Button kind="filled" type="button" onClick={() => setStep((s) => (s + 1) as 1 | 2)}>
               Next
-            </button>
+            </Button>
           )}
           {step === 2 && (
-            <button type="button" className="btn main" onClick={goToReview}>
+            <Button kind="filled" type="button" onClick={goToReview}>
               Review changes
-            </button>
+            </Button>
           )}
           {step === 3 && (
-            <button
+            <Button
+              kind="filled"
               type="button"
-              className="btn main"
               disabled={planLoading || applyBusy || !plans || model.offline}
               onClick={() => void handleApply()}
             >
               {applyBusy ? 'Applying…' : 'Apply and start'}
-            </button>
+            </Button>
           )}
-        </div>
+        </Actions>
       </div>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -847,95 +800,72 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     <div className="sg-inline">
       <div className="sg-inline-head">
         <strong>Sharing and isolation</strong>
-        <label className="sg-sep">
-          <input type="checkbox" checked={choices.separate} onChange={(e) => update({ separate: e.target.checked })} />
+        <Check className="sg-sep" checked={choices.separate} onChange={(e) => update({ separate: e.target.checked })}>
           Keep separate
-        </label>
+        </Check>
       </div>
 
       {sharing && sharing.unansweredCapabilities.length > 0 && (
-        <p className="acct-handover" role="status">
-          <span>
-            New sharing option available: {sharing.unansweredCapabilities.map((c) => CAPABILITY_LABEL[c]).join(', ')}. Off until you review it.
-          </span>
-        </p>
+        <MessageBar>
+          New sharing option available: {sharing.unansweredCapabilities.map((c) => CAPABILITY_LABEL[c]).join(', ')}. Off until you review it.
+        </MessageBar>
       )}
 
       {isSecondary && (
         <div className="sg-opts">
-          <label className="sg-chk">
-            <input
-              type="checkbox"
+          <Check
               disabled={choices.separate}
               checked={!choices.separate && choices.settings}
-              onChange={(e) => update({ settings: e.target.checked })}
-            />
-            <span>
+              onChange={(e) => update({ settings: e.target.checked })}>
               Settings and rules
-              {sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
+              {sharing?.settings.linkedAlready && <Chip small>Linked already</Chip>}
               <small className="note">
                 {a.provider === 'claude'
                   ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
                   : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks stay on.`}
               </small>
-            </span>
-          </label>
+            </Check>
 
-          <label className="sg-chk">
-            <input
-              type="checkbox"
+          <Check
               disabled={choices.separate}
               checked={!choices.separate && choices.tools}
-              onChange={(e) => update({ tools: e.target.checked })}
-            />
-            <span>
+              onChange={(e) => update({ tools: e.target.checked })}>
               Skills, plugins and tools
-              {sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
+              {sharing?.tools.linkedAlready && <Chip small>Linked already</Chip>}
               <small className="note">
                 {a.provider === 'claude'
                   ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
                   : `Writes mcp_config.json and links plugins, skills and workflows from ${primaryLabel}.`}
               </small>
-            </span>
-          </label>
+            </Check>
 
           {a.provider === 'claude' && (
-            <label className="sg-chk">
-              <input
-                type="checkbox"
+            <Check
                 disabled={choices.separate}
                 checked={!choices.separate && choices.sessions}
-                onChange={(e) => update({ sessions: e.target.checked })}
-              />
-              <span>
+                onChange={(e) => update({ sessions: e.target.checked })}>
                 Terminal Claude sessions seeing each other
-                {sharing?.sessions.linkedAlready && <span className="sg-badge">Linked already</span>}
+                {sharing?.sessions.linkedAlready && <Chip small>Linked already</Chip>}
                 <small className="note">Links sessions to ~/.claude/sessions (shares local sockets and keys).</small>
-              </span>
-            </label>
+              </Check>
           )}
         </div>
       )}
 
       {!isLocal && (
-        <div className="sg-opts" style={{ marginTop: isSecondary ? 4 : 0 }}>
-          <label className="sg-chk">
-            <input
-              type="checkbox"
+        <div className="sg-opts">
+          <Check
               disabled={choices.separate}
               checked={!choices.separate && choices.handover === true}
-              onChange={(e) => update({ handover: e.target.checked })}
-            />
-            <span>
+              onChange={(e) => update({ handover: e.target.checked })}>
               Move chats at a limit
               <small className="note">Continue a limited chat on another ticked account.</small>
-            </span>
-          </label>
+            </Check>
         </div>
       )}
 
       {a.provider === 'claude' && (
-        <div className="sg-opts" style={{ marginTop: 4 }}>
+        <div className="sg-opts">
           <OtherChatsOption
             state={sharing?.otherChats}
             isSecondary={isSecondary}
@@ -948,38 +878,36 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
       )}
 
       {plan && (
-        <div style={{ marginTop: 8 }}>
+        <div>
           {staleNote && (
-            <p className="acct-warn" role="alert">
-              <span>{staleNote}</span>
-            </p>
+            <MessageBar tone="needs" role="alert">{staleNote}</MessageBar>
           )}
           <PlanReviewList plans={[plan]} />
         </div>
       )}
 
       {error && (
-        <p className="err" role="alert" style={{ marginTop: 6 }}>
+        <p className="err" role="alert">
           {error}
         </p>
       )}
 
-      <div className="acct-acts" style={{ marginTop: 8 }}>
+      <Actions>
         {plan ? (
           <>
-            <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void apply()}>
+            <Button small kind="filled" type="button" disabled={busy || model.offline} onClick={() => void apply()}>
               {busy ? 'Applying…' : 'Apply changes'}
-            </button>
-            <button type="button" className="mini" disabled={busy} onClick={() => setPlan(null)}>
+            </Button>
+            <Button small type="button" disabled={busy} onClick={() => setPlan(null)}>
               Cancel
-            </button>
+            </Button>
           </>
         ) : (
-          <button type="button" className="mini" disabled={!dirty || busy || model.offline} onClick={() => void review()}>
+          <Button small type="button" disabled={!dirty || busy || model.offline} onClick={() => void review()}>
             {busy ? 'Checking…' : 'Review changes'}
-          </button>
+          </Button>
         )}
-      </div>
+      </Actions>
     </div>
   );
 }

@@ -337,8 +337,8 @@ function main() {
       show: false,
       title: 'Orchestrator',
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 14, y: 12 },
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f1f' : '#ffffff',
+      trafficLightPosition: { x: 20, y: 17 },
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#e9ecf1',
       webPreferences: {
         preload: path.join(here, 'preload.cjs'),
         contextIsolation: true,
