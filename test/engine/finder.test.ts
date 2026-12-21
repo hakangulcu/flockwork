@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
-import type { TranscriptEvent } from '../../src/shared/protocol.js';
+import type { RepoEntry, TakenOver, TranscriptEvent } from '../../src/shared/protocol.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
 const MINUTE = 60_000;
@@ -303,4 +303,89 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   h.scripts.set('Fix the login', () => 'on it');
   await h.cmd({ type: 'send', chatId: id, text: 'go on' });
   await h.waitFor(() => h.turns.find((t) => t.result === 'on it'), 'it goes on in the app');
+});
+
+it('goes on here with a closed chat: the same session, now a chat of the app in a project of the user, and no turn starts by itself', async () => {
+  const notes = folder('notes');
+  session('s-1', notes, 'Plan the week');
+  const cli = await open('s-1', notes);
+  await start();
+  await h.waitFor(() => h.chat('Plan the week'), 'the chat');
+  const { id, projectId } = h.chat('Plan the week');
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('still open in a terminal window: close it there first, or go on in a copy');
+  expect(projectOf('Plan the week')!.found).toBe(true);
+  cli.close();
+  await h.waitFor(() => h.chat('Plan the week').closedAt, 'closed');
+
+  const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
+  expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('a chat of the app already');
+  await expect(h.cmd({ type: 'create_task', projectId, name: 'x' })).rejects.toThrow('not a git repository');
+  clock += 15 * DAY;
+  await looks();
+  expect(h.chat('Plan the week')).toMatchObject({ id, sessionId: 's-1', openElsewhere: false });
+  expect(projectOf('Plan the week')!.found).toBe(false);
+  expect(h.claude.started).toEqual([]);
+
+  // What its screen does when it opens.
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+  await looks();
+  expect(h.claude.started).toMatchObject([{ options: { resumeSessionId: 's-1', cwd: notes } }]);
+  expect(h.turns).toEqual([]);
+
+  // Removed with its project, a folder without git is offered again, and brings the chat back.
+  await h.cmd({ type: 'remove_project', projectId });
+  expect((await h.cmd<RepoEntry[]>({ type: 'list_repos' })).find((r) => r.path === notes)?.before).toMatchObject({ name: 'notes' });
+  await h.cmd({ type: 'create_project', name: 'notes', repoPath: notes, baseBranch: 'main' });
+  expect(h.chat('Plan the week')).toMatchObject({ id, projectId });
+});
+
+it('goes on in a copy of a chat that is still open, in the task it stands in and in its own folder', async () => {
+  await start();
+  const { taskId } = await h.setup({ Alpha: 'Claude Work' }, { task: true });
+  const below = path.join(h.engine.snapshot().tasks[0]!.worktreePath!, 'docs');
+  fs.mkdirSync(below);
+  session('s-1', below, 'Beta');
+  await open('s-1', below);
+  await h.waitFor(() => h.chat('Beta'), 'the chat');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Beta').id, copy: true });
+  await looks();
+  expect(chats().map((c) => c.name).sort()).toEqual(['Alpha', 'Beta']); // the one in the terminal does not come in again
+  expect(h.chat('Beta')).toMatchObject({ found: null, taskId, cwd: below, openElsewhere: false, isCoder: false });
+  // Another chat may give it work now.
+  const replies: ToolReply[] = [];
+  h.scripts.set('Beta', () => 'the answer');
+  h.scripts.set('Alpha', async (_p, ctx) => {
+    replies.push(await ctx.call('ask', { chat: 'Beta', message: 'what is it?' }));
+    return 'done';
+  });
+  await h.cmd({ type: 'send', chatId: h.chat('Alpha').id, text: 'go' });
+  await h.waitFor(() => replies.length, 'the answer');
+  expect(replies[0]).toMatchObject({ isError: false, text: expect.stringContaining('the answer') });
+  expect(h.claude.started.find((s) => s.name === 'Beta')!.options).toMatchObject({ resumeSessionId: 's-1', forkSession: true, cwd: below });
+});
+
+it('goes on here with a chat that left the map, in the repository it was in, and removes one for good', async () => {
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  session('s-2', dir, 'Write the docs');
+  const clis = [await open('s-1', dir), await open('s-2', dir)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'both');
+  const [login, docs] = ['Fix the login', 'Write the docs'].map((n) => h.chat(n).id) as [string, string];
+  for (const c of clis) c.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt), 'closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  expect(h.engine.snapshot().projects).toEqual([]);
+  git(dir, 'checkout', '--quiet', '-b', 'trunk');
+
+  await h.cmd({ type: 'remove_chat', chatId: docs });
+  await open('s-2', dir);
+  expect(await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: login })).toMatchObject({ chat: { id: login }, said: 'app is a project of yours now.' });
+  await looks();
+  expect(chats().map((c) => c.id)).toEqual([login]);
+  expect(projectOf('Fix the login')).toMatchObject({ found: false, repoPath: dir, baseBranch: 'trunk' });
+  expect((await lines('Fix the login')).slice(0, 2)).toEqual(['Fix the login', 'Done.']);
 });
