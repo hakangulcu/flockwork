@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { Chat, Id, Message, TakenOver, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
-import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { StatusBar, Tree, runningCount } from './components/chrome';
+import { Home, type HomeAct } from './components/Home';
+import { Bare, TopBar, type Page } from './components/TopBar';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
 import { FirstStart, type GoOn } from './components/Found';
@@ -11,6 +13,7 @@ import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
+import { needYou } from './home';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import type { PaletteAction } from './palette';
@@ -33,10 +36,13 @@ interface Toast {
 }
 const TOAST_MS = 6000; // also how long Undo works
 
-export function App({ conn, demo, bridge }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge }) {
+// lookedAt: when the demo's user last looked.
+export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge; lookedAt?: string }) {
   const [client, dispatch] = useReducer(reduce, initialState);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   // These survive a reload (the app reloads the page when the engine restarts on a new port).
+  const [page, setPage] = useSession<Page>('page', 'home');
+  const [fromHome, setFromHome] = useSession<{ view: string; back: boolean } | null>('fromHome', null); // home showed this project (or 'all') when something was opened from it; back: Escape goes there
   const [view, setView] = useSession<string | null>('view', null);
   const [sel, setSel] = useSession<string | null>('sel', null);
   const [panel, setPanel] = useSession<Panel>('panel', '');
@@ -242,28 +248,29 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
-  const needing = model?.chats.filter((c) => model.live(c) && model.needsYou(c)).map((c) => c.id) ?? [];
+  const needing = model ? needYou(model).map((c) => c.id) : [];
   const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
   }, [bridge, needs]);
 
-  // First view: the first project in demo mode, otherwise the project with the most chats, and all of them while none is the user's.
+  // All projects, until the user chooses one, and again when that one is gone.
   useEffect(() => {
-    if (!app) return;
-    if (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view))) {
-      const done = new Set(app.tasks.filter((t) => t.status === 'done').map((t) => t.id));
-      const count = (p: Id) => app.chats.filter((c) => c.projectId === p && !(c.taskId && done.has(c.taskId))).length;
-      const best = demo !== null ? app.projects[0] : app.projects.every((p) => p.found) ? undefined : [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
-      setView(best?.id ?? 'all');
-    }
-  }, [app, view, demo]);
+    if (app && (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view)))) setView('all');
+  }, [app, view, setView]);
+
+  const toMap = useCallback(() => {
+    if (page === 'map') return setFromHome((f) => f && { ...f, back: false });
+    setFromHome({ view: view ?? 'all', back: true });
+    setPage('map');
+  }, [page, view, setPage, setFromHome]);
 
   const open = useCallback(
     (id: Id) => {
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
       leaveRules(() => {
+        toMap();
         if (c.projectId !== view) {
           setView(c.projectId);
           setFitKey((k) => k + 1);
@@ -276,7 +283,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
       }, `open ${c.name}`);
     },
-    [app, view, conn, loadTranscript, leaveRules],
+    [app, view, conn, loadTranscript, leaveRules, toMap],
   );
 
   const openRef = useRef(open);
@@ -315,6 +322,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
         leaveRules(() => {
+          toMap();
           setSel('t:' + id);
           setPanel('task');
         }, 'open the task');
@@ -324,14 +332,26 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   };
   const go = (v: string) => {
     leaveRules(() => {
+      setFromHome(null);
       setView(v);
       setSel(null);
       setPanel('');
       setFitKey((k) => k + 1);
     }, 'switch views');
   };
+  const goPage = (to: Page) => {
+    if (to === page) return;
+    leaveRules(() => {
+      if (to === 'home' && fromHome) setView(fromHome.view);
+      setFromHome(null);
+      setPage(to);
+      setSel(null);
+      setPanel('');
+    }, to === 'home' ? 'go home' : 'open the map');
+  };
   const goTask = (projectId: Id, taskId: Id) => {
     leaveRules(() => {
+      toMap();
       setView(projectId);
       setSel('t:' + taskId);
       setPanel('task');
@@ -340,6 +360,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   };
   const openTask = (taskId: Id) => {
     leaveRules(() => {
+      toMap();
+      const projectId = model?.task(taskId)?.projectId;
+      if (projectId && projectId !== view) setView(projectId);
       setSel('t:' + taskId);
       setPanel('task');
     }, 'open the task');
@@ -424,6 +447,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       if (e.key === 'Escape') {
         if (dialog || paletteOpen) return;
         if (fullChat) setFull(false); // back to the map, the same chat still selected
+        else if (page === 'map' && fromHome?.back) goPage('home');
         else if (sel || panel) shutAll();
         return;
       }
@@ -432,11 +456,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       if (!hit) return;
       switch (hit.kind) {
         case 'tab': {
-          const tabs = ['all', ...model.projects.map((p) => p.id)];
-          const target = tabs[hit.index];
-          if (!target) return;
+          const target = model.projects[hit.index - 2];
+          if (hit.index > 1 && !target) return;
           e.preventDefault();
-          go(target);
+          if (target) go(target.id);
+          else goPage(hit.index ? 'map' : 'home');
           return;
         }
         case 'palette': {
@@ -461,18 +485,17 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         case 'new_chat': {
           if (!projectForNew) return;
           e.preventDefault();
-          if (view !== projectForNew) setView(projectForNew);
-          setDialog('new');
+          openNewChat();
           return;
         }
         case 'zoom': {
-          if (fullChat || !model.projects.length) return;
+          if (page === 'home' || fullChat || !model.projects.length) return;
           e.preventDefault();
           setZoomCmd((z) => ({ dir: hit.dir, seq: (z?.seq ?? 0) + 1 }));
           return;
         }
         case 'fold_all': {
-          if (fullChat || !view || view === 'all' || !model.openTasks(view).length) return;
+          if (page === 'home' || fullChat || !view || view === 'all' || !model.openTasks(view).length) return;
           e.preventDefault();
           foldAllInView(hit.fold);
           return;
@@ -560,6 +583,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       () => go(projectId),
     );
   };
+  // On the map the project shows that it goes to.
+  const openNew = (what: 'new' | 'task') => {
+    if (page === 'map' && projectForNew && view !== projectForNew) setView(projectForNew);
+    setDialog(what);
+  };
+  const openNewChat = () => openNew('new');
+  const openNewTask = () => openNew('task');
   // Asks first only when something is going on in it.
   const askRemoveProject = (projectId: Id) => {
     const busy = model?.chats.some((c) => c.projectId === projectId && isRunning(c)) || model?.openTasks(projectId).length;
@@ -630,13 +660,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (engine?.state === 'failed' && bridge) return <EngineDown reason={engine.reason} bridge={bridge} />;
     return (
       <>
-        <div className="bar">
-          <div className="lights" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </div>
-        </div>
+        <Bare />
         <div className="body">
           <p className="note" style={{ margin: 'auto' }}>
             {engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}
@@ -720,14 +744,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       setPanel('project');
     }, 'open Project settings');
   };
-  const openNewChat = () => {
-    if (projectForNew && view !== projectForNew) setView(projectForNew);
-    setDialog('new');
-  };
-  const openNewTask = () => {
-    if (projectForNew && view !== projectForNew) setView(projectForNew);
-    setDialog('task');
-  };
   const runPalette = (a: PaletteAction) => {
     switch (a.type) {
       case 'chat':
@@ -736,7 +752,11 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       case 'task':
         goTask(a.projectId, a.taskId);
         return;
+      case 'home':
+        goPage('home');
+        return;
       case 'project':
+        goPage('map');
         go(a.view);
         return;
       case 'new_chat':
@@ -769,14 +789,50 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         return;
       }
       case 'toggle_log':
+        goPage('map');
         setShut(!shut);
         return;
       case 'fold_all':
+        goPage('map');
         foldAllInView(a.fold);
         return;
       case 'fit_map':
+        goPage('map');
         setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 }));
         return;
+    }
+  };
+  const onHome = (a: HomeAct) => {
+    switch (a.do) {
+      case 'chat':
+        return open(a.chatId);
+      case 'task':
+        return goTask(a.projectId, a.taskId);
+      case 'allow':
+      case 'deny':
+        return answer(a.chatId, a.requestId, a.do === 'allow');
+      case 'answer':
+        return void run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers })
+          .then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }))
+          .catch(() => {});
+      case 'stop':
+        return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
+      case 'restart':
+        return void run({ type: 'restart_chat', chatId: a.chatId }, `Restarting ${a.name}`).catch(() => {});
+      case 'move':
+        return void run({ type: 'move_chat_account', chatId: a.chatId, accountId: a.accountId }, `Moved ${a.name} to ${a.to}`).catch(() => {});
+      case 'project':
+        return void run({ type: 'create_project', name: a.project.name, repoPath: a.project.repoPath, baseBranch: a.project.baseBranch }, `Added ${a.project.name}`).catch(() => {});
+      case 'view':
+        return go(a.view);
+      case 'new_chat':
+        return model.ownProjects.length ? openNewChat() : setDialog('first');
+      case 'guide':
+        return setGuideOpen(true);
+      case 'guide_off':
+        return void run({ type: 'complete_setup', skipped: true }).catch(() => {});
+      case 'setup':
+        return openSetup();
     }
   };
   const viewTasks = view !== 'all' ? model.openTasks(view) : [];
@@ -786,26 +842,30 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   return (
     <>
       <TopBar
-        model={model}
+        page={page}
         view={view}
-        needsOnly={needsOnly}
-        onGo={go}
-        onOpenChat={open}
-        onAnswer={answer}
-        onToggleNeedsOnly={() => setNeedsOnly((x) => !x)}
-        onPalette={() => setPaletteOpen(true)}
-        onRules={() => {
-          setPanel('rules');
-        }}
-        onSetup={openSetup}
-        onExisting={() => setDialog('existing')}
-        onNewProject={() => setDialog('project')}
+        projects={model.projects.map((p) => ({ id: p.id, name: p.name, found: p.found, needs: needing.filter((id) => model.chat(id)?.projectId === p.id).length }))}
+        needs={needing.length}
+        onPage={goPage}
+        onView={go}
+        onNew={model.ownProjects.length ? openNewChat : () => setDialog('first')}
         onNewTask={openNewTask}
-        onProject={openProjectSettings}
-        onNew={openNewChat}
+        onNewProject={() => setDialog('project')}
+        onProjectSettings={openProjectSettings}
+        onImport={() => setDialog('existing')}
+        onHistory={openHistory}
+        onPalette={() => setPaletteOpen(true)}
+        onRules={() => setPanel('rules')}
+        onSetup={openSetup}
       />
       <div className="body" ref={bodyRef}>
-        <Tree
+        {page === 'home' && (
+          <Home model={model} view={view} conn={conn} lookedAt={lookedAt} noAccount={noAccount} onAct={onHome}>
+            {offbar}
+            {toastBox}
+          </Home>
+        )}
+        {page === 'map' && <Tree
           model={model}
           view={view}
           sel={sel}
@@ -823,7 +883,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNeedsOnly={setNeedsOnly}
           history={panel === 'history'}
           onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
-        />
+        />}
         {fullChat && (
           <ChatView
             key={fullChat.id}
@@ -853,7 +913,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           />
         )}
         {/* The map stays mounted under the full view, so coming back finds it as it was. */}
-        <div className="mid" hidden={!!fullChat}>
+        {page === 'map' && <div className="mid" hidden={!!fullChat}>
           {firstFound.length > 0 && <FirstStart chats={firstFound} onGuide={() => setGuideOpen(true)} onDismiss={() => void run({ type: 'complete_setup', skipped: true }).catch(() => {})} />}
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
@@ -959,7 +1019,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onToggle={() => setShut(!shut)}
             onOlder={older}
           />
-        </div>
+        </div>}
         <SidePanel
           model={model}
           panel={fullChat ? '' : panel}
@@ -993,7 +1053,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onOpenGuide={() => setGuideOpen(true)}
         />
       </div>
-      <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
+      {page === 'map' && <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />}
       {demo === null && lastRun && (
         <div className="proto" role="status">
           <span>{lastRun}</span>
@@ -1052,6 +1112,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           }}
           onCreated={(id) => {
             setTimeout(() => {
+              goPage('map');
               go(id);
               if (dialog === 'first') setDialog('new');
             }, 50);
@@ -1101,13 +1162,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
 export function EngineDown({ reason, bridge }: { reason: string; bridge: OrchestratorBridge }) {
   return (
     <>
-      <div className="bar">
-        <div className="lights" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
-      </div>
+      <Bare />
       <div className="body">
         <div className="empty" role="alert">
           <h2>The engine is not running</h2>

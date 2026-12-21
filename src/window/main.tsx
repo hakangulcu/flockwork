@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
+import type { Day } from './demo/days';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './look.css';
@@ -56,8 +57,9 @@ async function start() {
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
           params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          (params.get('swarm') || undefined) as Day | undefined,
         );
-  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
+  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);
 }
 
 function Waiting({ text }: { text: string }) {

@@ -142,7 +142,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
 
   return (
     <dialog ref={ref}>
-      <h2>New chat</h2>
+      <h2>New chat in {model.project(projectId)?.name}</h2>
       <form
         className="form"
         onSubmit={(e) => {

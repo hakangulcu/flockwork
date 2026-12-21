@@ -1,0 +1,59 @@
+/* The top bar and the home screen. Values from look.css, parts from parts.css. */
+
+.tb{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:var(--s16);flex:none;height:56px;padding:0 var(--s24);-webkit-app-region:drag}
+.tb button,.tb .ui-menu{-webkit-app-region:no-drag}
+.tb-lights{display:flex;gap:var(--s8)}.tb-lights i{width:12px;height:12px;border-radius:var(--r-round);background:var(--line)}
+html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
+.tb .ui-segments button{display:inline-flex;align-items:center;gap:var(--s8);height:28px;padding:0 var(--s16);font-size:var(--normal)}
+.tb-count{min-width:20px;padding:0 var(--s4);border-radius:var(--r-round);background:var(--needs-tint);color:var(--needs);font-size:var(--rare);line-height:20px;text-align:center}
+.tb-end{display:flex;align-items:center;justify-content:flex-end;gap:var(--s8);margin-right:calc(-1*var(--s8))}
+.tb-end .ui-drop{min-width:0}.tb-end .ui-drop>.ui-button{color:var(--second);font-weight:400;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.tb .ui-menu{max-height:calc(100vh - 72px);overflow-y:auto}
+
+.hm-box{position:relative;flex:1;display:flex}
+.hm{flex:1;overflow-y:auto;padding:var(--s24) var(--s40)}
+.hm-in{display:flex;flex-direction:column;gap:var(--s32);max-width:1520px;min-height:100%;margin:0 auto}
+.hm-title{margin-bottom:calc(-1*var(--s12))}.hm-title p{margin-top:var(--s4);color:var(--second)}.hm-title .ui-button{height:20px}
+
+.hm-needs{display:grid;grid-template-columns:repeat(var(--cards),minmax(0,1fr));align-items:start;gap:var(--s16)}
+.hm-card{display:flex;flex-direction:column;height:216px;padding:var(--s20);border-radius:var(--r-area);background:var(--area);--well:var(--card)}
+.hm-gone{height:216px}
+.hm-card.hm-wide{height:auto;min-height:216px;max-height:480px;overflow-y:auto}
+.hm-top{display:flex;align-items:center;gap:var(--s8);flex:none;height:32px;margin-bottom:var(--s16)}.hm-top small{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--second)}.hm-top .ui-account{margin-left:auto}
+.hm-card h2{flex:none;margin-bottom:var(--s4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hm-card>p{color:var(--second);overflow-wrap:anywhere}
+.hm-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.hm-card>.ui-actions{flex:none;margin-top:auto;padding-top:var(--s8);flex-wrap:nowrap}.hm-card.hm-wide>.ui-actions{padding-top:var(--s16)}
+.hm-input{margin-top:var(--s8);overflow:auto;overflow-wrap:anywhere}
+.hm-more{display:flex;align-items:center;gap:var(--s12);flex:none;height:28px;border-radius:var(--r-card)}.hm-more:first-of-type{margin-top:var(--s12)}.hm-more:hover{color:var(--link)}
+.hm-more span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hm-fewer{grid-column:1/-1}
+
+.hm-more small{flex:none;color:var(--second)}
+
+.hm-pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--s16);align-items:stretch}
+.hm .ui-area>header{height:24px}.hm .ui-area>header>.ui-button:last-child,.hm-act .ui-button.text{margin-right:calc(-1*var(--s8))}
+.hm-list>header{margin-bottom:var(--s12)}.hm-none{color:var(--second);line-height:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hm .ui-area>header small{margin-left:var(--s8);color:var(--second);font-size:var(--normal);font-weight:400}
+.hm-since .ui-row-main b{width:204px}.hm-since time{color:var(--second)}.hm-act{display:flex;justify-content:flex-end;width:96px}
+.hm-sign{display:grid;place-items:center;width:12px;color:var(--faint)}.hm-sign .ic-back{transform:scaleX(-1)}
+
+.hm-left{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--s24) var(--s40)}
+.hm-left>div{display:flex;flex-direction:column;gap:var(--s12)}.hm-left h3{display:flex;align-items:center;gap:var(--s8)}
+.hm-left p{display:flex;justify-content:space-between;gap:var(--s8);font-size:var(--small);white-space:nowrap}.hm-left small{color:var(--second)}
+.hm-meter{display:block;height:4px;margin-top:var(--s4);border-radius:var(--r-round);background:var(--line);overflow:hidden}.hm-meter i{display:block;height:4px;background:var(--second)}
+
+.hm-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4) var(--s24)}.hm-foot p{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s8);color:var(--second)}
+.hm-foot>.ui-button{margin:0 calc(-1*var(--s8))}.hm-foot p+.ui-button{margin-left:auto}
+
+.hm-folders{display:grid;grid-template-columns:1fr 1fr;gap:var(--s24) var(--s16)}.hm-first,.hm-folder:last-child:nth-child(even){grid-column:1/-1}
+.hm-found{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--s16)}
+.hm-found button{border-radius:var(--r-card)}.hm-found .ui-card{height:64px;padding:var(--s12) var(--s16);transition:filter var(--fast)}.hm-found button:hover .ui-card{filter:brightness(1.08)}:root[data-theme=light] .hm-found button:hover .ui-card{filter:brightness(.97)}
+.hm-found span{display:flex;align-items:center;gap:var(--s8)}.hm-found b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hm-found small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--second)}
+.hm-make{display:flex;align-items:center;gap:var(--s16);margin-top:var(--s20);color:var(--second)}
+
+/* A narrow place, such as beside the open Setup: one under the other. */
+.hm{container-type:inline-size}
+@container (max-width:760px){.hm-pair,.hm-folders{grid-template-columns:1fr}}
+@media (max-width:760px){.tb-lights{display:none}html.electron .tb-lights{display:flex}.tb{gap:var(--s8)}}

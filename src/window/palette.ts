@@ -9,6 +9,7 @@ export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
 export type PaletteAction =
   | { type: 'chat'; chatId: Id }
   | { type: 'task'; projectId: Id; taskId: Id }
+  | { type: 'home' }
   | { type: 'project'; view: string }
   | { type: 'new_chat' }
   | { type: 'new_task' }
@@ -104,7 +105,6 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     label: 'All projects',
     sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
     keywords: 'all projects overview',
-    shortcut: '⌘1',
     inView: view === 'all',
     action: { type: 'project', view: 'all' },
   });
@@ -118,7 +118,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       label: p.name,
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
-      shortcut: i + 1 < 9 ? `⌘${i + 2}` : undefined,
+      shortcut: i < 7 ? `⌘${i + 3}` : undefined,
       dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
@@ -130,6 +130,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   const act = (id: string, label: string, sub: string, keywords: string, action: PaletteAction, shortcut?: string) =>
     items.push({ id: 'act:' + id, kind: 'action', label, sub, keywords: `${label} ${sub} ${keywords}`, shortcut, inView: true, action });
 
+  act('home', 'Home', 'What needs you and what is at work', 'start overview', { type: 'home' }, '⌘1');
   if (needingCount > 0) {
     act('next-needs', 'Next chat needing you', `${needingCount} waiting`, 'triage jump waiting', { type: 'next_needs' }, '⌘J');
   }

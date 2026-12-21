@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import type { Chat, ChatState, TranscriptItem } from '../shared/protocol';
+import { makeDemo } from './demo/data';
+import { withDay, type Day } from './demo/days';
+import { withSwarm } from './demo/swarm';
+import { homeOf, mergeAsks, needCards, needYou, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { Model } from './model';
+import { lookedAt } from './state/look-back';
+import { initialState, reduce, type ClientState } from './state/reducer';
+
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const day = (d: Day) => {
+  const data = withDay(withSwarm(makeDemo(NOW), NOW), d, NOW);
+  return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
+};
+const modelOf = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
+const none: Merges = new Map();
+const change = (s: ClientState, id: string, x: Partial<Chat>) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === id)!, ...x } });
+const say = (s: ClientState, chatId: string, at: string, item: TranscriptItem) => reduce(s, { type: 'transcript', event: { chatId, seq: 100 + (s.transcripts[chatId]?.length ?? 0), at, item } });
+
+describe('needs you', () => {
+  it('has a card for each chat that the badges count, whatever it waits for', () => {
+    const model = modelOf(day('heavy').state);
+    const cards = needCards(model);
+    expect(cards.map((c) => c.id).sort()).toEqual(needYou(model).map((c) => c.id).sort());
+    for (const c of cards) expect(c.text, c.name).not.toBe('');
+  });
+
+  it('puts what blocks most first, then what holds up more chats, then the oldest', () => {
+    const { state } = day('calm');
+    const ids = state.app!.chats.filter((c) => c.isCoder).map((c) => c.id);
+    const set = (s: ClientState, i: number, to: ChatState, min: number, x: Partial<Chat> = {}) => change(s, ids[i]!, { state: to, step: null, lastTurnAt: ago(min), ...x });
+    let s = set(state, 0, 'account_limit', 90);
+    s = set(s, 1, 'crashed', 80);
+    s = say(set(s, 2, 'needs_permission', 5), ids[2]!, ago(5), { type: 'permission_request', requestId: 'a', tool: 'Bash', input: { command: 'ls' } });
+    s = say(set(s, 3, 'needs_permission', 50), ids[3]!, ago(50), { type: 'permission_request', requestId: 'b', tool: 'Bash', input: { command: 'ls' } });
+    s = set(s, 4, 'asked_you', 60);
+    s = set(s, 5, 'asked_you', 10); // two wait for it, one of them through the other
+    s = change(change(s, 't-sw5-lead', { state: 'waiting_for_chat', waitingFor: ids[5]! }), 't-sw6-lead', { state: 'waiting_for_chat', waitingFor: 't-sw5-lead' });
+    s = set(s, 7, 'working', 14, { quietSince: ago(14) });
+    s = { ...s, app: { ...s.app!, limits: [] } }; // nobody knows when the limit ends
+    const cards = needCards(modelOf(s));
+    expect(cards.map((c) => c.id)).toEqual([7, 5, 4, 3, 2, 1, 0].map((i) => ids[i]));
+    expect(cards[1]!.waits).toBe('Two chats wait for this.');
+  });
+
+  it('allows from a card only what the card shows in full', () => {
+    const heavy = day('heavy').state;
+    const coder = 't-sw2-code';
+    const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
+    expect(card(heavy)).toMatchObject({ text: 'May it run', code: 'npm run index:rebuild', pending: { short: true } });
+    for (const input of [{ command: 'x'.repeat(200) }, { command: 'npm test\nrm -rf build' }]) {
+      const s = say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'long', tool: 'Bash', input });
+      expect(card(s).pending).toMatchObject({ requestId: 'long', short: false });
+    }
+  });
+
+  it('sends the user to where a chat outside the app asks', () => {
+    const { state } = day('first');
+    expect(needCards(modelOf(state))[0]).toMatchObject({ id: 'f-1', text: 'Answer it in its terminal window.', ask: null, pending: null, can: null });
+  });
+});
+
+describe('the places of the cards', () => {
+  const start: Slots = { slots: [], rest: [], folded: false };
+  it('fold what does not fit into the last one', () => {
+    expect(placeCards(start, ['a', 'b', 'c', 'd'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false });
+    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true });
+    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, true, false).slots).toHaveLength(5);
+  });
+
+  it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
+    const full = placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false);
+    const held = placeCards(full, ['e', 'c', 'x', 'a', 'd'], 4, false, true);
+    expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['e', 'x', 'd'], folded: true });
+    expect(placeCards(held, ['e', 'c', 'x', 'a', 'd'], 4, false, false).slots).toEqual(['e', 'c', 'x']);
+    // With room for it, a new one goes to the free place at the end; without, it waits, and no card turns into the list.
+    const three = placeCards(start, ['a', 'b', 'c'], 4, false, false);
+    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c', 'x'], rest: ['y'], folded: false });
+  });
+});
+
+describe('since you last looked', () => {
+  it('tells what ended, failed, merged and moved after it, the newest first, and nothing older', () => {
+    const { state, since } = day('calm');
+    const model = modelOf(state);
+    const asks = mergeAsks(model);
+    const cost = state.app!.tasks.find((t) => t.name === 'Cost report')!.id;
+    const merges: Merges = new Map([[asks.find((a) => a.taskId === cost)!.key, { step: 'ready', way: 'merge' }]]);
+    const h = homeOf(model, 'all', merges, since);
+    expect(h.title).toBe('Nothing needs you');
+    expect(h.since.map((r) => [r.name, r.text, r.act])).toEqual([
+      ['Rate limits', 'Merged into main', null],
+      ['Cost report', 'Ready to merge', 'Review'],
+      ['Rename the env vars', 'Finished', 'Open'],
+      ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null],
+      ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look'],
+    ]);
+    expect(homeOf(model, 'all', merges, ago(0)).since).toEqual([]);
+    // A chat that works again is no news.
+    expect(homeOf(modelOf(change(state, `${cost}-code`, { state: 'working' })), 'all', none, since).since.map((r) => r.name)).not.toContain('Cost report');
+  });
+
+  it('counts from when the window went to the back, but a short look elsewhere is the same look', () => {
+    const l = { since: ago(300), left: ago(60) };
+    expect(lookedAt(l, NOW)).toBe(ago(60));
+    expect(lookedAt({ ...l, left: ago(2) }, NOW)).toBe(ago(300));
+    expect(lookedAt({ ...l, left: null }, NOW)).toBe(ago(300)); // in front
+    expect(lookedAt({ since: ago(60), left: ago(300) }, NOW)).toBe(ago(60)); // the app died in front: never backwards
+  });
+});
+
+describe('home', () => {
+  it('asks git about a task once, and only while its chats rest', () => {
+    const { state } = day('calm');
+    const asks = mergeAsks(modelOf(state));
+    expect(asks.length).toBeGreaterThan(0);
+    const { taskId } = asks[0]!;
+    // The engine's answer to that very question can bring the task or its chat again, unchanged: no new question.
+    const task = state.app!.tasks.find((t) => t.id === taskId)!;
+    const again = change(reduce(state, { type: 'task', task: { ...task } }), task.coderChatId!, {});
+    expect(mergeAsks(modelOf(again))).toEqual(asks);
+    expect(mergeAsks(modelOf(change(state, task.coderChatId!, { state: 'working' }))).some((a) => a.taskId === taskId)).toBe(false);
+    expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, merged: { head: 'x', at: ago(1) } } }))).some((a) => a.taskId === taskId)).toBe(false);
+  });
+
+  it('keeps every part that did not change, so that it is not drawn again', () => {
+    const { state, since } = day('heavy');
+    const was = homeOf(modelOf(state), 'all', none, since);
+    const next = share(was, homeOf(modelOf(change(state, 'found-8', { step: { text: 'Reading other.log', since: ago(0) } })), 'all', none, since));
+    expect(next.needs).toBe(was.needs);
+    expect(next.tasks).toBe(was.tasks);
+    expect(next.terminals.filter((r, i) => r !== was.terminals[i]).map((r) => r.does)).toEqual(['Reading other.log']);
+    expect(share(was, homeOf(modelOf(state), 'all', none, since))).toBe(was);
+  });
+
+  it('shows one project alone, and says what waits in the others', () => {
+    const { state, since } = day('heavy');
+    const all = homeOf(modelOf(state), 'all', none, since);
+    const shop = homeOf(modelOf(state), 'p-shop', none, since);
+    expect(shop.title).toBe('Three chats need you in Shop');
+    expect(shop.elsewhere + shop.needs.length).toBe(all.needs.length);
+    expect(shop.tasks.every((r) => r.projectId === 'p-shop')).toBe(true);
+  });
+
+  it('shows less in a small window and more in a large one', () => {
+    const at = (w: number, h: number) => roomFor(w, h - 56, { needs: true, since: 0, left: false });
+    expect([at(1100, 700), at(1440, 900), at(1920, 1080)]).toMatchObject([{ cards: 3, lines: 3 }, { cards: 4, lines: 5 }, { cards: 4, lines: 5 }]);
+  });
+});
