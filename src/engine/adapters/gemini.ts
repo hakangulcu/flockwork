@@ -653,11 +653,6 @@ class GeminiChat implements ChatProcess {
     if (lines.length) this.hub.emit({ type: 'unreadable', lines });
   }
 
-  // The turn is over: what came in it, and never got to onUpdate.
-  private lost(): void {
-    this.unreadable(...this.arrived.splice(0).map((type) => ({ type, why: 'an unknown form' })));
-  }
-
   async open(): Promise<void> {
     const agent = this.connection.agent;
     const init = await agent.request('initialize', initializeParams());
@@ -879,8 +874,9 @@ class GeminiChat implements ChatProcess {
   private endTurn(): void {
     this.inTurn = false;
     const odd = this.turnLines.ends();
-    this.lost();
+    const lost = this.arrived.splice(0); // what came in the turn, and never got to onUpdate
     if (this.exited) return;
+    this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
     if (this.limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
