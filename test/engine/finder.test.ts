@@ -585,9 +585,9 @@ it('shows a chat that another one started through scripts under it, with one ask
   write(fileOf('s-a', tree), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [agent('ag1', 'Reader'), agent('ag2', 'Critic')] } });
   await until(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Alpha').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_call'), 'the agents');
   await looks();
-  for (const [n, command] of [['ag1', 'python3 other.py'], ['ag2', 'python3 ask.py "review"']] as const) {
+  for (const [n, command, description] of [['ag1', 'python3 other.py', 'Reader'], ['ag2', 'python3 ask.py "review"', 'Critic']] as const) {
     fs.mkdirSync(agents, { recursive: true });
-    fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n }));
+    fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n, description }));
     write(path.join(agents, `agent-${n}.jsonl`), { ...commands(`k-${n}`, command), isSidechain: true });
   }
 
