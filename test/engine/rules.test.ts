@@ -2490,6 +2490,10 @@ describe('moving a chat to another account', () => {
     const said = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+    // A clock that the test moves: a reset time does not pass while a slow machine still sets the scene.
+    let clock: number;
+    const stillClock = () => ((clock = Date.now()), () => clock);
+    const inClock = (ms: number) => new Date(clock + ms).toISOString();
     const FAR = '2099-01-01T00:00:00Z';
     // Each account is full until its entry here is taken away: a turn on it hits the limit, after some work when `after` has its chat.
     let full: Record<string, string | null>;
@@ -2519,8 +2523,9 @@ describe('moving a chat to another account', () => {
 
     it('at the reset: on its own account, or on the one that is free first; the user hears it once, and a chat without work or stopped stays', async () => {
       // Cut is cut in its turn on Work, moves, and is refused on Personal; Early is refused on both.
-      const reset = soon(700);
-      await start(['Cut', 'Early', 'Stopped'], { 'Claude Work': reset, 'Claude Personal': FAR }, {}, ['Cut']);
+      const now = stillClock();
+      const reset = inClock(700);
+      await start(['Cut', 'Early', 'Stopped'], { 'Claude Work': reset, 'Claude Personal': FAR }, { now }, ['Cut']);
       await h.cmd({ type: 'open_chat', projectId: h.chat('Cut').projectId, taskId: null, parentId: null, name: 'Idle', accountId: h.account('Claude Personal').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
       await h.waitFor(() => h.chat('Idle').state === 'idle', 'Idle');
       h.proc('Idle').emit({ type: 'account_limit', resetsAt: reset });
@@ -2529,6 +2534,7 @@ describe('moving a chat to another account', () => {
       const before = h.turns.length;
       h.events.length = 0;
       delete full['Claude Work'];
+      clock = Date.parse(reset) + 1_000;
       await h.waitFor(() => doneBy('Cut').length && doneBy('Early').length, 'both go on');
       expect(doneBy('Cut')).toEqual([expect.stringMatching(/^Claude Work: .*moved you to Claude Work\. Continue from where you left off without repeating/s)]);
       expect(doneBy('Early')).toEqual([expect.stringMatching(/^Claude Work: .*job of Early$/s)]);
@@ -2540,11 +2546,13 @@ describe('moving a chat to another account', () => {
 
       // Its own account is free first: nothing moves. The turn it goes on with is cut once more, and goes on again.
       await h.close();
-      await start(['Own'], { 'Claude Work': FAR, 'Claude Personal': soon(300) }, {}, ['Own']);
+      await start(['Own'], { 'Claude Work': FAR, 'Claude Personal': inClock(300) }, { now }, ['Own']);
       after.add('Own');
-      full = { 'Claude Personal': soon(1_600), 'Claude Work': FAR };
+      full = { 'Claude Personal': inClock(1_600), 'Claude Work': FAR };
+      clock += 1_300;
       await h.waitFor(() => turnsOf('Own').length === 3 && h.chat('Own').state === 'account_limit', 'cut on Personal');
       full = {};
+      clock += 1_300;
       await h.waitFor(() => doneBy('Own').length, 'it goes on');
       expect(doneBy('Own')).toEqual([expect.stringMatching(/^Claude Personal: \[From the app\] Your account \(Claude Personal\) hit its limit in the middle of your turn, and has room again\. Continue/)]);
     });
@@ -2654,14 +2662,15 @@ describe('moving a chat to another account', () => {
     });
 
     it('after a restart: not at the start when the reset passed meanwhile, but when it passes with the app open, also for a cut turn', async () => {
+      const now = stillClock();
       const restart = async (meanwhile: number) => {
         const { dataDir } = h;
         await h.close(true);
-        await wait(meanwhile);
-        h = await startHarness({ dataDir, accounts: TWO_CLAUDES });
+        clock += meanwhile;
+        h = await startHarness({ dataDir, accounts: TWO_CLAUDES, now });
         limited('Chat');
       };
-      await start(['Chat'], { 'Claude Work': FAR, 'Claude Personal': soon(400) });
+      await start(['Chat'], { 'Claude Work': FAR, 'Claude Personal': inClock(400) }, { now });
       full = {};
       await restart(500);
       await h.waitFor(() => told().length, 'the notification');
@@ -2670,13 +2679,250 @@ describe('moving a chat to another account', () => {
       expect(h.turns).toEqual([]);
       await h.close();
 
-      await start(['Chat'], { 'Claude Work': FAR, 'Claude Personal': soon(1_500) }, {}, ['Chat']);
+      await start(['Chat'], { 'Claude Work': FAR, 'Claude Personal': inClock(400) }, { now }, ['Chat']);
       full = {};
       await restart(0);
       expect(h.chat('Chat').state).toBe('account_limit');
+      clock += 1_400;
       await h.waitFor(() => doneBy('Chat').length, 'it goes on');
       expect(doneBy('Chat')).toEqual([expect.stringContaining('Continue from where you left off')]);
     });
+  });
+
+  describe('a message to a chat whose cut turn is just moving', () => {
+    const FAR = '2099-01-01T00:00:00Z';
+    const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+    const texts = async () => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
+    const told = () => h.events.flatMap((e) => (e.type === 'notify' && e.chatId === h.chat('A').id ? [e.body] : []));
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+    // What became of a message, once it is known.
+    const fate = (sent: Promise<unknown>) => {
+      const f: { got: string | null } = { got: null };
+      sent.then((r) => (f.got = (r as ToolReply | null)?.text ?? 'sent'), (e: Error) => (f.got = e.message));
+      return f;
+    };
+    const user = (text: string) => fate(h.cmd({ type: 'send', chatId: h.chat('A').id, text }));
+    const by = (tool: 'toolAsk' | 'toolTell', from: string, message: string) => fate(h.engine[tool](h.chat(from).id, { chat: 'A', message, reason: 'test' }));
+    // The user's and Lead's work in A is cut on Claude Work. The app looks at Claude Personal until the test opens the gate.
+    const cut = async (usedPct: number, work = (ctx: Parameters<Script>[1]): unknown => ctx.emit({ type: 'works' }), opts: Parameters<typeof startHarness>[0] = {}, breaks?: (engine: { pickNextAccount: () => Promise<never> }) => void) => {
+      h = await startHarness({ accounts: TWO_CLAUDES, askWaitMs: 100, ...opts });
+      breaks?.(h.engine as unknown as Parameters<typeof breaks>[0]);
+      await h.setup({ Lead: 'Claude Work', Other: 'Claude Personal', A: 'Claude Work' });
+      const looked = gate();
+      h.claude.readLimits = async () => (await looked.promise, { fiveHour: { usedPct, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [h.account('Claude Personal').id] } }) });
+      const from = h.account('Claude Work').id;
+      h.scripts.set('A', async (_p, ctx) => {
+        if (h.chat('A').accountId !== from) return 'done';
+        await work(ctx);
+        ctx.emit({ type: 'account_limit', resetsAt: FAR });
+        return '';
+      });
+      by('toolTell', 'Lead', 'the big job');
+      await h.waitFor(() => turnsOf('A')[0]?.result === '', 'the cut');
+      await wait();
+      return looked;
+    };
+
+    it('waits, and arrives once after the cut turn, in the order it came', async () => {
+      const looked = await cut(5);
+      const goesOn = gate();
+      h.scripts.set('A', async () => (await goesOn.promise, 'done'));
+      const sent = [by('toolAsk', 'Other', 'a question'), (await wait(), user('also this')), (await wait(), by('toolTell', 'Lead', 'some news'))];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null, null]);
+      looked.open();
+      await h.waitFor(() => turnsOf('A').length === 2, 'the cut turn goes on');
+      await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'and that' });
+      goesOn.open();
+      await h.waitFor(() => turnsOf('A').filter((t) => t.result === 'done').length === 5, 'all of it');
+      const came = [/Continue from where you left off/, /a question$/, /^also this$/, /^and that$/, /some news$/].map((r) => expect.stringMatching(r));
+      expect(turnsOf('A').slice(1).map((t) => t.prompt.replace(/^\[Note from the app\][^]*\n\n/, ''))).toEqual(came);
+      expect((await texts()).slice(1)).toEqual(came);
+      expect(sent.map((s) => s.got)).toEqual([expect.any(String), 'sent', expect.stringMatching(/Delivered|gets your message/)]);
+      expect(told().join()).not.toContain('No allowed account');
+    });
+
+    it('hears that no account has room, as at any limit, and starts nothing', async () => {
+      const looked = await cut(100);
+      const sent = [user('also this'), by('toolAsk', 'Other', 'a question'), by('toolTell', 'Other', 'some news')];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null, null]);
+      looked.open();
+      await h.waitFor(() => sent.every((s) => s.got), 'the answers');
+      const full = expect.stringContaining("A's account (Claude Work) is at its limit until 2099");
+      expect(sent.map((s) => s.got)).toEqual([expect.stringMatching(/^No allowed account has limit left \(earliest reset/), full, full]);
+      await wait(100);
+      expect(told()).toEqual([sent[0]!.got]);
+      expect([h.chat('A').state, turnsOf('A').length]).toEqual(['account_limit', 1]);
+    });
+
+    it.each([['stop_chat', 'stopped "A"'], ['remove_chat', 'removed "A"']] as const)('hears of a %s meanwhile', async (type, why) => {
+      const looked = await cut(5);
+      const sent = [user('also this'), by('toolAsk', 'Other', 'a question')];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null]);
+      await h.cmd({ type, chatId: h.chat('A').id });
+      await h.waitFor(() => sent.every((s) => s.got), 'the answers');
+      for (const s of sent) expect(s.got).toContain(why);
+      looked.open();
+      await wait(50);
+      expect(turnsOf('A')).toHaveLength(1);
+    });
+
+    it('does not make the chat forget its cut turn when the next account refuses that too', async () => {
+      const looked = await cut(5);
+      h.scripts.set('A', (_p, ctx) => {
+        if (turnsOf('A').length > 2) return 'done';
+        ctx.emit({ type: 'account_limit', resetsAt: FAR });
+        return '';
+      });
+      const sent = user('also this');
+      looked.open();
+      await h.waitFor(() => sent.got && h.chat('A').state === 'account_limit', 'refused there too');
+      h.claude.readLimits = async () => ({ fiveHour: { usedPct: 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      await (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Claude Personal'));
+      await h.waitFor(() => turnsOf('A').at(-1)?.result === 'done', 'it goes on');
+      expect(turnsOf('A')).toHaveLength(3);
+      expect((await texts()).filter((t) => t.includes('Continue from where you left off'))).toHaveLength(2);
+    });
+
+    it.each(['never answers', 'fails'])('does not wait for ever when the look for an account %s', async (how) => {
+      const fails = gate();
+      await cut(5, undefined, { limitsPoll: { timeoutMs: 100 }, stopTimeoutMs: 200 }, (engine) => {
+        if (how === 'fails') engine.pickNextAccount = async () => (await fails.promise, Promise.reject(new Error('disk full')));
+      });
+      const sent = user('also this');
+      await wait();
+      expect(sent.got).toBeNull();
+      fails.open();
+      await h.waitFor(() => sent.got, 'an outcome');
+      if (how === 'fails') {
+        expect(sent.got).toContain('"A" could not move to another account: disk full');
+        expect([h.chat('A').state, turnsOf('A').length]).toEqual(['account_limit', 1]);
+      } else {
+        await h.waitFor(() => turnsOf('A').filter((t) => t.result === 'done').length === 2, 'both turns');
+      }
+    });
+
+    it('goes nowhere when its sender was stopped meanwhile', async () => {
+      const looked = await cut(5);
+      const sent = by('toolAsk', 'Other', 'a question');
+      await wait();
+      await h.cmd({ type: 'stop_chat', chatId: h.chat('Other').id });
+      looked.open();
+      await h.waitFor(() => sent.got && turnsOf('A').at(-1)?.result === 'done', 'the cut turn');
+      expect(sent.got).toContain('The user stopped you');
+      expect((await texts()).join()).not.toContain('a question');
+    });
+
+    it('does not cross a wall that the move puts between them', async () => {
+      const looked = await cut(5);
+      const sent = by('toolAsk', 'Lead', 'a question');
+      await wait();
+      expect(sent.got).toBeNull();
+      await h.cmd({ type: 'apply_sharing', plans: [], chatsCrossAccount: false });
+      looked.open();
+      await h.waitFor(() => sent.got, 'the answer');
+      expect(sent.got).toContain('Refused: cannot reach that chat because chats talking across accounts is off');
+      await h.waitFor(() => turnsOf('A').at(-1)?.result === 'done', 'the cut turn');
+      expect((await texts()).join()).not.toContain('a question');
+    });
+
+    it('is an answer it waited for: that starts no turn on the full account either', async () => {
+      const answer = gate();
+      const looked = await cut(5, async (ctx) => {
+        h.scripts.set('Other', async () => (await answer.promise, 'forty-two'));
+        await ctx.call('ask', { chat: 'Other', message: 'how many?' });
+      });
+      answer.open();
+      await h.waitFor(() => turnsOf('Other').at(-1)?.result, 'the answer');
+      await wait();
+      expect(turnsOf('A')).toHaveLength(1);
+      looked.open();
+      await h.waitFor(() => turnsOf('A').some((t) => t.result === 'done' && t.prompt.includes('forty-two')), 'it reads the answer');
+      expect(turnsOf('A')[1]!.prompt).toContain('Continue from where you left off');
+      expect(turnsOf('A').filter((t) => t.prompt.includes('forty-two'))).toHaveLength(1);
+    });
+  });
+
+  it('a message to a stopped chat on a full account moves it and runs, or hears that no account has room; one that nobody writes to stays', async () => {
+    const FAR = '2099-01-01T00:00:00Z';
+    h = await startHarness({ accounts: [...TWO_CLAUDES, WITH_OLLAMA.find((x) => x.name === 'Gemini')!] });
+    await h.setup({ Lead: 'Gemini', Cut: 'Claude Work', Fresh: 'Claude Work', Quiet: 'Claude Work' });
+    const [work, personal] = [h.account('Claude Work').id, h.account('Claude Personal').id];
+    const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+    const user = (name: string, text: string) => h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+    for (const name of ['Cut', 'Fresh', 'Quiet']) {
+      h.scripts.set(name, (_p, ctx) => {
+        if (h.chat(name).accountId === personal) return 'done';
+        ctx.emit({ type: 'works' });
+        ctx.emit({ type: 'account_limit', resetsAt: FAR });
+        return '';
+      });
+    }
+    await Promise.all(['Cut', 'Quiet'].map((name) => user(name, 'old work')));
+    await h.waitFor(() => ['Cut', 'Quiet'].every((name) => h.chat(name).state === 'account_limit' && turnsOf(name)[0]?.result === ''), 'both cut');
+    for (const name of ['Cut', 'Fresh', 'Quiet']) await h.cmd({ type: 'stop_chat', chatId: h.chat(name).id });
+    await new Promise((r) => setTimeout(r, 5)); // the user speaks to Lead after the stop
+    let room = false;
+    h.claude.readLimits = async (a) => (a.id === personal ? { fiveHour: { usedPct: room ? 5 : 100, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } } : null);
+    const look = () => (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Claude Personal'));
+    await look();
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [personal] } }) });
+    // Lead's user tells it to use the stopped chats.
+    const ask = async (chat: string) => (await calls('Lead', [['ask', { chat, message: 'new work' }]]))[0]!;
+
+    await expect(user('Cut', 'new work')).rejects.toThrow(/^No allowed account has limit left/);
+    expect(await ask('Fresh')).toMatchObject({ isError: true, text: expect.stringContaining('No allowed account has limit left') });
+    expect(['Cut', 'Fresh'].map((name) => h.chat(name).state)).toEqual(['stopped', 'stopped']);
+
+    room = true;
+    await look();
+    expect(await ask('Cut')).toMatchObject({ isError: false, text: 'done' });
+    await user('Fresh', 'new work');
+    await h.waitFor(() => turnsOf('Fresh').at(-1)?.result === 'done', 'its turn');
+    expect(['Cut', 'Fresh', 'Quiet'].map((name) => turnsOf(name).length)).toEqual([2, 1, 1]);
+    expect(turnsOf('Cut')[1]!.prompt).toMatch(/new work$/); // not the prompt to go on: the user stopped that work
+    expect(h.chat('Quiet')).toMatchObject({ state: 'stopped', accountId: work });
+  });
+
+  it('a stopped chat stays stopped when its model is full and nothing may move', async () => {
+    h = await startHarness({ accounts: TWO_CLAUDES });
+    await h.setup({ Lead: 'Claude Personal', A: 'Claude Work', Full: 'Claude Work' });
+    h.proc('Full').emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z', model: 'sonnet' });
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+    await new Promise((r) => setTimeout(r, 5)); // the user speaks to Lead after the stop
+    const [reply] = await calls('Lead', [['ask', { chat: 'A', message: 'new work' }]]);
+    expect(reply).toMatchObject({ isError: true, text: expect.stringMatching(/^A's model \(.*\) on Claude Work is at its limit until 2099/) });
+    expect(h.chat('A').state).toBe('stopped');
+  });
+
+  it('a stopped chat stays stopped when its account refuses a message: later room starts nothing, also after a restart', async () => {
+    const FAR = '2099-01-01T00:00:00Z';
+    h = await startHarness({ accounts: TWO_CLAUDES });
+    await h.setup({ Lead: 'Claude Personal', A: 'Claude Work' });
+    const personal = h.account('Claude Personal').id;
+    const read = (usedPct: number) => {
+      h.claude.readLimits = async (a) => (a.id === personal ? { fiveHour: { usedPct, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } } : null);
+      return (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Claude Personal'));
+    };
+    h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: FAR }), ''));
+    const user = (text: string) => h.cmd({ type: 'send', chatId: h.chat('A').id, text });
+    await user('old work');
+    await h.waitFor(() => h.chat('A').state === 'account_limit' && h.turns[0]?.result === '', 'the limit');
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+    await read(100);
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [personal] } }) });
+    await expect(user('new work')).rejects.toThrow(/^No allowed account has limit left/);
+
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir, accounts: TWO_CLAUDES });
+    await read(5);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.turns).toEqual([]);
+    expect(h.chat('A').state).toBe('stopped');
   });
 
   it('auto-handover continues a cut turn without user input or duplicate work, bounces once on stale limits without looping, and respects app < project rules', async () => {

@@ -46,9 +46,9 @@ async function start() {
     info.mode === 'engine'
       ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}`)
       : new DemoEngine(
-          3600,
+          params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
-          params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
         );
   render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
 }

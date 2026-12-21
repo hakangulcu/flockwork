@@ -5,7 +5,7 @@ import { LOOP_MESSAGES } from '../../shared/protocol';
 import { RANKS_RULE } from '../../shared/ranks';
 import { agentState } from '../agents';
 import { RemoveButton } from '../map/MapView';
-import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo, awaitsAnswer, isQuiet, restsOnYou } from '../model';
+import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { rulesEqual, scopeLabel } from '../rulesHelper';
 import { chatUrgency } from '../taskFold';
 import { sameScope } from '../state/reducer';
@@ -443,12 +443,10 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
             {cs.length > 0 ? (
               <div className="tchats">
                 {cs.map((c) => {
-                  const info = model.infoOf(c);
                   const pct = model.ctxPct(c);
-                  const wait = awaitsAnswer(c) || c.screenWaits || isQuiet(c) || restsOnYou(c) || (model.needsYou(c) && c.state !== 'crashed');
-                  const bad = c.state === 'crashed' || c.state === 'account_limit';
+                  const edge = model.edge(c);
                   return (
-                    <button key={c.id} className={'tchat' + (wait ? ' waiting' : bad ? ' bad' : '')} onClick={() => onOpenChat(c.id)}>
+                    <button key={c.id} className={'tchat' + (edge && ' ' + edge)} onClick={() => onOpenChat(c.id)}>
                       <div className="top">
                         <i className={'st ' + model.dot(c)} title={model.label(c)} />
                         <strong>{c.name}</strong>
@@ -458,7 +456,9 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
                           {pct != null ? `${pct}%` : tok(c.contextTokens ?? 0)}
                         </span>
                       </div>
-                      <div className="doing">{info.doing}</div>
+                      <div className="doing">
+                        <b className={'sw ' + model.dot(c)}>{model.word(c)}</b> {model.does(c)}
+                      </div>
                     </button>
                   );
                 })}

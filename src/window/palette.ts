@@ -118,7 +118,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
       shortcut: i + 1 < 9 ? `⌘${i + 2}` : undefined,
-      dot: q ? 'waiting' : w ? 'working' : '',
+      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : '',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },

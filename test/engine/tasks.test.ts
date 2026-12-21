@@ -620,7 +620,7 @@ describe("a task's branch on its way into the base", () => {
     // A hook keeps the merge going while another chat writes to the coder.
     const marker = path.join(h.dataDir, 'hook-runs');
     const go = path.join(h.dataDir, 'go');
-    writeFileSync(path.join(h.repo, '.git', 'hooks', 'post-merge'), `#!/bin/sh\ntouch '${marker}'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 });
+    writeFileSync(path.join(h.repo, '.git', 'hooks', 'post-merge'), `#!/bin/sh\ntouch '${marker}'\ni=0; while [ ! -e '${go}' ] && [ $((i+=1)) -lt 1200 ]; do sleep 0.1; done\n`, { mode: 0o755 });
     await openChat(projectId, null, 'Lead');
     const merging = h.cmd<MergeState>({ type: 'merge_task', taskId: t.id, at: fresh.at });
     await h.waitFor(() => existsSync(marker), 'the merge runs');

@@ -102,7 +102,7 @@ describe('the engine process', () => {
   const within = <T>(promise: Promise<T>, ms: number): Promise<T | 'timeout'> =>
     Promise.race([promise, new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), ms))]);
 
-  it('one engine per data folder, and the engine exits when the app that started it goes away', async () => {
+  it('one engine per data folder, and the engine exits when the app that started it goes away, and writes that into the log itself', async () => {
     const dataDir = tmp();
     const first = run(dataDir, 'pipe');
     expect(JSON.parse(await first.ready)).toMatchObject({ type: 'ready' });
@@ -113,8 +113,11 @@ describe('the engine process', () => {
     expect(second.lines).toEqual([]);
     expect(second.stderr()).toContain(`already running on ${dataDir} `);
 
+    first.p.stderr!.destroy(); // nobody reads what it says any more
     first.p.stdin!.end();
     expect(await within(first.exited, 5_000)).toBe(0);
+    const log = readFileSync(path.join(dataDir, 'logs', 'orchestrator.log'), 'utf8').trim().split('\n');
+    expect(log.map((l) => l.slice(31))).toEqual(['[engine] the app closed its pipe: shutting down', '[engine] ended: the app closed its pipe']);
     expect(existsSync(path.join(dataDir, 'engine.lock'))).toBe(false);
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 20_000);

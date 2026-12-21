@@ -27,7 +27,9 @@ orch claude --account "Claude Personal" --model opus --effort high "look at the 
 
 ## Live subagents
 
-Subagents started by a chat — and nested subagents they start — appear directly under the chat's card while working: up to three lines, each indented under the agent that started it (two agent lines when the card also shows `writes the code`). Clicking a line opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay listed until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
+Subagents started by a chat, and nested subagents they start, stand under the chat's card as small nodes: the job, what it does now, and a line from the one that started it, up to three levels deep (`+4 under it` counts what is deeper). From seven under one parent on they are one node with a small square per agent: green for working, empty for done, a red cross for failed. Point at a square, or go there with `Tab` and the arrow keys, to read its job. A click on the title (`38 agents: …`) shows them as nodes, and folds them again; the map remembers it for that chat. The deepest levels fold earlier when they would take much room. The room under a card grows in a few steps while the chat's turn runs, so agents that come and go move nothing else, and gets small again after it. Zoomed out, a node is a dot and a cluster its squares.
+
+Clicking a node or a square opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay there and on the map until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
 
 ## Running shell commands (`!command`)
 
@@ -73,4 +75,4 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 - **Stop** ends a chat's turn, its CLI and any commands it runs, while keeping the chat on the map. It resumes only when you write to it, or when you write to another chat that then uses it.
 - **Remove** also takes the chat off the map and out of the app; its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back.
 - **Remove project** does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
-- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats are running, stops them cleanly, and lets you continue them when you open the app again.
+- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats are running, stops them cleanly, and lets you continue them when you open the app again. If the app ended without closing (a crash, a power cut), the next start says so once, with the time.
