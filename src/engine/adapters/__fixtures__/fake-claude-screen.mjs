@@ -3,8 +3,9 @@
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
 // Scenario: { record, trust?: true (asks first; "y" or Enter is yes, arrows move), noHooks?: true, slowHook?: ms before a prompt's hook,
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
-// answer to the question on the screen; the app hears of it as much later, asksAccount?: { email, option?: other words for
-// "continue", again?: true } (a fork asks whether to copy the session to this account, as 2.1.353 drew it) }. It records each start, the keys it got, each
+// answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
+// "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
+// to this account, in two questions as 2.1.353 drew them; again: both of them twice) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -345,28 +346,36 @@ async function screen() {
     return `${allowed ? 'allowed' : 'refused'}: ${JSON.stringify(decision.updatedInput?.answers ?? null)}`;
   }
 
-  // The recorded screen (120x36, with a made-up address). What the real one draws after the choice is not known.
-  async function account({ email, option = 'continue' }) {
-    const recorded = 'aaaaaaaaaa@example.com';
-    const column = (n) => `\x1b[${n + email.length - recorded.length}G`;
-    const picture = fs.readFileSync(path.join(import.meta.dirname, 'claude-account-question.raw'), 'utf8');
-    process.stdout.write(picture.replaceAll(recorded, email).replace('\x1b[36Gand\x1b[40Gcontinue', `${column(36)}and${column(40)}${option}`));
+  // As recorded at 120x36, with a made-up address: the question, each arrow down, and the second question after the choice.
+  // An arrow in that one, and what follows it, were not recorded.
+  async function account({ option = 'continue', reads = 'read,' }) {
+    const home = '\x1b[H\r';
+    const [start, first, ...then] = fs.readFileSync(path.join(import.meta.dirname, 'claude-account-question.raw'), 'utf8').split(home);
+    const second = then.pop().replace('read,', reads);
+    // Resolves with the line that Enter confirms.
+    const choose = (at, last, draw) =>
+      new Promise((resolve) => {
+        let arrow = '';
+        dialog = (k) => {
+          arrow = k === '\x1b' ? k : arrow + k;
+          if (k === '\r') return resolve(at);
+          const to = at + ({ '\x1b[A': -1, '\x1b[B': 1 }[arrow] ?? 0);
+          if (to === at || to < 0 || to > last) return;
+          process.stdout.write(draw(at, to));
+          at = to;
+        };
+      });
+    const pointer = (top) => (from, to) => `\x1b[${top + from};3H \x1b[${top + to};3H❯`;
+    process.stdout.write(start + home + first.replace('\x1b[40Gcontinue', `\x1b[40G${option}`));
     status('waiting');
-    let at = 0;
-    const choice = await new Promise((resolve) => {
-      let arrow = '';
-      dialog = (k) => {
-        arrow = k === '\x1b' ? k : arrow + k;
-        if (k === '\r') return resolve(at);
-        if (arrow !== '\x1b[A' && arrow !== '\x1b[B') return;
-        process.stdout.write(`\x1b[${31 + at};3H `);
-        at = (at + (arrow === '\x1b[B' ? 1 : 2)) % 3;
-        process.stdout.write(`\x1b[${31 + at};3H❯`);
-      };
-    });
-    dialog = null;
+    const choice = await choose(0, 2, (from, to) => (to > from ? home + then[from] : pointer(31)(from, to)));
     record({ kind: 'account', choice: ['exit', 'login', 'copy'][choice] });
     if (choice !== 2) process.exit(0);
+    process.stdout.write(home + second);
+    const sure = (await choose(1, 1, pointer(32))) === 0;
+    record({ kind: 'account', choice: sure ? 'confirm' : 'back' });
+    if (!sure) process.exit(0);
+    dialog = null;
     process.stdout.write('\x1b[2J\x1b[H');
     status('idle');
   }

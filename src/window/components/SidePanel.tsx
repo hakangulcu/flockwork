@@ -1120,7 +1120,7 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 {handoverError}
               </p>
             )}
-            <p className="note w">Moving between accounts of the same provider copies the session; switching providers or to a local account starts with a summary. Local accounts are only used if ticked above.</p>
+            <p className="note w">Moving between accounts of the same provider copies the session: the other account then has the whole conversation, with the files that were read in it. Switching providers or to a local account starts with a summary. Local accounts are only used if ticked above.</p>
             <label className="w">
               Small jobs: try a local model first
               <select

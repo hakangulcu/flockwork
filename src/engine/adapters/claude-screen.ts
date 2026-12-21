@@ -9,8 +9,8 @@
 // - Stop or StopFailure ends a turn. Esc fires no hook: the transcript gets "[Request interrupted by user…]"; before the
 //   model's first word it gets nothing, and the prompt goes back into the line. Messages that wait then run at once, as
 //   they do after an API error or the account's limit.
-// - A question before its start (trust this folder? use this MCP server?) comes before any hook. The one about a session of
-//   another account (claude-account.ts) comes after SessionStart, and the CLI says "waiting" (2.1.353).
+// - A question before its start (trust this folder? use this MCP server?) comes before any hook. The two about a session
+//   of another account (claude-account.ts) come after SessionStart, and the CLI says "waiting" (2.1.353).
 // - <config>/sessions/<pid>.json says idle, busy or waiting (a question or a menu is open).
 // - A paste of four lines or more, or of some 800 signs, reaches the model in a <pasted_content> tag; line by line it
 //   does not. A line that ends in "\" makes Enter a new line. Control signs, zero-width signs and the like are dropped.

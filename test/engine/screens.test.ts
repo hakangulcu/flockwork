@@ -393,10 +393,11 @@ it('moving a screen chat to another Claude account or running /branch does not r
   expect(afterBranch.filter((i) => i.type === 'assistant_text' && i.text === 'done: third turn')).toHaveLength(1);
 });
 
-const NEW_LOGIN = 'claude.personal@example.com';
 const choices = () => records().flatMap((r) => (r.kind === 'account' ? [r.choice] : []));
-const moveWithWork = async (asksAccount: Record<string, unknown>) => {
+const moveWithWork = async (asksAccount: Record<string, unknown>, email = 'aaaaaaaaaa@example.com') => {
   await begin(['A'], { asksAccount });
+  h.claude.probeAs['Claude Personal'] = { email }; // the one in the recording
+  await h.engine.probeAccounts();
   await send('first turn');
   await answered('done: first turn');
   const from = h.events.length;
@@ -405,21 +406,22 @@ const moveWithWork = async (asksAccount: Record<string, unknown>) => {
   return () => h.events.slice(from);
 };
 
-it('after a move the app answers the CLI\'s question about the other account itself, and the chat goes on', async () => {
-  const since = await moveWithWork({ email: NEW_LOGIN });
+it('after a move the app answers the CLI\'s two questions about the other account itself, and the chat goes on', async () => {
+  const since = await moveWithWork({});
   await answered('done: second turn');
-  expect(choices()).toEqual(['copy']);
+  expect(choices()).toEqual(['copy', 'confirm']);
   expect(since().some((e) => e.type === 'chat' && e.chat.screenWaits)).toBe(false);
   expect(since().some((e) => e.type === 'notify' && e.title.includes('needs you'))).toBe(false);
 });
 
 it.each([
-  ['reads otherwise', { email: NEW_LOGIN, option: 'merge' }, []],
-  ['names another login than the account\'s', { email: 'someone.else@example.com' }, []],
-  ['comes a second time', { email: NEW_LOGIN, again: true }, ['copy']],
-  ['meets a key of the user', { email: NEW_LOGIN }, [], '\x1b[A'],
-])('a question about the other account that %s is the user\'s', async (_how, asks, byApp, key = '') => {
-  await moveWithWork(asks);
+  { how: 'reads otherwise', asks: { option: 'merge' }, byApp: [] },
+  { how: 'names another login than the account\'s', asks: {}, email: 'someone.else@example.com', byApp: [] },
+  { how: 'meets a key of the user', asks: {}, key: '\x1b[A', byApp: [] },
+  { how: 'reads otherwise when it asks once more', asks: { reads: 'saw,' }, byApp: ['copy'] },
+  { how: 'comes again after both answers', asks: { again: true }, byApp: ['copy', 'confirm'] },
+])('a question about the other account that $how is the user\'s', async ({ asks, email, key = '', byApp }) => {
+  await moveWithWork(asks, email);
   if (key) {
     await h.waitFor(() => starts().length === 2 && h.chat('A').runs, 'the CLI of the new account');
     await keys(key);
