@@ -28,6 +28,7 @@ const TITLE_CHARS = 80;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
+const CLI_TAG = /^<(?:command-|local-command-|bash-|task-notification|system-reminder)/; // what the CLI itself writes as the user
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
 
 type Json = Record<string, any>;
@@ -88,9 +89,9 @@ function ownerOf(accounts: readonly Account[], home: string, sessionId: string, 
   return best;
 }
 
-export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null }): Promise<ExistingChat | null> {
+export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null; headless?: boolean }): Promise<ExistingChat | null> {
   const owner = ownerOf([account], home, s.sessionId, s.cwd);
-  const chat = owner && (await readChat(owner.file, s.cwd).catch(() => null));
+  const chat = owner && (await readChat(owner.file, s.cwd, s.headless).catch(() => null));
   return chat && { accountId: account.id, ...chat, title: chat.title === UNTITLED && s.name ? s.name : chat.title, openElsewhere: true };
 }
 
@@ -172,7 +173,7 @@ const CHECKED_MS = 60_000;
 const checked = new Map<string, number>(); // pid and start time that ps confirmed, and when: no ps at every look
 
 const checkedKey = (r: Json) => `${r.pid} ${r.procStart}`;
-const LOOK_SHARED_MS = 1_000;
+const LOOK_SHARED_MS = 500;
 const lastRead = new Map<string, { at: number; records: Promise<Json[]> }>(); // by folder
 
 // The records in these folders, each folder once however many accounts link to it. shared: one read for all looks of a moment.
@@ -246,8 +247,8 @@ function squash(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-// folder: where it runs, for a file that does not say it.
-async function readChat(file: string, folder?: string): Promise<Omit<ExistingChat, 'accountId' | 'openElsewhere'> | null> {
+// folder: where it runs, for a file that does not say it. asked: for this one, not in a list.
+async function readChat(file: string, folder?: string, asked = false): Promise<Omit<ExistingChat, 'accountId' | 'openElsewhere'> | null> {
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
@@ -290,7 +291,7 @@ async function readChat(file: string, folder?: string): Promise<Omit<ExistingCha
     }
     cwd ??= folder ?? null;
     if (!cwd) return null;
-    if (entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
+    if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
     return {
       sessionId: path.basename(file, '.jsonl'),
@@ -464,6 +465,8 @@ export function parseClaudeLines(
           inTurn = false;
           calls.length = 0;
           step = null;
+          const why = m.isApiErrorMessage ? fullUserText(msg.content) : ''; // e.g. that the account is at its limit
+          if (why && emit) entries.push({ at, key, item: { type: 'error', text: capText(why, TEXT_MAX) } });
           continue;
         }
         if (typeof msg.model === 'string' && msg.model) model = msg.model;
@@ -559,7 +562,8 @@ export function parseClaudeLines(
           step = calls.length ? { text: calls.at(-1)!.stepText, since: calls.at(-1)!.since } : { text: 'Thinking', since: at };
           continue;
         }
-        if (!text || text.startsWith('<')) continue;
+        // A prompt that a program gives may start with a tag of its own.
+        if (!text || (text.startsWith('<') && (m.entrypoint !== 'sdk-cli' || CLI_TAG.test(text)))) continue;
         turn.begins();
         inTurn = true;
         calls.length = 0;

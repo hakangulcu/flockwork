@@ -352,7 +352,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return geminiOpenElsewhereIds(account, home, sessionIds, { ...options.presence, ...opts });
     },
 
-    openSessions: (accounts, processes) => geminiOpenSessions(accounts, home, processes, options.presence),
+    openSessions: (accounts, processes, asked) => geminiOpenSessions(accounts, home, processes, options.presence, asked),
 
     async describeSession(account, { sessionId, cwd }) {
       const brain = geminiBrainDir(account, home);
