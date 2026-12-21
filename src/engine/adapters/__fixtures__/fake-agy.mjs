@@ -7,7 +7,9 @@
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
 // and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
-// that runs until the next prompt or a cancel comes).
+// that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
+// one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
+// that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where.
 // crash: print this to stderr and exit at once.
 // cliDir: an antigravity-cli folder; like agy, it writes the session's conversations/<id>.db there when it opens the
 // session and in every prompt.
@@ -129,6 +131,22 @@ const wrote = (sessionId) => {
 };
 
 let turn = 0;
+// One subagent: its file beside the session that started it, and its own log.
+function subagent(parent, { id, role, typeName = 'self', lines, later = [] }) {
+  const dir = path.join(scenario.brain, parent, '.system_generated/subagents');
+  fs.mkdirSync(dir, { recursive: true });
+  const descriptor = { conversationId: id, subagentDescriptor: { typeName, role }, state: 'SUBAGENT_STATE_ALIVE', spawnStepIndex: 3, workspaceUris: [] };
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(descriptor));
+  const log = path.join(scenario.brain, id, '.system_generated/logs/transcript_full.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  let step = 0;
+  const write = (ls) => fs.appendFileSync(log, ls.map((l) => JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString(), ...l }) + '\n').join(''));
+  write(lines);
+  void (async () => {
+    while (!fs.existsSync(`${scenario.record}.end`)) await new Promise((r) => setTimeout(r, 10));
+    write(later);
+  })();
+}
 let open = null; // the open prompt: { answer(response), steps (a promise), cancelled }
 let nudge = () => {}; // ends a { hold: true }
 let configOptions = scenario.configOptions;
@@ -178,6 +196,7 @@ const app = acp
         for (const step of steps) {
           if (me.cancelled) return;
           if (step.hold && open === me) await new Promise((r) => (nudge = r));
+          if (step.subagent) subagent(params.sessionId, step.subagent);
           if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
           if (step.permission) {
             const answer = await client.request('session/request_permission', {

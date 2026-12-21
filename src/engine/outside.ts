@@ -12,7 +12,9 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
-import { parseGeminiLines } from './adapters/gemini-log.js';
+import { GeminiAgents } from './adapters/gemini-agents.js';
+import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
+import { AgentTree } from './agents.js';
 import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
 import type { Store } from './store.js';
 
@@ -227,6 +229,8 @@ interface WatchEntry {
   inFlight: Promise<void> | null;
   rerun: boolean;
   rerunForce: boolean;
+  // Gemini: the subagents it started while followed, each in a session of its own, and the chat's `agents` they make.
+  agy: { agents: GeminiAgents; tree: AgentTree; calls: Map<string, Call> } | null;
 }
 
 // A chat that is not open outside: where its session file was when it was last read.
@@ -300,6 +304,11 @@ export class OutsideFollower {
     entry.debounceTimer = null;
     this.watched.delete(chatId);
     if (this.watched.size === 0) this.clearTimer();
+    if (!entry.agy) return;
+    // Its CLI ended or the app follows it no more: nothing tells of its agents any more.
+    entry.agy.agents.close();
+    const chat = this.deps.getChat(chatId);
+    if (entry.agy.tree.stop() && chat) this.showAgents(chat, entry.agy.tree);
   }
 
   // A turn of the app begins: what the session file gets from here on is the app's.
@@ -529,6 +538,7 @@ export class OutsideFollower {
       inFlight: null,
       rerun: false,
       rerunForce: false,
+      agy: null,
     };
   }
 
@@ -630,6 +640,7 @@ export class OutsideFollower {
     if (!account) return;
     await this.readMain(chat, entry, { force });
     if (account.provider === 'claude') await this.readAgents(chat, entry);
+    else entry.agy?.agents.look();
     entry.status = (await this.deps.getAdapter(account.provider)?.outsideStatus?.(chat.sessionId).catch(() => null)) ?? null;
     if (entry.cursor && this.watched.get(chat.id) === entry && !this.deps.closing()) this.applyCardState(chat, entry, entry.cursor);
   }
@@ -739,7 +750,42 @@ export class OutsideFollower {
       this.deps.saveChat(chat);
     }
     if (fresh.length) this.deps.wrote(chat, fresh);
+    if (followed && provider === 'gemini' && fresh.length) this.agyStarts(chat, entry, file, fresh);
     return true;
+  }
+
+  // agy writes what each subagent does into the log of a session of its own, which the result of the call that started it
+  // names. Those started before the app followed the chat are history.
+  private agyStarts(chat: Chat, entry: WatchEntry, file: string, fresh: readonly ImportedTranscriptEntry[]): void {
+    const agy = (entry.agy ??= (() => {
+      const tree = new AgentTree(() => new Date(this.deps.now()).toISOString());
+      const brain = path.resolve(file, '../../../..'); // <brain>/<session>/.system_generated/logs/transcript_full.jsonl
+      const agents = new GeminiAgents(brain, 'orchestrator', (item) => {
+        const now = this.deps.getChat(chat.id);
+        if (!now || this.watched.get(chat.id) !== entry || this.deps.closing()) return;
+        this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
+        entry.lastSign = this.deps.now();
+        if (tree.follow(item)) this.showAgents(now, tree);
+      });
+      return { agents, tree, calls: new Map<string, Call>() };
+    })());
+    for (const { item } of fresh) {
+      if (item.type === 'user_text' && agy.tree.shown) {
+        agy.tree.nextMessage(); // what ended leaves
+        this.showAgents(chat, agy.tree);
+      }
+      if (item.type === 'tool_call' && item.name === 'invoke_subagent') agy.calls.set(item.callId, { callId: item.callId, name: item.name, args: (item.input ?? {}) as Call['args'] });
+      if (agy.tree.follow(item)) this.showAgents(chat, agy.tree);
+      const call = item.type === 'tool_result' ? agy.calls.get(item.callId) : undefined;
+      if (!call || item.type !== 'tool_result') continue;
+      agy.calls.delete(item.callId);
+      agy.agents.started(chat.sessionId!, call, item.text, item.ok);
+    }
+  }
+
+  private showAgents(chat: Chat, tree: AgentTree): void {
+    chat.agents = tree.shown;
+    this.deps.emitChat(chat);
   }
 
   // Claude writes what each subagent does into a file of its own, beside the session file. Those that were there when the

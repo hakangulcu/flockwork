@@ -6,7 +6,7 @@ import path from 'node:path';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
-import { geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
+import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
@@ -2837,17 +2837,20 @@ describe('a message that waits', () => {
     expect((await h.waitFor(() => turnsOf('Lead')[1], 'Lead goes on')).prompt).toMatch(/RESULT-42\n\ngo on$/);
   });
 
-  // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it.
-  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): () => string[] {
-    const s = scenario(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')), { sessionId: 's1', configOptions: [], turns });
+  // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it. agy's
+  // home is a folder of the test's own.
+  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): (() => string[]) & { letAgentsEnd: () => void } {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+    const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain: geminiBrainDir({ configDir: null }, home) });
     const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };
-    const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter(command);
+    const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter({ ...command, home });
     h[provider].start = (o) => real.start({ ...o, screen: null }) as never;
-    return () =>
+    const prompts = () =>
       s.records().flatMap((r) => {
         const text = r.method === 'session/prompt' ? r.params.prompt[0].text : r.message?.type === 'user' ? r.message.message.content : null;
         return text ? [text as string] : [];
       });
+    return Object.assign(prompts, { letAgentsEnd: s.letAgentsEnd });
   }
 
   it('of a Claude turn that ends in an API error comes back, and an ask in it fails with the error', async () => {
@@ -2925,6 +2928,44 @@ describe('a message that waits', () => {
     const later = new Date(Date.now() + 2_000);
     fs.utimesSync(path.join(cliDir, 'conversations', 'g-own.db'), later, later);
     await h.waitFor(() => h.chat('G').openElsewhere, 'open elsewhere');
+  });
+
+  it('of a Gemini chat without a screen shows the subagents it starts: named by their job, with their own calls, at work until they report', async () => {
+    h = await startHarness();
+    await h.setup({ G: 'Gemini' });
+    await end('a stop', 'G');
+    // As agy 1.6.1 writes them: the subagent's file beside the chat's session, and its own log. Its first word is a call.
+    const kid = {
+      id: 'kid-1',
+      role: 'File counter',
+      lines: [
+        { type: 'USER_INPUT', content: 'count the files' },
+        { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] },
+      ],
+      later: [
+        { type: 'GENERIC', content: '3 files' },
+        { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: 's1', Message: 'there are 3' } }] },
+        { type: 'GENERIC', content: 'Message sent' },
+        { type: 'PLANNER_RESPONSE', content: 'told it' },
+      ],
+    };
+    const invoke = { Model: 'Gemini Helium (Low)', Role: kid.role, Prompt: 'count the files' };
+    const cli = realCli('gemini', [
+      [
+        { update: { sessionUpdate: 'tool_call', toolCallId: 'inv', name: 'invoke_subagent', title: 'invoke_subagent', kind: 'other', status: 'in_progress', rawInput: invoke } },
+        { subagent: kid },
+        { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
+        { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'it counts' } } },
+      ],
+    ]);
+    const agents = () => h.chat('G').agents ?? [];
+    await send('G', 'count');
+    await h.waitFor(() => agents()[0]?.step === 'Running ls', 'the subagent at work');
+    expect(agents()).toMatchObject([{ id: 'kid-1', callId: 'inv', parentId: null, name: 'File counter', state: 'working' }]);
+    cli.letAgentsEnd();
+    await h.waitFor(() => agents()[0]?.state === 'done', 'its report');
+    const items = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('G').id, afterSeq: 0 })).map((e) => e.item);
+    expect(items.flatMap((i) => (i.type === 'tool_call' && i.subagentOf === 'inv' ? [i.name] : []))).toEqual(['run_command', 'send_message']);
   });
 
   it('is sent after a failed turn only with what the user writes next, also a command', async () => {
