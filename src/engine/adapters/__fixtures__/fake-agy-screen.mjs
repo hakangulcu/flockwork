@@ -2,12 +2,13 @@
 // runs the "title" command of --settings, in the order the real one does (1.6.0). It starts the MCP server of the app's
 // plugin for real, when /mcp opens.
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
-// Scenario: { record, home, trust?: true (asks first; Enter is yes), slowStep?: true (what Alt+M sends never reaches the
+// Scenario: { record, home, trust?: true (asks first; Enter is yes, "2" is no), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustLag?: ms (from the answer until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
 // staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
-// keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: HOLD runs a
+// keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: BROKEN writes a line
+// that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an unknown type, HOLD runs a
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
 // <ms> does so after another command, ASKFORGE does so and a program prints that it works, LATER prints that when the turn is
 // over, QUESTION asks the user ("1"), TOOL calls the app's
@@ -120,7 +121,7 @@ async function run(text) {
     queued = [];
     say('idle');
   } else {
-    if (answer) model({ content: answer });
+    if (answer) model({ content: answer, ...(text.startsWith('RENAMED') ? { type: 'MODEL_REPLY' } : {}) });
     say('done', null, answer);
   }
   draw();
@@ -186,6 +187,10 @@ async function agents(lead, deep) {
 }
 
 async function work(word, text, more) {
+  if (word === 'BROKEN') {
+    fs.appendFileSync(path.join(scenario.home, '.gemini/antigravity-cli/brain', session, '.system_generated/logs/transcript_full.jsonl'), '{"type":"PLANNER_RESPONSE","content":"my secret code\n');
+    model({ content: 'my secret code', tool_calls: [null] });
+  }
   if (word === 'AGENTS') {
     const [lead, deep] = [randomUUID(), randomUUID()].map((id) => ({ id, ...child(id) }));
     call('invoke_subagent', { Prompt: 'do lead', Role: 'Lead job', TypeName: 'research' });
@@ -393,9 +398,10 @@ process.stdin.on('data', (data) => {
 process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.rows}\r\n${signal('blocked', 'auth', 'Sign in required')}`);
 await sleep(30);
 if (scenario.trust) {
-  const yes = new Promise((resolve) => (dialog = (key) => key === '\r' && resolve()));
-  process.stdout.write(`Do you trust this folder?${signal('blocked', 'permission', 'Trust this folder?')}`);
+  const yes = new Promise((resolve) => (dialog = (key) => (key === '2' ? process.exit(1) : key === '\r' && resolve())));
+  process.stdout.write(`${process.cwd()}\r\n\r\nDo you trust this folder?\r\n\r\n> 1. Yes, I trust this folder\r\n  2. No, exit\r\n${scenario.quietTrust ? '' : signal('blocked', 'permission', 'Trust this folder?')}`);
   await yes;
+  process.stdout.write('\x1b[2J\x1b[H');
   dialog = null;
   await sleep(scenario.trustLag ?? 0);
 }

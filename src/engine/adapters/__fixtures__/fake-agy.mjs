@@ -5,7 +5,7 @@
 // modelsFail: `models` prints this to stderr and exits 1. usage/usageFail/usageDelayMs: for `usage --json`.
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
-// A step is { update: <session update> }, { permission: <toolCall> } (waits for the client's answer
+// A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall> } (waits for the client's answer
 // and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
@@ -197,6 +197,7 @@ const app = acp
           if (me.cancelled) return;
           if (step.hold && open === me) await new Promise((r) => (nudge = r));
           if (step.subagent) subagent(params.sessionId, step.subagent);
+          if (step.raw) process.stdout.write(`${step.raw}\n`);
           if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
           if (step.permission) {
             const answer = await client.request('session/request_permission', {

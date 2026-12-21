@@ -16,6 +16,7 @@ import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
+import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -341,10 +342,12 @@ export interface ClaudeParseState {
   step: { text: string; since: string } | null;
   calls: NonNullable<FollowCursor['claudeCalls']>;
   seenKeys: string[];
+  lines?: TurnState;
 }
 
 export interface ClaudeParseResult {
   entries: ImportedTranscriptEntry[];
+  unreadable: { at: string; line: UnreadableLine }[]; // at: the time of the lines around it
   userPrompts: string[];
   model: string | null;
   costUsd: number | null;
@@ -361,12 +364,12 @@ export function parseClaudeLines(
   mode: 'append' | 'replace',
   agentOf: string | null = null, // the lines are of the subagent that this call started
 ): ClaudeParseResult {
-  const parsed: { m: Json; key: string }[] = [];
+  const parsed: { m: Json | null; key: string }[] = []; // null: not JSON
   for (const raw of lines) {
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const m = parse(trimmed);
-    if (!m) continue;
-    const key = typeof m.uuid === 'string' && m.uuid ? `u:${m.uuid}` : `h:${lineHash(trimmed)}`;
+    if (!m && !trimmed.trim()) continue;
+    const key = typeof m?.uuid === 'string' && m.uuid ? `u:${m.uuid}` : `h:${lineHash(trimmed)}`;
     parsed.push({ m, key });
   }
 
@@ -385,6 +388,8 @@ export function parseClaudeLines(
     mode === 'replace' ? [] : initial.calls.map((c) => ({ ...c }));
   const editsInBatch = new Map<string, { name: string; input: Json }>();
 
+  const unreadable: ClaudeParseResult['unreadable'] = [];
+  const turn = new TurnLines(CLAUDE_FILE_LINES, mode === 'replace' ? undefined : initial.lines && { ...initial.lines, odd: [...initial.lines.odd] });
   const entries: ImportedTranscriptEntry[] = [];
   const userPrompts: string[] = [];
   const addedKeys: string[] = [];
@@ -396,164 +401,183 @@ export function parseClaudeLines(
 
   for (let i = 0; i < parsed.length; i++) {
     const { m, key } = parsed[i]!;
-    if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
-    const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
-    if (!seenSet.has(key)) {
-      seenSet.add(key);
-      addedKeys.push(key);
-    }
-
-    if (m.isSidechain && !agentOf) continue;
-    if (m.type === 'cost-state') {
-      const c = validCost(m.totalCostUSD);
-      if (c !== null) costUsd = c;
-      continue;
-    }
-    if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
-    const at = lastAt;
-
-    if (m.type === 'system') {
-      if (m.subtype === 'compact_boundary') {
-        compacted = true;
-        contextTokens = num(m.compactMetadata?.postTokens);
-      } else if (m.subtype === 'turn_duration' || m.subtype === 'stop_hook_summary') {
-        inTurn = false;
-        calls.length = 0;
-        step = null;
-        lastTurnAt = at;
+    let fresh = false;
+    try {
+      if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
+      const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
+      fresh = emit;
+      if (!seenSet.has(key)) {
+        seenSet.add(key);
+        addedKeys.push(key);
       }
-      continue;
-    }
-    // A message from another Claude chat: a meta user line, or first a queued command when this chat was busy.
-    const received =
-      m.type === 'user' && m.isMeta
-        ? receivedPeer(m.origin, m.message?.content)
-        : m.type === 'attachment' && m.attachment?.type === 'queued_command'
-          ? receivedPeer(m.attachment.origin, m.attachment.prompt)
-          : null;
-    if (received) {
-      const peerKey = `p:${received.msgId}`;
-      if (seenSet.has(peerKey)) continue;
-      seenSet.add(peerKey);
-      addedKeys.push(peerKey);
-      const from = received.fromName ? `"${received.fromName}"` : 'another Claude chat';
-      if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${received.text}`, TEXT_MAX) }, peer: received });
-      continue;
-    }
-    if (m.isMeta || m.isCompactSummary) continue;
-
-    if (m.type === 'assistant') {
-      const msg = m.message;
-      if (!msg) continue;
-      if (msg.model === '<synthetic>') {
-        inTurn = false;
-        calls.length = 0;
-        step = null;
+      if (!m) {
+        if (emit) unreadable.push({ at: lastAt, line: NOT_JSON });
         continue;
       }
-      if (typeof msg.model === 'string' && msg.model) model = msg.model;
-      const u = msg.usage;
-      if (u) {
-        const ctx =
-          (num(u.input_tokens) ?? 0) +
-          (num(u.cache_creation_input_tokens) ?? 0) +
-          (num(u.cache_read_input_tokens) ?? 0) +
-          (num(u.output_tokens) ?? 0);
-        if (ctx > 0) contextTokens = ctx;
+
+      if (m.isSidechain && !agentOf) continue;
+      turn.got(m);
+      if (m.type === 'cost-state') {
+        const c = validCost(m.totalCostUSD);
+        if (c !== null) costUsd = c;
+        continue;
       }
-      let hadToolUse = false;
-      let hadContent = false;
-      for (const block of Array.isArray(msg.content) ? msg.content : []) {
-        if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-          hadContent = true;
+      if (typeof m.timestamp === 'string' && !Number.isNaN(Date.parse(m.timestamp))) lastAt = new Date(m.timestamp).toISOString();
+      const at = lastAt;
+
+      if (m.type === 'system') {
+        if (m.subtype === 'compact_boundary') {
+          compacted = true;
+          contextTokens = num(m.compactMetadata?.postTokens);
+        } else if (m.subtype === 'turn_duration' || m.subtype === 'stop_hook_summary') {
+          inTurn = false;
+          calls.length = 0;
+          step = null;
+          lastTurnAt = at;
+          for (const line of turn.ends()) if (emit) unreadable.push({ at, line });
+        }
+        continue;
+      }
+      // A message from another Claude chat: a meta user line, or first a queued command when this chat was busy.
+      const received =
+        m.type === 'user' && m.isMeta
+          ? receivedPeer(m.origin, m.message?.content)
+          : m.type === 'attachment' && m.attachment?.type === 'queued_command'
+            ? receivedPeer(m.attachment.origin, m.attachment.prompt)
+            : null;
+      if (received) {
+        const peerKey = `p:${received.msgId}`;
+        if (seenSet.has(peerKey)) continue;
+        seenSet.add(peerKey);
+        addedKeys.push(peerKey);
+        const from = received.fromName ? `"${received.fromName}"` : 'another Claude chat';
+        if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${received.text}`, TEXT_MAX) }, peer: received });
+        continue;
+      }
+      if (m.isMeta || m.isCompactSummary) continue;
+
+      if (m.type === 'assistant') {
+        const msg = m.message;
+        if (!msg) continue;
+        if (msg.model === '<synthetic>') {
+          turn.said();
+          inTurn = false;
+          calls.length = 0;
+          step = null;
+          continue;
+        }
+        if (typeof msg.model === 'string' && msg.model) model = msg.model;
+        const u = msg.usage;
+        if (u) {
+          const ctx =
+            (num(u.input_tokens) ?? 0) +
+            (num(u.cache_creation_input_tokens) ?? 0) +
+            (num(u.cache_read_input_tokens) ?? 0) +
+            (num(u.output_tokens) ?? 0);
+          if (ctx > 0) contextTokens = ctx;
+        }
+        let hadToolUse = false;
+        let hadContent = false;
+        for (const block of Array.isArray(msg.content) ? msg.content : []) {
+          if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+            hadContent = true;
+            if (!calls.length) step = { text: 'Thinking', since: at };
+            if (emit) entries.push({ at, key, item: { type: 'thinking', text: capText(block.thinking, TEXT_MAX) } });
+          } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+            hadContent = true;
+            turn.said();
+            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
+          } else if (block?.type === 'tool_use' && block.id && block.name) {
+            hadToolUse = true;
+            turn.said();
+            hadContent = true;
+            const callId = String(block.id);
+            const name = String(block.name);
+            const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
+            const isEdit = EDIT_TOOLS.includes(name);
+            const stepText = describeTool(name, rawInput).slice(0, 200);
+            if (isEdit) editsInBatch.set(callId, { name, input: rawInput });
+            // The same call can stand twice in the file.
+            if (!calls.some((c) => c.callId === callId)) {
+              calls.push({
+                callId,
+                name,
+                stepText,
+                since: at,
+                ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+                ...(name === SEND_MESSAGE ? { input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+              });
+            }
+            step = { text: stepText, since: at };
+            if (emit) {
+              entries.push({
+                at,
+                key,
+                item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: agentOf },
+              });
+            }
+          }
+        }
+        const stopReason = typeof msg.stop_reason === 'string' ? msg.stop_reason : '';
+        if (hadToolUse) {
+          inTurn = true;
+        } else if ((stopReason === 'end_turn' || stopReason === 'stop_sequence' || stopReason === 'max_tokens') && calls.length === 0) {
+          inTurn = false;
+          step = null;
+          lastTurnAt = at;
+        } else if (hadContent) {
+          inTurn = true;
           if (!calls.length) step = { text: 'Thinking', since: at };
-          if (emit) entries.push({ at, key, item: { type: 'thinking', text: capText(block.thinking, TEXT_MAX) } });
-        } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-          hadContent = true;
-          if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX) } });
-        } else if (block?.type === 'tool_use' && block.id && block.name) {
-          hadToolUse = true;
-          hadContent = true;
-          const callId = String(block.id);
-          const name = String(block.name);
-          const rawInput = (block.input && typeof block.input === 'object' ? block.input : {}) as Json;
-          const isEdit = EDIT_TOOLS.includes(name);
-          const stepText = describeTool(name, rawInput).slice(0, 200);
-          if (isEdit) editsInBatch.set(callId, { name, input: rawInput });
-          // The same call can stand twice in the file.
-          if (!calls.some((c) => c.callId === callId)) {
-            calls.push({
-              callId,
-              name,
-              stepText,
-              since: at,
-              ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
-              ...(name === SEND_MESSAGE ? { input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
-            });
-          }
-          step = { text: stepText, since: at };
-          if (emit) {
-            entries.push({
-              at,
-              key,
-              item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: agentOf },
-            });
-          }
         }
-      }
-      const stopReason = typeof msg.stop_reason === 'string' ? msg.stop_reason : '';
-      if (hadToolUse) {
+      } else if (m.type === 'user') {
+        const content = m.message?.content;
+        const text = fullUserText(content);
+        if (m.interruptedMessageId || text.startsWith('[Request interrupted by user')) {
+          turn.begins();
+          inTurn = false;
+          calls.length = 0;
+          step = null;
+          if (emit) entries.push({ at, key, item: { type: 'note', text: 'Interrupted in its terminal.' } });
+          continue;
+        }
+        const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
+        if (results.length) {
+          for (const block of results) {
+            const id = String(block.tool_use_id ?? '');
+            const idx = calls.findIndex((c) => c.callId === id);
+            const call = idx >= 0 ? calls.splice(idx, 1)[0] : undefined;
+            const edit = editsInBatch.get(id) ?? (call?.edit && call.input ? { name: call.name, input: call.input } : undefined);
+            editsInBatch.delete(id);
+            if (emit) {
+              const stripped = stripBase64Images(block);
+              const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
+              const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
+              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) }, ...(peer ? { peer } : {}) });
+            }
+          }
+          inTurn = true;
+          step = calls.length ? { text: calls.at(-1)!.stepText, since: calls.at(-1)!.since } : { text: 'Thinking', since: at };
+          continue;
+        }
+        if (!text || text.startsWith('<')) continue;
+        turn.begins();
         inTurn = true;
-      } else if ((stopReason === 'end_turn' || stopReason === 'stop_sequence' || stopReason === 'max_tokens') && calls.length === 0) {
-        inTurn = false;
-        step = null;
-        lastTurnAt = at;
-      } else if (hadContent) {
-        inTurn = true;
-        if (!calls.length) step = { text: 'Thinking', since: at };
-      }
-    } else if (m.type === 'user') {
-      const content = m.message?.content;
-      const text = fullUserText(content);
-      if (m.interruptedMessageId || text.startsWith('[Request interrupted by user')) {
-        inTurn = false;
         calls.length = 0;
-        step = null;
-        if (emit) entries.push({ at, key, item: { type: 'note', text: 'Interrupted in its terminal.' } });
-        continue;
-      }
-      const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
-      if (results.length) {
-        for (const block of results) {
-          const id = String(block.tool_use_id ?? '');
-          const idx = calls.findIndex((c) => c.callId === id);
-          const call = idx >= 0 ? calls.splice(idx, 1)[0] : undefined;
-          const edit = editsInBatch.get(id) ?? (call?.edit && call.input ? { name: call.name, input: call.input } : undefined);
-          editsInBatch.delete(id);
-          if (emit) {
-            const stripped = stripBase64Images(block);
-            const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
-            const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
-            entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) }, ...(peer ? { peer } : {}) });
-          }
+        step = { text: 'Thinking', since: at };
+        if (emit) {
+          userPrompts.push(text);
+          entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
         }
-        inTurn = true;
-        step = calls.length ? { text: calls.at(-1)!.stepText, since: calls.at(-1)!.since } : { text: 'Thinking', since: at };
-        continue;
       }
-      if (!text || text.startsWith('<')) continue;
-      inTurn = true;
-      calls.length = 0;
-      step = { text: 'Thinking', since: at };
-      if (emit) {
-        userPrompts.push(text);
-        entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
-      }
+    } catch (error) {
+      // The lines after it still count.
+      if (fresh) unreadable.push({ at: lastAt, line: failedOn(m?.type, error) });
     }
   }
 
   return {
     entries,
+    unreadable,
     userPrompts,
     model,
     costUsd,
@@ -566,6 +590,7 @@ export function parseClaudeLines(
       step,
       calls,
       seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
+      lines: turn.state,
     },
   };
 }

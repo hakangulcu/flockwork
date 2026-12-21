@@ -39,31 +39,24 @@ export const COLORS: Record<Account['look']['color'], string> = {
   gray: 'var(--gray)',
 };
 
-export const STATE_LABEL: Record<ChatState, string> = {
-  starting: 'Starting',
-  working: 'Working',
-  needs_permission: 'Needs permission',
-  asked_you: 'Asked you',
-  finished_unread: 'Finished, unread',
-  waiting_for_chat: 'Waiting for another chat',
-  account_limit: 'Account limit reached',
-  crashed: 'Crashed',
-  idle: 'Idle',
-  stopped: 'Stopped',
-};
-
-// The dot class for each state: green working, yellow needs you, blue finished, red trouble.
-export const STATE_DOT: Record<ChatState, string> = {
-  starting: 'starting',
-  working: 'working',
-  needs_permission: 'waiting',
-  asked_you: 'waiting',
-  finished_unread: 'unread',
-  waiting_for_chat: 'blocked',
-  account_limit: 'limit',
-  crashed: 'crashed',
-  idle: '',
-  stopped: 'paused',
+// How a chat shows, everywhere: its dot (a colour and a shape of its own, see .st in styles.css), one word on cards and in
+// lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
+// or was stopped.
+export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
+export const SIGNS: Record<Sign, { dot: string; word: string; label: string }> = {
+  offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
+  starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
+  working: { dot: 'working', word: 'Working', label: 'Working' },
+  you: { dot: 'waiting', word: 'Needs you', label: 'Needs you' },
+  quiet: { dot: 'waiting', word: 'No sign', label: 'No sign' },
+  chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
+  unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
+  done: { dot: 'done', word: 'Done', label: 'Done' },
+  new: { dot: '', word: 'New', label: 'New: no message yet' },
+  limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
+  crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
+  stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
+  stopped: { dot: 'paused', word: 'Stopped', label: 'Stopped' },
 };
 
 // Nothing came from its CLI for minutes: shown like a chat that needs attention, though its master may have it in hand.
@@ -79,14 +72,19 @@ export const needOf = (c: Chat): string | null => {
 export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : `${its} terminal`);
 // A found chat that asks the user something there.
 export const asksThere = (c: Chat) => !!c.found && c.step?.text === WAITS_FOR_USER;
+// The engine's words for that name a terminal window, also when it is open in an app.
+export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c, 'its')}` : c.step?.text);
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
-export const restsOnYou = (c: Chat) =>
-  asksThere(c) || (!!c.needs?.length && (c.state === 'idle' || c.state === 'finished_unread' || c.state === 'waiting_for_chat'));
-// At work now. One that waits for the user on its screen, such as at the question whether it may trust the folder, is not.
-export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
+export const restsOnYou = (c: Chat) => asksThere(c) || (!!c.needs?.length && (rests(c) || c.state === 'waiting_for_chat'));
+const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';
+// Its turn is over, but its agents go on.
+const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
+// At work now, also when only its agents are. One that waits for the user on its screen, such as at the question whether it
+// may trust the folder, is not; nor is a found chat that asks something where it is open.
+export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
-  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat');
+  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
 // What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
@@ -323,9 +321,9 @@ export function handoverForMode(
 }
 
 // The task header's button: Stop while a chat in it runs; otherwise what its chats are.
-export function taskRun(chats: Chat[]): 'Stop' | 'Idle' | 'Stopped' {
+export function taskRun(chats: Chat[]): 'Stop' | 'Done' | 'Stopped' {
   if (chats.some(isRunning)) return 'Stop';
-  return chats.length && chats.every((c) => c.state === 'stopped') ? 'Stopped' : 'Idle';
+  return chats.length && chats.every((c) => c.state === 'stopped') ? 'Stopped' : 'Done';
 }
 
 // The chats the user is looking at that should not count as unread: the one open in the panel or the
@@ -550,30 +548,96 @@ export class Model {
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);
   }
-  // The dot and the words for a chat's state; while disconnected the state is not known.
+  // While disconnected the state is not known.
+  sign(c: Chat): Sign {
+    if (this.offline) return 'offline';
+    if (isQuiet(c)) return 'quiet';
+    if (this.waitsForYou(c)) return 'you';
+    if (isWorking(c)) return 'working';
+    switch (c.state) {
+      case 'waiting_for_chat':
+        return 'chat';
+      case 'account_limit':
+        return 'limit';
+      case 'finished_unread':
+        return 'unread';
+      case 'stopped':
+        return c.stopping ? 'stopping' : 'stopped';
+      case 'starting':
+      case 'crashed':
+        return c.state;
+      default:
+        return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
+    }
+  }
   dot(c: Chat): string {
-    return this.offline ? 'offline' : isQuiet(c) || c.screenWaits || restsOnYou(c) ? 'waiting' : STATE_DOT[c.state];
+    return SIGNS[this.sign(c)].dot;
+  }
+  word(c: Chat): string {
+    return SIGNS[this.sign(c)].word;
   }
   label(c: Chat): string {
-    if (this.offline) return 'State not known while disconnected';
-    if (isQuiet(c)) return 'No sign';
-    if (c.screenWaits || restsOnYou(c)) return 'Needs you';
-    if (c.stopping && c.state === 'stopped') return 'Stopping';
-    if (c.state === 'account_limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
-    return STATE_LABEL[c.state];
+    const sign = this.sign(c);
+    if (sign === 'chat') return this.waitsFor(c);
+    if (sign === 'limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
+    return SIGNS[sign].label;
+  }
+  // What it does, for a place that shows the word already.
+  does(c: Chat): string {
+    const { doing } = this.infoOf(c);
+    const said = [this.word(c), 'Account limit,'].find((w) => doing.startsWith(w) && /^([:,\s]|$)/.test(doing.slice(w.length)));
+    return said ? doing.slice(said.length).replace(/^[:,]?\s*/, '') : doing;
+  }
+  // Whether a chat's card shows the same as with an earlier model: everything it reads besides the chat itself.
+  showsSame(was: Model, c: Chat): boolean {
+    const { app } = this;
+    return (
+      this.now - was.now < MIN / 4 &&
+      this.offline === was.offline &&
+      this.transcripts[c.id] === was.transcripts[c.id] &&
+      this.answered[c.id] === was.answered[c.id] &&
+      app.messages === was.app.messages &&
+      app.accounts === was.app.accounts &&
+      app.limits === was.app.limits &&
+      app.rules === was.app.rules &&
+      app.projects === was.app.projects &&
+      this.chat(c.waitingFor)?.name === was.chat(c.waitingFor)?.name
+    );
+  }
+  // The edge of its card or row: it waits for the user, or something went wrong.
+  edge(c: Chat): 'waiting' | 'bad' | '' {
+    const { dot } = SIGNS[this.sign(c)];
+    return dot === 'waiting' ? 'waiting' : dot === 'crashed' || dot === 'limit' ? 'bad' : '';
+  }
+  private waitsFor(c: Chat): string {
+    const w = this.chat(c.waitingFor);
+    return w ? `Waits for ${w.name}${w.projectId !== c.projectId ? ` in ${this.project(w.projectId)?.name ?? 'another project'}` : ''}` : SIGNS.chat.label;
+  }
+  // It goes on only when the user does something: a permission, a question, its screen, what it said it needs, a turn the
+  // quit cut off, or a limit nothing ends.
+  waitsForYou(c: Chat): boolean {
+    if (this.offline) return false;
+    return awaitsAnswer(c) || !!c.screenWaits || restsOnYou(c) || this.cutOff(c) || (c.state === 'account_limit' && !this.limitEnds(c));
+  }
+  private cutOff(c: Chat): boolean {
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
+  }
+  // The limit resets at a known time, or the rules let the app move the chat.
+  private limitEnds(c: Chat): boolean {
+    const { handover } = effectiveRules(this.app.rules, c.projectId, c.taskId);
+    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off');
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
     if (this.offline) return false;
-    if (awaitsAnswer(c) || c.screenWaits || c.needs?.length || asksThere(c)) return true;
+    if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
-    if (trouble) return !this.seen.includes(trouble);
-    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
+    return !!trouble && !this.seen.includes(trouble);
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
     if (this.offline) return null;
-    if (c.step?.text.startsWith('Waiting for ')) return c.step.text;
+    if (c.step?.text.startsWith('Waiting for ')) return stepText(c)!;
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
@@ -672,19 +736,18 @@ export class Model {
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
+    if (agentsGoOn(c)) return agentsAtWork(workingAgents(c).length);
     const lastSaid = [...items].reverse().find((i) => i.type === 'assistant_text');
     switch (c.state) {
       case 'needs_permission':
-        return 'Needs your permission';
+        return 'Needs you: your permission';
       case 'asked_you': {
         const text = lastSaid?.type === 'assistant_text' ? lastSaid.text : '';
         const q = text.split(/(?<=[.?!])\s+/).reverse().find((s) => s.endsWith('?'));
         return 'Asked you: ' + (preview(q ?? text) || 'open the chat to answer');
       }
-      case 'waiting_for_chat': {
-        const w = this.chat(c.waitingFor);
-        return w ? `Waiting for ${w.name}${w.projectId !== c.projectId ? ` in ${this.project(w.projectId)?.name ?? 'another project'}` : ''}` : 'Waiting for another chat';
-      }
+      case 'waiting_for_chat':
+        return this.waitsFor(c);
       case 'account_limit': {
         const at = this.limitReset(c);
         if (c.limitModel) {
@@ -706,7 +769,7 @@ export class Model {
         if (isCutOff(items.at(-1))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
-        return lastSaid?.type === 'assistant_text' ? 'Finished: ' + preview(lastSaid.text) : 'Finished';
+        return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';
       }
     }
     if (c.state !== 'working') {
@@ -728,12 +791,12 @@ export class Model {
       if (it.type === 'tool_call' && it.subagentOf) continue; // its agent's line says it
       if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
       // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
-      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (c.step?.text ?? 'Thinking') : 'Finished';
+      if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (stepText(c) ?? 'Thinking') : 'Done';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);
       if (it.type === 'assistant_text') return preview(it.text);
-      if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Ready';
+      if (it.type === 'user_text') return c.state === 'working' ? 'Reading a new message' : 'Done';
     }
-    return c.state === 'working' ? (c.step?.text ?? 'Working') : 'Ready';
+    return c.state === 'working' ? (stepText(c) ?? 'Working') : c.lastTurnAt ? 'Done' : SIGNS.new.label;
   }
 
   // Jobs a master gave its chats: to a chat it had already (an ask or tell) or to a new one (open_chat).

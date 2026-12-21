@@ -224,9 +224,10 @@ describe('CLIs a dead engine left behind', () => {
     const { dataDir } = h;
     const [a, b] = [h.chat('A').id, h.chat('B').id];
     await h.close(true);
-    // Like a CLI: in its own group, with a command in a group of its own, and no reaction to SIGTERM.
+    // Like a CLI: in its own group, with a command in a group of its own, and no reaction to SIGTERM. The command ends by
+    // itself after two minutes: a test run that is killed does not get to the cleanup below.
     const pidFile = path.join(dataDir, 'command.pid');
-    const cli = spawn('sh', ['-c', 'trap "" TERM; set -m; sh -c \'trap "" TERM; echo $$ > "$0"; while :; do sleep 1; done\' "$0" & wait', pidFile], { detached: true, stdio: 'ignore' });
+    const cli = spawn('sh', ['-c', 'trap "" TERM; set -m; sh -c \'trap "" TERM; echo $$ > "$0"; exec sleep 120\' "$0" & wait', pidFile], { detached: true, stdio: 'ignore' });
     const terminal = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
     try {
       const command = await h.waitFor(() => existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8')), 'the command runs');
@@ -242,9 +243,10 @@ describe('CLIs a dead engine left behind', () => {
       expect(await h.waitFor(() => alive, 'A works again')).toEqual([false, false]);
       expect(isPidAlive(terminal.pid!)).toBe(true);
     } finally {
-      for (const p of [cli, terminal]) {
+      const command = existsSync(pidFile) && Number(readFileSync(pidFile, 'utf8'));
+      for (const group of [cli.pid!, terminal.pid!, command]) {
         try {
-          process.kill(-p.pid!, 'SIGKILL');
+          if (group) process.kill(-group, 'SIGKILL');
         } catch {
           // gone, as it should be
         }
@@ -531,7 +533,7 @@ describe('removing a project', () => {
     // git runs this when the worktree is there, and is held in it.
     const hook = path.join(h.repo, '.git', 'hooks', 'post-checkout');
     mkdirSync(path.dirname(hook), { recursive: true });
-    writeFileSync(hook, `#!/bin/sh\ntouch '${file('making')}'\nwhile [ ! -e '${file('go')}' ]; do sleep 0.02; done\n`, { mode: 0o755 });
+    writeFileSync(hook, `#!/bin/sh\ntouch '${file('making')}'\ni=0; while [ ! -e '${file('go')}' ] && [ $((i+=1)) -lt 5000 ]; do sleep 0.02; done\n`, { mode: 0o755 });
     await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `touch '${file('set-up')}'`, copyFiles: [] });
     const making = h.cmd({ type: 'create_task', projectId, name: 'Half made' }).then(() => 'made', (e: Error) => e.message);
     await h.waitFor(() => existsSync(file('making')), 'git at work');

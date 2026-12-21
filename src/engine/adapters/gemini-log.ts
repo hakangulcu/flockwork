@@ -7,6 +7,7 @@ import { appendSeenKeys, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
 import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import { AGY_LOG_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
 
@@ -72,10 +73,12 @@ export interface GeminiParseState {
   calls: NonNullable<FollowCursor['geminiCalls']>;
   tasks: NonNullable<FollowCursor['tasks']>;
   seenKeys: string[];
+  lines?: TurnState;
 }
 
 export interface GeminiParseResult {
   entries: ImportedTranscriptEntry[];
+  unreadable: { at: string; line: UnreadableLine }[]; // at: the time of the lines around it
   userPrompts: string[];
   model: string | null;
   lastTurnAt: string | null;
@@ -95,11 +98,11 @@ export function parseGeminiLines(
   server = 'orchestrator',
   writtenAt: string | null = null,
 ): GeminiParseResult {
-  const parsed: { l: Json; key: string }[] = [];
+  const parsed: { l: Json | null; key: string }[] = []; // null: not JSON
   for (const raw of lines) {
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const l = parseJson(trimmed);
-    if (!l) continue;
+    if (!l && !trimmed.trim()) continue;
     parsed.push({ l, key: `h:${lineHash(trimmed)}` });
   }
 
@@ -119,10 +122,12 @@ export function parseGeminiLines(
   let tasks = mode === 'replace' ? [] : [...initial.tasks];
   const rawArgsInBatch = new Map<string, Json>();
   const doneAt = (i: number, at: string): string => {
-    const next = parsed[i + 1] ? Date.parse(String(parsed[i + 1]!.l.created_at)) : Date.parse(String(writtenAt));
+    const next = parsed[i + 1] ? Date.parse(String(parsed[i + 1]!.l?.created_at)) : Date.parse(String(writtenAt));
     return next > Date.parse(at) ? new Date(next).toISOString() : at;
   };
 
+  const unreadable: GeminiParseResult['unreadable'] = [];
+  const turn = new TurnLines(AGY_LOG_LINES, mode === 'replace' ? undefined : initial.lines && { ...initial.lines, odd: [...initial.lines.odd] });
   const entries: ImportedTranscriptEntry[] = [];
   const userPrompts: string[] = [];
   const addedKeys: string[] = [];
@@ -131,101 +136,118 @@ export function parseGeminiLines(
 
   for (let i = 0; i < parsed.length; i++) {
     const { l, key } = parsed[i]!;
-    const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
-    if (!seenSet.has(key)) {
-      seenSet.add(key);
-      addedKeys.push(key);
-    }
-
-    if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
-    const at = lastAt;
-    const seenModel = typeof l.model === 'string' ? l.model : typeof l.model_id === 'string' ? l.model_id : null;
-    if (seenModel) model = seenModel;
-
-    if (l.type === 'USER_INPUT') {
-      const raw = String(l.content ?? '');
-      const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
-      if (!words) continue;
-      inTurn = true;
-      pending.length = 0;
-      tasks = [];
-      step = { text: 'Thinking', since: at };
-      if (emit) {
-        userPrompts.push(words);
-        entries.push({ at, key, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
+    let fresh = false;
+    try {
+      const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
+      fresh = emit;
+      if (!seenSet.has(key)) {
+        seenSet.add(key);
+        addedKeys.push(key);
       }
-    } else if (l.type === 'PLANNER_RESPONSE') {
-      if (l.status === 'ERROR') continue;
-      if (l.status === 'CANCELED') {
-        inTurn = false;
-        pending.length = 0;
-        step = null;
+      if (!l) {
+        if (emit) unreadable.push({ at: lastAt, line: NOT_JSON });
         continue;
       }
-      if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
-        entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
-      }
-      if (emit && typeof l.content === 'string' && l.content.trim()) {
-        entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
-      }
-      const calls = callsIn(l, sessionId, server);
-      const since = doneAt(i, at); // the call starts once the model has made it
-      for (const call of calls) {
-        const stepText = describeTool(call.name, call.args).slice(0, 200);
-        rawArgsInBatch.set(call.callId, call.args);
-        pending.push({
-          callId: call.callId,
-          name: call.name,
-          stepText,
-          since,
-          args: sanitizeValue(call.args, TEXT_MAX) as Record<string, unknown>,
-        });
-        if (emit) {
-          entries.push({
-            at: since,
-            key,
-            item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null },
-          });
-        }
-      }
-      if (calls.length > 0 || pending.length > 0) {
+      // Nothing in the log says that a turn is over whose last word the app could not read: the next prompt does.
+      if (l.type === 'USER_INPUT') for (const line of turn.ends()) if (emit) unreadable.push({ at: lastAt, line });
+      turn.got(l);
+
+      if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
+      const at = lastAt;
+      const seenModel = typeof l.model === 'string' ? l.model : typeof l.model_id === 'string' ? l.model_id : null;
+      if (seenModel) model = seenModel;
+
+      if (l.type === 'USER_INPUT') {
+        const raw = String(l.content ?? '');
+        const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
+        if (!words) continue;
         inTurn = true;
-        const last = pending.at(-1)!;
-        step = { text: last.stepText, since: last.since };
-      } else {
-        inTurn = false;
-        step = null;
-        lastTurnAt = at;
+        pending.length = 0;
+        tasks = [];
+        step = { text: 'Thinking', since: at };
+        if (emit) {
+          userPrompts.push(words);
+          entries.push({ at, key, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
+        }
+      } else if (l.type === 'PLANNER_RESPONSE') {
+        if (l.status === 'ERROR') continue;
+        if (l.status === 'CANCELED') {
+          turn.begins();
+          inTurn = false;
+          pending.length = 0;
+          step = null;
+          continue;
+        }
+        if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
+          entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
+        }
+        if (emit && typeof l.content === 'string' && l.content.trim()) {
+          entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
+        }
+        const calls = callsIn(l, sessionId, server);
+        if (calls.length || l.content) turn.said();
+        const since = doneAt(i, at); // the call starts once the model has made it
+        for (const call of calls) {
+          const stepText = describeTool(call.name, call.args).slice(0, 200);
+          rawArgsInBatch.set(call.callId, call.args);
+          pending.push({
+            callId: call.callId,
+            name: call.name,
+            stepText,
+            since,
+            args: sanitizeValue(call.args, TEXT_MAX) as Record<string, unknown>,
+          });
+          if (emit) {
+            entries.push({
+              at: since,
+              key,
+              item: { type: 'tool_call', callId: call.callId, name: call.name, input: sanitizeValue(call.args, TOOL_TEXT_MAX), subagentOf: null },
+            });
+          }
+        }
+        if (calls.length > 0 || pending.length > 0) {
+          inTurn = true;
+          const last = pending.at(-1)!;
+          step = { text: last.stepText, since: last.since };
+        } else {
+          inTurn = false;
+          step = null;
+          lastTurnAt = at;
+        }
+      } else if (l.type === 'GENERIC') {
+        const call = pending.shift();
+        if (!call) continue;
+        const args = rawArgsInBatch.get(call.callId) ?? call.args;
+        rawArgsInBatch.delete(call.callId);
+        const ended = doneAt(i, at);
+        const behind =
+          call.name === 'invoke_subagent' ? /"conversationId"\s*:\s*"([\w-]+)"/.exec(String(l.content ?? ''))?.[1] : l.status === 'RUNNING' ? /task id: ([\w/-]+)/.exec(String(l.content ?? ''))?.[1] : undefined;
+        if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
+        if (emit) {
+          const res = resultOf({ callId: call.callId, name: call.name, args }, l);
+          entries.push({ at: ended, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+        }
+        inTurn = true;
+        step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
+      } else if (l.type === 'SYSTEM_MESSAGE') {
+        const said = String(l.content ?? '');
+        const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(said)?.[1];
+        const from = canceled ?? / sender=([\w/-]+) /.exec(said)?.[1];
+        if (!tasks.some((t) => t.id === from)) continue;
+        tasks = tasks.filter((t) => t.id !== from);
+        if (canceled) continue;
+        inTurn = true; // the model reads it now
+        step = { text: 'Thinking', since: at };
       }
-    } else if (l.type === 'GENERIC') {
-      const call = pending.shift();
-      if (!call) continue;
-      const args = rawArgsInBatch.get(call.callId) ?? call.args;
-      rawArgsInBatch.delete(call.callId);
-      const ended = doneAt(i, at);
-      const behind =
-        call.name === 'invoke_subagent' ? /"conversationId"\s*:\s*"([\w-]+)"/.exec(String(l.content ?? ''))?.[1] : l.status === 'RUNNING' ? /task id: ([\w/-]+)/.exec(String(l.content ?? ''))?.[1] : undefined;
-      if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
-      if (emit) {
-        const res = resultOf({ callId: call.callId, name: call.name, args }, l);
-        entries.push({ at: ended, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
-      }
-      inTurn = true;
-      step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
-    } else if (l.type === 'SYSTEM_MESSAGE') {
-      const said = String(l.content ?? '');
-      const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(said)?.[1];
-      const from = canceled ?? / sender=([\w/-]+) /.exec(said)?.[1];
-      if (!tasks.some((t) => t.id === from)) continue;
-      tasks = tasks.filter((t) => t.id !== from);
-      if (canceled) continue;
-      inTurn = true; // the model reads it now
-      step = { text: 'Thinking', since: at };
+    } catch (error) {
+      // The lines after it still count.
+      if (fresh) unreadable.push({ at: lastAt, line: failedOn(l?.type, error) });
     }
   }
 
   return {
     entries,
+    unreadable,
     userPrompts,
     model,
     lastTurnAt,
@@ -236,6 +258,7 @@ export function parseGeminiLines(
       calls: pending,
       tasks,
       seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
+      lines: turn.state,
     },
   };
 }

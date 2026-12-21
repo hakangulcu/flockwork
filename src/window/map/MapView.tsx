@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
-import { mapLines, workingAgents } from '../agents';
+import { workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, alternateModel, asksThere, awaitsAnswer, foundPlace, inputText, isQuiet, modelLimitLabel, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
+import { Model, alternateModel, asksThere, foundPlace, inputText, modelLimitLabel, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
-import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
+import { AgentTray } from './AgentTray';
+import { LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
+import { trayOf, type Tray } from './tray';
 
 type MM = MapMsg & { msg: Message };
 
@@ -71,7 +73,44 @@ function keepPlaces(view: string, kept: Kept, keep: ReadonlySet<string>): void {
   }
 }
 
-export function mapInput(model: Model, view: string, folded?: ReadonlySet<Id>): MapInput {
+// The groups of agents the user unfolded, per chat: '' for those the chat started, else the agent that started them.
+type Unfolded = Record<Id, readonly Id[]>;
+const UNFOLDED = 'agents:unfolded';
+function readUnfolded(): Unfolded {
+  try {
+    const all = JSON.parse(localStorage.getItem(UNFOLDED) ?? '{}') as Unfolded;
+    return Object.fromEntries(Object.entries(all).filter(([, l]) => Array.isArray(l)));
+  } catch {
+    return {}; // storage blocked or broken
+  }
+}
+function toggled(all: Unfolded, model: Model, chatId: Id, group: Id): Unfolded {
+  const mine = all[chatId] ?? [];
+  const next: Unfolded = { ...all, [chatId]: mine.includes(group) ? mine.filter((g) => g !== group) : [...mine, group] };
+  // Agents go with the chat's next message: what the user chose for the chat itself stays.
+  const kept = Object.entries(next).flatMap(([id, l]): [Id, readonly Id[]][] => {
+    const agents = model.app.chats.find((c) => c.id === id)?.agents ?? [];
+    const has = l.filter((g) => !g || agents.some((a) => a.id === g));
+    return has.length ? [[id, has.length === l.length ? l : has]] : [];
+  });
+  try {
+    localStorage.setItem(UNFOLDED, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // storage blocked or full: it holds until the window closes
+  }
+  return Object.fromEntries(kept);
+}
+
+export function traysOf(model: Model, unfolded: Unfolded = {}, was?: ReadonlyMap<Id, Tray>): Map<Id, Tray> {
+  return new Map(
+    model.chats.flatMap((c): [Id, Tray][] => {
+      const t = trayOf(c, unfolded[c.id], was?.get(c.id));
+      return t ? [[c.id, t]] : [];
+    }),
+  );
+}
+
+export function mapInput(model: Model, view: string, folded?: ReadonlySet<Id>, trays: ReadonlyMap<Id, Tray> = traysOf(model)): MapInput {
   const openTasks = model.tasks.filter((t) => t.status === 'open');
   const open = new Set(openTasks.map((t) => t.id));
   const live = model.chats.filter((c) => model.live(c));
@@ -86,7 +125,7 @@ export function mapInput(model: Model, view: string, folded?: ReadonlySet<Id>): 
       project: c.projectId,
       task: c.taskId && open.has(c.taskId) ? c.taskId : null,
       parent: c.parentId && ids.has(c.parentId) ? c.parentId : null,
-      foot: workingAgents(c).length ? AGENTS_FOOT : c.isCoder ? CHIP_FOOT : 0,
+      foot: trays.get(c.id)?.room ?? 0,
     })),
     suggested: model.tasks.filter((t) => t.status === 'suggested').map((t) => ({ id: t.id, project: t.projectId })),
     ...(foldedIds?.length ? { folded: foldedIds } : {}),
@@ -193,7 +232,10 @@ export function MapView(props: MapProps) {
     () => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }),
     [box, overlay],
   );
-  const input = useMemo(() => mapInput(model, view, props.folded), [model, view, props.folded]);
+  const [unfolded, setUnfolded] = useState(readUnfolded);
+  const lastTrays = useRef<Map<Id, Tray>>(undefined);
+  const trays = useMemo(() => (lastTrays.current = traysOf(model, unfolded, lastTrays.current)), [model, unfolded]);
+  const input = useMemo(() => mapInput(model, view, props.folded, trays), [model, view, props.folded, trays]);
   const msgs = useMemo(() => mapMessages(model), [model]);
   const every = useMemo(() => pairs(input, msgs, true), [input, msgs]);
   // Only the six newest pairs of chats get lines, unless the user asks for all.
@@ -216,16 +258,24 @@ export function MapView(props: MapProps) {
   const L = useMemo(() => routeMap(input, board, ps), [board, routeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const boss = useMemo(() => L.boss.map((p) => round(p)), [L]);
 
+  const zoomed = useRef(0);
   const move = (ease: boolean) => {
     const w = worldRef.current;
     const m = mapRef.current;
     if (!w || !m) return;
     w.classList.toggle('ease', ease);
+    if (zoomed.current !== t.current.scale) {
+      // Agents and their clusters say as much as fits at this size, in text that is never under 11 px on the screen.
+      const { scale } = t.current;
+      zoomed.current = scale;
+      w.dataset.lod = scale >= 0.85 ? 'near' : scale >= 0.65 ? 'mid' : 'far';
+      w.style.setProperty('--up', String(Math.max(1, Math.ceil(100 / scale) / 100)));
+    }
     w.style.transform = `translate(${t.current.tx}px,${t.current.ty}px) scale(${t.current.scale})`;
     m.style.backgroundPosition = `${t.current.tx}px ${t.current.ty}px`;
   };
-  // Where the cards and the tasks' frames stand: agents under a card change none of it.
-  const cards = useMemo(() => JSON.stringify([Object.entries(board.pos).map(([id, b]) => [id, b.x, b.y]), board.regs.map((r) => [r.t, r.x, r.y, r.w, r.h, !!r.folded])]), [board]);
+  // Where the cards and the tasks' frames stand but for the room agents take: these are no reason to fit the map again.
+  const cards = useMemo(() => JSON.stringify([Object.keys(board.pos).map((id) => [id, board.kept.at[id]]), board.kept.rows, board.kept.grid, board.regs.map((r) => [r.t, !!r.folded])]), [board]);
   const prevRegs = useRef(new Map<Id, { x: number; y: number; w: number; h: number }>());
   const last = useRef<{ cards: string; room: Area; view: string; fitKey: number; sel: string | null; showKey: number; foldSeq: number }>(undefined);
   useLayoutEffect(() => {
@@ -268,7 +318,7 @@ export function MapView(props: MapProps) {
     if (was && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
     Object.assign(v, to);
     move(ease);
-  }, [cards, room, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [board, room, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const zoom = (f: number, x?: number, y?: number) => {
     const b = mapRef.current!.getBoundingClientRect();
@@ -399,6 +449,25 @@ export function MapView(props: MapProps) {
     e.stopPropagation();
     if (!skip.current) f();
   };
+
+  // What a card can do, the same object in every draw: a card draws again only when it shows something new.
+  const now = useRef(props);
+  now.current = props;
+  const act = useMemo<CardActs>(() => {
+    const go = (f: (p: MapProps) => void) => void (skip.current || f(now.current));
+    return {
+      open: (c) => go((p) => p.onOpenChat(c.id)),
+      full: (c) => go((p) => p.onFullChat(c.id)),
+      agent: (c, id) => go((p) => p.onOpenAgent(c.id, id)),
+      foldAgents: (c, group) => go((p) => setUnfolded((all) => toggled(all, p.model, c.id, group))),
+      answer: (c, requestId, allow) => go((p) => p.onAnswer(c.id, requestId, allow)),
+      restart: (c) => go((p) => p.onRestart(c.id)),
+      move: (c, accountId) => go((p) => p.onMove(c.id, accountId)),
+      switchModel: (c, modelId) => go((p) => p.onSwitchModel(c.id, modelId)),
+      rules: (c) => go((p) => p.onRules(c.id)),
+      remove: (id) => go((p) => p.onRemove(id)),
+    };
+  }, []);
 
   const els: React.ReactNode[] = [];
   for (const r of L.regs) {
@@ -572,18 +641,13 @@ export function MapView(props: MapProps) {
           key={k}
           model={model}
           c={c}
-          style={style}
+          tray={trays.get(k)}
+          x={n.x}
+          y={n.y}
+          manages={model.kids(k).filter((x) => model.live(x)).length}
           sel={sel === k}
           fade={!!only && c.accountId !== only}
-          onOpen={guard(() => props.onOpenChat(k))}
-          onFull={guard(() => props.onFullChat(k))}
-          onAgent={(id) => !skip.current && props.onOpenAgent(k, id)}
-          onAnswer={(allow) => !skip.current && props.onAnswer(c.id, model.infoOf(c).open[0]!.requestId, allow)}
-          onRestart={() => !skip.current && props.onRestart(c.id)}
-          onMove={(accountId) => !skip.current && props.onMove(c.id, accountId)}
-          onSwitchModel={(modelId) => !skip.current && props.onSwitchModel(c.id, modelId)}
-          onRules={() => !skip.current && props.onRules(c.id)}
-          onRemove={(id) => !skip.current && props.onRemove(id)}
+          act={act}
         />,
       );
     }
@@ -681,27 +745,42 @@ export function MapView(props: MapProps) {
   );
 }
 
-function ChatNode(props: {
+interface CardActs {
+  open(c: Chat): void;
+  full(c: Chat): void;
+  agent(c: Chat, agentId: Id): void;
+  foldAgents(c: Chat, group: Id): void;
+  answer(c: Chat, requestId: string, allow: boolean): void;
+  restart(c: Chat): void;
+  move(c: Chat, accountId: Id): void;
+  switchModel(c: Chat, model: string): void;
+  rules(c: Chat): void;
+  remove(id: Id): void;
+}
+interface CardProps {
   model: Model;
   c: Chat;
-  style: React.CSSProperties;
+  tray: Tray | undefined;
+  x: number;
+  y: number;
+  manages: number;
   sel: boolean;
   fade: boolean;
-  onOpen: (e: React.MouseEvent) => void;
-  onFull: (e: React.MouseEvent) => void;
-  onAgent: (id: Id | null) => void;
-  onAnswer: (allow: boolean) => void;
-  onRestart: () => void;
-  onMove: (accountId: Id) => void;
-  onSwitchModel: (model: string) => void;
-  onRules: () => void;
-  onRemove: (id: Id) => void;
-}) {
-  const { model, c } = props;
+  act: CardActs;
+}
+
+const sameCard = ({ model: was, ...a }: CardProps, { model, ...b }: CardProps) => (Object.keys(b) as (keyof typeof b)[]).every((k) => a[k] === b[k]) && model.showsSame(was, b.c);
+
+const ChatNode = memo(function ChatNode(props: CardProps) {
+  const { model, c, act, tray } = props;
   const a = model.account(c.accountId);
   const info = model.infoOf(c);
-  const k = model.kids(c.id).filter((x) => model.live(x)).length;
-  const bad = c.state === 'crashed' || c.state === 'account_limit';
+  const edge = model.edge(c);
+  // A click on something in the card is not one on the card.
+  const own = (f: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    f();
+  };
   const [askPin, setAskPin] = useState(false);
   const [askHover, setAskHover] = useState(false);
   const pending = info.open[0];
@@ -729,20 +808,20 @@ function ChatNode(props: {
   const movedTitle = moved
     ? `Moved from ${movedFrom} at ${clock(moved.at)} (${moved.why === 'limit' ? 'limit reached' : 'moved by you'}, ${moved.mode === 'fork' ? 'session copied' : 'summary'})`
     : undefined;
-  const cls = 'node' + (awaitsAnswer(c) || isQuiet(c) || restsOnYou(c) ? ' waiting' : bad ? ' bad' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
+  const cls = 'node' + (edge && ' ' + edge) + (tray ? ' has-tray' : '') + (props.sel ? ' sel' : '') + (props.fade ? ' fade' : '');
   return (
     <div
       className={cls}
-      style={showAsk ? { ...props.style, zIndex: 12 } : props.style}
+      style={{ transform: `translate(${props.x}px,${props.y}px)`, zIndex: showAsk ? 12 : 2 }}
       tabIndex={0}
       role="button"
       aria-label={`${c.name}, ${a.name}, ${model.label(c)}`}
-      onClick={props.onOpen}
-      onDoubleClick={props.onFull}
+      onClick={own(() => act.open(c))}
+      onDoubleClick={own(() => act.full(c))}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
-          props.onOpen(e as unknown as React.MouseEvent);
+          act.open(c);
         }
       }}
     >
@@ -763,11 +842,18 @@ function ChatNode(props: {
         <div className="t">
           <i className={'st ' + model.dot(c)} title={model.label(c)} />
           <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
-          {k > 0 && <span className="note">manages {k}</span>}
+          {c.isCoder ? (
+            <span className="note" title={`The one chat that answers for the code in this task${props.manages ? `. It manages ${props.manages}` : ''}`}>
+              writes the code
+            </span>
+          ) : (
+            props.manages > 0 && <span className="note">manages {props.manages}</span>
+          )}
         </div>
         <div className="d">
-          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${info.doing}` : info.doing}</span>
-          {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
+          <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
+          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${model.does(c)}` : model.does(c)}</span>
+          {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={act.remove} />}
         </div>
         {!pending && c.state !== 'crashed' && c.state !== 'account_limit' && <Meter model={model} c={c} jobs={info.jobs} />}
       </div>
@@ -794,15 +880,15 @@ function ChatNode(props: {
             </div>
           )}
           <Wanted p={pending} of={info.open.length} pinned={askPin} onToggle={() => setAskPin((v) => !v)} />
-          <AllowButton requestKey={`${c.id}:${pending.requestId}`} className="mini" onAllow={() => props.onAnswer(true)} />
-          <button className="mini" onClick={() => props.onAnswer(false)}>
+          <AllowButton requestKey={`${c.id}:${pending.requestId}`} className="mini" onAllow={() => act.answer(c, pending.requestId, true)} />
+          <button className="mini" onClick={() => act.answer(c, pending.requestId, false)}>
             Deny
           </button>
         </div>
       ) : c.state === 'crashed' ? (
         <div className="ask" onClick={(e) => e.stopPropagation()}>
           <code title={`${info.doing}\nRestart starts its CLI again; the chat keeps what it knew.`}>It keeps what it knew.</code>
-          <button className="mini" onClick={props.onRestart}>
+          <button className="mini" onClick={() => act.restart(c)}>
             Restart
           </button>
         </div>
@@ -823,7 +909,7 @@ function ChatNode(props: {
                   <button
                     className="mini trim"
                     title={`Continue with ${alt.label} on ${a.name}`}
-                    onClick={() => props.onSwitchModel(alt.id)}
+                    onClick={() => act.switchModel(c, alt.id)}
                   >
                     Use {alt.label}
                   </button>
@@ -832,12 +918,12 @@ function ChatNode(props: {
                   <button
                     className="mini"
                     title={`Move this chat to ${next.name} (where ${label} still has room)`}
-                    onClick={() => props.onMove(next.id)}
+                    onClick={() => act.move(c, next.id)}
                   >
                     Move
                   </button>
                 )}
-                <button className="mini" title="Turn on automatic handover in Rules" onClick={props.onRules}>
+                <button className="mini" title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
                   Rules
                 </button>
               </div>
@@ -849,51 +935,21 @@ function ChatNode(props: {
                 {next ? `Move to ${next.name}` : 'No other account free'}
               </code>
               {next && (
-                <button className="mini" title={`Move this chat to ${next.name}`} onClick={() => props.onMove(next.id)}>
+                <button className="mini" title={`Move this chat to ${next.name}`} onClick={() => act.move(c, next.id)}>
                   Move
                 </button>
               )}
-              <button className="mini" title="Turn on automatic handover in Rules" onClick={props.onRules}>
+              <button className="mini" title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
                 Rules
               </button>
             </div>
           );
         })()
       )}
-      <Under c={c} onAgent={props.onAgent} />
+      {tray && <AgentTray t={tray} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />}
     </div>
   );
-}
-
-// What hangs under a card, in three lines at most: that it writes the code, and the agents at work for it, each under the
-// one that started it.
-function Under({ c, onAgent }: { c: Chat; onAgent(id: Id | null): void }) {
-  const { lines, more } = mapLines(c, c.isCoder ? 2 : 3);
-  if (!lines.length && !c.isCoder) return null;
-  const open = (id: Id | null) => (e: React.MouseEvent) => {
-    e.stopPropagation(); // the card's own click opens the chat
-    onAgent(id);
-  };
-  return (
-    <div className={lines.length ? 'subs full' : 'subs'}>
-      {c.isCoder && <span className="sub" title="The one chat that answers for the code in this task">writes the code</span>}
-      {lines.map(({ agent: a, depth }, i) => (
-        <div key={a.id} className="al" style={{ '--d': Math.min(depth, 4) } as React.CSSProperties} onDoubleClick={(e) => e.stopPropagation()}>
-          <button title={`${a.name}: ${a.step ?? ''}\nClick to see what it does`} onClick={open(a.id)}>
-            <i className="st working" />
-            <b>{a.name}</b>
-            <span>{a.step}</span>
-          </button>
-          {more > 0 && i === lines.length - 1 && (
-            <button className="more" title="Every agent of this chat" onClick={open(null)}>
-              +{more} more
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
+}, sameCard);
 
 // What a chat asks to do, in the room a card has: of a path its end, where the file's name is.
 // Hovering or clicking opens the full command/diff preview without leaving the map.

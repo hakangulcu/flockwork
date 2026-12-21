@@ -94,7 +94,7 @@ describe('a shell command of the user', () => {
     mkdirSync(dir);
     // One child ignores SIGTERM, one is in a process group of its own.
     const command = (n: number) =>
-      `cd '${dir}'; echo printed ${n}; sh -c 'trap "" TERM; echo $$ > deaf${n}; while :; do sleep 1; done' & ` +
+      `cd '${dir}'; echo printed ${n}; sh -c 'trap "" TERM; echo $$ > deaf${n}; exec sleep 120' & ` +
       `perl -e 'setpgrp(0,0); open(F,">own${n}"); print F $$; close F; sleep 60' & wait`;
     await run('Alpha', command(1));
     await expect(run('Alpha', 'echo second')).rejects.toThrow('still runs here');

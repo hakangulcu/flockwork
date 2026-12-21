@@ -1,5 +1,6 @@
 // The log file: what the app and the engine say, for when something went wrong. It only ever holds what may be read by
 // whoever helps to find the fault: no message texts, no names of chats and no keys (shared/clean.ts).
+// The app writes it; the engine only writes to it itself when the app is gone.
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { oneLine, withoutSecrets } from '../shared/clean.js';
@@ -7,7 +8,7 @@ import { oneLine, withoutSecrets } from '../shared/clean.js';
 const MAX_BYTES = 5 * 1024 * 1024; // then it becomes the old file, and the old one before it goes
 
 // Local time with its offset: "2026-12-19 14:02:11.123 +01:00".
-function stamp(at: Date): string {
+export function stamp(at: Date): string {
   const two = (n: number) => String(n).padStart(2, '0');
   const offset = -at.getTimezoneOffset();
   const local = new Date(at.getTime() + offset * 60_000).toISOString().slice(0, -1).replace('T', ' ');

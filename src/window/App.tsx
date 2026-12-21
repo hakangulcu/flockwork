@@ -53,6 +53,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [guideOpen, setGuideOpen] = useState(false);
   const guideAutoChecked = useRef(false);
   const [engine, setEngine] = useState<EngineState | null>(null);
+  const [lastRun, setLastRun] = useSession<string | null>('lastRun', null); // the last run ended without closing: until dismissed
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [showKey, setShowKey] = useState(0);
@@ -96,6 +97,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       setGuideOpen(true);
     }
   }, [client.app]);
+
+  useEffect(() => {
+    if (demo === null) void bridge?.lastRun().then((text) => text && setLastRun(text));
+  }, [bridge, demo, setLastRun]);
 
   const say = useCallback((text: string) => {
     clearTimeout(toastTimer.current);
@@ -957,6 +962,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         />
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
+      {demo === null && lastRun && (
+        <div className="proto" role="status">
+          <span>{lastRun}</span>
+          <button className="x" aria-label="Dismiss" onClick={() => setLastRun(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {demo !== null && (
         <div className="proto">
           <span>

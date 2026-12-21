@@ -10,6 +10,7 @@ import { isRunning, withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
 import { demoChanges, demoDiff } from './merge';
+import { withSwarm } from './swarm';
 
 const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
 
@@ -26,13 +27,14 @@ export class DemoEngine implements Connection {
   private readonly authTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
-  // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task).
+  // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
+  // full work instead, with their agents.
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' = false,
+    crowd: false | 'shared' | 'task' | 'swarm' = false,
   ) {
-    this.data = crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+    this.data = crowd === 'swarm' ? withSwarm(makeDemo()) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
@@ -151,6 +153,7 @@ export class DemoEngine implements Connection {
     const events = this.data.live[this.step % this.data.live.length]!;
     if (++this.step % this.data.live.length === 0) this.loop++;
     const now = new Date().toISOString();
+    for (const chat of this.data.tick?.(this.app.chats, this.step) ?? []) this.emit({ type: 'chat', chat });
     for (const event of events) {
       if (event.type === 'message') {
         const m: Message = { ...event.message, id: `${event.message.id}-${this.loop}`, at: now };

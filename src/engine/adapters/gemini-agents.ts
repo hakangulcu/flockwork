@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { Tail } from './cli-screen.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
+import { failedOn, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
 
@@ -46,6 +47,7 @@ export class GeminiAgents {
     private readonly brain: string,
     private readonly server: string,
     private readonly item: (item: TranscriptItem) => void,
+    private readonly unreadable: (line: UnreadableLine) => void,
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -69,7 +71,7 @@ export class GeminiAgents {
 
   private begin(parent: string, call: Call, id: string): void {
     if (this.children.has(id)) return;
-    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child)), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
+    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
     this.read(child);
@@ -118,8 +120,9 @@ export class GeminiAgents {
       child.seen = true;
       try {
         this.onLine(child, line);
-      } catch {
+      } catch (error) {
         // A line this adapter does not understand must never reach the engine as an exception.
+        this.unreadable(failedOn(line.type, error));
       }
     }
   }

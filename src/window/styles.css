@@ -32,8 +32,21 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .tree h3 button{color:var(--accent);font-weight:400}
 .tr{display:flex;align-items:center;gap:7px;width:100%;height:25px;padding:0 10px 0 calc(16px + var(--d,0)*14px);white-space:nowrap}
 .tr:hover{background:var(--hover)}.tr.on{background:var(--pick)}.tr .n{flex:1;overflow:hidden;text-overflow:ellipsis}.tr .q{color:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}
+/* the chat's name stays whole; the account gives way to it, down to its icon */
+.tr .n{flex:1 1 auto}.tr .own{display:block;flex:0 1000 auto;min-width:13px;overflow:hidden;text-overflow:ellipsis}.tr .own svg.ic{vertical-align:-2px;margin-right:5px}
+.tr .sw{font-size:11px;font-weight:400}.tr .sw:is(.done,.paused,.offline){color:var(--soft)}
 .tr.task{color:var(--soft)}.tr.task .n{font-weight:600;color:var(--ink)}
-.st{width:8px;height:8px;border-radius:50%;flex:none;border:1.5px solid var(--soft)}.st.working{background:var(--ok);border-color:var(--ok)}.st.waiting{background:var(--need);border-color:var(--need)}.st.paused{border-radius:1px}
+/* A state's sign (SIGNS in model.ts): each has a colour and a shape of its own. Working: a full circle. Needs you: a triangle.
+   Waits for a chat: two bars. Done: a tick. New: an empty circle. Crashed: a cross. At its limit or stopped: an empty square. */
+.st{width:8px;height:8px;border-radius:50%;flex:none;border:1.5px solid var(--soft)}.st.working{background:var(--ok);border-color:var(--ok)}.st.paused{border-radius:1px}
+.st.starting{border-color:var(--ok)}.st.limit{border-color:var(--bad);border-radius:1px}.st.offline{border-style:dashed;border-color:var(--gray)}
+.st.blocked{border:solid var(--accent);border-width:0 3px;border-radius:0}
+.st:is(.waiting,.done,.unread,.crashed){width:10px;height:10px;margin:0 -1px;border:0;border-radius:0}
+.st.waiting{background:var(--need);clip-path:polygon(50% 4%,100% 96%,0 96%)}
+.st.done,.st.unread{background:var(--soft);clip-path:polygon(0 56%,14% 42%,37% 64%,86% 12%,100% 26%,37% 92%)}.st.unread{background:var(--accent)}
+.st.crashed,.sq.failed::before{background:var(--bad);clip-path:polygon(18% 0,50% 32%,82% 0,100% 18%,68% 50%,100% 82%,82% 100%,50% 68%,18% 100%,0 82%,32% 50%,0 18%)}
+/* and the word for it */
+.sw{flex:none;font-weight:600}.sw.working,.sw.starting{color:var(--ok)}.sw.waiting{color:var(--need)}.sw:is(.blocked,.unread){color:var(--accent)}.sw:is(.crashed,.limit){color:var(--bad)}
 .own{display:inline-flex;align-items:center;gap:5px;color:var(--c);font-size:12px;font-weight:600;flex:none}.own svg.ic{width:13px;height:13px}
 .tr[aria-pressed=true]{background:color-mix(in srgb,var(--c) 16%,transparent)}
 
@@ -60,12 +73,25 @@ svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-wid
 .ask{display:flex;gap:5px;align-items:center;position:absolute;left:0;right:0;bottom:0;height:30px;padding:0 9px;background:var(--needbg);border-radius:0 0 5px 5px}.ask code{flex:1;display:block;font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ask .mini{flex:none;white-space:nowrap}.ask .mini.trim{flex:0 1 auto;min-width:0;margin-right:auto;overflow:hidden;text-overflow:ellipsis}
 .ask .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
 .first{display:flex;align-items:center;gap:12px;height:106px;margin:17px 19px 0;padding:0 16px;width:252px;border:1px dashed var(--line2);border-radius:6px;color:var(--soft)}.first p{flex:1}
-.subs{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:4px}.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
-.sub .st,.al .st{width:6px;height:6px}
-/* the agents at work under a card: three lines in the room the layout keeps there (AGENTS_FOOT) */
-.subs.full{left:10px;right:10px;top:100%;flex-direction:column;gap:0;padding:2px 0;background:var(--card);border:1px solid var(--line2);border-top:0;border-radius:0 0 6px 6px}.subs.full .sub{height:15px;padding:0 6px;border:0;background:none;line-height:15px}
-.al{display:flex;gap:6px;height:15px;padding:0 4px 0 calc(6px + var(--d)*12px);font-size:11px;line-height:15px;color:var(--soft);white-space:nowrap}
-.al button{flex:none}.al button:first-child{flex:0 1 auto;display:flex;align-items:center;gap:5px}.al b{flex:0 0 auto;max-width:60%;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}.al span{overflow:hidden;text-overflow:ellipsis}.al .more{margin-left:auto;color:var(--accent)}.al button:hover :is(b,span),.al .more:hover{text-decoration:underline}
+.sub{display:flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;font:11px var(--mono);white-space:nowrap;background:var(--card);border:1px solid var(--line);color:var(--soft)}
+/* The agents under a card (tray.ts places them). --up makes their text larger as the map gets smaller: never under 11 px on
+   the screen. Near: job and step. Mid: the job. Far: a dot, and a cluster is its squares. */
+.node.has-tray{border-radius:6px 6px 0 0}
+.tray{position:absolute;left:-1px;right:-1px;top:calc(100% + 1px);background:var(--bg);border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;font-size:calc(11px*var(--up,1));line-height:14px;color:var(--soft);white-space:nowrap;cursor:pointer}
+.tray svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}.tray path{stroke:var(--line2)}
+.an,.agc,.agt{position:absolute}.an,.agc{border:1px solid var(--line2);border-radius:4px;background:var(--card)}.an:hover,.agc:hover{border-color:var(--soft)}
+.an{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:center;align-items:center;column-gap:6px;padding:0 6px}.an small{grid-column:2/-1;font-size:inherit}
+.an :is(b,small){overflow:hidden;text-overflow:ellipsis}.an em{font-style:normal}.tray b{font-weight:600;color:var(--ink)}.an.failed small,.agt .failed{color:var(--bad)}
+.an.done{border-color:var(--line);background:none}.an.done b{font-weight:400;color:var(--soft)}
+.agt{display:flex;height:20px;padding:0 6px;align-items:center;line-height:20px;overflow:hidden}.agt:hover b{text-decoration:underline}
+.agt>*{flex:none}.agt>.done{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.agc .agt{position:static;width:100%;padding:0 5px}
+.sqs{display:grid;padding-left:5px}
+.sq{display:grid;place-items:center;height:var(--p)}.sq::before{content:"";width:calc(var(--p)*.78);height:calc(var(--p)*.78);border-radius:1px}
+.sq.working::before{background:var(--ok)}.sq.done::before{border:1.5px solid var(--line2)}.sq:hover::before,.sq:focus-visible::before{outline:1.5px solid var(--ink);outline-offset:0}.sq:focus-visible{outline:0}
+.sq-tip{position:absolute;left:-1px;bottom:calc(100% - 20px);z-index:2;min-width:calc(100% + 2px);max-width:calc(100% + 2px);padding:2px 5px;border:1px solid var(--line2);border-radius:4px;background:var(--card);line-height:1.35;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.world[data-lod=mid] .tray :is(small,.agx,em span),.world[data-lod=far] .tray :is(small,em,.an b,.agt>*){display:none}
+.world[data-lod=mid] .an{line-height:1.3}.world[data-lod=far] .an{border-color:transparent;background:none;padding:0 3px}.world[data-lod=far] .an .st{width:16px;height:16px;margin:0}
+.world[data-lod=far] .sq-tip{max-width:none}
 .port{position:absolute;width:252px;height:44px;border:1px dashed var(--line2);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;transition:transform .3s ease-out}.port:hover{border-color:var(--accent)}.port span{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.port small{color:var(--accent);font-size:12px}
 .pill{position:absolute;max-width:224px;height:21px;display:flex;align-items:center;gap:6px;padding:0 7px;border-radius:4px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;color:var(--soft);white-space:nowrap;translate:-50% -50%}
 .pill span{overflow:hidden;text-overflow:ellipsis}.pill:hover,.pill.hot{color:var(--ink);border-color:var(--accent)}.pill b{font-weight:600;display:inline-flex;gap:3px;align-items:center}
@@ -126,9 +152,6 @@ dialog form{display:grid;grid-template-columns:1fr 1fr;gap:10px}dialog .w{grid-c
    first button, so there is always one. The tabs take no region of their own: one scrolled out of sight would block it. */
 .bar{-webkit-app-region:drag}.bar .tabs,.bar .acts button,.bar .menu,.bar .pop{-webkit-app-region:no-drag}
 html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
-.st.starting{border-color:var(--ok)}.st.unread{background:var(--accent);border-color:var(--accent)}
-.st.blocked{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}
-.st.limit{border-color:var(--bad);border-radius:1px}.st.crashed{background:var(--bad);border-color:var(--bad)}
 .node.bad{border-color:var(--bad)}.tr .n.unread{font-weight:600}
 .heat{flex:none}.heat.warm{color:var(--need)}
 .pill .rt{flex:none;font-variant-numeric:tabular-nums}
@@ -151,7 +174,6 @@ html.electron .lights i{visibility:hidden}html.electron .lights{width:78px}
 .ro.lim-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ro.lim-bar .mini{float:none;margin:0}
 .status .lim{display:inline-flex;gap:6px;align-items:center;height:23px;padding:0 4px;margin:0 -4px;border-radius:3px;color:inherit;font:inherit}.status button.lim:hover{background:var(--hover)}.status .low{color:var(--need)}.status .out{color:var(--bad)}
 .status .conn{color:var(--need);display:inline-flex;align-items:center;gap:6px}
-.st.offline{border-style:dashed;border-color:var(--gray)}
 .tab.add{font-size:16px;padding:0 12px;border-right:0}.tabs~.tab.add{-webkit-app-region:no-drag}
 .empty{margin:auto;justify-content:center;max-width:380px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;padding:24px}
 .empty h2{font-size:15px;font-weight:600}.empty p{color:var(--soft);line-height:1.5}

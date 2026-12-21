@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
-import { agentTree, mapLines } from './agents';
+import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { needsDetail } from './triage';
@@ -18,7 +18,7 @@ const add = (s: ClientState, ...items: TranscriptItem[]) =>
   items.reduce((x, item) => reduce(x, { type: 'transcript', event: { chatId: 'c-tcode', seq: x.transcripts['c-tcode']!.at(-1)!.seq + 1, at, item } }), s);
 const setState = (s: ClientState, state: ChatState) => {
   const chat = s.app!.chats.find((c) => c.id === 'c-tcode')!;
-  return reduce(s, { type: 'chat', chat: { ...chat, state } });
+  return reduce(s, { type: 'chat', chat: { ...chat, state, agents: state === 'working' ? chat.agents : undefined } });
 };
 const answer = (s: ClientState, requestId: string) => reduce(s, { type: 'permission_answered', chatId: 'c-tcode', requestId });
 const info = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered).infoOf(s.app!.chats.find((c) => c.id === 'c-tcode')!);
@@ -108,15 +108,10 @@ describe('what a working chat does', () => {
   });
 });
 
-describe('the agents under a chat', () => {
-  it('are its working ones on the map, each under the nearest one that still works, three at most', () => {
-    const agent = (id: string, parentId: string | null, state: ChatAgent['state'] = 'working'): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state, step: null, startedAt: at, endedAt: null });
-    const chat = { ...start().app!.chats[0]!, agents: [agent('a', null), agent('b', null), agent('a1', 'a', 'done'), agent('a2', 'a1'), agent('a3', 'a2')] };
-    const { lines, more } = mapLines(chat, 3);
-    expect(lines.map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a2', 1], ['a3', 2]]);
-    expect(more).toBe(1);
-    expect(agentTree(chat.agents).map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a1', 1], ['a2', 2], ['a3', 3], ['b', 0]]);
-  });
+it('the list of a chat\'s agents puts each under the one that started it', () => {
+  const agent = (id: string, parentId: string | null): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state: 'done', step: null, startedAt: at, endedAt: at });
+  const agents = [agent('a', null), agent('b', null), agent('a1', 'a'), agent('a2', 'a1')];
+  expect(agentTree(agents).map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a1', 1], ['a2', 2], ['b', 0]]);
 });
 
 describe('one-line previews', () => {
@@ -126,9 +121,9 @@ describe('one-line previews', () => {
   };
 
   it('show the first meaningful line, not the text up to the first "."', () => {
-    expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Finished: 1. number() callers: three.');
-    expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Finished: The loop ends early.');
-    expect(said('## Summary\n\n**Verdict: OK**')).toBe('Finished: Summary');
+    expect(said('1. `number()` callers: three.\n2. Tests: none.')).toBe('Done: 1. number() callers: three.');
+    expect(said('```python\nprint(1)\n```\nThe loop ends early.')).toBe('Done: The loop ends early.');
+    expect(said('## Summary\n\n**Verdict: OK**')).toBe('Done: Summary');
   });
 });
 
@@ -162,9 +157,45 @@ describe('a chat card after a restart', () => {
     expect(info(setState(s, 'idle')).doing).toBe('Stopped');
     // The CLI gives a call it cut a result.
     const cut = add(s, { type: 'tool_result', callId: 't1', ok: false, text: 'Rejected' });
-    expect(info(setState(cut, 'idle')).doing).toBe('Finished');
+    expect(info(setState(cut, 'idle')).doing).toBe('Done');
     const note = 'You interrupted it on its screen.';
     for (const state of ['finished_unread', 'idle'] as const) expect(info(setState(add(cut, { type: 'note', text: note }), state)).doing).toBe(note);
+  });
+});
+
+describe('the state a chat shows', () => {
+  const coder = start().app!.chats.find((c) => c.id === 'c-tcode')!;
+  const shown = (x: Partial<Chat>, seen: Partial<ReturnType<typeof start>['app'] & object> = {}) => {
+    const c: Chat = { ...coder, agents: undefined, ...x };
+    const app = { ...start().app!, ...seen };
+    const m = new Model({ ...app, chats: app.chats.map((o) => (o.id === c.id ? c : o)) }, {}, new Set(), NOW);
+    return { dot: m.dot(c), word: m.word(c), label: m.label(c), doing: m.infoOf(c).doing, needs: m.needsYou(c) };
+  };
+  const agent: ChatAgent = { id: 'a', parentId: null, callId: 'a', name: 'a', kind: '', state: 'working', step: null, startedAt: at, endedAt: null };
+
+  it('is one of four groups, each with a sign and a word of its own, and names the chat it waits for', () => {
+    const groups = [shown({ state: 'working' }), shown({ state: 'needs_permission' }), shown({ state: 'waiting_for_chat', waitingFor: 'c-tlead' }), shown({ state: 'idle' })];
+    expect(groups.map((g) => g.word)).toEqual(['Working', 'Needs you', 'Waits', 'Done']);
+    const others = [shown({ state: 'finished_unread' }), shown({ state: 'stopped' }), shown({ state: 'crashed' }), shown({ state: 'account_limit', limitResetsAt: at })];
+    const all = [...groups, ...others];
+    for (const k of ['dot', 'word'] as const) expect(new Set(all.map((g) => g[k])).size, k).toBe(all.length);
+    expect(groups[2]!.label).toBe('Waits for Lead');
+    expect(others[0]!.label).toBe('Done, not read yet');
+  });
+
+  it('is working while its agents are, though its own turn ended, and new until it had a message', () => {
+    expect(shown({ state: 'finished_unread', agents: [agent] })).toMatchObject({ word: 'Working', doing: '1 agent at work' });
+    expect(shown({ state: 'idle', agents: [{ ...agent, state: 'done' }] }).word).toBe('Done');
+    expect(shown({ state: 'idle', lastTurnAt: null }, { messages: [] })).toMatchObject({ word: 'New', doing: 'New: no message yet' });
+  });
+
+  it('needs you at a limit only when nothing ends it: no reset time and no automatic move', () => {
+    const limit = { state: 'account_limit' as const, limitResetsAt: null };
+    const none = { limits: [], rules: [] };
+    expect(shown(limit, none)).toMatchObject({ word: 'Needs you', needs: true });
+    expect(shown({ ...limit, limitResetsAt: at }, none)).toMatchObject({ word: 'Limit', needs: false });
+    const rule: RuleSet = { scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'most_weekly', accounts: ['acc-work'] }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
+    expect(shown(limit, { ...none, rules: [rule] }).needs).toBe(false);
   });
 });
 
@@ -198,7 +229,8 @@ describe('chats that need the user', () => {
     const waits = reduce(s, { type: 'chat', chat });
     expect(needs(waits)).toBe(true);
     const m = new Model(waits.app!, waits.transcripts, new Set(), NOW, waits.answered);
-    expect([m.dot(chat), m.label(chat), needsDetail(m, chat).body]).toEqual(['waiting', 'Needs you', 'Answer it in the Claude app.']);
+    expect([m.dot(chat), m.word(chat), m.does(chat), m.longStep(chat), isWorking(chat)]).toEqual(['waiting', 'Needs you', 'answer it in the Claude app', 'Waiting for your answer in the Claude app', false]);
+    expect(needsDetail(m, chat).body).toBe('Answer it in the Claude app.');
     expect(needs(reduce(s, { type: 'chat', chat: { ...chat, step: { text: 'Thinking', since: at } } }))).toBe(false);
   });
 
@@ -259,13 +291,13 @@ describe('the window', () => {
   const s = start();
   const chats = s.app!.chats;
 
-  it('says Idle on an open task whose chats only finished, Stopped when the user stopped them all', () => {
+  it('says Done on an open task whose chats only finished, Stopped when the user stopped them all', () => {
     const idle = chats.filter((c) => c.taskId === 't-dark').map((c) => ({ ...c, state: 'finished_unread' as const }));
-    expect(taskRun(idle)).toBe('Idle');
+    expect(taskRun(idle)).toBe('Done');
     expect(taskRun(idle.map((c) => ({ ...c, state: 'stopped' as const })))).toBe('Stopped');
     expect(taskRun([{ ...idle[0]!, state: 'working' }])).toBe('Stop');
     const outsideWorking = { ...idle[0]!, openElsewhere: true, state: 'working' as const, step: { text: 'Running vitest', since: at } };
-    expect([isWorking(outsideWorking), isRunning(outsideWorking), taskRun([outsideWorking])]).toEqual([true, false, 'Idle']);
+    expect([isWorking(outsideWorking), isRunning(outsideWorking), taskRun([outsideWorking])]).toEqual([true, false, 'Done']);
     expect(new Model({ ...s.app!, chats: [outsideWorking] }, {}, new Set(), NOW).infoOf(outsideWorking).doing).toBe('Running vitest');
   });
 

@@ -81,6 +81,10 @@ const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.i
 const looks = () => new Promise((r) => setTimeout(r, 250)); // a dozen looks
 const lines = async (name: string) => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).flatMap(({ item }) => ('text' in item ? [item.text] : []));
 
+const until = async (done: () => Promise<boolean>, what: string) => {
+  for (const end = Date.now() + 5_000; !(await done()); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`waited for ${what}`);
+};
+
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
   const mine = repo('code/mine');
   const other = repo('code/other');
@@ -117,13 +121,16 @@ it('shows what is open in terminals by itself, on its account and in the place o
   write(fileOf('s-mine', mine, '.claude-personal'), said(mine, 'n1', 'And the logout'), { type: 'assistant', uuid: 'n2', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } }] } });
   await h.waitFor(() => h.chat('Fix the login').step?.text === 'Editing a.ts', 'what it does now');
   expect(h.chat('Fix the login')).toMatchObject({ state: 'working', model: 'claude-haiku-5-5', unread: false });
+  // A line the app cannot read: a note in the chat, no notification.
+  fs.appendFileSync(fileOf('s-mine', mine, '.claude-personal'), '{"type":"assist\n');
+  await until(async () => (await lines('Fix the login')).some((l) => l?.includes('could not read part')), 'the note');
   expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
   expect([...h.claude.started, ...h.turns]).toEqual([]);
 
   // Only a view: no message, no setting, no task in a project that is not the user's.
   const chatId = h.chat('Side work').id;
-  await expect(h.cmd({ type: 'send', chatId, text: 'hi' })).rejects.toThrow('open in the Claude app');
-  await expect(h.cmd({ type: 'start_fresh_chat', chatId })).rejects.toThrow('only shown here');
+  await expect(h.cmd({ type: 'send', chatId, text: 'hi' })).rejects.toThrow('is open in the Claude app. This app only shows it');
+  await expect(h.cmd({ type: 'start_fresh_chat', chatId })).rejects.toThrow('This app only shows it');
   await expect(h.cmd({ type: 'create_task', projectId: h.chat('Side work').projectId, name: 'x' })).rejects.toThrow('Add its folder as a project first');
 });
 
@@ -226,7 +233,7 @@ it('never finds again what the user removed, and the switch takes all found chat
   expect(chats()).toMatchObject([{ id, name: 'Second' }]);
 });
 
-it('gives other chats no way to give a found chat work, and says why', async () => {
+it('takes no message or work for a found chat, from the user or from another chat, and gives both the same reason', async () => {
   await start();
   await h.setup({ Alpha: 'Claude Work' });
   session('s-1', h.repo, 'Beta');
@@ -236,15 +243,17 @@ it('gives other chats no way to give a found chat work, and says why', async () 
   h.scripts.set('Alpha', async (_p, ctx) => {
     replies.push(await ctx.call('list_chats'));
     for (const chat of ['Beta', h.chat('Beta').id]) {
-      replies.push(await ctx.call('ask', { chat, message: 'do it' }), await ctx.call('tell', { chat, message: 'do it' }), await ctx.call('interrupt', { chat, reason: 'test' }));
+      replies.push(await ctx.call('ask', { chat, message: 'do it' }), await ctx.call('tell', { chat, message: 'do it' }), await ctx.call('ask_many', { asks: [{ chat, message: 'do it', reason: 'test' }] }), await ctx.call('interrupt', { chat, reason: 'test' }));
     }
     replies.push(await ctx.call('open_chat', { name: 'Beta', account: 'Claude Work', purpose: 'p' }));
     return 'done';
   });
   await h.cmd({ type: 'send', chatId: h.chat('Alpha').id, text: 'go' });
-  await h.waitFor(() => replies.length === 8, 'the replies');
+  await h.waitFor(() => replies.length === 10, 'the replies');
   expect(JSON.parse(replies[0]!.text).chats.map((c: { name: string }) => c.name)).toEqual(['Alpha']);
-  for (const r of replies.slice(1)) expect(r).toMatchObject({ isError: true, text: expect.stringContaining('the user has "Beta" open in a terminal window') });
+  const why = '"Beta" is open in a terminal window. This app only shows it: it takes messages and work only there.';
+  for (const r of replies.slice(1)) expect(r).toMatchObject({ isError: true, text: expect.stringContaining(why) });
+  for (const cmd of [{ type: 'send', text: 'hi' }, { type: 'restart_chat' }] as const) await expect(h.cmd({ ...cmd, chatId: h.chat('Beta').id })).rejects.toThrow(why); // the user hears the same
   expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Beta').id)).toEqual([]);
 });
 

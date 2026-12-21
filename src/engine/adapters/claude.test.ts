@@ -417,12 +417,33 @@ describe('claude adapter', () => {
 
   it('keeps going after a malformed line from the CLI', async () => {
     const { start } = setup({
-      turns: [[{ raw: '{"type":"assistant","message":{"content":[null]}}' }, { raw: 'not json' }, result()]],
+      turns: [[{ raw: '{"type":"assistant","message":{"content":[null]}}' }, { raw: 'not json' }, { raw: '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1e20}}}}' }, result()]],
     });
     const chat = await start();
-    const { waitFor } = recorder(chat);
+    const { events, waitFor } = recorder(chat);
     chat.prompt('Hi');
     expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ resultText: 'Hello' });
+    expect(events.flatMap((e) => (e.type === 'unreadable' ? e.lines : []))).toEqual([
+      { type: 'none', why: 'not JSON' },
+      { type: 'rate_limit_event', why: 'RangeError' },
+    ]);
+  });
+
+  it('counts a line of an unknown type only when its turn brought nothing else', async () => {
+    const { start } = setup({
+      turns: [
+        [{ raw: '{"type":"news"}' }, { raw: '{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}' }, result()],
+        [{ raw: '{"type":"reply"}' }, result()],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('one');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.filter((e) => e.type === 'unreadable')).toEqual([]);
+    chat.prompt('two');
+    await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
+    expect(events.filter((e) => e.type === 'unreadable')).toEqual([{ type: 'unreadable', lines: [{ type: 'reply', why: 'a type that the app does not know' }] }]);
   });
 
   // Claude Code runs each Bash command in its own process group: ending the CLI's group alone would leave them running.

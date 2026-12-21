@@ -493,6 +493,24 @@ describe('a chat the user stopped', () => {
   const startsOf = (name: string) => h.claude.started.filter((s) => s.name === name).length;
   const never = () => new Promise<string>(() => {});
 
+  it('starts on its new account when the user writes to it while its old CLI still ends; one nobody writes to stays stopped', async () => {
+    h = await startHarness({ stopTimeoutMs: 300 });
+    await h.setup({ Written: 'Claude Work', Restarted: 'Claude Work', Quiet: 'Claude Work' });
+    const names = ['Written', 'Restarted', 'Quiet'];
+    const personal = h.account('Claude Personal').id;
+    h.claude.stopBehaviour = 'hang';
+    const moves = names.map((name) => (void stop(name), h.cmd({ type: 'move_chat_account', chatId: h.chat(name).id, accountId: personal })));
+    await new Promise((r) => setTimeout(r, 50));
+    await Promise.all([send('Written', 'go on'), h.cmd({ type: 'restart_chat', chatId: h.chat('Restarted').id }), ...moves]);
+    h.claude.stopBehaviour = 'ok';
+    await h.waitFor(resultOf('Written'), 'its turn');
+    expect(turnsOf('Written').map((t) => t.prompt)).toEqual(['go on']);
+    await h.waitFor(() => startsOf('Restarted') === 2, 'the restart');
+    expect(names.map(startsOf)).toEqual([2, 2, 1]);
+    expect(names.map((n) => h.chat(n).accountId)).toEqual([personal, personal, personal]);
+    expect(h.chat('Quiet').state).toBe('stopped');
+  });
+
   it('gets nothing done through the tools while its CLI still ends, and stays stopped', async () => {
     h = await startHarness({ stopTimeoutMs: 500 });
     await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal', Checked: 'Claude Personal' });

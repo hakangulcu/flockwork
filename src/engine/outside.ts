@@ -15,6 +15,7 @@ import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../sh
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
+import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
 import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
 import type { Store } from './store.js';
@@ -70,6 +71,7 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
       ...(parsed.own ? { own: true } : {}),
       ...(typeof parsed.floor === 'string' ? { floor: parsed.floor } : {}),
       ...(parsed.gate ? { gate: true } : {}),
+      ...(Array.isArray(parsed.lines?.odd) ? { lines: parsed.lines } : {}),
     };
   } catch {
     return null;
@@ -204,6 +206,7 @@ export interface OutsideDeps {
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
+  unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   log(line: string): void;
 }
 
@@ -489,6 +492,9 @@ export class OutsideFollower {
   // Reads the last outside lines before the chat goes on in the app.
   private async unlock(chat: Chat): Promise<void> {
     await this.pollOne(chat.id, { force: true });
+    const cursor = this.watched.get(chat.id)?.cursor;
+    // agy's log does not say that a turn is over whose last word the app could not read.
+    if (cursor?.inTurn && cursor.lines && this.deps.getAccount(chat.accountId)?.provider === 'gemini') this.deps.unreadable(chat, new TurnLines(AGY_LOG_LINES, cursor.lines).ends());
     this.stopWatching(chat.id);
     if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
     this.atRest(chat);
@@ -690,9 +696,9 @@ export class OutsideFollower {
     }
 
     const mode = read.status === 'appended' ? 'append' : 'replace';
-    const state = { lastAt: prev?.file || prev?.floor ? prev.lastAt : new Date(read.mtimeMs).toISOString(), inTurn: prev?.inTurn ?? false, step: prev?.step ?? null, seenKeys: prev?.seenKeys ?? [] };
+    const state = { lastAt: prev?.file || prev?.floor ? prev.lastAt : new Date(read.mtimeMs).toISOString(), inTurn: prev?.inTurn ?? false, step: prev?.step ?? null, seenKeys: prev?.seenKeys ?? [], lines: prev?.lines };
     const place = { file, dev: read.dev, ino: read.ino, offset: read.offset, lastActivityMs: read.mtimeMs, ...(prev?.agents ? { agents: prev.agents } : {}) };
-    let parsed: { entries: ImportedTranscriptEntry[]; lastTurnAt: string | null; model: string | null };
+    let parsed: { entries: ImportedTranscriptEntry[]; unreadable: { at: string; line: UnreadableLine }[]; lastTurnAt: string | null; model: string | null };
     let next: FollowCursor;
     let costUsd: number | null = null;
     let contextTokens: number | null | undefined = undefined;
@@ -713,10 +719,14 @@ export class OutsideFollower {
 
     // Leaves out what the app wrote itself.
     let fresh = parsed.entries;
+    let { unreadable } = parsed;
     if (prev?.floor) {
       const { floor, gate } = prev;
       const prompt = gate && mode === 'append' ? fresh.findIndex((e) => e.item.type === 'user_text') : -1;
-      if (gate || prev.own || mode === 'replace') fresh = fresh.filter((e, i) => e.at > floor || (prompt >= 0 && i >= prompt));
+      if (gate || prev.own || mode === 'replace') {
+        fresh = fresh.filter((e, i) => e.at > floor || (prompt >= 0 && i >= prompt));
+        unreadable = fresh.length ? unreadable.filter((u) => u.at > floor || (mode === 'append' && u.at === floor)) : [];
+      }
       next.floor = floor;
       if (gate && !fresh.length) next.gate = true;
     }
@@ -730,6 +740,7 @@ export class OutsideFollower {
         else if (chat.runs === 'screen' && Date.now() - read.mtimeMs < TYPED_MS) return false;
         else this.deps.endOwnCli(chat);
       }
+      if (own === 'idle' && !fresh.length) unreadable = []; // the app's own CLI wrote them, and has said so
     }
 
     // Transcript, cost and cursor in one transaction, so a crash never doubles a line.
@@ -739,6 +750,7 @@ export class OutsideFollower {
       }
       for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
       if (costUsd !== null) this.deps.store.putSessionCost(sessionId, Math.max(this.deps.store.sessionCost(sessionId) ?? 0, costUsd));
+      this.deps.unreadable(chat, unreadable.map((u) => u.line));
       if (compacted) this.deps.markCompacted(chat.id);
       saveFollowCursor(this.deps.store, chat.id, next);
     });
@@ -771,7 +783,7 @@ export class OutsideFollower {
         this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
         entry.lastSign = this.deps.now();
         if (tree.follow(item)) this.showAgents(now, tree);
-      });
+      }, (line) => this.watched.get(chat.id) === entry && !this.deps.closing() && this.deps.unreadable(chat, [line]));
       return { agents, tree, calls: new Map<string, Call>() };
     })());
     for (const { item } of fresh) {
@@ -803,6 +815,7 @@ export class OutsideFollower {
     if (cursor.agents && !names.length) return;
     const agents = { ...cursor.agents };
     const fresh: ImportedTranscriptEntry[] = [];
+    const unreadable: UnreadableLine[] = [];
     let changed = !cursor.agents;
     for (const name of names) {
       const file = path.join(dir, name);
@@ -818,7 +831,8 @@ export class OutsideFollower {
       if (typeof callId !== 'string') continue; // not written yet
       const read = await readNewLines(file, { ...this.blankCursor(), file, dev: st.dev, ino: st.ino, offset });
       if (read.status !== 'appended') continue;
-      const { entries } = parseClaudeLines(read.lines, { lastAt: st.mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'append', callId);
+      const { entries, unreadable: lost } = parseClaudeLines(read.lines, { lastAt: st.mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'append', callId);
+      unreadable.push(...lost.map((u) => u.line));
       fresh.push(...entries.filter((e) => e.item.type === 'tool_call' || e.item.type === 'tool_result'));
       agents[name] = read.offset;
       changed = true;
@@ -827,6 +841,7 @@ export class OutsideFollower {
     const next = { ...cursor, agents };
     this.deps.store.atomic(() => {
       for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+      this.deps.unreadable(chat, unreadable);
       saveFollowCursor(this.deps.store, chat.id, next);
     });
     entry.cursor = next;

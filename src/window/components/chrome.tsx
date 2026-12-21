@@ -83,7 +83,7 @@ export function TopBar(props: {
           const q = cs.filter((c) => model.needsYou(c)).length;
           return (
             <button key={p.id} className={p.found ? 'tab found' : 'tab'} role="tab" aria-selected={view === p.id} title={`${p.name}${i < 9 ? ` (⌘${i + 1})` : ''}${p.found ? ': here while a chat is open in its folder' : ''}`} onClick={() => props.onGo(p.id)}>
-              {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : '')} />}
+              {p.id !== 'all' && <i className={'st ' + (cs.some(isWorking) ? 'working' : cs.length ? 'done' : '')} />}
               {p.name}
               {q > 0 && (
                 <span className="badge" title={`${q} ${q === 1 ? 'chat needs' : 'chats need'} you`}>
@@ -336,11 +336,12 @@ export function Tree(props: {
         onClick={() => props.onOpen(c.id)}
         onDoubleClick={() => props.onFull(c.id)}
       >
-        <i className={'st ' + model.dot(c)} />
+        <i className={'st ' + model.dot(c)} title={model.label(c)} />
         <span className={'n' + (c.unread ? ' unread' : '')}>
           {c.name}
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
+        <span className={'sw ' + model.dot(c)}>{model.word(c)}</span>
         <Own account={model.account(c.accountId)} all={model.accounts} />
       </button>
     );
@@ -582,7 +583,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : '')} />
+                    <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : '')} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>

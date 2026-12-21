@@ -38,6 +38,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
 import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
@@ -52,6 +53,7 @@ import { geminiOpenElsewhereIds, geminiOpenSessions, ownGeminiPids, type GeminiP
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
+import { AGY_UPDATES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from './unreadable.js';
 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
@@ -578,6 +580,7 @@ class GeminiChat implements ChatProcess {
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
   private sum = { input: null as number | null, output: null as number | null, cacheRead: null as number | null };
   private limitHit = false;
+  private canceled = false; // the app stopped this turn
   private error: string | null = null; // of a prompt of this turn: what was sent into it may be unread
   private text = { kind: '' as '' | 'assistant_text' | 'thinking', id: '', value: '' };
   // The turn's last texts with no tool call between them (the app's tell aside).
@@ -592,6 +595,8 @@ class GeminiChat implements ChatProcess {
   private permissionCounter = 0;
   // agy numbers nothing for us; ids start over in every process, so each process gets its own prefix.
   private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
+  private arrived: string[] = []; // the updates agy sent, by type, until the SDK hands them on
+  private readonly turnLines = new TurnLines(AGY_UPDATES);
   private stopping = false;
   private exited = false;
   private exitSignal: NodeJS.Signals | null = null;
@@ -613,7 +618,7 @@ class GeminiChat implements ChatProcess {
     private readonly onTier: (tier: string) => void,
     brain: string,
   ) {
-    this.agents = new GeminiAgents(brain, options.mcp.name, (item) => this.item(item));
+    this.agents = new GeminiAgents(brain, options.mcp.name, (item) => this.item(item), (line) => this.unreadable(line));
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -623,12 +628,37 @@ class GeminiChat implements ChatProcess {
       .onNotification('session/update', ({ params }) => {
         try {
           this.onUpdate(params);
-        } catch {
+        } catch (error) {
           // An update this adapter does not understand must never reach the engine as an exception.
+          this.unreadable(failedOn((params.update as Json).sessionUpdate, error));
         }
       })
       .onRequest('session/request_permission', ({ params }) => this.onPermission(params));
     this.connection = app.connect(acpStream(child));
+    const decoder = new StringDecoder('utf8');
+    let parts: string[] = [];
+    child.stdout.on('data', (chunk: Buffer) => {
+      const [end, ...more] = decoder.write(chunk).split('\n');
+      parts.push(end!);
+      if (!more.length) return;
+      const lines = [parts.join(''), ...more];
+      parts = [lines.pop()!];
+      for (const line of lines) this.onLine(line);
+    });
+  }
+
+  // The SDK drops a line that is not JSON, and an update in a form that it does not know, without a word to this adapter.
+  private onLine(line: string): void {
+    const m = parseLine(line);
+    if (!m) return line.trim() ? this.unreadable(NOT_JSON) : undefined;
+    if (m.method !== 'session/update' || this.replaying || m.params?.sessionId !== this.sessionId) return;
+    const type = m.params?.update?.sessionUpdate;
+    if (AGY_UPDATES.has(type)) this.arrived.push(type);
+    else this.turnLines.got({ type });
+  }
+
+  private unreadable(...lines: UnreadableLine[]): void {
+    if (lines.length) this.hub.emit({ type: 'unreadable', lines });
   }
 
   async open(): Promise<void> {
@@ -711,6 +741,8 @@ class GeminiChat implements ChatProcess {
   prompt(text: string, images: PromptImage[] = []): void {
     if (this.inTurn) return this.sendNow(text, images);
     this.inTurn = true;
+    this.canceled = false;
+    this.turnLines.begins();
     this.lastTexts = [];
     this.textOpen = false;
     this.kept = [];
@@ -773,6 +805,7 @@ class GeminiChat implements ChatProcess {
 
   async interrupt(): Promise<string[]> {
     if (!this.inTurn) return [];
+    this.canceled = true;
     const unread = [...this.unseen, ...this.queued.filter((q) => !q.byApp).map((q) => q.text)];
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
@@ -848,7 +881,11 @@ class GeminiChat implements ChatProcess {
 
   private endTurn(): void {
     this.inTurn = false;
+    const odd = this.turnLines.ends();
+    const lost = this.arrived.splice(0); // what came in the turn, and never got to onUpdate
     if (this.exited) return;
+    this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
+    if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
     if (this.limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
     const usage: TurnUsage = {
@@ -943,6 +980,8 @@ class GeminiChat implements ChatProcess {
   private onUpdate(params: acp.SessionNotification): void {
     if (params.sessionId !== this.sessionId) return;
     const u = params.update as Json;
+    const i = this.arrived.indexOf(u.sessionUpdate);
+    if (i >= 0) this.arrived.splice(i, 1);
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
@@ -991,6 +1030,7 @@ class GeminiChat implements ChatProcess {
     if (!kind || !value.trim()) return;
     this.item({ type: kind, text: value });
     if (kind !== 'assistant_text') return;
+    this.turnLines.said();
     this.lastTexts = this.textOpen ? [...this.lastTexts, value] : [value];
     this.textOpen = true;
   }
@@ -998,6 +1038,7 @@ class GeminiChat implements ChatProcess {
   private toolCall(u: Json): void {
     if (this.toolCalls.has(u.toolCallId)) return;
     this.toolCalls.add(u.toolCallId);
+    this.turnLines.said();
     if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) {
       if (this.sentDuring && this.textOpen) this.kept.push(...this.lastTexts.splice(0));
       this.textOpen = false;
