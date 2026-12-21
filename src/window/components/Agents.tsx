@@ -2,7 +2,7 @@
 // agent but the one that started it.
 import { useEffect, useMemo, useState } from 'react';
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { agentState, agentTree, workingAgents } from '../agents';
+import { agentDot, agentState, agentTree, workingAgents } from '../agents';
 import type { Model } from '../model';
 import { agentRows, duration, type Row } from '../rows';
 import { Long, type Run } from './chat';
@@ -10,7 +10,7 @@ import { Markdown } from './Markdown';
 import { Line, Tool } from './Terminal';
 import { Transcript } from './Transcript';
 
-const dot = (a: ChatAgent) => 'st ' + (a.state === 'working' ? 'working' : a.state === 'failed' ? 'crashed' : '');
+const dot = (a: ChatAgent) => 'st ' + agentDot(a);
 
 export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | null; onAgent(id: Id | null): void }) {
   const { c } = props;
