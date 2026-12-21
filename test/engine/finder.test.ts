@@ -93,7 +93,7 @@ it('shows what is open in terminals by itself, on its account and in the place o
   const temp = fs.mkdtempSync('/tmp/orch-finder-');
   session('s-mine', mine, 'Fix the login', '.claude-personal');
   session('s-side', path.join(home, 'code/other-side'), 'Side work');
-  session('s-notes', notes, 'Plan the week');
+  write(fileOf('s-notes', notes), said(notes, 'c1', 'Plan the week'), { ...answered('c2', 'Done.'), message: { ...answered('c2', 'Done.').message, model: 'claude-sonnet-5-5', usage: { input_tokens: 300, output_tokens: 200 } } });
   session('s-print', mine, 'Printed');
   session('s-sdk', mine, 'Driven');
   session('s-temp', temp, 'Scratch');
@@ -117,6 +117,8 @@ it('shows what is open in terminals by itself, on its account and in the place o
   expect(projectOf('Side work')).toMatchObject({ found: true, name: 'other', repoPath: other, baseBranch: 'main' });
   expect(projectOf('Plan the week')).toMatchObject({ found: true, name: 'notes', repoPath: notes });
   expect(await lines('Fix the login')).toEqual(['Fix the login', 'Done.']);
+  // How full it is: the file has the model's full name, the account's list a short one.
+  expect(h.chat('Plan the week')).toMatchObject({ model: 'claude-sonnet-5-5', contextTokens: 500, contextWindow: 1000 });
 
   write(fileOf('s-mine', mine, '.claude-personal'), said(mine, 'n1', 'And the logout'), { type: 'assistant', uuid: 'n2', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } }] } });
   await h.waitFor(() => h.chat('Fix the login').step?.text === 'Editing a.ts', 'what it does now');
@@ -326,6 +328,19 @@ it('ends the agents of a chat with its terminal, and takes none of them for aliv
   await h.waitFor(() => h.chat('Fix the login').openElsewhere, 'open again');
   await looks();
   expect(agents('Fix the login')).toEqual(['- > a: failed']);
+
+  // Written to again, and the chat is taken into the app meanwhile: nothing of it stands there twice.
+  a.is();
+  a.does(gave('a-1', 'ok'), runs('a-2', 'ls'));
+  await saw('Fix the login', ['- > a: working, Running ls']);
+  const all = await steps('Fix the login');
+  const { accountId } = h.chat('Fix the login');
+  const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
+  await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId, sessionId: 's-1' }] });
+  await looks();
+  expect(h.chat('Fix the login')).toMatchObject({ found: null, openElsewhere: true });
+  expect(agents('Fix the login')).toEqual(['- > a: working, Running ls']);
+  expect(await steps('Fix the login')).toEqual(all);
 });
 
 it('never finds again what the user removed, and the switch takes all found chats off the map and back', async () => {
