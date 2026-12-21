@@ -1,10 +1,10 @@
 // Rollup status and attention summary for a task, shared by folded map cards, the chat tree, and TaskPanel.
 import type { Chat } from '../shared/protocol';
 import { workingAgents } from './agents';
-import { Model, awaitsAnswer, isQuiet, isWorking, restsOnYou } from './model';
+import { Model, isQuiet, isWorking } from './model';
 
 export interface TaskSummary {
-  dot: string; // 'waiting' | 'crashed' | 'limit' | 'working' | ''
+  dot: string; // 'waiting' | 'crashed' | 'limit' | 'working' | 'done' | '' (no chats)
   border: 'waiting' | 'bad' | '';
   needCount: number; // chats counted as needing you
   badCount: number; // chats crashed or at account limit
@@ -14,7 +14,7 @@ export interface TaskSummary {
 }
 
 export function chatUrgency(model: Model, c: Chat): number {
-  if (awaitsAnswer(c) || c.screenWaits || restsOnYou(c)) return 0;
+  if (model.waitsForYou(c)) return 0;
   if (isQuiet(c) || model.needsYou(c)) return 1;
   if (c.state === 'crashed') return 2;
   if (c.state === 'account_limit') return 3;
@@ -24,18 +24,18 @@ export function chatUrgency(model: Model, c: Chat): number {
 
 export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
   const needs = chats.filter((c) => model.needsYou(c));
-  const waiting = chats.filter((c) => awaitsAnswer(c) || c.screenWaits || restsOnYou(c) || isQuiet(c) || (model.needsYou(c) && c.state !== 'crashed'));
+  const waiting = chats.filter((c) => model.waitsForYou(c) || isQuiet(c) || (model.needsYou(c) && c.state !== 'crashed'));
   const crashed = chats.filter((c) => c.state === 'crashed');
   const limited = chats.filter((c) => c.state === 'account_limit');
   const working = chats.filter(isWorking).length;
   const agents = chats.reduce((n, c) => n + workingAgents(c).length, 0);
   const alerts = chats
-    .filter((c) => model.needsYou(c) || awaitsAnswer(c) || c.screenWaits || restsOnYou(c) || isQuiet(c) || c.state === 'crashed' || c.state === 'account_limit')
+    .filter((c) => model.needsYou(c) || model.waitsForYou(c) || isQuiet(c) || c.state === 'crashed' || c.state === 'account_limit')
     .sort((a, b) => chatUrgency(model, a) - chatUrgency(model, b));
 
   const hasWait = waiting.length > 0;
   const hasBad = crashed.length > 0 || limited.length > 0;
-  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : working > 0 ? 'working' : '';
+  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : working > 0 ? 'working' : chats.length ? 'done' : '';
   const border = hasWait ? 'waiting' : hasBad ? 'bad' : '';
   return { dot, border, needCount: needs.length, badCount: crashed.length + limited.length, working, agents, alerts };
 }
