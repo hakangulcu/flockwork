@@ -133,7 +133,7 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, defaultChatName, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
+import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { ChatFinder } from './finder.js';
@@ -1685,6 +1685,12 @@ export class Engine {
         m.contextWindow = seen;
         changed = true;
       }
+    }
+    // The app found these before it knew.
+    for (const c of this.chats.values()) {
+      if (!c.found || c.contextWindow || c.accountId !== account.id) continue;
+      c.contextWindow = contextWindowOf(account, c.model);
+      if (c.contextWindow) this.saveChat(c);
     }
     return changed;
   }
@@ -7951,7 +7957,7 @@ export class Engine {
     const listed = account?.provider === 'gemini' ? resolveImportedModel(account, raw) : null; // agy's names hold the level
     const { model, effort } = listed && !listed.note ? listed : { model: raw, effort: null };
     if (chat.model === model && chat.effort === effort) return false;
-    Object.assign(chat, { model, effort, contextWindow: account?.models.find((m) => m.id === model)?.contextWindow ?? null });
+    Object.assign(chat, { model, effort, contextWindow: account ? contextWindowOf(account, model) : null });
     return true;
   }
 
@@ -9253,7 +9259,9 @@ export class Engine {
         const held = loadFollowCursor(this.store, back.id);
         const fresh = filterFreshImportEntries(transcript?.entries ?? [], lastAt, held, transcript?.cursor);
         // The app may have followed a found chat past what was read just now.
-        const cursor = back.found && held && transcript?.cursor && held.file === transcript.cursor.file && held.offset > transcript.cursor.offset ? held : (transcript?.cursor ?? null);
+        const read = transcript?.cursor ?? null;
+        const same = held && !held.own && read && held.file === read.file ? held : null;
+        const cursor = back.found && same && same.offset > read!.offset ? same : read && { ...read, ...(same?.agents ? { agents: same.agents } : {}) };
         const card = item.knows?.trim() ? { ...back.card, knows: item.knows.trim() } : back.card;
         const willCode = !!(item.coder && task && !task.coderChatId);
         // Build the brief before mutating chat/task state so any failure leaves nothing half-applied.
@@ -9376,6 +9384,10 @@ export class Engine {
         task.coderChatId = chat.id;
         coderChanged = true;
         this.saveTask(task);
+      }
+      if (!brief) {
+        chat.contextTokens = transcript?.contextTokens ?? null;
+        this.saveChat(chat);
       }
       this.store.atomic(() => {
         this.keepLines(chat, existing.sessionId, transcript, (at, item) => this.transcriptAt(chat.id, at, item));
