@@ -2615,6 +2615,144 @@ describe('moving a chat to another account', () => {
     });
   });
 
+  describe('a message to a chat whose cut turn is just moving', () => {
+    const FAR = '2099-01-01T00:00:00Z';
+    const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+    const texts = async () => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('A').id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
+    const told = () => h.events.flatMap((e) => (e.type === 'notify' && e.chatId === h.chat('A').id ? [e.body] : []));
+    const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+    // What became of a message, once it is known.
+    const fate = (sent: Promise<unknown>) => {
+      const f: { got: string | null } = { got: null };
+      sent.then((r) => (f.got = (r as ToolReply | null)?.text ?? 'sent'), (e: Error) => (f.got = e.message));
+      return f;
+    };
+    const user = (text: string) => fate(h.cmd({ type: 'send', chatId: h.chat('A').id, text }));
+    const by = (tool: 'toolAsk' | 'toolTell', from: string, message: string) => fate(h.engine[tool](h.chat(from).id, { chat: 'A', message, reason: 'test' }));
+    // The user's and Lead's work in A is cut on Claude Work. The app looks at Claude Personal until the test opens the gate.
+    const cut = async (usedPct: number, work = (ctx: Parameters<Script>[1]): unknown => ctx.emit({ type: 'works' })) => {
+      h = await startHarness({ accounts: TWO_CLAUDES, askWaitMs: 100 });
+      await h.setup({ Lead: 'Claude Work', Other: 'Claude Personal', A: 'Claude Work' });
+      const looked = gate();
+      h.claude.readLimits = async () => (await looked.promise, { fiveHour: { usedPct, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [h.account('Claude Personal').id] } }) });
+      const from = h.account('Claude Work').id;
+      h.scripts.set('A', async (_p, ctx) => {
+        if (h.chat('A').accountId !== from) return 'done';
+        await work(ctx);
+        ctx.emit({ type: 'account_limit', resetsAt: FAR });
+        return '';
+      });
+      by('toolTell', 'Lead', 'the big job');
+      await h.waitFor(() => turnsOf('A')[0]?.result === '', 'the cut');
+      await wait();
+      return looked;
+    };
+
+    it('waits, and arrives once after the cut turn, in the order it came', async () => {
+      const looked = await cut(5);
+      const goesOn = gate();
+      h.scripts.set('A', async () => (await goesOn.promise, 'done'));
+      const sent = [by('toolAsk', 'Other', 'a question'), (await wait(), user('also this')), (await wait(), by('toolTell', 'Lead', 'some news'))];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null, null]);
+      looked.open();
+      await h.waitFor(() => turnsOf('A').length === 2, 'the cut turn goes on');
+      await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'and that' });
+      goesOn.open();
+      await h.waitFor(() => turnsOf('A').filter((t) => t.result === 'done').length === 5, 'all of it');
+      const came = [/Continue from where you left off/, /a question$/, /^also this$/, /^and that$/, /some news$/].map((r) => expect.stringMatching(r));
+      expect(turnsOf('A').slice(1).map((t) => t.prompt.replace(/^\[Note from the app\][^]*\n\n/, ''))).toEqual(came);
+      expect((await texts()).slice(1)).toEqual(came);
+      expect(sent.map((s) => s.got)).toEqual([expect.any(String), 'sent', expect.stringMatching(/Delivered|gets your message/)]);
+      expect(told().join()).not.toContain('No allowed account');
+    });
+
+    it('hears that no account has room, as at any limit, and starts nothing', async () => {
+      const looked = await cut(100);
+      const sent = [user('also this'), by('toolAsk', 'Other', 'a question'), by('toolTell', 'Other', 'some news')];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null, null]);
+      looked.open();
+      await h.waitFor(() => sent.every((s) => s.got), 'the answers');
+      const full = expect.stringContaining("A's account (Claude Work) is at its limit until 2099");
+      expect(sent.map((s) => s.got)).toEqual([expect.stringMatching(/^No allowed account has limit left \(earliest reset/), full, full]);
+      await wait(100);
+      expect(told()).toEqual([sent[0]!.got]);
+      expect([h.chat('A').state, turnsOf('A').length]).toEqual(['account_limit', 1]);
+    });
+
+    it.each([['stop_chat', 'stopped "A"'], ['remove_chat', 'removed "A"']] as const)('hears of a %s meanwhile', async (type, why) => {
+      const looked = await cut(5);
+      const sent = [user('also this'), by('toolAsk', 'Other', 'a question')];
+      await wait();
+      expect(sent.map((s) => s.got)).toEqual([null, null]);
+      await h.cmd({ type, chatId: h.chat('A').id });
+      await h.waitFor(() => sent.every((s) => s.got), 'the answers');
+      for (const s of sent) expect(s.got).toContain(why);
+      looked.open();
+      await wait(50);
+      expect(turnsOf('A')).toHaveLength(1);
+    });
+
+    it('does not make the chat forget its cut turn when the next account refuses that too', async () => {
+      const looked = await cut(5);
+      h.scripts.set('A', (_p, ctx) => {
+        if (turnsOf('A').length > 2) return 'done';
+        ctx.emit({ type: 'account_limit', resetsAt: FAR });
+        return '';
+      });
+      const sent = user('also this');
+      looked.open();
+      await h.waitFor(() => sent.got && h.chat('A').state === 'account_limit', 'refused there too');
+      h.claude.readLimits = async () => ({ fiveHour: { usedPct: 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      await (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account('Claude Personal'));
+      await h.waitFor(() => turnsOf('A').at(-1)?.result === 'done', 'it goes on');
+      expect(turnsOf('A')).toHaveLength(3);
+      expect((await texts()).filter((t) => t.includes('Continue from where you left off'))).toHaveLength(2);
+    });
+
+    it('goes nowhere when its sender was stopped meanwhile', async () => {
+      const looked = await cut(5);
+      const sent = by('toolAsk', 'Other', 'a question');
+      await wait();
+      await h.cmd({ type: 'stop_chat', chatId: h.chat('Other').id });
+      looked.open();
+      await h.waitFor(() => sent.got && turnsOf('A').at(-1)?.result === 'done', 'the cut turn');
+      expect(sent.got).toContain('The user stopped you');
+      expect((await texts()).join()).not.toContain('a question');
+    });
+
+    it('does not cross a wall that the move puts between them', async () => {
+      const looked = await cut(5);
+      const sent = by('toolAsk', 'Lead', 'a question');
+      await wait();
+      expect(sent.got).toBeNull();
+      await h.cmd({ type: 'apply_sharing', plans: [], chatsCrossAccount: false });
+      looked.open();
+      await h.waitFor(() => sent.got, 'the answer');
+      expect(sent.got).toContain('Refused: cannot reach that chat because chats talking across accounts is off');
+      await h.waitFor(() => turnsOf('A').at(-1)?.result === 'done', 'the cut turn');
+      expect((await texts()).join()).not.toContain('a question');
+    });
+
+    it('is an answer it waited for: that starts no turn on the full account either', async () => {
+      const answer = gate();
+      const looked = await cut(5, async (ctx) => {
+        h.scripts.set('Other', async () => (await answer.promise, 'forty-two'));
+        await ctx.call('ask', { chat: 'Other', message: 'how many?' });
+      });
+      answer.open();
+      await h.waitFor(() => turnsOf('Other').at(-1)?.result, 'the answer');
+      await wait();
+      expect(turnsOf('A')).toHaveLength(1);
+      looked.open();
+      await h.waitFor(() => turnsOf('A').some((t) => t.result === 'done' && t.prompt.includes('forty-two')), 'it reads the answer');
+      expect(turnsOf('A')[1]!.prompt).toContain('Continue from where you left off');
+      expect(turnsOf('A').filter((t) => t.prompt.includes('forty-two'))).toHaveLength(1);
+    });
+  });
+
   it('auto-handover continues a cut turn without user input or duplicate work, bounces once on stale limits without looping, and respects app < project rules', async () => {
     const accounts = [
       { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
