@@ -152,6 +152,21 @@ function claudeFamily(id: string): string | null {
   return alias ? alias[1]!.toLowerCase() : null;
 }
 
+// The context window of the model that a session file names. A Claude file has its full name, the account's list may have
+// only a shorter one. Null: not known, also when the list has it in two sizes: the file does not say which.
+export function contextWindowOf(account: Account, rawModel: string): number | null {
+  const exact = account.models.find((m) => m.id === rawModel);
+  if (exact || account.provider !== 'claude') return exact?.contextWindow ?? null;
+  const family = claudeFamily(rawModel);
+  const version = /^claude-[a-z]+-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(rawModel)?.slice(1).filter(Boolean).join('.');
+  const sizes = new Set<number>();
+  for (const { id, label, contextWindow } of account.models) {
+    const listed = /\d+(?:\.\d+)?/.exec(label)?.[0];
+    if (family && contextWindow && `${id} ${label}`.toLowerCase().includes(family) && (!version || !listed || version === listed)) sizes.add(contextWindow);
+  }
+  return sizes.size === 1 ? [...sizes][0]! : null;
+}
+
 // Resolves a session's recorded model into one this account actually offers (splitting Gemini's "<base>-<level>"
 // into model + effort, and falling back to the account's default with a note when unknown or unoffered).
 export function resolveImportedModel(account: Account, rawModel: string | null): ResolvedImportModel {

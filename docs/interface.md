@@ -32,6 +32,8 @@ Subagents started by a chat, and nested subagents they start, stand under the ch
 
 Clicking a node or a square opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay there and on the map until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
 
+A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are not. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed.
+
 ## Running shell commands (`!command`)
 
 Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.

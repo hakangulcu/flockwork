@@ -1053,7 +1053,7 @@ describe('existing chats', () => {
     const firstTurn =
       filler +
       line({ type: 'user', uuid: 'u1', cwd: h.repo, timestamp: '2026-12-20T11:59:00Z', message: { role: 'user', content: 'start work' } }) +
-      line({ type: 'assistant', uuid: 'a1', timestamp: '2026-12-20T11:59:05Z', message: { model: 'sonnet', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Ready to help.' }] } }) +
+      line({ type: 'assistant', uuid: 'a1', timestamp: '2026-12-20T11:59:05Z', message: { model: 'sonnet', stop_reason: 'end_turn', usage: { input_tokens: 90, output_tokens: 10 }, content: [{ type: 'text', text: 'Ready to help.' }] } }) +
       line({ type: 'system', uuid: 's1', subtype: 'turn_duration', timestamp: '2026-12-20T11:59:05Z', durationMs: 5000 });
     // Leave a half-written user line at EOF during import: must not be lost or duplicated.
     const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: 'run the suite' } });
@@ -1069,7 +1069,7 @@ describe('existing chats', () => {
     expect(h.engine.outside.watchedCount).toBe(1);
     const itemsOf = async () => (await h.cmd<{ item: { type: string; text?: string; name?: string; diffs?: { path: string }[] } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
     expect((await itemsOf()).map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text']);
-    expect(h.chat('Live Claude')).toMatchObject({ state: 'idle', unread: false });
+    expect(h.chat('Live Claude')).toMatchObject({ state: 'idle', unread: false, contextTokens: 100 });
 
     // Complete the half-written line -> appears once and sets card to working/Thinking.
     fs.appendFileSync(file, halfLine.slice(cut) + '\n');
