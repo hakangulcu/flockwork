@@ -33,6 +33,16 @@ Clicking a node or a square opens that agent live and read-only: its job, tool c
 
 A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are not. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed.
 
+## What happened: the trail of an order
+
+**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on its card (for its last order; point at the card to see the button) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
+
+- **Left, a tree**: who worked on the order, what each was asked, its state, how long it took, and its tokens if known. Agents, chats that were asked, and chats that a command started are branches. What was only read is counted ("12 files read"). Filters show only decisions, changes or problems. The arrow keys move and fold.
+- **Right, the chosen step in full**: the order, the files changed, the commands with their output, what was read, and the answer. **Open the chat here** shows it at that place, and `Esc` returns to the trail.
+- While the order runs, the trail grows, and a line at the left marks what works now.
+- It says what the app cannot know: a part that was read from a session file, lines that are no longer there, a chat that was "probably started by" another. Files that a command changed are not listed as changes, because only edit tools report them. Gemini chats without a screen do not report their subagents, so those are missing.
+- Only you see it. No chat can ask for a trail.
+
 ## Running shell commands (`!command`)
 
 Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
