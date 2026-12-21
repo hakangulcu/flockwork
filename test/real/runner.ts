@@ -14,6 +14,7 @@ import type { Repo } from './repos.js';
 
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'crashed', 'stopped', 'account_limit'];
 const ORDER_MS = 10 * 60_000; // an order that takes longer is given up
+const STOPPED = 'the run was stopped';
 const SHOWS_MS = 45_000; // what the app must have shown by then
 // What a terminal drew, without colors and moves.
 const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b./g, ' ').replace(/\s+/g, ' ').trim();
@@ -41,7 +42,7 @@ export class Runner {
   halted: string | null = null; // the brake, or the user
   private readonly ids = new Map<string, Id>(); // of the chats, by name
   private readonly terminals = new Set<{ kill(): void }>();
-  private told = '';
+  private told = new Set<string>(); // what waits for the user, and was said
 
   constructor(private readonly deps: RunnerDeps) {
     deps.link.on(() => {
@@ -76,8 +77,14 @@ export class Runner {
   async halt(why: string): Promise<void> {
     if (this.halted) return;
     this.halted = why;
-    this.deps.say(`\n${why}. All chats are stopped.`);
+    this.deps.say(`\n${why}. All chats are being stopped.`);
     await this.stopAll();
+  }
+
+  // The engine ended by itself: that is a fault of the app, and the end of the run.
+  async lost(log: string): Promise<void> {
+    this.faults.push({ kind: 'wrong state', what: 'the engine', chat: 'all', at: new Date().toISOString(), order: null, proof: `it ended, and nobody told it to: ${log}` });
+    await this.halt('The engine has ended by itself');
   }
 
   // The terminals that a case that failed left open are closed too.
@@ -97,11 +104,11 @@ export class Runner {
     const time = this.times.get(id) ?? { from: Date.now(), to: 0 };
     this.times.set(id, time);
     try {
-      if (this.halted) throw new BrakeHit(this.halted);
+      if (this.halted) throw new BrakeHit(STOPPED);
       await work();
     } catch (err) {
       this.failed.set(id, messageOf(err));
-      this.deps.say(`  ${CASES[id]}: ${messageOf(err)}`);
+      if (!this.halted) this.deps.say(`  ${CASES[id]}: ${messageOf(err)}`);
       if (err instanceof BrakeHit) await this.halt(`The brake: ${err.message}`);
     }
     time.to = Date.now();
@@ -242,7 +249,7 @@ export class Runner {
 
   private async send(id: string): Promise<void> {
     const order = this.order(id);
-    if (this.halted) throw new BrakeHit(this.halted);
+    if (this.halted) throw new BrakeHit(STOPPED);
     this.deps.brake.take(order);
     const chatId = this.ids.get(order.to)!;
     this.sent.push({ order, chatId, at: new Date().toISOString() });
@@ -270,9 +277,11 @@ export class Runner {
     this.deps.say(`  ${order.id} is done by "${order.to}".`);
   }
 
-  private commandRuns(id: string): Promise<unknown> {
+  private async commandRuns(id: string): Promise<void> {
     const order = this.order(id);
-    return this.until(() => this.rowsAfter(this.ids.get(order.to)!, order)?.some(({ item }) => item.type === 'tool_call' && JSON.stringify(item.input).includes('wait.mjs')), ORDER_MS, `"${order.to}" to run its command`).then(() => nap(1_500));
+    await this.until(() => this.rowsAfter(this.ids.get(order.to)!, order)?.some(({ item }) => item.type === 'tool_call' && JSON.stringify(item.input).includes('wait.mjs')), ORDER_MS, `"${order.to}" to run its command`);
+    await nap(1_500);
+    if (this.halted) throw new BrakeHit(STOPPED);
   }
 
   /* ---------- waiting ---------- */
@@ -280,7 +289,7 @@ export class Runner {
   private async until<T>(look: () => T | null | undefined | false, ms: number, what: string): Promise<T> {
     let left = ms;
     for (;;) {
-      if (this.halted) throw new BrakeHit(this.halted);
+      if (this.halted) throw new BrakeHit(STOPPED);
       const got = look();
       if (got) return got;
       if (left <= 0) throw new Error(`waited ${Math.round(ms / 1000)} s for ${what}`);
@@ -295,8 +304,8 @@ export class Runner {
   }
 
   private nameWaiting(): void {
-    const now = this.waiting().sort().join('\n  ');
-    if (now && now !== this.told) this.deps.say(`\nWaits for you, at ${this.deps.app.url}\n  ${now}`);
+    const now = new Set(this.waiting());
+    for (const line of now) if (!this.told.has(line)) this.deps.say(`  Waits for you: ${line}`);
     this.told = now;
   }
 
@@ -318,8 +327,9 @@ export class Runner {
     const dir = path.join(claudeRoot(account.configDir, this.deps.home), 'sessions');
     const above = new Map(execFileSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number) as [number, number]));
     for (const f of fs.readdirSync(dir)) {
-      const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { pid: number; sessionId: string };
-      if (r.sessionId !== chat.sessionId) continue;
+      const text = fs.readFileSync(path.join(dir, f), 'utf8');
+      if (!text.includes(`"${chat.sessionId}"`)) continue;
+      const r = JSON.parse(text) as { pid: number };
       for (let p: number | undefined = r.pid; p && p > 1; p = above.get(p)) if (p === this.deps.app.engine?.pid) return r.pid;
     }
     return null;

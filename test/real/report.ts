@@ -4,17 +4,15 @@ import type { Fault, Truth } from './check.js';
 import { appTool, type FileSession, type Tokens } from './files.js';
 import { CASES, CHATS, type AgentJob, type CaseId, type Order } from './plan.js';
 
-const holds = (text: string, id: string) => text.includes(`Order ${id}.`);
-
 // What the CLIs' files do not show, though the case needs it: the model did something else, or it never came to it.
 export function notDone(id: CaseId, orders: Order[], { sessions, accounts }: Truth): string[] {
   const own = orders.filter((o) => o.case === id);
-  const has = (o: Order) => sessions.some((s) => s.prompts.some((p) => holds(p.text, o.id)) || s.calls.some((c) => holds(c.result ?? '', o.id)));
+  const has = (o: Order) => sessions.some((s) => s.prompts.some((p) => p.order === o.id) || s.calls.some((c) => c.result?.includes(`Order ${o.id}.`)));
   const out = own.filter((o) => !has(o)).map((o) => `order ${o.id} reached no chat`);
   const agents = sessions.flatMap((s) => s.agents.map((a) => ({ ...a, depth: depthIn(s, a.id) }))).filter((a) => own.some((o) => o.id === a.order));
   const wanted = own.reduce((n, o) => n + o.does.reduce((m, step) => m + ('agents' in step ? count(step.agents) : 0), 0), 0);
   if (agents.length < wanted) out.push(`${agents.length} of ${wanted} subagents were started`);
-  const of = (order: string) => sessions.filter((s) => s.prompts.some((p) => holds(p.text, order)));
+  const of = (order: string) => sessions.filter((s) => s.prompts.some((p) => p.order === order));
   if (id === 'start' && new Set(sessions.filter((s) => s.prompts.length).map((s) => s.sessionId)).size < CHATS.length) out.push('not all ten chats worked');
   if (id === 'levels' && Math.max(0, ...agents.map((a) => a.depth)) < 3) out.push('no subagent stood three levels deep');
   if (id === 'many' && !sessions.some((s) => s.calls.some((c) => appTool(c)?.tool === 'ask_many' && c.order === 'M1'))) out.push('ask_many was not used');
@@ -48,7 +46,7 @@ export function results(orders: Order[], truth: Truth, faults: Fault[], failed: 
     return {
       id,
       passed: mine ? 'NO' : why.length ? 'not done' : 'yes',
-      why: [...(mine ? [`${mine} faults`] : []), ...why],
+      why: [...(mine ? [`${mine} fault${mine > 1 ? 's' : ''}`] : []), ...why],
       turns: truth.sessions.flatMap((s) => s.prompts).filter((p) => p.order && own.has(p.order)).length,
       tokens: total(truth.sessions.flatMap((s) => s.spent.filter((x) => x.order && own.has(x.order)).map((x) => x.tokens))),
       seconds: time ? Math.round((time.to - time.from) / 1000) : 0,
@@ -71,7 +69,8 @@ export function caseTable(all: CaseResult[]): string {
   ]);
 }
 
-export const faultLine = (f: Fault): string => `${f.kind.toUpperCase()}: ${f.what}, chat "${f.chat}", ${f.at}${f.order ? `, order ${f.order}` : ''}\n    ${f.proof}`;
+export const localTime = (at: string): string => new Date(at).toLocaleString('sv');
+export const faultLine = (f: Fault): string => `${f.kind.toUpperCase()}: ${f.what}, chat "${f.chat}", ${localTime(f.at)}${f.order ? `, order ${f.order}` : ''}\n    ${f.proof}`;
 
 // The files that the CLIs keep of this run's chats. Nothing here removes them.
 export function leftOnDisk({ sessions }: Truth): string[] {

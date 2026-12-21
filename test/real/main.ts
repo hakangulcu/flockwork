@@ -7,16 +7,16 @@ import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { inTempFolder } from '../../src/engine/repos.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, AccountLimits, AppState } from '../../src/shared/protocol.js';
+import type { Account, AccountLimits, AppState, Chat } from '../../src/shared/protocol.js';
 import { openWindow, Seen, TestApp, WindowLink } from './app.js';
 import { Brake } from './brake.js';
-import { check, type Fault, type Truth } from './check.js';
+import { check, type Truth } from './check.js';
 import { answerTrust, makeFakeMac, type FakeMac } from './fake.js';
 import { claudeRoot, claudeSessions, geminiRoot, geminiSessions, startedIds, type FileSession } from './files.js';
 import { makeLimitedAccount } from './limit.js';
 import { CASES, CHATS, ordersOf, type Slot } from './plan.js';
-import { makeRepos, type Repo } from './repos.js';
-import { caseTable, faultLine, leftOnDisk, number, results, table, total } from './report.js';
+import { makeRepos } from './repos.js';
+import { caseTable, faultLine, leftOnDisk, localTime, number, results, table, total } from './report.js';
 import { messageOf, Runner } from './runner.js';
 
 const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 60] [--points 5]
@@ -97,13 +97,13 @@ export async function main(argv: string[]): Promise<number> {
     const rootOf = (a: Pick<Listed, 'provider' | 'configDir'>) => (a.provider === 'claude' ? claudeRoot(a.configDir, home) : geminiRoot(a.configDir, home));
     const accounts = await usable(link, seen, first, slots, rootOf);
     const models = { claude: cheapest(accounts.claude1, /haiku/i), gemini: cheapest(accounts.gemini, /helium/i) };
-    const orders = ordersOf({ claude: models.claude.id, gemini: models.gemini.effort ? `${models.gemini.id}-${models.gemini.effort}` : models.gemini.id }, !!mac);
+    const orders = ordersOf({ claude: models.claude.id, gemini: models.gemini.effort ? `${models.gemini.id}-${models.gemini.effort}` : models.gemini.id }, listed.gemini.configDir, !!mac);
     mac?.setOrders(orders);
     const real = [accounts.claude1, accounts.claude2, accounts.gemini];
     const turns = orders.filter((o) => o.by === 'user').reduce((n, o) => n + o.turns, 0);
     say(`${mac ? 'THE REAL TEST, WITH FAKE CLIS: no account and no quota' : 'THE REAL TEST: this uses the limits of your accounts'}
 
-Chats      ${CHATS.length}, and two in a terminal or by a command, in three new repositories without a remote: ${dir}/repos
+Chats      ${CHATS.length}, and three more in a terminal or by a command, in three new repositories without a remote: ${dir}/repos
 Models     ${models.claude.id} and ${models.gemini.id}, effort ${models.claude.effort ?? '-'} and ${models.gemini.effort ?? '-'}
 Accounts   ${real.map((a) => `${a.name}: ${CHATS.filter((c) => accounts[c.slot].id === a.id).length} chats, limits used now: ${shares(seen.limits.get(a.id))}`).join('\n           ')}
            ${accounts.limited.name}: 1 chat; it is made up, always at its limit, and talks to this script only
@@ -122,7 +122,7 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     const yes = await Promise.race([ask.question('Type yes to start: '), new Promise<string>((resolve) => ask.once('close', () => resolve('')))]);
     ask.close();
     if (yes.trim().toLowerCase() !== 'yes') {
-      say('\nNot started.');
+      say(`\nNot started. ${dir} can be removed.`);
       return 1;
     }
     say();
@@ -133,13 +133,16 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     const brake = new Brake(most, { turns: () => [...seen.turns.values()].reduce((a, b) => a + b, 0) + [...seen.chats.values()].filter((c) => !c.found && c.state === 'working').length, limits: (id) => seen.limits.get(id) }, new Map(real.map((a) => [a.id, a.name])));
     const began = new Map(real.map((a) => [a.id, shares(seen.limits.get(a.id))]));
     runner = new Runner({ app, link, seen, brake, orders, accounts, models, repos, env, home, say });
+    app.onLost = () => void runner?.lost(`${app.dataDir}/logs/real-test.log`);
     await runner.run();
 
     /* the check */
+    if (!app.ready) await app.startEngine();
     await settled(seen);
-    const window = await openWindow(app);
+    const own = (dir: string) => dir.startsWith(app.worktrees + path.sep) || Object.values(repos).some((r) => dir === r.path);
+    const window = await openWindow(app, (c) => own(c.cwd));
     const roots = new Map(Object.values(accounts).map((a) => [rootOf(a as Listed), a]));
-    const truth: Truth = { sessions: readSessions([...roots.keys()], repos, seen, app), accounts: roots };
+    const truth: Truth = { sessions: readSessions([...roots.keys()], Object.values(repos).map((r) => r.path), [...seen.chats.values()].filter((c) => own(c.cwd)), seen), accounts: roots, stopped: !!runner.halted };
     const faults = [...runner.faults, ...check(truth, seen, window, runner.sent)];
     stopUser();
     link.close();
@@ -148,17 +151,17 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     /* the report */
     const cases = results(orders, truth, faults, runner.failed, runner.times);
     const spent = real.map((a) => {
-      const own = truth.sessions.filter((s) => s.root === rootOf(a as Listed));
-      const t = total(own.flatMap((s) => s.spent.map((x) => x.tokens)));
-      const agents = own.reduce((n, s) => n + s.agents.length, 0);
-      return [a.name, number(own.filter((s) => s.prompts.length).length), number(own.flatMap((s) => s.prompts).length), number(agents), number(t.fresh), number(t.cached), number(t.out), `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}`];
+      const its = truth.sessions.filter((s) => s.root === rootOf(a as Listed));
+      const t = total(its.flatMap((s) => s.spent.map((x) => x.tokens)));
+      const agents = its.reduce((n, s) => n + s.agents.length, 0);
+      return [a.name, number(its.filter((s) => s.prompts.length).length), number(its.flatMap((s) => s.prompts).length), number(agents), number(t.fresh), number(t.cached), number(t.out), `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}`];
     });
     const left = leftOnDisk(truth).filter((f) => fs.existsSync(f) && !f.startsWith(dir + path.sep));
     const report = [
-      `Real test${mac ? ' with fake CLIs' : ''}, ${new Date().toISOString()}${runner.halted ? `\nIT WAS STOPPED. ${runner.halted}` : ''}`,
+      `Real test${mac ? ' with fake CLIs' : ''}, ${localTime(new Date().toISOString())} (local time)${runner.halted ? `\nIT WAS STOPPED. ${runner.halted}` : ''}`,
       caseTable(cases),
       table([['Account', 'Chats', 'Turns', 'Subagents', 'Tokens read', 'Read again', 'Written', 'Limits used'], ...spent]),
-      faults.length ? `${faults.length} FAULTS\n${faults.map(faultLine).join('\n')}` : 'No faults: the app showed what the files say.',
+      faults.length ? `FAULTS: ${faults.length}\n${faults.map(faultLine).join('\n')}` : 'No faults: the app showed what the files say.',
       `Left on this Mac. To remove it:\n${[...left, dir].map((f) => `rm -rf '${f}'`).join('\n')}`,
     ].join('\n\n');
     fs.writeFileSync(path.join(dir, 'report.txt'), `${report}\n`);
@@ -208,16 +211,14 @@ function cheapest(account: Account, name: RegExp): { id: string; effort: 'low' |
 
 // Nothing works any more, and what a command brought back has its place.
 async function settled(seen: Seen): Promise<void> {
-  const busy = () => [...seen.chats.values()].some((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state)) || [...seen.messages.values()].some((m) => m.kind === 'ask' && m.status === 'delivered');
+  const busy = () => [...seen.chats.values()].some((c) => !c.found && ['working', 'starting', 'waiting_for_chat'].includes(c.state)) || [...seen.messages.values()].some((m) => m.kind === 'ask' && m.status === 'delivered');
   for (let i = 0; i < 100 && busy(); i++) await nap(200);
   await nap(2_000);
 }
 
 // The sessions of this run: Claude's by the folders it worked in; agy's by what the window and the commands' output name.
-function readSessions(roots: string[], repos: Record<string, Repo>, seen: Seen, app: TestApp): FileSession[] {
-  const own = (dir: string) => dir.startsWith(app.worktrees + path.sep) || Object.values(repos).some((r) => dir === r.path);
-  const chats = [...seen.chats.values()].filter((c) => own(c.cwd));
-  const folders = [...new Set([...Object.values(repos).map((r) => r.path), ...chats.map((c) => c.cwd)])];
+function readSessions(roots: string[], repos: string[], chats: Chat[], seen: Seen): FileSession[] {
+  const folders = [...new Set([...repos, ...chats.map((c) => c.cwd)])];
   const claude = roots.filter((r) => !r.endsWith('antigravity-cli'));
   const sessions = claude.flatMap((r) => claudeSessions(r, folders, claude));
   const ids = [...chats.flatMap((c) => (seen.sessions.get(c.id) ?? []).map((s) => s.sessionId)), ...startedIds(sessions)];

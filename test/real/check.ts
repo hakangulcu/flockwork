@@ -23,6 +23,7 @@ export interface Sent {
 export interface Truth {
   sessions: FileSession[];
   accounts: ReadonlyMap<string, { id: Id; name: string }>; // by the root of its files
+  stopped: boolean; // by the brake or the user: then what has no answer yet gets none
 }
 
 const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
@@ -77,7 +78,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       if (chat.parentId !== (parent ?? null)) {
         add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, the files under ${parent ? `"${nameOf(parent)}", whose command started it` : 'nobody'}. ${proof}`);
       }
-      const fits = s.end === 'limit' ? chat.state === 'account_limit' : RESTS.includes(chat.state) || (s.end === 'cut' && ['crashed', 'stopped'].includes(chat.state));
+      const fits = chat.stoppedAt && chat.state === 'stopped' ? true : s.end === 'limit' ? chat.state === 'account_limit' : RESTS.includes(chat.state) || (s.end === 'cut' && ['crashed', 'stopped'].includes(chat.state));
       if (!fits) add('wrong state', 'chat', chat.name, lastOf(s)!.at, lastOf(s)!.order, `the map says "${chat.state}", the file ends with ${s.end === 'answer' ? 'its answer' : s.end === 'limit' ? 'the limit' : 'a turn that was cut'}: ${s.file}`);
       if (chat.found && (chat.openElsewhere || !chat.closedAt)) add('wrong state', 'chat', chat.name, lastOf(s)!.at, lastOf(s)!.order, 'the map says that it is still open, and its process has ended');
     }
@@ -117,12 +118,15 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     const prompts = own.flatMap((s) => (s.end === 'limit' ? s.prompts.slice(0, -1) : s.prompts)).filter((p) => holds(p.text, text));
     return { turns: prompts.filter((p) => !holds(p.text, IN_TURN)).length, any: prompts.length > 0 || own.some((s) => s.calls.some((c) => holds(c.result, text))) };
   };
+  // Did an answer come back: as what a call returned, or as a message of the app's?
+  const given = (id: Id, call: Call, text: string): boolean =>
+    sessionsOf(id).some((s) => s.calls.some((c) => c.at >= call.at && holds(c.result, text)) || s.prompts.some((p) => p.text.includes('[Answer to your ask') && holds(p.text, text)));
   const said = (id: Id, text: string): boolean => sessionsOf(id).some((s) => s.words.some((w) => holds(w.text, text)) || s.calls.some((c) => messagesIn(c).some((m) => squash(m.text) === squash(text))));
   const answered = (m: Message, order: string | null) => {
     const what = `ask "${short(m.text)}"`;
     const answers = window.messages.filter((x) => x.kind === 'answer' && x.replyTo === m.id);
     for (const x of answers) known.add(x.id);
-    if (m.status !== 'answered' || !answers.length) return add('unanswered', what, nameOf(m.from), m.at, order, `asked "${nameOf(m.to)}", message ${m.id} is "${m.status}"${m.statusReason ? ` (${m.statusReason})` : ''} with ${answers.length} answers`);
+    if (m.status !== 'answered' || !answers.length) return truth.stopped ? undefined : add('unanswered', what, nameOf(m.from), m.at, order, `asked "${nameOf(m.to)}", message ${m.id} is "${m.status}"${m.statusReason ? ` (${m.statusReason})` : ''} with ${answers.length} answers`);
     if (answers.length > 1) add('doubled', `answer to ${what}`, nameOf(m.to), answers[1]!.at, order, `${answers.length} answers: ${answers.map((x) => x.id).join(', ')}`);
     const [answer] = answers;
     if (!said(m.to, answer!.text)) add('not in the files', `answer to ${what}`, nameOf(m.to), answer!.at, order, `the map says "${short(answer!.text)}", and its files have no such words`);
@@ -147,7 +151,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       }
       for (const m of kept.filter((x) => x.kind === 'ask')) {
         const answer = answered(m, call.order);
-        if (answer && !reached(id, answer.text).any) add('missing', `answer "${short(answer.text)}"`, nameOf(id), answer.at, call.order, `"${to}" gave it, and the files of "${nameOf(id)}" do not have it`);
+        if (answer && !given(id, call, answer.text)) add('missing', `answer "${short(answer.text)}"`, nameOf(id), answer.at, call.order, `"${to}" gave it, and the files of "${nameOf(id)}" do not have it`);
       }
     }
     // A chat that a command started: its prompt is an ask of the chat that ran the command.
@@ -167,7 +171,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     if (!ours.has(m.from) && !ours.has(m.to)) continue;
     const order = sent.findLast((x) => x.at <= m.at)?.order.id ?? null;
     if (['ask', 'answer', 'tell'].includes(m.kind) && !known.has(m.id)) add('not in the files', `message "${short(m.text)}"`, nameOf(m.from), m.at, order, `the map has ${m.kind} ${m.id} to "${nameOf(m.to)}", and no file has it`);
-    if (m.status === 'queued') add('unanswered', `message "${short(m.text)}"`, nameOf(m.to), m.at, order, `it still waits for "${nameOf(m.to)}": ${m.id}`);
+    if (m.from !== 'app' && m.status === 'queued' && !truth.stopped) add('unanswered', `message "${short(m.text)}"`, nameOf(m.to), m.at, order, `it still waits for "${nameOf(m.to)}": ${m.id}`);
   }
 
   /* the user's orders: got once, followed to the last word */
@@ -177,16 +181,16 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     const { turns } = reached(chatId, order.text);
     const rows = window.transcripts.get(chatId) ?? [];
     const shown = rows.filter(({ item }) => item.type === 'user_text' && holds(item.text, order.text));
-    if (!turns) add('missing', what, nameOf(chatId), at, order.id, `it went out, and no file of the chat has it: ${own.map((s) => s.file).join(', ') || 'it has none'}`);
+    if (!turns && !truth.stopped) add('missing', what, nameOf(chatId), at, order.id, `it went out, and no file of the chat has it: ${own.map((s) => s.file).join(', ') || 'it has none'}`);
     if (turns > 1) add('doubled', what, nameOf(chatId), at, order.id, `the chat got it ${turns} times: ${own.map((s) => s.file).join(', ')}`);
     if (turns && shown.length !== 1) add(shown.length ? 'doubled' : 'missing', what, nameOf(chatId), at, order.id, `its files have it, and the window shows it ${shown.length} times`);
     if (!turns || order.cut) continue;
     const words = own.flatMap((s) => s.words).filter((w) => w.order === order.id);
     const last = words.at(-1);
-    if (!last) add('unanswered', what, nameOf(chatId), at, order.id, `no word after it in ${own.map((s) => s.file).join(', ')}`);
+    if (!last && !truth.stopped) add('unanswered', what, nameOf(chatId), at, order.id, `no word after it in ${own.map((s) => s.file).join(', ')}`);
     const answer = last && rows.find(({ seq, item }) => seq > (shown[0]?.seq ?? 0) && item.type === 'assistant_text' && holds(item.text, last.text));
     if (last && !answer) add('missing', `answer to ${what}`, nameOf(chatId), last.at, order.id, `the file has "${short(last.text)}", and the window does not show it`);
-    if (answer && !rows.some(({ seq, item }) => seq > answer.seq && item.type === 'turn_end')) add('wrong state', `end of ${what}`, nameOf(chatId), last.at, order.id, 'the window shows the answer, and no end of the turn');
+    if (answer && !truth.stopped && !rows.some(({ seq, item }) => seq > answer.seq && item.type === 'turn_end')) add('wrong state', `end of ${what}`, nameOf(chatId), last.at, order.id, 'the window shows the answer, and no end of the turn');
   }
 
   /* the trail: each tool that a chat used is in its window once */

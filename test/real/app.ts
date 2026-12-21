@@ -23,6 +23,7 @@ export class TestApp {
   engine: ChildProcess | null = null;
   ready: EngineReady | null = null;
   url = '';
+  onLost = () => {}; // the engine ended, and nobody told it to
   private server: Server | null = null;
 
   constructor(
@@ -56,6 +57,7 @@ export class TestApp {
     const log = fs.openSync(path.join(this.dataDir, 'logs', 'real-test.log'), 'a');
     const engine = spawn(process.execPath, [path.join(DIST, 'engine/main.js')], {
       cwd: this.dataDir,
+      detached: true, // Ctrl+C is for the script, which then stops the chats and still checks
       stdio: ['pipe', 'pipe', log], // it ends when this process ends, however that happens
       env: { ...this.env, ORCHESTRATOR_DATA_DIR: this.dataDir, ORCHESTRATOR_WORKTREES_DIR: this.worktrees, ORCHESTRATOR_ALLOWED_ORIGINS: this.url },
     });
@@ -64,6 +66,11 @@ export class TestApp {
     this.ready = await new Promise<EngineReady>((resolve, reject) => {
       engine.once('exit', () => reject(new Error(`The engine did not start: see ${this.dataDir}/logs/real-test.log`)));
       readline.createInterface({ input: engine.stdout! }).once('line', (line) => resolve(JSON.parse(line) as EngineReady));
+    });
+    engine.once('exit', () => {
+      if (!this.ready || this.engine !== engine) return;
+      this.ready = null;
+      this.onLost();
     });
   }
 
@@ -151,7 +158,7 @@ export class Seen {
 export class WindowLink {
   private socket: WebSocket | null = null;
   private count = 0;
-  private readonly open = new Map<string, (e: EngineEvent & { type: 'reply' }) => void>();
+  private readonly open = new Map<string, (e: Pick<EngineEvent & { type: 'reply'; ok: false }, 'ok' | 'error'> | { ok: true; data: unknown }) => void>();
   private readonly listeners = new Set<(e: EngineEvent) => void>();
 
   constructor(private readonly app: TestApp) {}
@@ -167,6 +174,9 @@ export class WindowLink {
     this.socket = socket;
     return new Promise((resolve, reject) => {
       socket.once('error', reject);
+      socket.on('close', () => {
+        for (const answer of this.open.values()) answer({ ok: false, error: 'the engine has gone' });
+      });
       socket.on('message', (data) => {
         const e = JSON.parse(String(data)) as EngineEvent;
         if (e.type === 'reply') return this.open.get(e.id)?.(e);
@@ -186,7 +196,8 @@ export class WindowLink {
         if (e.ok) resolve(e.data as T);
         else reject(new Error(`${command.type}: ${e.error}`));
       });
-      this.socket!.send(JSON.stringify({ id, ...command }));
+      if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ id, ...command }));
+      else this.open.get(id)!({ ok: false, error: 'the engine has gone' });
     });
   }
 
@@ -195,13 +206,13 @@ export class WindowLink {
   }
 }
 
-// What a window that opens now gets: the state, every message and every chat's transcript.
+// What a window that opens now gets: the state, every message, and the transcripts of the chats that `ours` names.
 export interface WindowView {
   state: AppState;
   messages: Message[];
   transcripts: Map<Id, TranscriptEvent[]>;
 }
-export async function openWindow(app: TestApp): Promise<WindowView> {
+export async function openWindow(app: TestApp, ours: (chat: Chat) => boolean): Promise<WindowView> {
   const link = new WindowLink(app);
   const state = await link.connect();
   try {
@@ -213,7 +224,7 @@ export async function openWindow(app: TestApp): Promise<WindowView> {
       left -= older.length;
     }
     const transcripts = new Map<Id, TranscriptEvent[]>();
-    for (const c of state.chats) {
+    for (const c of state.chats.filter(ours)) {
       const rows: TranscriptEvent[] = [];
       for (;;) {
         const more = await link.send<TranscriptEvent[]>({ type: 'get_transcript', chatId: c.id, afterSeq: rows.at(-1)?.seq ?? 0 });

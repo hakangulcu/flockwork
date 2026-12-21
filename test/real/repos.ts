@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Order, RepoKey } from './plan.js';
+import { ORDER_FILE, type Order, type RepoKey } from './plan.js';
 
 const lib: Record<string, string> = {
   add: 'export const add = (a, b) => a + b;\n',
@@ -49,10 +49,10 @@ export interface Repo {
 }
 
 export function makeRepos(dir: string, orders: Order[]): Record<RepoKey, Repo> {
-  const passedOn = Object.fromEntries(orders.filter((o) => o.by === 'chat').map((o) => [`orders/${o.id}.md`, `${o.text}\n`]));
+  const asked = orders.find((o) => o.file)!;
   const make = (key: RepoKey): Repo => {
     const at = path.join(dir, key);
-    for (const [file, text] of Object.entries({ ...CONTENT[key].files, 'wait.mjs': WAITS, ...passedOn })) {
+    for (const [file, text] of Object.entries({ ...CONTENT[key].files, 'wait.mjs': WAITS, ...(key === 'tool' ? { [ORDER_FILE]: asked.file! } : {}) })) {
       fs.mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
       fs.writeFileSync(path.join(at, file), text);
     }

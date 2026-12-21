@@ -13,7 +13,7 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function ordersOf(scenario) {
   const orders = scenario.orders ? JSON.parse(fs.readFileSync(scenario.orders, 'utf8')) : {};
-  return (text) => orders[[...String(text).matchAll(/\bOrder ([A-Z]\d+)\b/g)].map((m) => m[1]).find((id) => orders[id])];
+  return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]]; // in the middle of a line, a note or another order quotes one
 }
 
 // cli: { tool(name, input): the text of the app's tool, agents(jobs), command(line), write(file, text) }

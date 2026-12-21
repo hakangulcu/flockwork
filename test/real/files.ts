@@ -44,7 +44,8 @@ export interface FileSession {
   spent: { order: string | null; agent: boolean; tokens: Tokens }[]; // one per reply of the model
 }
 
-const idIn = (text: string): string | null => /\bOrder ([A-Z]\d+)\b/.exec(text)?.[1] ?? null;
+// An order begins a line. In the middle of one, a note of the app's or another order quotes it.
+const idIn = (text: string): string | null => /^Order ([A-Z]\d+)\./m.exec(text)?.[1] ?? null;
 const lines = (file: string): Json[] =>
   (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').flatMap((l) => {
     try {

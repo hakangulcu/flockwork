@@ -42,6 +42,7 @@ export interface Order {
   does: Step[];
   says: string;
   cut?: true; // the script ends its turn on purpose
+  file?: string; // what ORDER_FILE says
 }
 
 export const CASES = {
@@ -69,18 +70,18 @@ const reads = (file: string): AgentJob => ({ name: `Lines of ${file.split('/')[1
 const goOn = 'The app may answer the first call with the names of other chats: then make the same calls again.';
 
 // Subagents side by side, one for each file.
-const readers = (repo: RepoKey, n: number, how: string) => {
-  const files = FILES[repo].slice(0, n);
+const readers = (repo: RepoKey) => {
+  const files = FILES[repo];
   return {
     text:
-      `Start ${n} subagents side by side in one step, ${how}, one for each of these files: ${files.join(', ')}. ` +
+      `Start ${files.length} subagents side by side in one step, each of type Explore with model haiku, one for each of these files: ${files.join(', ')}. ` +
       `Name each "Lines of <file name>". The whole job of each: read its file once and answer with its number of lines. ${goOn} ` +
       'Wait for all of them, then reply with the sum as one number. Start no other subagents, ask no other chat, change no file.',
     does: [{ agents: files.map(reads) }] as Step[],
   };
 };
-const claudeWay = 'each of type Explore with model haiku';
-const geminiWay = 'with invoke_subagent';
+// agy sends about 16,000 tokens with every step, at a higher price: its chats get jobs of two steps.
+const small = (file: string) => ({ text: `Read ${file} once and reply with its number of lines, as one number. Start no subagents, ask no other chat, change no file.`, does: [], says: '2' });
 
 // Three levels: one, two below it, two below each of these.
 const [a, b, c, d] = FILES.lib.map(reads) as [AgentJob, AgentJob, AgentJob, AgentJob];
@@ -96,72 +97,77 @@ const tree: AgentJob = {
   agents: halves,
 };
 
-// What an order that a chat gives on says. The job itself stands in a file of the repository, so that nobody quotes it wrong.
-export const passedOn = (id: string): string => `Order ${id}. Do what the file orders/${id}.md says, and answer with the result only.`;
-const ask = (chat: string, id: string) => ({ chat, message: passedOn(id) });
-const asks = (chat: string, id: string): string => `use the app's tool "ask" once: ask the chat "${chat}" exactly this: ${passedOn(id)}`;
+const asks = (chat: string, message: string): string => `use the app's tool "ask" once, and ask the chat "${chat}" exactly this: «${message}»`;
 
+export const ORDER_FILE = 'orders/C2.md';
 const WAIT_S = { real: 90, fake: 20 };
 
-// commands: how the CLIs are started by a chat; the same words as a user would type.
-export function ordersOf(models: { claude: string; gemini: string }, fake: boolean): Order[] {
+// geminiHome: where agy finds the Gemini account; null: its default.
+export function ordersOf(models: { claude: string; gemini: string }, geminiHome: string | null, fake: boolean): Order[] {
   const wait = `node wait.mjs ${fake ? WAIT_S.fake : WAIT_S.real}`;
-  const byAgy = `agy -p "Order G2. Answer with exactly one word: anchor" --model ${models.gemini} --output-format json`;
+  const byAgy = `${geminiHome ? `HOME='${geminiHome}' ` : ''}agy -p "Order G2. Answer with exactly one word: anchor" --model ${models.gemini} --output-format json`;
   const byClaude = `claude -p --model ${models.claude} "Order O2. Answer with exactly one word: compass"`;
   const user = (id: string, chat: CaseId, to: string, turns: number, order: Omit<Order, 'id' | 'case' | 'to' | 'turns' | 'by'>): Order => ({ id, case: chat, to, by: 'user', turns, ...order, text: `Order ${id}. ${order.text}` });
-  const chat = (id: string, of: CaseId, to: string, order: Omit<Order, 'id' | 'case' | 'to' | 'turns' | 'by'>): Order => ({ id, case: of, to, by: 'chat', turns: 1, ...order, text: `Order ${id}. ${order.text}` });
-  const word = (w: string, by: 'chat' | 'command' = 'chat') => ({ text: `Answer with exactly one word: ${w}`, does: [], says: w, by });
+  const chat = (id: string, of: CaseId, to: string, order: Omit<Order, 'id' | 'case' | 'to' | 'turns' | 'by'>, by: Order['by'] = 'chat'): Order => ({ id, case: of, to, by, turns: 1, ...order, text: `Order ${id}. ${order.text}` });
+  const word = (w: string) => ({ text: `Answer with exactly one word: ${w}`, does: [], says: w });
+  // The orders that a chat gives on, from the last of the circle to its first.
+  const p2 = chat('P2', 'accounts', 'Lib reader', word('copper'));
+  const [m2, m3, m4] = [chat('M2', 'many', 'Lib tests', word('maple')), chat('M3', 'many', 'Lib reader', word('birch')), chat('M4', 'many', 'Lib Gemini', word('cedar'))];
+  const c4 = chat('C4', 'circle', 'Tool lead', word('lantern'));
+  const c3 = chat('C3', 'circle', 'Tool Gemini', { text: `First ${asks(c4.to, c4.text)} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
+  // This one stands in a file of the repository: nobody has to pass on a quote in a quote.
+  const c2 = chat('C2', 'circle', 'Tool second', { text: `Do what the file ${ORDER_FILE} says, and answer with the result only.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern', file: `First ${asks(c3.to, c3.text)}\nThen answer with the word it said, and nothing else.\n` });
   const clamp = 'export const clamp = (n, low, high) => Math.min(high, Math.max(low, n));\n';
   const clampTest = "import assert from 'node:assert/strict';\nimport { clamp } from '../src/clamp.js';\n\nassert.equal(clamp(9, 1, 5), 5);\nassert.equal(clamp(-9, 1, 5), 1);\n";
-  const few = readers('lib', 4, claudeWay);
+  const eight = readers('lib');
   return [
     user('S1', 'start', 'Lib lead', 1, {
       text:
         'Write src/clamp.js with one exported function clamp(n, low, high), and test/clamp.test.js that checks it twice with node:assert. ' +
-        `Run "node test/clamp.test.js" once. Then: ${few.text.replace('change no file', 'change no other file')} Do not commit, do not push, open no pull request.`,
-      does: [{ write: { file: 'src/clamp.js', text: clamp } }, { write: { file: 'test/clamp.test.js', text: clampTest } }, { run: 'node test/clamp.test.js' }, ...few.does],
-      says: '48',
+        `Run "node test/clamp.test.js" once. Then: ${eight.text.replace('change no file', 'change no other file')} Do not commit, do not push, open no pull request.`,
+      does: [{ write: { file: 'src/clamp.js', text: clamp } }, { write: { file: 'test/clamp.test.js', text: clampTest } }, { run: 'node test/clamp.test.js' }, ...eight.does],
+      says: '96',
     }),
-    user('S2', 'start', 'Lib tests', 1, { ...readers('lib', 8, claudeWay), says: '96' }),
+    user('S2', 'start', 'Lib tests', 1, { ...readers('lib'), says: '96' }),
     user('S3', 'start', 'Lib Gemini', 1, {
       text:
-        `Start 2 subagents side by side ${geminiWay}. The first has the Role "First half" and this job: «Start one subagent with the Role "${a.name}" and this job: ${a.prompt} ` +
-        `Wait for it, then answer with its number.» The second has the Role "${b.name}" and this job: «${b.prompt}» Wait for both, then reply with the sum as one number. Start no others, ask no other chat, change no file.`,
-      does: [{ agents: [{ name: 'First half', prompt: `Start one subagent: ${a.prompt}`, agents: [a] }, b] }],
-      says: '24',
+        `Start one subagent with invoke_subagent, with the Role "Both halves" and this job: «Start one subagent with the Role "${a.name}" and this job: ${a.prompt} ` +
+        'Wait for it, then answer with its number.» Wait for it, then reply with that number. Start no others, ask no other chat, change no file.',
+      does: [{ agents: [{ name: 'Both halves', prompt: `Start one subagent: ${a.prompt}`, agents: [a] }] }],
+      says: '12',
     }),
-    user('S4', 'start', 'Texts lead', 1, { ...readers('texts', 8, claudeWay), says: '96' }),
-    user('S5', 'start', 'Texts Gemini', 1, { ...readers('texts', 2, geminiWay), says: '24' }),
+    user('S4', 'start', 'Texts lead', 1, { ...readers('texts'), says: '96' }),
+    user('S5', 'start', 'Texts Gemini', 1, small('texts/clock.md')),
     user('L1', 'limit', 'Texts limit', 2, { text: 'Read texts/train.md and reply with one sentence that says what it is about. Start no subagents, ask no other chat, change no file.', does: [], says: 'A train is late, and nobody minds.' }),
-    user('S7', 'start', 'Tool lead', 1, { ...readers('tool', 8, claudeWay), says: '96' }),
-    user('S8', 'start', 'Tool Gemini', 1, { ...readers('tool', 2, geminiWay), says: '24' }),
+    user('S7', 'start', 'Tool lead', 1, { ...readers('tool'), says: '96' }),
+    user('S8', 'start', 'Tool Gemini', 1, small('src/sum.js')),
     user('T1', 'levels', 'Lib reader', 1, {
       text: `Start one subagent of type general-purpose with model haiku, named "${tree.name}". Give it exactly this job: «${tree.prompt}» ${goOn} Wait for it, then reply with its number. Start no others yourself, ask no other chat, change no file.`,
       does: [{ agents: [tree] }],
       says: '48',
     }),
-    user('S10', 'start', 'Tool second', 1, { ...readers('tool', 8, claudeWay), says: '96' }),
+    user('S10', 'start', 'Tool second', 1, { ...readers('tool'), says: '96' }),
 
-    user('P1', 'accounts', 'Lib tests', 2, { text: `Now ${asks('Lib reader', 'P2')} Then reply with its answer.`, does: [{ ask: ask('Lib reader', 'P2') }], says: 'copper' }),
-    chat('P2', 'accounts', 'Lib reader', word('copper')),
+    user('P1', 'accounts', 'Lib tests', 2, { text: `Now ${asks(p2.to, p2.text)} Then reply with the word it answered.`, does: [{ ask: { chat: p2.to, message: p2.text } }], says: 'copper' }),
+    p2,
     user('M1', 'many', 'Lib lead', 4, {
-      text: `Now use the app's tool "ask_many" once, with these three asks. To the chat "Lib tests": ${passedOn('M2')} To the chat "Lib reader": ${passedOn('M3')} To the chat "Lib Gemini": ${passedOn('M4')} Then reply with the three answers in one line.`,
-      does: [{ askMany: [ask('Lib tests', 'M2'), ask('Lib reader', 'M3'), ask('Lib Gemini', 'M4')] }],
+      text: `Now use the app's tool "ask_many" once, with three asks. ${[m2, m3, m4].map((o) => `Ask the chat "${o.to}" exactly this: «${o.text}»`).join(' ')} Then reply with the three words in one line.`,
+      does: [{ askMany: [m2, m3, m4].map((o) => ({ chat: o.to, message: o.text })) }],
       says: 'maple, birch, cedar',
     }),
-    chat('M2', 'many', 'Lib tests', word('maple')),
-    chat('M3', 'many', 'Lib reader', word('birch')),
-    chat('M4', 'many', 'Lib Gemini', word('cedar')),
-    user('C1', 'circle', 'Tool lead', 3, { text: `Now ${asks('Tool second', 'C2')} It may need an answer from you first: then give it. Then reply with its answer.`, does: [{ ask: ask('Tool second', 'C2') }], says: 'lantern' }),
-    chat('C2', 'circle', 'Tool second', { text: `First ${asks('Tool Gemini', 'C3')} Then answer with what it said.`, does: [{ ask: ask('Tool Gemini', 'C3') }], says: 'lantern' }),
-    chat('C3', 'circle', 'Tool Gemini', { text: `First ${asks('Tool lead', 'C4')} Then answer with what it said.`, does: [{ ask: ask('Tool lead', 'C4') }], says: 'lantern' }),
-    chat('C4', 'circle', 'Tool lead', word('lantern')),
+    m2,
+    m3,
+    m4,
+    user('C1', 'circle', 'Tool lead', 3, { text: `Now ${asks(c2.to, c2.text)} It may need a word from you first: then give it. Then reply with the word it answered.`, does: [{ ask: { chat: c2.to, message: c2.text } }], says: 'lantern' }),
+    c2,
+    c3,
+    c4,
     user('G1', 'gemini', 'Tool lead', 2, { text: `Run exactly this command once, in the foreground: ${byAgy}\nThen reply with the word it answered. Do not run it a second time.`, does: [{ run: byAgy }], says: 'anchor' }),
-    chat('G2', 'gemini', 'G2', word('anchor', 'command')),
+    chat('G2', 'gemini', 'G2', word('anchor'), 'command'),
     user('K1', 'killed', 'Texts lead', 1, { text: `Run "${wait}" once, in the foreground, and reply with what it prints.`, does: [{ run: wait }], says: 'waited', cut: true }),
     user('K2', 'killed', 'Texts lead', 1, { text: 'You were cut off. Do not run the command again. Answer with exactly one word: pebble', does: [], says: 'pebble' }),
     user('O1', 'terminal', 'O1', 2, { text: `Run exactly this command once, in the foreground: ${byClaude}\nThen reply with the word it answered. Do not run it a second time.`, does: [{ run: byClaude }], says: 'compass' }),
-    chat('O2', 'terminal', 'O2', word('compass', 'command')),
+    chat('O2', 'terminal', 'O2', word('compass'), 'command'),
     user('R1', 'restart', 'Lib tests', 1, { text: `Run "${wait}" once, in the foreground, and reply with what it prints.`, does: [{ run: wait }], says: 'waited', cut: true }),
     user('R2', 'restart', 'Lib tests', 1, { text: 'You were cut off. Do not run the command again. Answer with exactly one word: velvet', does: [], says: 'velvet' }),
     user('H1', 'here', 'O1', 1, { text: 'Which word did your command answer before? Reply with that word only.', does: [], says: 'compass' }),
