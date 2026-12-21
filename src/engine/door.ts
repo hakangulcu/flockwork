@@ -115,7 +115,7 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
   })) as Project;
 }
 
-// What names an account in a terminal: CLAUDE_CONFIG_DIR, or the HOME agy runs with.
+// What names an account in a terminal: Claude's config folder, or the HOME agy runs with.
 const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
 
 // The text of the file at placesPath.
@@ -146,7 +146,7 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
   if (named) return { account: named, note: '' };
   const main = mine.find((a) => !a.configDir);
   if (!main) throw new Error(`The app has no main ${cli} account. Name one with --account; Setup shows their names.`);
-  return { account: main, note: dir && provider === 'claude' ? ' (CLAUDE_CONFIG_DIR is the folder of no account of the app)' : '' };
+  return { account: main, note: dir ? ` (the folder ${start.cli} would use here is of no account of the app)` : '' };
 }
 
 function modelFor(account: Account, start: OrchStart, defaults: { model: string | null; effort: Effort | null }): { model: string; effort: Effort | null } {

@@ -1,8 +1,22 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { addLines, linesFor, lookAtLines, removeLines, type ShellPlace } from './shell-lines.js';
+
+// A disk that is full once, in the middle of a write to a file that is there.
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock('node:fs', async (real) => {
+  const fs = await real<typeof import('node:fs')>();
+  const writeSync = (fd: number, bytes: Buffer, from: number, length: number, at: number) => {
+    if (!disk.full) return fs.writeSync(fd, bytes, from, length, at);
+    disk.full = false;
+    fs.writeSync(fd, bytes, from, Math.floor(length / 2), at);
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  };
+  return { ...fs, writeSync };
+});
 
 let home: string;
 let place: ShellPlace;
@@ -24,11 +38,12 @@ it.each([
 ])('adds the lines it showed and takes out only them, from a file with %s', async (_, before) => {
   writeFileSync(file, before);
   chmodSync(file, 0o640);
-  expect(await lookAtLines(place, true)).toMatchObject({ file, state: 'none', problem: null, lines: linesFor(place.orch) });
-  expect(await add()).toMatchObject({ state: 'added' });
+  const { lines, ...shown } = await lookAtLines(place, true);
+  expect(shown).toMatchObject({ file, state: 'none', problem: null });
+  expect(await add()).toMatchObject({ state: 'added', lines });
   const added = readFileSync(file);
   expect(added.subarray(0, before.length)).toEqual(Buffer.from(before));
-  expect(added.toString()).toContain(linesFor(place.orch));
+  expect(added.toString().endsWith(lines)).toBe(true);
   expect(await add()).toMatchObject({ state: 'added' }); // a second time changes nothing
   expect(readFileSync(file)).toEqual(added);
   expect(await removeLines(place)).toMatchObject({ state: 'none' });
@@ -62,21 +77,16 @@ it('writes nothing to a file that changed since the preview, and shows the new o
   expect(readFileSync(file, 'utf8')).toBe("a=1\nalias claude='claude --x'\n");
 });
 
-it('keeps what was written around the lines, renews old ones in their place, and leaves broken ones alone', async () => {
+it('keeps what was written around the lines, and renews old ones in their place', async () => {
   writeFileSync(file, 'a=1');
   await add();
   writeFileSync(file, `${readFileSync(file, 'utf8')}b=2\n`);
   place.orch = path.join(home, 'orch');
   expect((await lookAtLines(place)).state).toBe('outdated');
   expect((await add()).state).toBe('added');
-  expect(readFileSync(file, 'utf8')).toBe(`a=1\n${linesFor(place.orch)}b=2\n`);
+  expect(readFileSync(file, 'utf8')).toMatch(/^a=1\n# >>> [\s\S]* <<<\nb=2\n$/);
   await removeLines(place);
   expect(readFileSync(file, 'utf8')).toBe('a=1\nb=2\n');
-  const broken = linesFor(place.orch).split('\n').slice(0, -3).join('\n');
-  writeFileSync(file, broken);
-  expect((await add()).problem).toContain('by hand');
-  await removeLines(place);
-  expect(readFileSync(file, 'utf8')).toBe(broken);
 });
 
 it('finds a name the shell has already, also in a file that its file reads', async () => {
@@ -95,4 +105,79 @@ it('takes the file bash reads in a new terminal window, and none for another she
   expect(existsSync(path.join(home, '.bash_profile'))).toBe(false);
   place.shell = '/opt/homebrew/bin/fish';
   expect(await lookAtLines(place, true)).toMatchObject({ file: null, problem: expect.stringContaining('fish') });
+});
+
+const block = () => linesFor(place.orch);
+it.each<[string, () => string, string | null]>([
+  ['commented out', () => block().replace(/^(?=.)/gm, '# '), 'line 2 to'],
+  ['edited', () => block().replace('-t 0', '-t 1'), 'line 2 to'],
+  ['doubled', () => block() + block(), 'line 2 to'],
+  ['without its end', () => block().split('\n').slice(0, -4).join('\n') + '\n', 'line 2 to'],
+  ['without its markers', () => block().split('\n').slice(1, -2).join('\n') + '\n', 'line'],
+  ['with Windows line breaks', () => block().replaceAll('\n', '\r\n'), 'line 2 to'],
+  ['whose end goes on with a command', () => block().trimEnd() + '; export B=2\n', 'line 2 to'],
+])('touches no block that is not as it wrote it: %s', async (_, text, where) => {
+  const whole = `a=1\n${text()}c=3\n`;
+  writeFileSync(file, whole);
+  const now = await lookAtLines(place, true);
+  expect(now).toMatchObject({ state: 'broken', problem: expect.stringContaining(where!) });
+  expect((await addLines(place, now.stamp)).state).toBe('broken');
+  expect((await removeLines(place)).state).toBe('broken');
+  expect(readFileSync(file, 'utf8')).toBe(whole);
+});
+
+it('takes a line of the user that only names a marker for what it is', async () => {
+  const [start] = block().split('\n');
+  writeFileSync(file, `a=1\n`);
+  await add();
+  const mine = `echo "${start}"; export B=2\n`;
+  writeFileSync(file, mine + readFileSync(file, 'utf8') + mine);
+  expect((await removeLines(place)).state).toBe('broken'); // there is still something of ours, for all the app knows
+  expect(readFileSync(file, 'utf8')).toBe(`${mine}a=1\n${mine}`);
+});
+
+it("keeps the user's line break above the lines, whatever became of the file since", async () => {
+  writeFileSync(file, 'a=1\n\n');
+  await add();
+  writeFileSync(file, readFileSync(file, 'utf8').replace('a=1\n\n', 'a=1\n'));
+  await removeLines(place);
+  expect(readFileSync(file, 'utf8')).toBe('a=1\n');
+  writeFileSync(file, 'a=1');
+  await add();
+  writeFileSync(file, readFileSync(file, 'utf8').replace('a=1\n', 'a=1\nb=2\n'));
+  await removeLines(place);
+  expect(readFileSync(file, 'utf8')).toBe('a=1\nb=2\n');
+});
+
+it('keeps the file itself: its links, its attributes, its number', async () => {
+  writeFileSync(file, 'a=1\n');
+  const twin = path.join(home, 'twin');
+  linkSync(file, twin);
+  execFileSync('/usr/bin/xattr', ['-w', 'my.note', 'mine', file]);
+  const { ino } = statSync(file);
+  await add();
+  expect(readFileSync(twin, 'utf8')).toContain('function claude');
+  await removeLines(place);
+  expect(readFileSync(twin, 'utf8')).toBe('a=1\n');
+  expect(statSync(file).ino).toBe(ino);
+  expect(execFileSync('/usr/bin/xattr', ['-p', 'my.note', file], { encoding: 'utf8' })).toBe('mine\n');
+});
+
+it('puts everything back when a write breaks off, and leaves nothing behind', async () => {
+  writeFileSync(file, 'a=1\n');
+  const { stamp } = await lookAtLines(place, true);
+  disk.full = true;
+  await expect(addLines(place, stamp)).rejects.toThrow(/could not .*as it was/);
+  expect(readFileSync(file, 'utf8')).toBe('a=1\n');
+  await add();
+  const added = readFileSync(file, 'utf8');
+  disk.full = true;
+  await expect(removeLines(place)).rejects.toThrow(/could not .*as it was/);
+  expect(readFileSync(file, 'utf8')).toBe(added);
+  chmodSync(home, 0o500); // no room for the copy beside it
+  await expect(removeLines(place)).rejects.toThrow(/could not .*as it was/);
+  chmodSync(home, 0o700);
+  expect(readdirSync(home).filter((f) => f.includes('orchestrator'))).toEqual([]);
+  expect((await removeLines(place)).state).toBe('none');
+  expect(readFileSync(file, 'utf8')).toBe('a=1\n');
 });

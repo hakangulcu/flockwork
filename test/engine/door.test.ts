@@ -164,8 +164,8 @@ it('takes the account by name, by CLAUDE_CONFIG_DIR, else the main one, and keep
   const opened = async (start: Partial<OrchStart>) => (await (await terminal(start)).until('opened')).text;
   expect(await opened({ account: 'claude personal' })).toContain('on Claude Personal,');
   expect(await opened({ configDir: '/fake/.claude-personal' })).toContain('on Claude Personal,');
-  expect(await opened({ configDir: '/fake/elsewhere' })).toContain('on Claude Work (CLAUDE_CONFIG_DIR is the folder of no account of the app)');
-  expect(await opened({ cli: 'agy', configDir: '/fake/.claude-personal' })).toContain('on Gemini,');
+  expect(await opened({ configDir: '/fake/elsewhere' })).toContain('on Claude Work (the folder claude would use here is of no account of the app),');
+  expect(await opened({ cli: 'agy', configDir: realpathSync(h.dataDir) })).toContain('on Gemini,');
   const before = chats().length;
   await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'project', projectId }), allowedAccounts: [h.account('Claude Work').id] } });
   const refused = await ended({ account: 'Claude Personal' });
@@ -213,7 +213,7 @@ it('lists the folders and accounts for the command while it is open', async () =
   expect(existsSync(placesPath(h.dataDir))).toBe(false);
 });
 
-it('takes the Gemini account whose home the terminal has', async () => {
+it('takes the account whose folder or home the terminal has', async () => {
   terminals = [];
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'door-home-')));
   const second = path.join(home, '.gemini-two');
@@ -221,7 +221,7 @@ it('takes the Gemini account whose home the terminal has', async () => {
   h = await startHarness({ home, accounts: [null, second].map((configDir, i) => ({ name: `Gemini ${i + 1}`, provider: 'gemini' as const, configDir, look: { color: 'green' as const, icon: 'star' as const } })) });
   door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home, refusal: async () => null });
   await h.setup({});
-  for (const [configDir, name] of [[second, 'Gemini 2'], [null, 'Gemini 1']]) {
+  for (const [configDir, name] of [[second, 'Gemini 2'], [home, 'Gemini 1']]) {
     const t = await terminal({ cli: 'agy', configDir });
     expect((await t.until('opened')).text).toContain(`on ${name},`);
   }

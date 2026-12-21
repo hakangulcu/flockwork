@@ -157,6 +157,19 @@ it('in place of a plain claude: asks first, tells the shell once the chat is ope
   expect(shown).toContain('Lost the connection'); // the shell drops what goes to stderr
 });
 
+// The account the CLI itself would take: the engine finds it by this folder.
+it.each([
+  ['claude', {}, '/.claude'],
+  ['claude', { HOME: '/x/other' }, '/x/other/.claude'],
+  ['claude', { HOME: '/x/other', CLAUDE_CONFIG_DIR: '/x/two' }, '/x/two'],
+  ['agy', { HOME: '/x/other', CLAUDE_CONFIG_DIR: '/x/two' }, '/x/other'],
+])('names the folder that %s would use with %j', async (cli, env, folder) => {
+  await listen();
+  run(cli, env);
+  await until('its start', () => got.length);
+  expect(got[0]).toMatchObject({ configDir: 'HOME' in env ? folder : dir + folder });
+});
+
 it.each<[string, () => unknown, string?]>([
   ['the app says no', () => tell({ type: 'end', ok: false, text: 'no' })],
   ['the folder is no project after all', () => (tell({ type: 'could' }), tell({ type: 'ask_project', folder: '/x' }))],

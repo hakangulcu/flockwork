@@ -54,11 +54,8 @@ const inCli = (): Promise<boolean> =>
     });
   });
 
-// The folder that names the account, as the CLI itself takes it.
-function configDir(cli: Args['cli']): string | null {
-  if (cli === 'claude') return process.env.CLAUDE_CONFIG_DIR || null;
-  return os.homedir() === os.userInfo().homedir ? null : os.homedir();
-}
+// The folder that names the account, as the CLI itself takes it here. The installed command looks at the same one.
+const configDir = (cli: Args['cli']): string => (cli === 'agy' ? os.homedir() : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
 
 function run(args: Args, instead: boolean): void {
   let opened = false;

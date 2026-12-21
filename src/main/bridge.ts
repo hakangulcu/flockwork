@@ -31,7 +31,7 @@ export type OrchAction = 'look' | 'install' | 'remove';
 // The lines in the user's shell file that make a plain `claude` or `agy` open in the app too.
 export interface ShellLines {
   file: string | null; // null: a shell the app does not know
-  state: 'none' | 'added' | 'outdated'; // outdated: ours, but not the lines below
+  state: 'none' | 'added' | 'outdated' | 'broken'; // outdated: ours, but not the lines below; broken: ours, but changed by someone
   lines: string; // exactly what goes into the file
   after: number; // how many lines of the file stand before them
   problem: string | null; // why the app does not write them

@@ -42,6 +42,10 @@ export function ShellRow({ installed }: { installed: boolean }) {
           <>
             On, by a few lines in <code>{file}</code>. New terminal windows have it.
           </>
+        ) : now?.state === 'broken' ? (
+          <>
+            The lines for this in <code>{file}</code> were changed.
+          </>
         ) : now?.state === 'outdated' ? (
           <>
             The lines in <code>{file}</code> are from an earlier version. Look at the new ones to renew them.
@@ -60,7 +64,7 @@ export function ShellRow({ installed }: { installed: boolean }) {
           </>
         )}
       </p>
-      {!installed && now?.state !== 'none' && (
+      {!installed && (added || now?.state === 'outdated') && (
         <p className="note" role="status" style={{ margin: '6px 0' }}>
           Until <code>orch</code> is installed and up to date (above), only the CLI itself starts.
         </p>
@@ -70,7 +74,7 @@ export function ShellRow({ installed }: { installed: boolean }) {
           {error || now?.problem}
         </p>
       )}
-      {open && now && (
+      {open && now && now.state !== 'broken' && (
         <div className="lines">
           {now.changed && !now.problem && (
             <p className="note" role="alert">
@@ -90,7 +94,7 @@ export function ShellRow({ installed }: { installed: boolean }) {
         </div>
       )}
       <div className="acct-acts">
-        {!open && !added && (
+        {!open && !added && now?.state !== 'broken' && (
           <button type="button" className="btn" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
             {busy ? 'Looking…' : 'Show the lines'}
           </button>
@@ -100,7 +104,7 @@ export function ShellRow({ installed }: { installed: boolean }) {
             {now.state === 'outdated' ? 'Renew them' : 'Add them'}
           </button>
         )}
-        {open && (
+        {open && now?.state !== 'broken' && (
           <>
             <button type="button" className="btn" onClick={click}>
               {said || 'Copy'}
@@ -110,7 +114,7 @@ export function ShellRow({ installed }: { installed: boolean }) {
             </button>
           </>
         )}
-        {now && now.state !== 'none' && (
+        {(added || now?.state === 'outdated') && (
           <button type="button" className="btn" disabled={busy} onClick={() => act('remove')}>
             Remove
           </button>

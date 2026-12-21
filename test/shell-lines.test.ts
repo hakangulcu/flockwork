@@ -80,10 +80,12 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
   it.each([
     ['claude', '<claude>'],
     ['agy', '<agy>'],
+    ['ANTHROPIC_API_KEY=x agy', '<agy>'],
     ['claude --model opus --effort=high "look at  the \\$HOME"', '<claude><--model><opus><--effort=high><look at  the \\$HOME>'],
     ['(cd deep && claude)', '<claude>'],
     ['CLAUDE_CONFIG_DIR=~/.claude-two claude', '<claude>'],
     ['CLAUDE_CONFIG_DIR=$HOME/elsewhere/../.claude-two claude', '<claude>'],
+    ['(set -e; claude)', '<claude>'],
   ])('opens in the app: %s', async (line, args) => expect(await type(line)).toEqual(app(args)));
 
   it.each([
@@ -104,6 +106,12 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     ['orch is killed before the chat is open', 'FAKE=killed claude', 'claude'],
     ['command claude', 'command claude', 'claude'],
     ['the data folder of no app that runs', 'ORCHESTRATOR_DATA_DIR=/nowhere claude', 'claude'],
+    ['orch says no in a shell that ends at an error', '(set -e; cd ../elsewhere; claude)', 'claude'],
+    ['orch fails in one', '(set -e; FAKE=dies claude "a b")', 'claude<a b>'],
+    ...(shell === 'zsh' ? [['orch fails in a function that returns at an error', '(setopt err_return; FAKE=dies claude "a b")', 'claude<a b>'] as [string, string, string]] : []),
+    ['a key that decides who pays', 'ANTHROPIC_API_KEY=x claude', 'claude'],
+    ['another endpoint, also an empty one', 'ANTHROPIC_BASE_URL= claude', 'claude'],
+    ['an account that agy is told', 'AGY_ACCOUNT=x agy', 'agy'],
     ['orch is not there', 'mv ~/.local/bin/orch ~/o; claude; (exit $(($? * (1 - $(mv ~/o ~/.local/bin/orch; echo $?)))))', 'claude'],
   ])('starts the CLI itself: %s', async (_, line, args) => expect(await type(line)).toEqual(cli(args.endsWith('>') ? args : `${args}(?:<>)?`)));
 

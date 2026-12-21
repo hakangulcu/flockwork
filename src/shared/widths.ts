@@ -7,6 +7,7 @@ const WIDE = /[\p{Emoji_Presentation}\u1100-\u115f\u2329\u232a\u2e80-\u303e\u304
 const FLAG = /\p{Regional_Indicator}/u;
 const TONE = /\p{Emoji_Modifier}/u;
 const PICTURE = /\p{Extended_Pictographic}/u;
+const KEY = /[0-9#*]/; // one column, and two with what makes it a keycap
 const JOINER = 0x200d;
 const AS_PICTURE = 0xfe0f;
 
@@ -25,21 +26,21 @@ export function widthOf(code: number): 0 | 1 | 2 {
 }
 
 // What xterm keeps of the sign before: its width, whether it joined, and one of these.
-const [PLAIN, JOINS_NEXT, HALF_FLAG, IS_PICTURE] = [0, 1, 2, 3];
+const [PLAIN, JOINS_NEXT, HALF_FLAG, IS_PICTURE, IS_KEY] = [0, 1, 2, 3, 4];
 
 const provider: IUnicodeVersionProvider = {
   version: 'as-drawn',
   wcwidth: widthOf,
   charProperties(code, before) {
     const [kind, room] = [before >> 3, (before >> 1) & 3];
-    const sign = code < 0x300 ? '' : String.fromCodePoint(code);
+    const sign = String.fromCodePoint(code);
     let width: number = widthOf(code);
-    const picture = PICTURE.test(sign);
+    const picture = code >= 0xa9 && PICTURE.test(sign);
     const joins =
       room > 0 && (width === 0 || (kind === JOINS_NEXT && picture) || (kind === IS_PICTURE && TONE.test(sign)) || (kind === HALF_FLAG && FLAG.test(sign)));
-    let next = picture ? IS_PICTURE : PLAIN;
+    let next = picture ? IS_PICTURE : KEY.test(sign) ? IS_KEY : PLAIN;
     if (joins) {
-      const grows = (code === AS_PICTURE && kind === IS_PICTURE) || kind === HALF_FLAG;
+      const grows = (code === AS_PICTURE && (kind === IS_PICTURE || kind === IS_KEY)) || kind === HALF_FLAG;
       width = grows ? 2 : Math.max(room, width);
       next = code === JOINER ? JOINS_NEXT : kind === HALF_FLAG ? PLAIN : IS_PICTURE === kind || picture ? IS_PICTURE : PLAIN;
     } else if (FLAG.test(sign)) next = HALF_FLAG;

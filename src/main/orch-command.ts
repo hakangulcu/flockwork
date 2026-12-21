@@ -15,11 +15,27 @@ export interface OrchPlace {
   dataDir: string;
 }
 
+// Variables that choose the account, the bill or the endpoint: a chat of the app would run on something else than they say.
+const CHOICES = {
+  claude: [
+    ...['API_KEY', 'AUTH_TOKEN', 'BASE_URL', 'CUSTOM_HEADERS', 'IDENTITY_TOKEN', 'ORGANIZATION_ID', 'PROFILE', 'UNIX_SOCKET'].map((name) => `ANTHROPIC_${name}`),
+    ...['USE_BEDROCK', 'USE_VERTEX', 'USE_FOUNDRY', 'USE_ANTHROPIC_AWS', 'USE_GATEWAY', 'OAUTH_TOKEN', 'OAUTH_REFRESH_TOKEN', 'CUSTOM_OAUTH_URL', 'OAUTH_TOKEN_FILE_DESCRIPTOR', 'API_KEY_FILE_DESCRIPTOR'].map((name) => `CLAUDE_CODE_${name}`),
+  ],
+  agy: ['AGY_ACCOUNT', 'AGY_ADC_AUTH', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT'],
+};
+
 // `orch instead claude …` comes from the lines in the shell's own file (shell-lines.ts). What cannot open in the app ends here
 // within a few milliseconds, and the shell starts the CLI itself. The app writes the list it reads (placesPath in orch.ts).
 const INSTEAD = `if [ "$1" = instead ]; then
   shift
-  case $1 in claude) account=\${CLAUDE_CONFIG_DIR:-$HOME/.claude} ;; agy) account=$HOME ;; *) exit 1 ;; esac
+  case $1 in
+    claude) account=\${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+      choices='${CHOICES.claude.join(' ')}' ;;
+    agy) account=$HOME
+      choices='${CHOICES.agy.join(' ')}' ;;
+    *) exit 1 ;;
+  esac
+  for name in $choices; do eval "[ -z \\"\\\${$name+set}\\" ]" || exit 1; done # the app would not follow it
   value=yes # the next word belongs to the one before
   for word; do
     if [ "$value" ]; then value=; continue; fi

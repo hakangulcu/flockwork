@@ -26,7 +26,7 @@ export interface OrchStart extends Size {
   version: number;
   cli: OrchCli;
   cwd: string;
-  configDir: string | null; // CLAUDE_CONFIG_DIR in that terminal; for agy its HOME, when that is not the user's own
+  configDir: string | null; // the folder the CLI itself would use in that terminal; for agy its HOME
   account: string | null;
   model: string | null;
   effort: string | null;
