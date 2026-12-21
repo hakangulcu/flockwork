@@ -59,6 +59,7 @@ const TOOLS = {
   tell: {
     description:
       'Send a message to another chat without waiting for an answer. A busy chat reads it at its next step. ' +
+      'The reply it ends the turn that reads your message with comes back to you as a new message (it wakes you if you are idle), so you need not poll it or set a timer for it; if that turn ends without a reply, you are told why. ' +
       'To a chat whose question came in the middle of your turn, it is your answer (name its ticket); if that question interrupted an ask of your own, the call then waits for that ask again and returns its answer.',
     schema: z.object({
       chat: z.string().min(1).describe('The chat\'s name or id, from list_chats'),

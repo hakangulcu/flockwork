@@ -333,6 +333,7 @@ interface Runtime {
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
   during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
   sentNow: Delivery[]; // what was given to the CLI during this turn
+  toldBy: Set<Id>; // the tells of other chats its turns read: the reply of the turn that ends goes back to each teller
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -1819,6 +1820,7 @@ export class Engine {
         jobs: [],
         during: [],
         sentNow: [],
+        toldBy: new Set(),
         given: null,
         failed: new Set(),
         shown: new Set(),
@@ -2864,7 +2866,12 @@ export class Engine {
       r.sentNow = [];
       this.restore(chat);
     }
-    if (!r.interrupting) this.tellsRead(r);
+    if (!r.interrupting) {
+      this.tellsRead(r);
+      // An interrupted turn leaves them to the next one, which goes on after the interrupt.
+      const end = error ? { why: `"${chat.name}" ended its turn with an error${this.onlyAnswers(chat) ? '.' : `: ${error}`}` } : { text: whole };
+      this.replyToTells(chat, r, end, new Set(answered.map((a) => a.from)));
+    }
     r.turnEnded?.();
 
     this.restartIfFree(chat, r);
@@ -4862,6 +4869,7 @@ export class Engine {
     const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
     r.turnWaiters = [d, ...restored].flatMap((q) => q.waiter ?? []);
     r.given = [...restored, d].flatMap((q) => q.messageId ?? []);
+    for (const id of r.given) r.toldBy.add(id); // its tells among them are answered by the end of the turn that reads them
     if (typed) r.sentNow = [...restored];
     const shown = (id: Id | null) => !!id && (r.shown.has(id) || !r.shown.add(id));
     for (const rec of r.turnWaiters.filter((a) => a.parked)) {
@@ -5130,6 +5138,7 @@ export class Engine {
   }
 
   private answerLetter(by: Chat, ticket: string, text: string): string {
+    if (this.store.getMessage(ticket)?.kind === 'tell') return `[Reply to your message] ${this.header(by).slice(1, -1)}\n${text}`;
     return `[Answer to your ask, ticket ${short(ticket)}] ${this.header(by).slice(1, -1)}\n${text}`;
   }
 
@@ -5279,6 +5288,7 @@ export class Engine {
     for (const rec of recs) this.failAsk(rec, reason);
     const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
     if (!chat) return;
+    this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
     if (!this.doneText(chat)) this.restore(chat);
     else for (const d of this.waiting(chatId)) this.undelivered(chat, d.messageId, reason);
   }
@@ -6114,15 +6124,8 @@ export class Engine {
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
     this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
-    const tr = this.runtime(target.id);
-    // Not past one that waits for the turn to end.
-    if (this.goesIn(tr) && !tr.queue.some((q) => q.from === caller.id)) {
-      // Its own asks go on: it reads this at its next step. Queued until that turn ends (see tellsRead).
-      this.transcript(target.id, { type: 'user_text', text: d.text, from: caller.id });
-      if (tr.turnFor === 'chat') tr.turnFor = 'own';
-      tr.userSpokeLast = false;
-      tr.sentNow.push(d);
-      tr.proc!.sendNow(d.text);
+    if (this.sendInto(target, d)) {
+      this.runtime(target.id).toldBy.add(message.id);
       return { text: `Delivered to "${target.name}": it is in a turn and reads your message at its next step.` };
     }
     const how = this.deliver(target, d);
@@ -6134,6 +6137,45 @@ export class Engine {
             ? `"${target.name}" was not running: it starts now and gets your message at once.`
             : `"${target.name}" is busy: it gets your message when its turn ends.`,
     };
+  }
+
+  // A message from another chat that goes into the target's running turn: its own asks go on, and it reads this at its next
+  // step. Queued until that turn ends (see tellsRead). Not past one of the same sender that waits for the turn to end.
+  private sendInto(target: Chat, d: Delivery): boolean {
+    const tr = this.runtime(target.id);
+    if (!this.goesIn(tr) || tr.queue.some((q) => q.from === d.from)) return false;
+    this.transcript(target.id, { type: 'user_text', text: d.text, from: d.from });
+    if (tr.turnFor === 'chat') tr.turnFor = 'own';
+    tr.userSpokeLast = false;
+    tr.sentNow.push(d);
+    tr.proc!.sendNow(d.text);
+    return true;
+  }
+
+  // A turn that read tells of other chats has ended: its reply goes back to each teller once, as the answer to the last tell
+  // it read from it, and wakes it as the answer to an ask would; a teller in a turn reads it at its next step. `why`: the turn
+  // gave no reply (an error, a stop, a crash, a limit), and the teller reads why. Not to a teller that got this turn's end as
+  // the answer to its ask already, nor for a tell that the chat has not read yet: the turn that reads it answers it. A tell
+  // that answers a question, or that a turn held back, has a replyTo; a reply is an answer: neither gets a reply.
+  private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, answered: ReadonlySet<Id>): void {
+    const last = new Map<Id, Message>();
+    for (const id of r.toldBy) {
+      const m = this.store.getMessage(id);
+      if (m?.kind === 'tell' && !m.replyTo && m.status === 'delivered' && m.from !== chat.id && !answered.has(m.from)) last.set(m.from, m);
+    }
+    r.toldBy.clear();
+    for (const tell of last.values()) {
+      const teller = this.chats.get(tell.from);
+      if (!teller || !this.canChatsTalk(teller.accountId, chat.accountId)) continue;
+      const m = this.store.atomic(() => {
+        if (!('text' in end)) return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text: `[No reply to your message to "${chat.name}"] ${end.why}`, replyTo: tell.id, status: 'queued' });
+        this.setMessageStatus(tell.id, 'answered');
+        return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: end.text, replyTo: tell.id, status: 'queued' });
+      });
+      const text = m.kind === 'answer' ? this.answerLetter(chat, tell.id, this.onlyAnswers(chat) ? asMaterial(chat.name, m.text) : m.text) : m.text;
+      const d: Delivery = { text, from: chat.id, waiter: null, messageId: m.id };
+      if (!this.sendInto(teller, d)) this.deliver(teller, d);
+    }
   }
 
   // The target's ask that the end of this chat's turn answers.
@@ -7972,6 +8014,12 @@ export class Engine {
         this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
         this.assertRunnable(this.accountOf(chat));
         if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
+        // The user starts it on purpose: what other chats sent it meanwhile is its first turn, all of it in the order it was
+        // sent. The user's own words that waited go in with it and start nothing by themselves.
+        if (r.queue.some((d) => d.restored && d.from !== 'user')) {
+          const last = r.queue.findLast((d) => !d.shell);
+          if (last) last.restored = false;
+        }
         this.ensureProcess(chat);
         return chat;
       }

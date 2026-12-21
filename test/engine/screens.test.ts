@@ -224,7 +224,8 @@ it('words of the app are never taken for the user\'s, whatever ends the turn mea
   const boss = h.chat('Boss').id;
   const tell = (message: string) => h.engine.toolTell(boss, { chat: 'A', message, reason: 'news' });
   const stop = () => h.engine.toolInterrupt(boss, { chat: 'A', reason: 'enough' });
-  const times = (word: string) => prompts().filter((p) => p.includes(word)).length;
+  // In A's prompts: Boss reads A's replies to its tells too.
+  const times = (word: string) => prompts().filter((p) => p.includes(word) && !p.includes('[Reply to your message]')).length;
 
   await send('ERR');
   await h.waitFor(() => records().some((r) => r.kind === 'failed'), 'the error');
