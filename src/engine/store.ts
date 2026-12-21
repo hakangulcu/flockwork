@@ -149,6 +149,9 @@ export interface ChatPid {
 }
 
 type Row = Record<string, unknown>;
+// The ids of what a command of one chat asked another begin so (started.ts).
+export const RUN_ID = 'run-';
+
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
 
 export class Store {
@@ -264,16 +267,17 @@ export class Store {
     });
   }
 
-  // Who the chat wrote with: chats, 'user' or 'app'.
+  // Who the chat wrote with: chats, 'user' or 'app'. Not what a command of one chat asked another: the CLI's files have it.
   wroteWith(id: Id): string[] {
-    const rows = this.db.prepare("SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").all(id, id) as Row[];
+    const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND id NOT LIKE '${RUN_ID}%'`).all(id, id) as Row[];
     return rows.map((r) => String(r.a === id ? r.b : r.a));
   }
 
-  // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts).
+  // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts) and what a
+  // command of one asked another (started.ts).
   usedChats(): Set<Id> {
     const rows = this.db
-      .prepare("SELECT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE NOT (kind = 'tell' AND json_extract(data, '$.reason') IS NULL AND json_extract(data, '$.from') NOT IN ('user', 'app'))")
+      .prepare(`SELECT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE NOT (kind = 'tell' AND json_extract(data, '$.reason') IS NULL AND json_extract(data, '$.from') NOT IN ('user', 'app')) AND id NOT LIKE '${RUN_ID}%'`)
       .all() as Row[];
     return new Set(rows.flatMap((r) => [String(r.a), String(r.b)]));
   }
