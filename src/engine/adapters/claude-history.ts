@@ -15,7 +15,7 @@ import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, encodeClaudeFolder, num, toolResult } from './claude-common.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, sanitizeValue } from './common.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OutsideStatus } from './types.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OutsideStatus, PeerLine } from './types.js';
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -26,6 +26,7 @@ const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
+const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
 
 type Json = Record<string, any>;
 
@@ -348,6 +349,22 @@ export function parseClaudeLines(
       }
       continue;
     }
+    // A message from another Claude chat: a meta user line, or first a queued command when this chat was busy.
+    const received =
+      m.type === 'user' && m.isMeta
+        ? receivedPeer(m.origin, m.message?.content)
+        : m.type === 'attachment' && m.attachment?.type === 'queued_command'
+          ? receivedPeer(m.attachment.origin, m.attachment.prompt)
+          : null;
+    if (received) {
+      const peerKey = `p:${received.msgId}`;
+      if (seenSet.has(peerKey)) continue;
+      seenSet.add(peerKey);
+      addedKeys.push(peerKey);
+      const from = received.fromName ? `"${received.fromName}"` : 'another Claude chat';
+      if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${received.text}`, TEXT_MAX) }, peer: received });
+      continue;
+    }
     if (m.isMeta || m.isCompactSummary) continue;
 
     if (m.type === 'assistant') {
@@ -388,13 +405,17 @@ export function parseClaudeLines(
           const isEdit = EDIT_TOOLS.includes(name);
           const stepText = describeTool(name, rawInput).slice(0, 200);
           if (isEdit) editsInBatch.set(callId, { name, input: rawInput });
-          calls.push({
-            callId,
-            name,
-            stepText,
-            since: at,
-            ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
-          });
+          // The same call can stand twice in the file.
+          if (!calls.some((c) => c.callId === callId)) {
+            calls.push({
+              callId,
+              name,
+              stepText,
+              since: at,
+              ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+              ...(name === SEND_MESSAGE ? { input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+            });
+          }
           step = { text: stepText, since: at };
           if (emit) {
             entries.push({
@@ -437,7 +458,8 @@ export function parseClaudeLines(
           if (emit) {
             const stripped = stripBase64Images(block);
             const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
-            entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+            const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
+            entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) }, ...(peer ? { peer } : {}) });
           }
         }
         inTurn = true;
@@ -586,6 +608,41 @@ async function findSessionFile(projectsDir: string, sessionId: string): Promise<
     if (stat?.isFile()) return candidate;
   }
   return null;
+}
+
+// What a SendMessage call sent, once its result says it went out.
+function sentPeer(input: Json | undefined, result: unknown): PeerLine | null {
+  const r = result && typeof result === 'object' ? (result as Json) : null;
+  if (!input || !r || r.success === false || typeof r.msg_id !== 'string' || !r.msg_id) return null;
+  const text = typeof input.message === 'string' ? input.message : typeof input.content === 'string' ? input.content : '';
+  const to = typeof input.recipient === 'string' && input.recipient.trim() ? input.recipient : typeof input.to === 'string' ? input.to : '';
+  const name = to.replace(/\s*\[[^\]]*\]\s*$/, '').trim();
+  if (!name || !text.trim()) return null;
+  return { msgId: r.msg_id, side: 'sent', to: name, summary: typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim() : null, text: text.trim() };
+}
+
+// A message from another Claude chat on this Mac: it came over a local socket and names the process that sent it. A
+// subagent's handback has the same kind but no socket and no message id: it is not one.
+function receivedPeer(origin: unknown, content: unknown): PeerLine | null {
+  const o = origin && typeof origin === 'object' ? (origin as Json) : null;
+  if (!o || o.kind !== 'peer' || o.handback || typeof o.from !== 'string' || !o.from.startsWith('uds:')) return null;
+  if (typeof o.msg_id !== 'string' || !o.msg_id || typeof o.verifiedPeerPid !== 'number') return null;
+  const body = typeof o.body === 'string' && o.body.trim() ? o.body : unwrapPeer(fullUserText(content));
+  if (!body.trim()) return null;
+  return {
+    msgId: o.msg_id,
+    side: 'received',
+    fromPid: o.verifiedPeerPid,
+    fromSocket: o.from.slice('uds:'.length),
+    ...(typeof o.name === 'string' && o.name.trim() ? { fromName: o.name.trim() } : {}),
+    summary: null,
+    text: body.trim(),
+  };
+}
+
+function unwrapPeer(text: string): string {
+  const match = /^<cross-session-message\b[^>]*>([^]*)<\/cross-session-message>$/.exec(text.trim());
+  return match ? match[1]! : text;
 }
 
 function fullUserText(content: unknown): string {

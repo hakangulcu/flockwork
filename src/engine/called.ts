@@ -1,4 +1,5 @@
-// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, so that
+// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, or
+// writes to or hears from with Claude Code's own messaging (peers.ts), so that
 // the user can add them with one click. A chat counts as called only when there is no doubt: its full session id stands in
 // a command that runs agy or claude, or in what that command printed, exactly one account has that session, and its file
 // was written since the call, and no wall between accounts (Keep separate) stands between the two chats. agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing.
@@ -30,7 +31,8 @@ const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
 export class CalledChats {
   private readonly calls = new Map<string, { command: string; at: number }>(); // chat and call id -> a command that runs a CLI
-  private readonly pending = new Map<string, { chat: Chat; sessionId: string; at: number }>(); // not written since the call yet
+  // Not written since the call yet. sure: the chat named its session itself, so its file need not be written since.
+  private readonly pending = new Map<string, { chat: Chat; sessionId: string; at: number; sure?: boolean }>();
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
 
@@ -65,6 +67,12 @@ export class CalledChats {
       }
     }
     for (const [key, call] of this.calls) if (now - call.at > LOOK_MS) this.calls.delete(key);
+  }
+
+  // A chat outside the app that this one wrote to or heard from with Claude Code's own messaging: its session is sure.
+  offer(chat: Chat, sessionId: string): void {
+    if (this.known(chat, sessionId)) return;
+    this.pending.set(`${chat.id} ${sessionId}`, { chat, sessionId, at: this.deps.now(), sure: true });
   }
 
   // A chat came into the app: nobody offers it any more, and what it calls itself is seen from now on.
@@ -126,7 +134,7 @@ export class CalledChats {
         for (const account of this.deps.accounts()) {
           const file = this.deps.adapterOf(account)?.sessionFile?.(account, p.sessionId, p.chat.cwd);
           const st = file ? await fs.promises.stat(file).catch(() => null) : null;
-          if (st && st.mtimeMs >= p.at) owners.push(account);
+          if (st && (p.sure || st.mtimeMs >= p.at)) owners.push(account);
         }
         if (owners.length !== 1) continue;
         this.pending.delete(key);

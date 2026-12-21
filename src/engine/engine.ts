@@ -132,6 +132,7 @@ import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { findRepos, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
+import { PeerMessages } from './peers.js';
 import { OutsideFollower, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
@@ -504,6 +505,7 @@ export class Engine {
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
   private readonly called: CalledChats;
+  private readonly peers: PeerMessages;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
   private ownScreen: Record<Provider, boolean>;
@@ -635,6 +637,16 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    this.peers = new PeerMessages({
+      home: this.home,
+      closing: () => this.closing,
+      store: this.store,
+      chats: () => [...this.chats.values()],
+      accounts: () => [...this.accounts.values()],
+      saveMessage: (m) => this.saveMessage(m),
+      offer: (chat, sessionId) => this.called.offer(chat, sessionId),
+      log: (line) => this.log(line),
+    });
     this.outside = new OutsideFollower(
       {
         now: () => this.now(),
@@ -657,7 +669,10 @@ export class Engine {
           this.clearLimit(chat, this.runtime(chat.id));
         },
         freed: (chat) => this.freed(chat),
-        wrote: (chat, entries) => this.called.seen(chat, entries),
+        wrote: (chat, entries) => {
+          this.called.seen(chat, entries);
+          this.peers.seen(chat, entries);
+        },
         saveChat: (chat) => this.saveChat(chat),
         emitChat: (chat) => this.emit({ type: 'chat', chat: { ...chat } }),
         appendTranscriptAt: (chatId, at, item) => this.transcriptAt(chatId, at, item),
@@ -8345,6 +8360,7 @@ export class Engine {
         });
         if (chat.openElsewhere) this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
         this.called.added(chat, transcript?.entries ?? []);
+        this.peers.seen(chat, transcript?.entries ?? []);
         return chat;
       }
 
@@ -8437,6 +8453,7 @@ export class Engine {
       });
       if (chat.openElsewhere) this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
       this.called.added(chat, transcript?.entries ?? []);
+      this.peers.seen(chat, transcript?.entries ?? []);
       return chat;
     } catch (err) {
       // Undo both the chat and any staged copy so a failed transcript/handoff write never leaves a broken chat behind.
