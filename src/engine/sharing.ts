@@ -13,6 +13,7 @@ import type {
   CapabilityDiskState,
   Id,
   IsoTime,
+  OtherChatsRuleState,
   Provider,
   SharingCapability,
   SharingPlan,
@@ -21,6 +22,8 @@ import type {
 } from '../shared/protocol.js';
 import { CLAUDE_SETTINGS_ITEMS, CLAUDE_TOOLS_ITEMS, normalizedAccountKey } from './accounts.js';
 import { expandHome, isPidAlive, realPath } from './adapters/common.js';
+import { readRuleFile, readRuleText, withRule, withoutRule } from './other-chats-rule.js';
+import { OTHER_CHATS_RULE_BLOCK } from '../shared/other-chats-rule.js';
 import {
   GEMINI_HOOK_DIRS,
   GEMINI_RULE_DIRS,
@@ -69,6 +72,7 @@ export interface AccountConsentRecord {
     sessions: boolean;
     chatsCrossAccount: boolean;
     handover: boolean;
+    otherChats: boolean; // the "My other chats" rule in the account's own CLAUDE.md (Claude only)
   };
   separate: boolean;
   group: string; // 'default' or `separate:${accountId}` (v1 internal group field)
@@ -107,6 +111,7 @@ export function parseSharingConsent(raw: string | undefined): SharingConsentStor
           sessions: c.sessions === true,
           chatsCrossAccount: c.chatsCrossAccount !== false,
           handover: c.handover === true,
+          otherChats: c.otherChats === true,
         },
         separate: r.separate === true,
         group: typeof r.group === 'string' && r.group ? r.group : r.separate === true ? `separate:${r.accountId}` : 'default',
@@ -132,9 +137,11 @@ export function isSecondaryAccount(account: Pick<Account, 'provider' | 'configDi
 
 export function applicableCapabilities(account: Pick<Account, 'provider' | 'configDir'>, home: string): SharingCapability[] {
   if (account.provider === 'local') return ['chatsCrossAccount'];
-  if (!isSecondaryAccount(account, home)) return ['chatsCrossAccount', 'handover'];
+  if (!isSecondaryAccount(account, home)) {
+    return account.provider === 'claude' ? ['chatsCrossAccount', 'handover', 'otherChats'] : ['chatsCrossAccount', 'handover'];
+  }
   return account.provider === 'claude'
-    ? ['settings', 'tools', 'sessions', 'chatsCrossAccount', 'handover']
+    ? ['settings', 'tools', 'sessions', 'chatsCrossAccount', 'handover', 'otherChats']
     : ['settings', 'tools', 'chatsCrossAccount', 'handover'];
 }
 
@@ -174,6 +181,7 @@ export function recordAccountConsent(
       sessions: separate || isLocal ? false : account.provider === 'claude' && choices.sessions === true,
       chatsCrossAccount,
       handover: separate || isLocal ? false : choices.handover ?? prev?.choices.handover ?? false,
+      otherChats: account.provider === 'claude' ? choices.otherChats ?? prev?.choices.otherChats ?? false : false,
     },
     separate,
     group: separate ? `separate:${account.id}` : 'default',
@@ -420,6 +428,7 @@ export function inspectAccountSharing(
       settings: off,
       tools: off,
       sessions: off,
+      ...(account.provider === 'claude' ? { otherChats: inspectOtherChatsRule(fullDir, primaryRoot, false, home) } : {}),
       separate,
       group,
       decidedAt: consent?.decidedAt ?? null,
@@ -481,6 +490,7 @@ export function inspectAccountSharing(
         settings: inspectGroup(CLAUDE_SETTINGS_ITEMS, 'settings'),
         tools: inspectGroup(CLAUDE_TOOLS_ITEMS, 'tools'),
         sessions: inspectGroup(CLAUDE_SESSIONS_ITEMS, 'sessions'),
+        otherChats: inspectOtherChatsRule(fullDir, primaryRoot, true, home),
         separate,
         group,
         decidedAt: consent?.decidedAt ?? null,
@@ -630,6 +640,203 @@ function fingerprintPath(p: string, includeHash: boolean): string {
   return `${p}:other`;
 }
 
+/* ---------- the "My other chats" rule in a Claude account's CLAUDE.md ---------- */
+
+// One whole-file write, made atomically (temp file and rename): a crash leaves the old file or the new one.
+interface RuleEdit {
+  file: string; // real path: a CLAUDE.md that is a symlink is written at its target
+  prevHash: string | null; // null: the file is created
+  nextHash: string;
+  content: string;
+  mode: number;
+}
+
+interface RulePlan {
+  state: OtherChatsRuleState; // what is on disk now
+  fp: string; // what the plan depends on; ignores the app's own block, so two accounts sharing one file apply together
+  op: SharingPlanOp | null;
+  edit: RuleEdit | null;
+  warning: SharingPlanWarning | null;
+  note: string | null;
+}
+
+const RULE_NAME = 'the "My other chats" rule';
+const RULE_NAME_START = 'The "My other chats" rule';
+
+function isWritable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// want undefined: leave the rule as it is. settings: the secondary account's "Settings and rules" choice in this plan
+// (undefined: as on disk), which decides whether CLAUDE.md is linked to the main folder's. baseOps: the plan's other
+// ops, run first, which can set CLAUDE.md aside or bring it back.
+function planOtherChatsRule(
+  dir: string,
+  primaryRoot: string,
+  isSecondary: boolean,
+  home: string,
+  want: boolean | undefined,
+  settings: boolean | undefined,
+  baseOps: readonly SharingPlanOp[] = [],
+): RulePlan {
+  const realHome = realPath(home);
+  const show = (p: string) => {
+    const shown = displayPath(p, home);
+    return shown.startsWith('~') ? shown : displayPath(p, realHome);
+  };
+  const md = path.join(dir, 'CLAUDE.md');
+  const none = { op: null, edit: null, warning: null, note: null };
+  const warn = (file: string, message: string): SharingPlanWarning => ({ item: 'CLAUDE.md', path: file, reason: 'unreadable_file', message: `${message} ${RULE_NAME_START} is left as it is.` });
+  const unreadable = (file: string, message: string, fp: string): RulePlan => ({
+    ...none,
+    state: { on: false, status: 'unreadable', file: show(file), message },
+    fp,
+    warning: want !== true ? null : warn(file, message),
+  });
+  const restartNote = () =>
+    hasRunningClaudeSessions(realPath(path.join(dir, 'sessions')))
+      ? 'Claude chats are running on this account: they read the change only after they restart.'
+      : 'Terminal Claude chats that are already open read the change only after they restart.';
+  // Takes the block out of a CLAUDE.md that the plan's other ops move: read at `readPath` now, written where it is after
+  // them (`movedTo`, or the file a symlink points to, which does not move).
+  const removalAcrossMove = (readPath: string, movedTo: string): Pick<RulePlan, 'fp' | 'op' | 'edit' | 'warning'> | null => {
+    const rf = readRuleFile(readPath, show);
+    if (!rf.ok || rf.content === null) return null;
+    const text = readRuleText(rf.content);
+    if (!text.ok || !text.block) return null;
+    const file = rf.file === readPath ? movedTo : rf.file;
+    const fp = `rule-move:${rf.file}:${sha256(rf.content)}`;
+    if (!isWritable(rf.file)) return { fp, op: null, edit: null, warning: warn(rf.file, `${show(rf.file)} is read-only.`) };
+    const next = withoutRule(rf.content, text);
+    return {
+      fp,
+      op: { kind: 'rule_block', path: file, on: false, capability: 'otherChats', text: OTHER_CHATS_RULE_BLOCK, label: `Remove ${RULE_NAME} from ${show(file)} (only its marked lines)` },
+      edit: { file, prevHash: sha256(rf.content), nextHash: sha256(next), content: next, mode: rf.mode },
+      warning: null,
+    };
+  };
+  const claudeMdOp = <K extends 'set_aside' | 'restore'>(kind: K) =>
+    baseOps.find((o): o is Extract<SharingPlanOp, { kind: K }> => o.kind === kind && 'item' in o && o.item === 'CLAUDE.md');
+  try {
+    const linkFp = fingerprintPath(md, false);
+    let mainFile: boolean | undefined;
+    if (isSecondary) {
+      const src = path.join(primaryRoot, 'CLAUDE.md');
+      const linkedNow = isSymlinkTo(md, src);
+      const willLink = existsLstat(src) && !isCircularSharePath(src, md, dir);
+      mainFile = willLink;
+      if (settings === undefined ? linkedNow : settings && (linkedNow || willLink)) {
+        const primary = readRuleFile(src, show);
+        const text = primary.ok ? readRuleText(primary.content ?? '') : null;
+        const state: OtherChatsRuleState = { on: !!(text?.ok && text.block), status: 'from_primary', file: show(primary.file), mainFile };
+        // Turned off while CLAUDE.md is set aside for the link: the set-aside copy loses the block, so it cannot come back.
+        const aside = want === false ? claudeMdOp('set_aside') : undefined;
+        const removal = aside ? removalAcrossMove(md, aside.to) : null;
+        if (removal) return { ...none, ...removal, state, fp: `rule:${linkFp}:from_primary:${removal.fp}`, note: removal.op ? restartNote() : null };
+        return { ...none, state, fp: `rule:${linkFp}:from_primary` };
+      }
+      if (settings === false && linkedNow) {
+        // CLAUDE.md stops being the main folder's in this Apply. Unless the rule is wanted, a block in the file that
+        // comes back is taken out; adding it waits for the next review.
+        const state: OtherChatsRuleState = { on: false, status: 'from_primary', file: show(src), mainFile };
+        const restore = want !== true ? claudeMdOp('restore') : undefined;
+        const removal = restore ? removalAcrossMove(restore.from, md) : null;
+        if (removal) return { ...none, ...removal, state, fp: `rule:${linkFp}:unlinking:${removal.fp}`, note: removal.op ? restartNote() : null };
+        return {
+          ...none,
+          state,
+          fp: `rule:${linkFp}:unlinking`,
+          note: want ? `${RULE_NAME_START} is not written this time, because ${show(md)} changes in this Apply. Review again afterwards to add it.` : null,
+        };
+      }
+    }
+    const rf = readRuleFile(md, show);
+    if (!rf.ok) return unreadable(rf.file, rf.message, `rule:${linkFp}:unreadable`);
+    const content = rf.content ?? '';
+    const text = readRuleText(content);
+    if (!text.ok) {
+      return unreadable(rf.file, `The Orchestrator markers in ${show(rf.file)} were changed by hand.`, `rule:${linkFp}:${rf.file}:${sha256(content)}`);
+    }
+    const outside = text.block ? content.slice(0, text.block.start) + content.slice(text.block.end) : content;
+    const state: OtherChatsRuleState = {
+      on: !!text.block,
+      status: text.userRule && !text.block ? 'user_rule' : 'own',
+      file: show(rf.file),
+      ...(mainFile !== undefined ? { mainFile } : {}),
+    };
+    const fp = `rule:${linkFp}:${rf.file}:${rf.content === null ? 'missing' : sha256(outside)}`;
+    const file = show(rf.file);
+    if (want === true && text.userRule) {
+      return {
+        ...none,
+        state,
+        fp,
+        warning: {
+          item: 'CLAUDE.md',
+          path: rf.file,
+          reason: 'own_rule',
+          message: `You have your own rule: ${file} already has a "My other chats" heading, so nothing is written.`,
+        },
+      };
+    }
+    let next: string | null = null;
+    let label = '';
+    if (want === true && !text.block?.current) {
+      next = withRule(content, text);
+      label = text.block ? `Update ${RULE_NAME} in ${file}` : rf.content === null ? `Create ${file} with ${RULE_NAME}` : `Add ${RULE_NAME} to ${file}`;
+    } else if (want === false && text.block) {
+      next = withoutRule(content, text);
+      label = `Remove ${RULE_NAME} from ${file} (only its marked lines)`;
+    }
+    if (next === null) return { ...none, state, fp };
+    if (rf.content !== null && !isWritable(rf.file)) return { ...none, state, fp, warning: warn(rf.file, `${file} is read-only.`) };
+    const written = readRuleText(next);
+    const blockText = written.ok && written.block ? next.slice(written.block.start, written.block.end) : OTHER_CHATS_RULE_BLOCK;
+    return {
+      state,
+      fp,
+      op: { kind: 'rule_block', path: rf.file, on: want === true, capability: 'otherChats', text: blockText, label },
+      edit: { file: rf.file, prevHash: rf.content === null ? null : sha256(content), nextHash: sha256(next), content: next, mode: rf.mode },
+      warning: null,
+      note: restartNote(),
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return unreadable(md, `Cannot inspect ${show(md)}${code ? ` (${code})` : ''}.`, `rule:${md}:err:${code ?? 'unknown'}`);
+  }
+}
+
+function inspectOtherChatsRule(dir: string, primaryRoot: string, isSecondary: boolean, home: string): OtherChatsRuleState {
+  return planOtherChatsRule(dir, primaryRoot, isSecondary, home, undefined, undefined).state;
+}
+
+// The file changed between the preview and the write: the Apply is undone and reported as stale.
+class RuleFileMoved extends Error {}
+
+// Writes the planned file only while it still holds what the plan read; never overwrites anything else.
+function executeRuleEdit(edit: RuleEdit, rollback?: (() => void)[]): void {
+  const st = lstatOrNull(edit.file);
+  if (!st) {
+    if (edit.prevHash !== null) throw new RuleFileMoved();
+    writeAtomic0600(edit.file, edit.content, edit.mode);
+    rollback?.push(() => fs.rmSync(edit.file, { force: true }));
+    return;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) throw new RuleFileMoved();
+  const prev = fs.readFileSync(edit.file);
+  const hash = sha256(prev);
+  if (hash === edit.nextHash) return; // another account's Apply wrote the same file a moment ago
+  if (hash !== edit.prevHash) throw new RuleFileMoved();
+  const mode = st.mode & 0o777;
+  writeAtomic0600(edit.file, edit.content, mode);
+  rollback?.push(() => writeAtomic0600(edit.file, prev, mode));
+}
+
 /* ---------- internal planner (shared by planSharing and applySharing) ---------- */
 
 export interface PlanSharingAccount {
@@ -653,6 +860,7 @@ interface InternalPlanResult {
   plan: SharingPlan;
   pending: PendingSharingRecord | null;
   manifestDir: string | null;
+  rule?: RuleEdit | null;
 }
 
 function buildRuleNotes(provider: Provider, choices: AccountSharingChoices, opts: PlanSharingOptions): string[] {
@@ -690,7 +898,41 @@ function buildRuleNotes(provider: Provider, choices: AccountSharingChoices, opts
   return notes;
 }
 
+// The plan for links and synced files, plus the "My other chats" rule of a Claude account.
 function planSharingInternal(
+  account: PlanSharingAccount,
+  rawChoices: AccountSharingChoices,
+  home: string,
+  opts: PlanSharingOptions = {},
+): InternalPlanResult {
+  const base = planSharingBase(account, rawChoices, home, opts);
+  if (account.provider !== 'claude' || sharingBlocked(base.plan)) return base;
+  const primaryRoot = path.join(home, '.claude');
+  const isSecondary = isSecondaryAccount(account, home);
+  const dir = account.configDir ? path.resolve(expandHome(account.configDir, home)) : primaryRoot;
+  const rule = planOtherChatsRule(
+    dir,
+    primaryRoot,
+    isSecondary,
+    home,
+    base.plan.choices.otherChats,
+    isSecondary ? base.plan.choices.settings : undefined,
+    base.plan.ops,
+  );
+  return {
+    ...base,
+    plan: {
+      ...base.plan,
+      fingerprint: sha256(`${base.plan.fingerprint}\n${rule.fp}`),
+      ops: rule.op ? [...base.plan.ops, rule.op] : base.plan.ops,
+      warnings: rule.warning ? [...base.plan.warnings, rule.warning] : base.plan.warnings,
+      ruleNotes: rule.note ? [...base.plan.ruleNotes, rule.note] : base.plan.ruleNotes,
+    },
+    rule: rule.edit,
+  };
+}
+
+function planSharingBase(
   account: PlanSharingAccount,
   rawChoices: AccountSharingChoices,
   home: string,
@@ -704,6 +946,7 @@ function planSharingInternal(
     sessions: separate || isLocal ? false : account.provider === 'claude' && rawChoices.sessions === true,
     separate,
     ...(!isLocal && rawChoices.handover !== undefined ? { handover: separate ? false : rawChoices.handover } : {}),
+    ...(account.provider === 'claude' && rawChoices.otherChats !== undefined ? { otherChats: rawChoices.otherChats } : {}),
   };
 
   const primaryRoot = account.provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.gemini');
@@ -2072,7 +2315,20 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
   }
   const blocked = sharingBlocked(fresh.plan);
   if (blocked) return { ok: false, stale: false, error: blocked };
+  const rule = fresh.rule ?? null;
+  const ruleMoved = (): ApplySharingOutcome => ({
+    ok: false,
+    stale: true,
+    freshPlan: planSharingInternal(account, plan.choices, home, { isNew: plan.isNew }).plan,
+    error: 'Files on disk changed since the preview. Review the updated list and apply again.',
+  });
   if (!fresh.pending || !fresh.manifestDir) {
+    try {
+      if (rule) executeRuleEdit(rule);
+    } catch (err) {
+      if (err instanceof RuleFileMoved) return ruleMoved();
+      throw err;
+    }
     return { ok: true, plan: fresh.plan };
   }
 
@@ -2081,6 +2337,12 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
 
   // Manifest-only update (e.g. clearing a stale `pending` on an empty plan): finalize directly without writing a new pending.
   if (pending.ops.length === 0) {
+    try {
+      if (rule) executeRuleEdit(rule);
+    } catch (err) {
+      if (err instanceof RuleFileMoved) return ruleMoved();
+      throw err;
+    }
     finalizeManifest(plan.provider, dir, pending, { skippedKeys: new Set(), skippedSettings: false });
     return { ok: true, plan: fresh.plan };
   }
@@ -2103,7 +2365,9 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
       restoreManifest = () => (prev ? writeManagedManifest(dir, prev) : fs.rmSync(path.join(dir, '.gemini', 'config', MANAGED_MANIFEST), { force: true }));
       writeManagedManifest(dir, { ...(prev ?? { shareSettings: false, shareRules: false, shareTools: false, hashes: {} }), pending });
     }
-    finalizeManifest(plan.provider, dir, pending, executePendingOps(pending, rollbackSteps));
+    const outcome = executePendingOps(pending, rollbackSteps);
+    if (rule) executeRuleEdit(rule, rollbackSteps);
+    finalizeManifest(plan.provider, dir, pending, outcome);
     return { ok: true, plan: fresh.plan };
   } catch (err) {
     let undone = true;
@@ -2122,6 +2386,7 @@ export function applySharing(plan: SharingPlan, home: string): ApplySharingOutco
       } catch {
         // what cannot be removed stays
       }
+      if (err instanceof RuleFileMoved) return ruleMoved();
     }
     throw err;
   }
