@@ -341,6 +341,7 @@ interface Runtime {
   turn: number; // counts its turns
   cut: number; // the last of them that did not end by itself: a stop, a crash, an interrupt, a limit or an error ended it
   restart: boolean; // the user changed a setting its CLI takes only when it starts
+  pendingStart: { model: string | null; effort: Effort | null; fromTool: boolean } | null; // desired model/effort until a probe settles
   lowering: Promise<void>; // the rules' changes to its effort, one after another
   stopping: boolean; // set by a stop or the shutdown until the chat starts again
   interrupting: boolean; // between the interrupt tool and the end of the turn
@@ -457,6 +458,7 @@ export class Engine {
   private readonly limitReads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
   private readonly limitGen = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
   private readonly activeProbes = new Map<Id, { run: Promise<void>; stop: AbortController }>(); // non-forced probes aborted before sign-out
+  private readonly probeRuns = new Map<Id, Promise<void>>(); // every in-flight probe (including forced), awaited before starting with no models
   private readonly limitTimers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
   private readonly limitRerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly limitsUnsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
@@ -1441,6 +1443,7 @@ export class Engine {
       } finally {
         opts?.signal?.removeEventListener('abort', onOuterAbort);
         if (this.activeProbes.get(account.id)?.stop === stop) this.activeProbes.delete(account.id);
+        if (this.probeGen.get(account.id) === gen) this.probeRuns.delete(account.id);
       }
       if (this.probeGen.get(account.id) !== gen || !this.accounts.has(account.id)) return;
       const emailChanged = !!(prevEmail && account.email && prevEmail.toLowerCase() !== account.email.toLowerCase());
@@ -1467,6 +1470,7 @@ export class Engine {
       }
     })();
 
+    this.probeRuns.set(account.id, run);
     if (!opts?.force) this.activeProbes.set(account.id, { run, stop });
     return run;
   }
@@ -1823,6 +1827,7 @@ export class Engine {
         turn: 0,
         cut: 0,
         restart: false,
+        pendingStart: null,
         lowering: Promise.resolve(),
         stopping: false,
         interrupting: false,
@@ -2057,10 +2062,11 @@ export class Engine {
     this.saveChat(chat);
     // A chat in a task whose setup command still runs starts when it is done.
     const setup = (chat.taskId && this.setups.get(chat.taskId)?.done) || Promise.resolve();
+    const probe = !account.models.length ? (this.probeRuns.get(account.id) ?? Promise.resolve()) : Promise.resolve();
     const runs = { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode };
-    const started = Promise.all([setup, r.killed]).then(async () => {
-      if (chat.sessionId && (await this.outside.stillOpenElsewhere(chat, true))) throw new OpenElsewhere();
+    const started = Promise.all([setup, r.killed, probe]).then(async () => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
+      if (chat.sessionId && (await this.outside.stillOpenElsewhere(chat, true))) throw new OpenElsewhere();
       const blocked = this.cannotRun(account);
       if (blocked) throw new Error(blocked);
       this.settleFork(chat);
@@ -2098,6 +2104,23 @@ export class Engine {
       const instructed = ruleLines(this.ruledFor(chat));
       if (!chat.sessionId && !fork) this.setTold(chat, instructed);
       else if (instructed !== this.toldRules(chat)) this.store.putToldRules(chat.id, RULES_UNSURE);
+      if (r.pendingStart) {
+        const pending = r.pendingStart;
+        r.pendingStart = null;
+        const rules = this.rulesFor(chat.projectId, chat.taskId);
+        const effectiveEffort =
+          pending.fromTool && !chat.effortByUser && rules.defaults.effort && pending.effort && isAbove(pending.effort, rules.defaults.effort)
+            ? rules.defaults.effort
+            : pending.effort;
+        const { model, effort } = this.resolveModelAndEffort(account, rules, pending.model, effectiveEffort);
+        const modelCtx = chat.contextWindow === null ? (account.models.find((m) => m.id === model)?.contextWindow ?? null) : null;
+        if (model !== chat.model || effort !== chat.effort || modelCtx !== null) {
+          chat.model = model;
+          chat.effort = effort;
+          if (modelCtx !== null) chat.contextWindow = modelCtx;
+          this.saveChat(chat);
+        }
+      }
       Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
       const start = adapter.start({
         account,
@@ -2639,6 +2662,46 @@ export class Engine {
   private modelOf(chat: Chat, { id, label }: { id: string; label: string | null }): string {
     const { models } = this.accountOf(chat);
     return (models.find((m) => m.id === id) ?? models.find((m) => label && m.label.toLowerCase() === label.toLowerCase()))?.id ?? id;
+  }
+
+  private isOtherProviderModel(account: Account, model: string): boolean {
+    if (!model || model === 'default' || account.models.some((m) => m.id === model)) return false;
+    for (const other of this.accounts.values()) {
+      if (other.provider !== account.provider && other.models.some((m) => m.id === model)) return true;
+    }
+    return false;
+  }
+
+  private defaultModelFor(account: Account, rules: MergedRules): string {
+    const listed = account.models;
+    if (listed.length) {
+      const localDefault =
+        account.provider === 'local' && account.local?.defaultModel
+          ? listed.find((m) => m.id === account.local!.defaultModel)?.id
+          : undefined;
+      return rules.defaults.model && listed.some((m) => m.id === rules.defaults.model)
+        ? rules.defaults.model
+        : (localDefault ?? listed[0]!.id);
+    }
+    return (account.provider === 'local' ? account.local?.defaultModel : null) || 'default';
+  }
+
+  private resolveModelAndEffort(
+    account: Account,
+    rules: MergedRules,
+    wantedModel: string | null,
+    wantedEffort: Effort | null,
+    checkOtherProviderWhenListed = true,
+  ): { model: string; effort: Effort | null } {
+    const listed = account.models;
+    const raw = wantedModel?.trim() || '';
+    let model: string;
+    if (!raw) model = this.defaultModelFor(account, rules);
+    else if (raw === 'default') model = listed.some((m) => m.id === 'default') ? 'default' : this.defaultModelFor(account, rules);
+    else if ((!listed.length || checkOtherProviderWhenListed) && this.isOtherProviderModel(account, raw)) model = this.defaultModelFor(account, rules);
+    else model = raw;
+    const effort = account.provider === 'local' || !wantedEffort || !listed.length ? null : effortUpTo(wantedEffort, account, model);
+    return { model, effort };
   }
 
   private setMode(chat: Chat, mode: PermissionMode): void {
@@ -4057,6 +4120,7 @@ export class Engine {
       r.startGen++;
       r.starting = false;
       r.startPromise = null;
+      r.pendingStart = null;
       this.letGo(chat, r);
       if (proc || start) {
         r.oldToken = r.token;
@@ -4443,6 +4507,7 @@ export class Engine {
       r.startGen++;
       r.starting = false;
       r.startPromise = null;
+      r.pendingStart = null;
       this.letGo(chat, r);
       if (proc || start) {
         r.oldToken = r.token;
@@ -6174,29 +6239,22 @@ export class Engine {
       throw new ToolError(`A chat named "${args.name}" already exists in this project. Ask it, or pick another name.`);
     }
     // A rule's default model counts only when this account lists it; else the account's first model.
-    // Without a model list (the account was not probed) the default or "default" is used, and the reply says so.
+    // Without a model list (the account was not probed) the default is never taken from rules, and the reply says so.
     const listed = account.models;
-    let model = args.model ?? null;
-    let modelNote = '';
-    if (!model) {
-      if (listed.length) {
-        const localDefault = account.provider === 'local' && account.local?.defaultModel ? listed.find((m) => m.id === account.local!.defaultModel)?.id : undefined;
-        model = listed.some((m) => m.id === rules.defaults.model) ? rules.defaults.model! : (localDefault ?? listed[0]!.id);
-      } else {
-        model = (account.provider === 'local' ? account.local?.defaultModel : null) || rules.defaults.model || 'default';
-        modelNote = ` (no model list for ${account.name} yet, so "${model}" was used)`;
-      }
-    }
-    const modelInfo = listed.find((m) => m.id === model);
+    const wantedModel = args.model?.trim() || null;
     // The user's default is also the most a chat can give. Local accounts never take effort.
     const most = rules.defaults.effort;
     const tooMuch = account.provider !== 'local' && !!args.effort && !!most && isAbove(args.effort, most);
-    const effort =
-      account.provider === 'local'
-        ? null
-        : args.effort && !tooMuch
-          ? args.effort
-          : most && (effortUpTo(most, account, model) ?? (tooMuch ? most : null));
+    const wantedEffort = account.provider === 'local' ? null : (args.effort && !tooMuch ? args.effort : most);
+    const { model, effort } = this.resolveModelAndEffort(account, rules, wantedModel, wantedEffort);
+    const modelNote =
+      wantedModel && model !== wantedModel
+        ? !listed.length
+          ? ` (no model list for ${account.name} yet, so "${model}" was used instead of "${wantedModel}")`
+          : ` ("${wantedModel}" is not offered by ${account.name}, so "${model}" was used)`
+        : !listed.length && !wantedModel
+          ? ` (no model list for ${account.name} yet, so "${model}" was used)`
+          : '';
     const permissionMode: PermissionMode =
       account.provider === 'local' && caller.permissionMode === 'auto'
         ? args.coder
@@ -6227,9 +6285,10 @@ export class Engine {
       this.saveTask(task);
     }
     this.newMessage({ from: caller.id, to: chat.id, kind: 'open_chat', text: args.purpose, reason: args.reason, summary: args.summary, status: 'delivered' });
+    if (!listed.length) this.runtime(chat.id).pendingStart = { model: wantedModel, effort: wantedEffort, fromTool: true };
     this.ensureProcess(chat);
     const where = task ? ` in task "${task.name}"` : '';
-    return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}${tooMuch ? `, effort ${effort}: the user's rules allow no more` : ''}. Give it its job with ask or tell.` };
+    return { text: `Opened "${chat.name}" (id ${chat.id})${where} on ${account.name}, model ${model}${modelNote}${tooMuch && effort ? `, effort ${effort}: the user's rules allow no more` : ''}. Give it its job with ask or tell.` };
   }
 
   // A task of the caller's project, by id or name, that chats can be opened in.
@@ -7548,6 +7607,7 @@ export class Engine {
     const acc = this.accounts.get(chat.accountId);
     if (cmd.type === 'set_model') {
       done = await r.proc?.setModel(cmd.model);
+      if (r.pendingStart) r.pendingStart.model = cmd.model;
       chat.model = cmd.model;
       if (acc?.provider === 'local') {
         const modelCtx = acc.models.find((m) => m.id === cmd.model)?.contextWindow;
@@ -7556,6 +7616,7 @@ export class Engine {
     } else if (cmd.type === 'set_effort') {
       if (acc?.provider === 'local') throw new Error(`${acc.name} does not offer effort levels.`);
       done = await r.proc?.setEffort(cmd.effort);
+      if (r.pendingStart) r.pendingStart.effort = cmd.effort;
       chat.effort = cmd.effort;
       if (!byRules) chat.effortByUser = true;
     } else {
@@ -7822,6 +7883,9 @@ export class Engine {
         if (account.provider === 'gemini' && cmd.permissionMode === 'accept_edits') {
           throw new Error(`${account.name} does not support Accept edits. Choose Auto or Ask first.`);
         }
+        const wantedModel = cmd.model?.trim() || null;
+        const wantedEffort = account.provider === 'local' ? null : cmd.effort;
+        const { model, effort } = this.resolveModelAndEffort(account, this.rulesFor(project.id, cmd.taskId), wantedModel, wantedEffort, false);
         const chat = this.createChat({
           name: cmd.name.trim(),
           accountId: cmd.accountId,
@@ -7829,8 +7893,8 @@ export class Engine {
           taskId: cmd.taskId,
           parentId: cmd.parentId,
           isCoder: !!cmd.coder,
-          model: cmd.model,
-          effort: account.provider === 'local' ? null : cmd.effort,
+          model,
+          effort,
           permissionMode: cmd.permissionMode,
           cwd: task?.worktreePath ?? project.repoPath,
           sessionId: null,
@@ -7844,6 +7908,7 @@ export class Engine {
         // The chat exists from here on: a failing first message goes to its transcript, and the reply still
         // carries the chat, so a retry does not create a second one.
         try {
+          if (!account.models.length) this.runtime(chat.id).pendingStart = { model: wantedModel, effort: wantedEffort, fromTool: false };
           this.ensureProcess(chat);
           if (cmd.firstMessage) await this.userSend(chat, cmd.firstMessage);
         } catch (err) {

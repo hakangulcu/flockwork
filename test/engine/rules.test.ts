@@ -1,19 +1,28 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Chat, RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Chat, Effort, RuleSet, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot, encodeClaudeFolder, findTranscript } from '../../src/engine/adapters/claude-common.js';
 import { readClaudeTranscript } from '../../src/engine/adapters/claude-history.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf, readGeminiTranscript } from '../../src/engine/adapters/gemini-log.js';
 import { SessionLoadError } from '../../src/engine/adapters/types.js';
+import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
+import { Engine } from '../../src/engine/engine.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { startServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
-import { gate, startHarness, WITH_OLLAMA, type Harness, type Script, type ToolReply } from './harness.js';
+import { gate, makeRepo, startHarness, WITH_OLLAMA, type Harness, type Script, type ToolReply } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
-  await h?.close();
+  const prev = h;
+  h = undefined!;
+  await prev?.close();
 });
 
 // Runs one turn of `chat` that makes the given tool calls, and returns their replies.
@@ -1620,6 +1629,351 @@ describe('account models', () => {
     slow.open();
     await probing;
     expect(shown()).toContain('Gemini');
+  });
+
+  const cleanups: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!();
+  });
+
+  const select = (id: string, currentValue: string, values: string[]) => ({
+    id,
+    name: id,
+    type: 'select',
+    currentValue,
+    options: values.map((value) => ({ value, name: value })),
+  });
+  const claudeTurn = (text: string) => [
+    { echo: true },
+    { out: { type: 'assistant', message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text }] } } },
+    { out: { type: 'result', subtype: 'success', is_error: false, result: text, usage: {}, total_cost_usd: 0 } },
+  ];
+  const agyTurn = (text: string) => [
+    { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text } } },
+    { respond: { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } } },
+  ];
+  const agyModelsOutput =
+    'Fetching available models...\n' +
+    'gemini-4-neon-high\tGemini 4 Neon (High)\n' +
+    'gemini-4-neon-low\tGemini 4 Neon (Low)\n' +
+    'gemini-pro-orchestrator\tOrchestrator (Carbon)\n';
+  const agyConfig = [
+    select('model', 'gemini-pro-orchestrator', ['gemini-4-neon', 'gemini-pro-orchestrator']),
+    select('thought_level', 'low', ['low', 'high']),
+    select('mode', 'auto', ['default', 'auto']),
+  ];
+  const claudeInit = {
+    account: { email: 'claude@example.com', subscriptionType: 'max', organization: 'Test Org', tokenSource: 'oauth' },
+    models: [
+      { value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.5 · Most efficient', supportedEffortLevels: ['low', 'medium', 'high'] },
+      { value: 'haiku', displayName: 'Haiku', description: 'Haiku 4.5 · Fastest', supportsEffort: false },
+    ],
+  };
+
+  async function startRealEngine(opts: { claudeBody: Record<string, unknown>; geminiBody: Record<string, unknown>; geminiModelsBody?: Record<string, unknown> }) {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-rules-models-'));
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
+    let engine: Engine | undefined;
+    let store: Store | undefined;
+    cleanups.push(async () => {
+      await engine?.shutdown();
+      await server?.close();
+      store?.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+    const gitRoot = path.join(dataDir, 'git');
+    fs.mkdirSync(gitRoot, { recursive: true });
+    const { repo } = makeRepo(gitRoot);
+    const claudeSc = scenario(dataDir, opts.claudeBody);
+    const geminiSc = scenario(dataDir, { sessionId: 'gem-1', configOptions: agyConfig, brain: geminiBrainDir({ configDir: null }, dataDir), ...opts.geminiBody });
+    const agyWrapper = path.join(dataDir, 'agy-wrapper.mjs');
+    fs.writeFileSync(
+      agyWrapper,
+      `import fs from 'node:fs';\nimport path from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst [fakeAgy, scFile] = process.argv.slice(2);\nconst sc = JSON.parse(fs.readFileSync(scFile, 'utf8'));\nconst copy = path.join(path.dirname(scFile), \`sc-\${process.pid}.json\`);\nfs.writeFileSync(copy, JSON.stringify({ ...sc, sessionId: \`gem-\${process.pid}\` }));\nprocess.argv.splice(2, 2, copy);\nawait import(pathToFileURL(fakeAgy).href);\n`,
+    );
+    const claude = createClaudeAdapter({
+      command: process.execPath,
+      commandArgs: [FAKE_CLAUDE, claudeSc.file],
+      home: dataDir,
+      configDir: path.join(dataDir, 'claude-cfg'),
+    });
+    const gemini = createGeminiAdapter({
+      command: process.execPath,
+      commandArgs: [agyWrapper, FAKE_AGY, geminiSc.file],
+      home: dataDir,
+      configDir: path.join(dataDir, 'gemini-cfg'),
+    });
+    store = new Store(dataDir);
+    engine = new Engine({
+      store,
+      adapters: { claude, gemini },
+      accounts: [
+        { name: 'Claude', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Gemini', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } },
+      ],
+      worktreesDir: path.join(dataDir, 'worktrees'),
+      home: dataDir,
+      imagesDir: path.join(dataDir, 'images'),
+    });
+    server = await startServer({ engine, token: randomUUID(), allowedOrigins: [] });
+    engine.setMcpBase(`http://127.0.0.1:${server.port}`);
+    const liveEngine = engine;
+    const cmd = async <T = unknown>(body: WindowCommandBody) => (await liveEngine.handleCommand({ id: randomUUID(), ...body } as never)) as T;
+    await cmd({ type: 'set_own_screen', provider: 'claude', on: false });
+    await cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
+    const project = await cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
+    const account = (name: string) => liveEngine.snapshot().accounts.find((a) => a.name === name)!;
+    const chat = (id: string) => liveEngine.snapshot().chats.find((c) => c.id === id)!;
+    const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 15_000): Promise<T> => {
+      const until = Date.now() + timeoutMs;
+      for (;;) {
+        const v = fn();
+        if (v) return v;
+        if (Date.now() > until) throw new Error(`Timed out waiting for ${typeof what === 'function' ? what() : what}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+    const claudeStarts = () => claudeSc.records().filter((r) => r.kind === 'start' && Array.isArray(r.args) && r.args.includes('--permission-prompt-tool'));
+    const agyConfigSets = () => geminiSc.records().filter((r) => r.kind === 'request' && r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value]);
+    const argOf = (args: string[], flag: string): string | null => {
+      const idx = args.indexOf(flag);
+      return idx >= 0 ? (args[idx + 1] ?? null) : null;
+    };
+    const transcriptOf = async (chatId: string) =>
+      (await cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    return { engine, claude, gemini, cmd, project, account, chat, waitFor, claudeStarts, agyConfigSets, argOf, transcriptOf, claudeSc, geminiSc };
+  }
+
+  it('opens Claude and Gemini chats cleanly before slow model probes finish', async () => {
+    const t = await startRealEngine({
+      claudeBody: {
+        authStatus: { loggedIn: true, email: 'claude@example.com', subscriptionType: 'max', orgName: 'Test Org' },
+        init: claudeInit,
+        turns: [claudeTurn('claude ok')],
+      },
+      geminiBody: {
+        loginStatus: 'Signed in as gem@example.com',
+        modelsOutput: agyModelsOutput,
+        turns: [agyTurn('gemini ok')],
+      },
+    });
+    const slow = gate();
+    const realClaudeProbe = t.claude.probe.bind(t.claude);
+    t.claude.probe = async (account, opts) => {
+      await slow.promise;
+      return realClaudeProbe(account, opts);
+    };
+    const realGeminiProbe = t.gemini.probe.bind(t.gemini);
+    t.gemini.probe = async (account, opts) => {
+      await slow.promise;
+      return realGeminiProbe(account, opts);
+    };
+
+    await t.cmd({
+      type: 'set_rules',
+      rules: rules({ scope: { level: 'app' }, defaults: { accountId: null, model: 'sonnet', effort: 'max' } }),
+    });
+
+    const probing = t.engine.probeAccounts();
+    expect(t.account('Claude').models).toEqual([]);
+    expect(t.account('Gemini').models).toEqual([]);
+
+    const claudeChat = await t.cmd<Chat>({
+      type: 'open_chat',
+      projectId: t.project.id,
+      taskId: null,
+      parentId: null,
+      name: 'ClaudeFirst',
+      accountId: t.account('Claude').id,
+      model: 'default',
+      effort: 'max',
+      permissionMode: 'auto',
+      firstMessage: 'hi claude',
+    });
+    const geminiChat = await t.cmd<Chat>({
+      type: 'open_chat',
+      projectId: t.project.id,
+      taskId: null,
+      parentId: null,
+      name: 'GeminiFirst',
+      accountId: t.account('Gemini').id,
+      model: 'default',
+      effort: 'max',
+      permissionMode: 'auto',
+      firstMessage: 'hi gemini',
+    });
+    t.engine.toolOpenChat(claudeChat.id, { name: 'GemByTool', account: 'Gemini', purpose: 'check', reason: 'test' });
+    const gemByTool = t.engine.snapshot().chats.find((c) => c.name === 'GemByTool')!;
+
+    slow.open();
+    await probing;
+
+    await t.waitFor(
+      () =>
+        t.chat(claudeChat.id).state === 'finished_unread' &&
+        t.chat(geminiChat.id).state === 'finished_unread' &&
+        !['starting', 'working'].includes(t.chat(gemByTool.id).state),
+      () => `all chats started and turns settled (${JSON.stringify([claudeChat.id, geminiChat.id, gemByTool.id].map((id) => ({ name: t.chat(id).name, state: t.chat(id).state, model: t.chat(id).model, effort: t.chat(id).effort })))})`,
+    );
+    const claudeItems = await t.transcriptOf(claudeChat.id);
+    const geminiItems = await t.transcriptOf(geminiChat.id);
+    const gemByToolItems = await t.transcriptOf(gemByTool.id);
+    const claudeText = claudeItems.filter((i) => i.type === 'assistant_text').map((i) => i.text);
+    const geminiText = geminiItems.filter((i) => i.type === 'assistant_text').map((i) => i.text);
+    const summary = [
+      { id: claudeChat.id, items: claudeItems },
+      { id: geminiChat.id, items: geminiItems },
+      { id: gemByTool.id, items: gemByToolItems },
+    ].map(({ id, items }) => {
+      const c = t.chat(id);
+      return { name: c.name, state: c.state, model: c.model, effort: c.effort, errors: items.filter((i) => i.type === 'error').map((i) => i.text) };
+    });
+
+    expect(summary.filter((s) => s.state === 'crashed'), JSON.stringify(summary)).toEqual([]);
+    expect(summary.flatMap((s) => s.errors), JSON.stringify(summary)).toEqual([]);
+    expect(claudeText).toContain('claude ok');
+    expect(geminiText).toContain('gemini ok');
+
+    const claudeArgs = t.claudeStarts()[0]!.args as string[];
+    expect(t.argOf(claudeArgs, '--model')).toBe('sonnet');
+    expect(t.argOf(claudeArgs, '--effort')).toBe('high');
+
+    expect(t.chat(geminiChat.id)).toMatchObject({ model: 'gemini-4-neon', effort: 'high' });
+    expect(t.chat(gemByTool.id)).toMatchObject({ model: 'gemini-4-neon', effort: 'high' });
+    const agySets = t.agyConfigSets();
+    expect(agySets.filter(([id]) => id === 'model')).toEqual([
+      ['model', 'gemini-4-neon'],
+      ['model', 'gemini-4-neon'],
+    ]);
+    expect(agySets.filter(([id]) => id === 'thought_level')).toEqual([
+      ['thought_level', 'high'],
+      ['thought_level', 'high'],
+    ]);
+  });
+
+  it('drops unsupported efforts, ignores cross-provider defaults before probe, and handles empty model lists', async () => {
+    // Part 1: known models that offer no effort levels (haiku, gemini-pro-orchestrator) drop effort: 'high'.
+    const t1 = await startRealEngine({
+      claudeBody: {
+        authStatus: { loggedIn: true, email: 'claude@example.com', subscriptionType: 'max', orgName: 'Test Org' },
+        init: claudeInit,
+        turns: [claudeTurn('claude ok')],
+      },
+      geminiBody: {
+        loginStatus: 'Signed in as gem@example.com',
+        modelsOutput: agyModelsOutput,
+        turns: [agyTurn('gemini ok')],
+      },
+    });
+    await t1.engine.probeAccounts();
+    const lead = await t1.cmd<Chat>({
+      type: 'open_chat',
+      projectId: t1.project.id,
+      taskId: null,
+      parentId: null,
+      name: 'Lead',
+      accountId: t1.account('Claude').id,
+      model: 'sonnet',
+      effort: 'high',
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    t1.engine.toolOpenChat(lead.id, { name: 'HaikuNoEffort', account: 'Claude', model: 'haiku', effort: 'high' as Effort, purpose: 'quick', reason: 'test' });
+    t1.engine.toolOpenChat(lead.id, { name: 'OrchNoEffort', account: 'Gemini', model: 'gemini-pro-orchestrator', effort: 'high' as Effort, purpose: 'quick', reason: 'test' });
+    const opusReply = t1.engine.toolOpenChat(lead.id, { name: 'OpusUnlisted', account: 'Claude', model: 'opus', effort: 'high' as Effort, purpose: 'deep', reason: 'test' });
+    const crossReply = t1.engine.toolOpenChat(lead.id, { name: 'GemCrossModel', account: 'Gemini', model: 'sonnet', purpose: 'check', reason: 'test' });
+    const haikuChat = t1.engine.snapshot().chats.find((c) => c.name === 'HaikuNoEffort')!;
+    const orchChat = t1.engine.snapshot().chats.find((c) => c.name === 'OrchNoEffort')!;
+    const opusChat = t1.engine.snapshot().chats.find((c) => c.name === 'OpusUnlisted')!;
+    const crossChat = t1.engine.snapshot().chats.find((c) => c.name === 'GemCrossModel')!;
+    await t1.waitFor(
+      () => [haikuChat.id, orchChat.id, opusChat.id, crossChat.id].every((id) => t1.chat(id).state === 'idle'),
+      'part 1 chats idle',
+    );
+    expect(t1.chat(haikuChat.id).effort).toBeNull();
+    expect(t1.chat(orchChat.id)).toMatchObject({ model: 'gemini-pro-orchestrator', effort: null });
+    expect(t1.chat(opusChat.id)).toMatchObject({ model: 'opus', effort: 'high' });
+    expect(opusReply.text).not.toContain('was used');
+    expect(t1.chat(crossChat.id).model).toBe('gemini-4-neon');
+    expect(crossReply.text).toContain('sonnet');
+    expect(crossReply.text).toContain('gemini-4-neon');
+    const haikuStart = t1.claudeStarts().find((s) => t1.argOf(s.args as string[], '--model') === 'haiku')!;
+    expect(t1.argOf(haikuStart.args as string[], '--effort')).toBeNull();
+    expect(t1.agyConfigSets().some(([id]) => id === 'thought_level')).toBe(false);
+
+    // Part 2: cross-provider default model while Claude probe is still pending, and Gemini probe returning models: [].
+    const t2 = await startRealEngine({
+      claudeBody: {
+        authStatus: { loggedIn: true, email: 'claude@example.com', subscriptionType: 'max', orgName: 'Test Org' },
+        init: claudeInit,
+        turns: [claudeTurn('claude ok')],
+      },
+      geminiBody: {
+        loginStatus: 'Signed in as gem@example.com',
+        modelsFail: 'temporarily unavailable',
+        turns: [agyTurn('gemini ok')],
+      },
+    });
+    const slowClaude = gate();
+    const realClaudeProbe = t2.claude.probe.bind(t2.claude);
+    t2.claude.probe = async (account, opts) => {
+      await slowClaude.promise;
+      return realClaudeProbe(account, opts);
+    };
+    await t2.cmd({
+      type: 'set_rules',
+      rules: rules({ scope: { level: 'app' }, defaults: { accountId: null, model: 'gemini-4-neon', effort: 'high' } }),
+    });
+    const probing = t2.engine.probeAccounts();
+    await t2.waitFor(() => t2.account('Gemini').signedIn === true, 'Gemini probe finished with empty models');
+    expect(t2.account('Gemini').models).toEqual([]);
+    expect(t2.account('Claude').models).toEqual([]);
+
+    const claudeLead = await t2.cmd<Chat>({
+      type: 'open_chat',
+      projectId: t2.project.id,
+      taskId: null,
+      parentId: null,
+      name: 'ClaudeLead',
+      accountId: t2.account('Claude').id,
+      model: 'default',
+      effort: null,
+      permissionMode: 'auto',
+      firstMessage: null,
+    });
+    t2.engine.toolOpenChat(claudeLead.id, { name: 'ClaudeByTool', account: 'Claude', purpose: 'check', reason: 'test' });
+    const claudeByTool = t2.engine.snapshot().chats.find((c) => c.name === 'ClaudeByTool')!;
+    const gemEmpty = await t2.cmd<Chat>({
+      type: 'open_chat',
+      projectId: t2.project.id,
+      taskId: null,
+      parentId: null,
+      name: 'GemEmptyModels',
+      accountId: t2.account('Gemini').id,
+      model: 'default',
+      effort: 'high',
+      permissionMode: 'auto',
+      firstMessage: 'hi gemini',
+    });
+    slowClaude.open();
+    await probing;
+    await t2.waitFor(
+      () =>
+        !['starting', 'working'].includes(t2.chat(claudeLead.id).state) &&
+        !['starting', 'working'].includes(t2.chat(claudeByTool.id).state) &&
+        t2.chat(gemEmpty.id).state === 'finished_unread' &&
+        t2.claudeStarts().length >= 2,
+      'part 2 chats settled',
+    );
+    expect(t2.chat(claudeLead.id).model).toBe('sonnet');
+    expect(t2.chat(claudeByTool.id).model).toBe('sonnet');
+    const t2ClaudeModels = t2.claudeStarts().map((s) => t2.argOf(s.args as string[], '--model'));
+    expect(t2ClaudeModels.length).toBeGreaterThanOrEqual(2);
+    expect(t2ClaudeModels.every((m) => m === 'sonnet')).toBe(true);
+    expect(t2.chat(gemEmpty.id).state).not.toBe('crashed');
+    expect(t2.chat(gemEmpty.id).effort).toBeNull();
+    expect(t2.agyConfigSets().some(([id]) => id === 'model' || id === 'thought_level')).toBe(false);
+    expect((await t2.transcriptOf(gemEmpty.id)).filter((i) => i.type === 'assistant_text').map((i) => i.text)).toContain('gemini ok');
   });
 });
 

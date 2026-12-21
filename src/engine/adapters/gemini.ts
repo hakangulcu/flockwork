@@ -118,7 +118,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, share: { settings: boolean; tools: boolean }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
     let models = modelsByAccount.get(o.account.id) ?? [];
-    if (!models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
+    if (o.model && o.model !== 'default' && !models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
     const dir = newChatDir();
     let ptyPid: number | null = null;
     const onExit = () => {
@@ -128,8 +128,14 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     try {
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
-      const model = modelName(models, o.model, o.effort);
-      const args = [...commandArgs, '--no-server', '--model', model, ...writeChatFolder(dir, home, o, share), ...(gitFolder ? ['--add-dir', gitFolder] : [])];
+      const model = o.model && o.model !== 'default' ? modelName(models, o.model, o.effort) : null;
+      const args = [
+        ...commandArgs,
+        '--no-server',
+        ...(model ? ['--model', model] : []),
+        ...writeChatFolder(dir, home, o, share),
+        ...(gitFolder ? ['--add-dir', gitFolder] : []),
+      ];
       if (o.resumeSessionId) args.push('--conversation', o.resumeSessionId);
       const env = { ...envFor(o.account, true), ...AGY_SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
       const pty = spawnPty(agy, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
@@ -142,8 +148,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         brain,
         dir,
         server: o.mcp.name,
-        model: models.find((m) => m.id === o.model)?.label ?? null,
-        effort: (model.slice(o.model.length + 1) || null) as Effort | null,
+        model: model ? (models.find((m) => m.id === o.model)?.label ?? null) : null,
+        effort: model ? ((model.slice(o.model.length + 1) || null) as Effort | null) : null,
         permissionMode: o.permissionMode,
         stopGraceMs,
         onExit,
@@ -655,7 +661,14 @@ class GeminiChat implements ChatProcess {
     this.hub.emit({ type: 'session', sessionId: this.sessionId });
     this.hub.emit({ type: 'image_input', supported: this.imageInput });
 
-    await this.setOption('model', this.options.model);
+    if (this.options.model && this.options.model !== 'default') {
+      await this.setOption('model', this.options.model);
+    } else {
+      const current = this.configOptions.find((o) => o.id === 'model')?.currentValue;
+      if (typeof current === 'string' && current) {
+        this.hub.emit({ type: 'settings', model: { id: current, label: null } });
+      }
+    }
     if (this.options.effort) await this.setOption('thought_level', this.thoughtLevel(this.options.effort));
     await this.setOption('mode', this.agyMode());
   }
