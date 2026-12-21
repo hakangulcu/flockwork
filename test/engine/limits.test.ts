@@ -111,8 +111,17 @@ it('between the limit and the end of its turn: a message goes in front of the cu
   last.open();
 });
 
-it('while it looks for an account for a cut turn: room on its own account starts nothing besides', async () => {
-  await cut();
+// A's turn was cut with the rule off, and the rule is on now: the app looks for an account for what waits.
+async function waitsAndLooks(): Promise<void> {
+  await rule('off');
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  await rule('order');
+}
+
+it.each([['a cut turn', cut], ['what waits', waitsAndLooks]])('while it looks for an account for %s: room on its own account starts nothing besides', async (_what, looks) => {
+  await looks();
   await wait(5); // a reading counts when it began after the rejection
   await read('Work');
   await wait();
@@ -159,16 +168,21 @@ it('while it looks for an account for a message: another one shares the move, an
   expect([at('B'), (await transcript('B')).filter((i) => i.type === 'note' && i.text.startsWith('Moved from')).length]).toEqual(['Personal', 1]);
 });
 
-it('while it looks for an account for a message: after a stop none arrives and nothing moves', async () => {
-  h.proc('B').emit({ type: 'account_limit', resetsAt: FAR });
-  await h.waitFor(() => h.chat('B').state === 'account_limit', 'the limit');
-  const sent = [failure(send('B', 'one')), tell('Other', 'B', 'two')];
+it('while it looks for an account for a message: after a stop none arrives and nothing moves, until the user writes again', async () => {
+  for (const name of ['A', 'B']) h.proc(name).emit({ type: 'account_limit', resetsAt: FAR });
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'account_limit'), 'the limits');
+  const sent = ['A', 'B'].flatMap((n) => [failure(send(n, 'one')), tell('Other', n, 'two')]);
   await wait();
-  await h.cmd({ type: 'stop_chat', chatId: id('B') });
+  for (const name of ['A', 'B']) await h.cmd({ type: 'stop_chat', chatId: id(name) });
+  const next = send('B', 'three'); // the look of the first ones has not ended yet
+  await wait();
   looked.open();
-  for (const s of sent) expect(await s).toContain('stopped "B"');
+  for (const [i, s] of sent.entries()) expect(await s).toContain(`stopped "${i < 2 ? 'A' : 'B'}"`);
+  await next;
+  await h.waitFor(() => prompts('B').length, 'its turn');
   await wait();
-  expect([at('B'), h.chat('B').state, prompts('B').length]).toEqual(['Work', 'stopped', 0]);
+  expect([at('A'), h.chat('A').state, prompts('A')]).toEqual(['Work', 'stopped', []]);
+  expect([at('B'), prompts('B')]).toEqual(['Personal', [expect.stringMatching(/three$/)]]);
 });
 
 // Holds the end of a chat's CLI, as each move waits for it.

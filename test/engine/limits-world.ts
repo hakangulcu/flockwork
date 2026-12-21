@@ -21,7 +21,7 @@ export interface Played {
   log: string[]; // the lines of the engine's log
   // The most starts of a chat within any limitRetryMs of the last part of the run, in which nobody writes and every account
   // refuses each turn after some work, though its readings say it has room.
-  alone: { chat: string; starts: number }[];
+  alone: { chat: string; starts: number; names: boolean }[]; // names: the refusals name a reset, which has soon passed
 }
 
 const START = Date.parse('2026-12-20T12:00:00Z');
@@ -248,7 +248,7 @@ class Cli implements ChatProcess {
     this.inTurn = true;
     this.sent = [];
     const live = () => this.inTurn && no === this.turnNo && !this.ended && !life.over;
-    const limit = () => (world.lies && !life.signedOut.has(account) ? { until: Date.now() + DAY, says: 'nothing' as const, model: null } : world.fullness(account, life.engine.snapshot().chats.find((c) => c.name === this.name)?.model));
+    const limit = () => (world.lies && !life.signedOut.has(account) ? world.lie() : world.fullness(account, life.engine.snapshot().chats.find((c) => c.name === this.name)?.model));
     if (!this.session) this.open();
     this.emit({ type: 'state', state: 'working' });
     void (async () => {
@@ -403,6 +403,11 @@ class World {
 
   say(line: string): void {
     this.seen.push(`${((Date.now() - this.began) / 1000).toFixed(3)} ${this.plain(line)}`);
+  }
+
+  // In the last part: no reset time, or, in every other run, one that has soon passed.
+  lie(): Full {
+    return this.seed % 2 ? { until: Date.now() + DAY, says: 'nothing', model: null } : { until: Date.now() + 2_000, says: 'when', model: null };
   }
 
   // What a step left for the next time a turn hits a limit, or a CLI is told to end (as at each move). Not at a quit: all
@@ -667,7 +672,7 @@ export async function play(code: Code, seed: number, steps = 30): Promise<Played
     }
     const { chats, messages, limits } = w.life.engine.snapshot();
     w.say(JSON.stringify({ chats, messages: messages.map((m) => [m.id, m.status, m.statusReason]), limits }));
-    const alone = [...w.starts].map(([chat, at]) => ({ chat, starts: Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + w.retryMs).length)) }));
+    const alone = [...w.starts].map(([chat, at]) => ({ chat, names: w.lie().says === 'when', starts: Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + w.retryMs).length)) }));
     await outcome(w.life.engine.shutdown());
     w.life.over = true;
     w.store.close();
