@@ -7,6 +7,7 @@ import { initialState, reduce } from '../state/reducer';
 import { withCrowd } from './crowd';
 import { makeDemo } from './data';
 import { DemoEngine } from './engine';
+import { withSwarm } from './swarm';
 
 // Demo data is typed against protocol.ts (npm run typecheck); these tests check it hangs together,
 // so demo mode never draws a card for a chat, account or task that does not exist.
@@ -16,6 +17,7 @@ describe.each([
   ['demo data', makeDemo(T)],
   ['demo data with the busy project', withCrowd(makeDemo(T), T)],
   ['demo data with the busy project in a task', withCrowd(makeDemo(T), T, true)],
+  ['the demo at full work', withSwarm(makeDemo(T), T)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;
