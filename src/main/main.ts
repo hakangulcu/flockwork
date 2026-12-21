@@ -111,7 +111,7 @@ function main() {
     if (reason !== 'clean-exit') log(`a helper process ended: ${serviceName ?? type}, ${reason} (code ${exitCode})`);
   });
   const run = startRun(app.getPath('userData'), log);
-  let endNotice = run.notice; // until the window has shown it
+  let lastRun = run.notice && `${run.notice} Your chats are kept. The log is in ${path.join(app.getPath('userData'), 'logs')}.`; // until the window has it
   let win: BrowserWindow | null = null;
   let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
   let connection: ConnectionInfo | null = null;
@@ -292,6 +292,12 @@ function main() {
     win?.webContents.send(CHANNELS.notesOff, next);
   }
   ipcMain.handle(CHANNELS.notesOff, (e) => (fromWindow(e) ? notesOff : null));
+  ipcMain.handle(CHANNELS.lastRun, (e) => {
+    if (!fromWindow(e)) return null;
+    const text = lastRun;
+    lastRun = null;
+    return text;
+  });
   ipcMain.on(CHANNELS.needsYou, (e, ids: unknown) => {
     if (!fromWindow(e) || !Array.isArray(ids)) return;
     const before = needing;
@@ -340,12 +346,7 @@ function main() {
     });
     win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => log(`the window's process ended: ${reason} (code ${exitCode})`));
     // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
-    win.once('show', () => {
-      Notification.isSupported();
-      if (!endNotice || !win) return;
-      void dialog.showMessageBox(win, { type: 'info', message: endNotice, detail: `Your chats are kept. The log is in ${path.join(app.getPath('userData'), 'logs')}.` });
-      endNotice = null;
-    });
+    win.once('show', () => Notification.isSupported());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     // Closing the window only hides it: the engine and its chats keep running, the Dock icon reopens it.

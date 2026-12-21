@@ -34,6 +34,7 @@ export interface OrchestratorBridge {
   notify(n: { chatId: string; title: string; body: string }): void; // a Mac notification
   setNeedsYou(chatIds: string[]): void; // the chats that need the user: the Dock shows how many
   onNotesOff(listener: (why: NotesOff | null) => void): () => void; // told now and on every change; null while they show
+  lastRun(): Promise<string | null>; // once per start of the app: that its last run ended without closing
   onOpenChat(listener: (chatId: string) => void): () => void; // a notification was clicked
   onEngineState(listener: (state: EngineState) => void): () => void;
   retryEngine(): void; // after 'failed': try to start the engine again
@@ -51,6 +52,7 @@ export const CHANNELS = {
   notify: 'orchestrator:notify',
   needsYou: 'orchestrator:needs-you',
   notesOff: 'orchestrator:notes-off',
+  lastRun: 'orchestrator:last-run',
   openChat: 'orchestrator:open-chat',
   engineState: 'orchestrator:engine-state',
   retryEngine: 'orchestrator:retry-engine',
