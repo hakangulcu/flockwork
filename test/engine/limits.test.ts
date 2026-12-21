@@ -1,4 +1,4 @@
-// What a limit has a chat do, for the cells of the table in src/engine/limits.ts that no other test has: something happens
+// What a limit has a chat do, for the cells of the table in src/engine/limit-state.ts that no other test has: something happens
 // between the limit and the end of its turn, while the app looks for an account, while the chat moves, or while it waits.
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
