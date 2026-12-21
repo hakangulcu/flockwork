@@ -142,6 +142,21 @@ export class StartedChats {
     this.save();
   }
 
+  // The chat that the last run of it was for, while that goes on.
+  runsFor(chatId: Id): Id | undefined {
+    return this.kept.find((k) => k.chatId === chatId)?.runs.findLast((r) => r.to === null)?.by;
+  }
+
+  // The app shows the session that these runs write to no more: the chat goes on in a copy of it.
+  left(chatId: Id): void {
+    const k = this.kept.find((x) => x.chatId === chatId);
+    if (!k) return;
+    this.advance(k);
+    this.close(k, LEFT);
+    this.kept = this.kept.filter((x) => x !== k);
+    this.save();
+  }
+
   // Brings the messages up to what is known now. Without processes: only of the chats that left the map.
   async settle(processes: readonly Process[] | null): Promise<void> {
     if (!this.kept.length) return;

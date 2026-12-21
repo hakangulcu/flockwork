@@ -11,7 +11,23 @@ import { PermissionCard, type Run } from './chat';
 
 // Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
 export const hasScreen = (model: Model, c: Chat): boolean =>
-  !c.openElsewhere && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
+  !c.openElsewhere && !c.found && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
+
+// Why the app draws a chat that has none. What a chat that is open elsewhere shows says it already.
+export function whyNoScreen(model: Model, c: Chat): string | null {
+  if (c.openElsewhere || c.found || hasScreen(model, c)) return null;
+  const { provider } = model.account(c.accountId);
+  if (provider === 'local') return 'Drawn by the app: a local model has no screen of its own.';
+  if (!model.app.ownScreen[provider]) return `Drawn by the app: Setup > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
+  if (!startsOnScreen(model.app.ownScreen, provider, c, model.project(c.projectId)))
+    return "Drawn by the app: agy asks in each new folder whether you trust it, so a Gemini chat has its real screen only in the project's own folder.";
+  return 'Drawn by the app: this chat started without a screen. Stop it and start it again to get its real one.';
+}
+
+export function NoScreen({ model, c }: { model: Model; c: Chat }) {
+  const why = whyNoScreen(model, c);
+  return why && <div className="ro live">{why}</div>;
+}
 
 const FONT = 13;
 const HINT_MS = 400;
@@ -20,7 +36,7 @@ const HINT_MS = 400;
 // between two of them would hold its session. It starts when the user wants it, or opens the chat the next time.
 export function useFollowed(model: Model, c: Chat): boolean {
   const followed = useRef<Id | null>(null);
-  if (c.openElsewhere) followed.current = c.id;
+  if (c.openElsewhere && !c.found) followed.current = c.id; // a found one goes on here only when the user says so
   return followed.current === c.id && model.account(c.accountId).provider === 'gemini';
 }
 
