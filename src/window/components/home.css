@@ -57,3 +57,5 @@ html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
 .hm{container-type:inline-size}
 @container (max-width:760px){.hm-pair,.hm-folders{grid-template-columns:1fr}}
 @media (max-width:760px){.tb-lights{display:none}html.electron .tb-lights{display:flex}.tb{gap:var(--s8)}}
+
+@media (max-height:760px){.hm{padding-top:var(--s16);padding-bottom:var(--s12)}.hm-in{gap:var(--s24)}}
