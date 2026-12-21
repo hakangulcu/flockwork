@@ -78,7 +78,7 @@ export interface GeminiParseState {
 
 export interface GeminiParseResult {
   entries: ImportedTranscriptEntry[];
-  unreadable: { at: string; line: UnreadableLine }[]; // at: the time of the lines around it
+  unreadable: { at: string; n: number; line: UnreadableLine }[]; // at: the time of the lines around it; n: which of the lines
   userPrompts: string[];
   model: string | null;
   lastTurnAt: string | null;
@@ -98,12 +98,12 @@ export function parseGeminiLines(
   server = 'orchestrator',
   writtenAt: string | null = null,
 ): GeminiParseResult {
-  const parsed: { l: Json | null; key: string }[] = []; // null: not JSON
-  for (const raw of lines) {
+  const parsed: { l: Json | null; key: string; n: number }[] = []; // null: not JSON
+  for (const [n, raw] of lines.entries()) {
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const l = parseJson(trimmed);
     if (!l && !trimmed.trim()) continue;
-    parsed.push({ l, key: `h:${lineHash(trimmed)}` });
+    parsed.push({ l, key: `h:${lineHash(trimmed)}`, n });
   }
 
   const seenSet = new Set(initial.seenKeys);
@@ -135,7 +135,7 @@ export function parseGeminiLines(
   let lastTurnAt: string | null = null;
 
   for (let i = 0; i < parsed.length; i++) {
-    const { l, key } = parsed[i]!;
+    const { l, key, n } = parsed[i]!;
     let fresh = false;
     try {
       const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
@@ -145,11 +145,11 @@ export function parseGeminiLines(
         addedKeys.push(key);
       }
       if (!l) {
-        if (emit) unreadable.push({ at: lastAt, line: NOT_JSON });
+        if (emit) unreadable.push({ at: lastAt, n, line: NOT_JSON });
         continue;
       }
       // Nothing in the log says that a turn is over whose last word the app could not read: the next prompt does.
-      if (l.type === 'USER_INPUT') for (const line of turn.ends()) if (emit) unreadable.push({ at: lastAt, line });
+      if (l.type === 'USER_INPUT') for (const line of turn.ends()) if (emit) unreadable.push({ at: lastAt, n, line });
       turn.got(l);
 
       if (typeof l.created_at === 'string' && !Number.isNaN(Date.parse(l.created_at))) lastAt = new Date(l.created_at).toISOString();
@@ -241,7 +241,7 @@ export function parseGeminiLines(
       }
     } catch (error) {
       // The lines after it still count.
-      if (fresh) unreadable.push({ at: lastAt, line: failedOn(l?.type, error) });
+      if (fresh) unreadable.push({ at: lastAt, n, line: failedOn(l?.type, error) });
     }
   }
 

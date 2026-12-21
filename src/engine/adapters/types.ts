@@ -244,6 +244,7 @@ export interface FollowCursor {
   own?: boolean;
   floor?: IsoTime | null;
   gate?: boolean;
+  ownTo?: number; // with `gate`: the size of the file when the app's own CLI ended, so all behind it is of an outside one
   lines?: TurnState; // of the turn that runs
 }
 

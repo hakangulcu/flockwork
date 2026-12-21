@@ -67,10 +67,10 @@ it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %
 });
 
 it('what the user types after the trust question is kept, and is no part of what the app types', async () => {
-  await begin(['A'], { trust: true, trustLag: 400 });
+  await begin(['A'], { trust: true, trustTakes: 300, trustLag: 400 });
   await waitsFor('trust this folder');
   await keys('\r');
-  await sleep(100);
+  await sleep(150); // the question still stands there
   await keys('my words');
   await ready(1);
   await keys('\r');

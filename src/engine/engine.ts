@@ -713,6 +713,7 @@ export class Engine {
           const proc = r.proc!;
           this.letGo(chat, r);
           r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+          this.saveChat(chat);
         },
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
@@ -2665,6 +2666,8 @@ export class Engine {
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    // It had not begun: nothing would say any more that it has.
+    if (chat.state === 'starting') chat.state = chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     r.aside = false;
     if (chat.step?.text.startsWith('Waiting for ')) this.showStep(chat, null);
     this.releaseLocalSlot(chat.id);
@@ -4099,7 +4102,10 @@ export class Engine {
         return null;
       }
     }
-    const { resetsAt, model } = r.limit;
+    return this.atLimitText(chat, r.limit);
+  }
+
+  private atLimitText(chat: Chat, { resetsAt, model }: { resetsAt: string | null; model: string | null }): string {
     const account = this.accounts.get(chat.accountId)?.name ?? 'unknown';
     const when = resetsAt ? ` until ${resetsAt}` : '; when it resets is not known';
     if (model) {
@@ -4203,8 +4209,8 @@ export class Engine {
     const when = reset ? clock(Date.parse(reset)) : null;
     const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
     let body = `No allowed account has limit left${when ? ` (earliest reset ${when})` : ''}.`;
-    if (this.notBefore(r) > this.now() && this.roomFor(chat, r, limitModel)) {
-      // An account seems to have room: only the wait after the app's own start holds it.
+    if (chat.state !== 'stopped' && this.notBefore(r) > this.now() && this.roomFor(chat, r, limitModel)) {
+      // An account seems to have room: only the wait after the app's own start holds it. (A stopped chat is not tried again.)
       body = `${limitModel ? `${modelLimitLabel(limitModel)} on ${account}` : account} hit its limit again. The app tries again at ${clock(this.nextTry(chat, r, reset, limitModel))}.`;
     } else if (limitModel) {
       body = `No allowed account has room for ${modelLimitLabel(limitModel)} (${account} resets${when ? ` ${when}` : ' at an unknown time'}). Switch to another model on ${account} to continue.`;
@@ -4428,7 +4434,7 @@ export class Engine {
   // The one place that says whether a chat can take a message now: null, or why not. A message to a chat that is moving
   // waits here for the outcome, and one to a chat at its limit moves it first where the rules allow. by: the chat that
   // writes; null is the user, whose word also means: try again. A stopped chat that they may write to moves first too, but
-  // not to go on with what was stopped; if a chat's message is refused, it stays stopped.
+  // not to go on with what was stopped; it stays stopped if the message is refused.
   private async whyNot(chat: Chat, by: Chat | null): Promise<string | null> {
     const r = this.runtime(chat.id);
     const { state, stoppedAt } = chat;
@@ -4455,12 +4461,13 @@ export class Engine {
           const moved = await (by && !wasStopped ? this.moveForMessage(chat) : this.tryLazyHandover(chat, false, wasStopped));
           const still = moved || gone() ? null : this.chatLimitBlock(chat);
           if (still?.blocked && !told()) {
-            why = by && wasStopped
+            why = wasStopped
               ? this.noRoomText(chat, r, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
               : this.stopAtNoLimit(chat, r, false, still.resetsAt, still.model);
           }
-        } else if (by && block.model && !wasStopped && !told()) {
-          this.setLimit(chat, r, block.resetsAt, false, undefined, block.model);
+        } else if (by && block.model && !told()) {
+          if (wasStopped) why = this.atLimitText(chat, block);
+          else this.setLimit(chat, r, block.resetsAt, false, undefined, block.model);
         }
       }
     }
