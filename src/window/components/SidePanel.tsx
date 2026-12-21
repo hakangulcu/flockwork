@@ -99,7 +99,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
-  const stoppable = !c.openElsewhere && c.state !== 'stopped' && c.state !== 'crashed';
+  const stoppable = !c.openElsewhere && !c.found && c.state !== 'stopped' && c.state !== 'crashed';
   const taskFolded = !!c.taskId && props.folded.has(c.taskId) && model.task(c.taskId)?.status === 'open';
 
   // A long chat opens with its newest items; the ones before them are added as the user scrolls up.
@@ -171,7 +171,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {c.isCoder ? ', answers for the code' : ', reads only'}
         </p>
       </header>
-      {c.openElsewhere && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
@@ -547,6 +547,7 @@ function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Pr
   const [base, setBase] = useState(p.baseBranch);
   const [setup, setSetup] = useState(p.setupCommand ?? '');
   const [files, setFiles] = useState(p.copyFiles.join('\n'));
+  if (p.found) return <FoundProject run={run} onClose={onClose} onRemoveProject={onRemoveProject} p={p} />;
   const changed = base.trim() !== p.baseBranch || (setup.trim() || null) !== p.setupCommand || files.split('\n').map((f) => f.trim()).filter(Boolean).join('\n') !== p.copyFiles.join('\n');
   return (
     <>
@@ -591,6 +592,31 @@ function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Pr
           <p className="note">Takes it out of the app and stops its chats. Its folder, worktrees and branches stay; add the repository again to bring it all back.</p>
         </div>
       </form>
+    </>
+  );
+}
+
+function FoundProject({ run, onClose, onRemoveProject, p }: Pick<PanelProps, 'run' | 'onClose' | 'onRemoveProject'> & { p: Project }) {
+  return (
+    <>
+      <header>
+        <div>
+          <h2>{p.name}</h2>
+          <p>{shortPath(p.repoPath)}</p>
+        </div>
+        <Close onClose={onClose} />
+      </header>
+      <div className="scroll form">
+        <p className="note w">It is here because a chat is open in this folder, and it leaves with the last one. Add it as a project to make tasks and chats in it.</p>
+        <div className="end">
+          <button className="btn" title="Its chats leave the map, and new ones in this folder do not show" onClick={() => onRemoveProject(p.id)}>
+            Do not show it
+          </button>
+          <button className="btn main" onClick={() => void run({ type: 'create_project', name: p.name, repoPath: p.repoPath, baseBranch: p.baseBranch }, `Added ${p.name}`).catch(() => {})}>
+            Add project
+          </button>
+        </div>
+      </div>
     </>
   );
 }
@@ -689,6 +715,20 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
           {setup?.chatsCrossAccount === false
             ? 'Chats can only see and message chats on the same account.'
             : 'Chats in the app can message across accounts. Work chat text can reach a personal account.'}
+        </p>
+        <h3 style={{ marginTop: 18 }}>Show the chats that are open on this Mac</h3>
+        <div className="seg" role="group" aria-label="Show the chats that are open on this Mac">
+          <button aria-pressed={model.app.showOpenChats} onClick={() => void run({ type: 'set_show_open_chats', on: true })}>
+            On
+          </button>
+          <button aria-pressed={!model.app.showOpenChats} onClick={() => void run({ type: 'set_show_open_chats', on: false })}>
+            Off
+          </button>
+        </div>
+        <p className="note" style={{ margin: '6px 0' }}>
+          {model.app.showOpenChats
+            ? 'Claude and Gemini chats that you open in a terminal or in the Claude app show on the map by themselves, read only.'
+            : 'Only the chats you open here or import are on the map.'}
         </p>
         <h3 style={{ marginTop: 18 }}>Chats that write to each other</h3>
         <div className="seg" role="group" aria-label="Chats that write to each other">

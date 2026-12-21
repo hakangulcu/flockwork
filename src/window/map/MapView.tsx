@@ -6,7 +6,7 @@ import { AllowButton } from '../components/AllowButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
-import { Model, alternateModel, awaitsAnswer, inputText, isQuiet, modelLimitLabel, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
+import { Model, alternateModel, asksThere, awaitsAnswer, foundPlace, inputText, isQuiet, modelLimitLabel, restsOnYou, jobsText, shortPath, taskRun, wantsTo, writePreview, type Pending, clock, freeMoveAccount } from '../model';
 import { mapRoom } from '../state/sizes';
 import { alertReason, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { AGENTS_FOOT, CHIP_FOOT, LABEL_W, ends, fitTransform, key, pairs, placeMap, reveal, round, routeMap, stillGood, type Area, type Kept, type MapInput, type MapMsg, type View } from './layout';
@@ -766,7 +766,7 @@ function ChatNode(props: {
           {k > 0 && <span className="note">manages {k}</span>}
         </div>
         <div className="d">
-          <span title={info.doing}>{info.doing}</span>
+          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${info.doing}` : info.doing}</span>
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={props.onRemove} />}
         </div>
         {!pending && c.state !== 'crashed' && c.state !== 'account_limit' && <Meter model={model} c={c} jobs={info.jobs} />}

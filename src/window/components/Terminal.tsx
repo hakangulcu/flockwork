@@ -163,7 +163,7 @@ export function Terminal(props: {
       ref={box}
       onKeyDown={(e) => {
         // What the prompt left of Esc: the command, then the turn.
-        if (e.key !== 'Escape' || e.nativeEvent.isComposing || (!c.shell && (!stops || c.openElsewhere))) return;
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || (!c.shell && (!stops || c.openElsewhere || c.found))) return;
         e.preventDefault();
         e.stopPropagation();
         void run({ type: c.shell ? 'stop_shell' : 'stop_chat', chatId: c.id }).catch(() => {});

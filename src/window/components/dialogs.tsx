@@ -301,7 +301,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
 }) {
   const ref = useModal(onClose);
   const [list, setList] = useState<ExistingChat[] | null>(null);
-  const [proj, setProj] = useState<Id>(projectId ?? model.projects[0]?.id ?? '');
+  const [proj, setProj] = useState<Id>(projectId ?? model.ownProjects[0]?.id ?? '');
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const scopePickedByUser = useRef(false);
   const pickScope = (next: 'project' | 'all') => {
@@ -561,7 +561,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
               setCoder(false);
             }}
           >
-            {model.projects.map((p) => (
+            {model.ownProjects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>

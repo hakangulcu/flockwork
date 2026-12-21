@@ -1,6 +1,6 @@
-# Screens, subagents, import, shell and shortcuts
+# Screens, subagents, chats open elsewhere, shell and shortcuts
 
-Reference for CLI screens inside the app, drawn terminals, live subagents, `!command`, importing existing chats, triage, folding, keyboard shortcuts and chat lifecycle.
+Reference for CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, importing existing chats, triage, folding, keyboard shortcuts and chat lifecycle.
 
 ## Own CLI screens and drawn terminals
 
@@ -33,6 +33,17 @@ Subagents started by a chat — and nested subagents they start — appear direc
 
 Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
 
+## Chats that are open on this Mac
+
+Every Claude or Gemini chat that you have open in a terminal, and every Claude Code chat open in the Claude app, shows on the map by itself, read only and live: with its account, model, last messages, what it does now and its subagents. You import nothing for this.
+
+- **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets a tab of its own, in italics after your projects, which leaves with its last chat. It has no tasks until you press **Add project** in its settings.
+- **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in **need you**. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
+- **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file.
+- **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs), chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
+- **Remove** a chat or such a tab and it does not show by itself again. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
+- **To go on with one in the app**, close it where it is open, or copy it, with **Import** below.
+
 ## Importing outside chats
 
 **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator (including removed chats) and subagent files are left out of the outside list.
@@ -43,6 +54,7 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 - A chat that is open in a terminal, or that a script runs with `agy -p`, is **live and read only** here: the Terminal view shows each step as the CLI writes it, and what it does now in the last line. Text that is still being typed or streamed is not in its files, so it is not shown.
 - This works each time the chat is opened outside again, also after it went on in the app: the app ends its own idle CLI then, and sends what waits once the chat is closed there. When it is opened outside in the middle of a turn of the app, that turn ends first.
 - When an outside chat calls a Claude or Gemini chat that is not in the app, by its session id, its panel offers to **Add** it.
+- What two Claude chats outside the app wrote to each other in the last 24 hours shows on the map too, once both are in the app.
 - Original outside session files are never modified or deleted.
 
 ## Triage and chats that need you

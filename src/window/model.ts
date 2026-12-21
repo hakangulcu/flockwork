@@ -19,7 +19,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
-import { agentsAtWork, describeTool as describe, span } from '../shared/describe';
+import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
@@ -75,8 +75,13 @@ export const needOf = (c: Chat): string | null => {
   const n = c.needs?.length ?? 0;
   return n ? `Needs you: ${c.needs![n - 1]!.what}${n > 1 ? ` · and ${n - 1} more` : ''}` : null;
 };
+// Where a found chat is open, which the app only shows.
+export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : `${its} terminal`);
+// A found chat that asks the user something there.
+export const asksThere = (c: Chat) => !!c.found && c.step?.text === WAITS_FOR_USER;
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
-export const restsOnYou = (c: Chat) => !!c.needs?.length && (c.state === 'idle' || c.state === 'finished_unread' || c.state === 'waiting_for_chat');
+export const restsOnYou = (c: Chat) =>
+  asksThere(c) || (!!c.needs?.length && (c.state === 'idle' || c.state === 'finished_unread' || c.state === 'waiting_for_chat'));
 // At work now. One that waits for the user on its screen, such as at the question whether it may trust the folder, is not.
 export const isWorking = (c: Chat) => c.state === 'working' && !c.screenWaits;
 // Chats that would stop if the app quit now.
@@ -483,18 +488,25 @@ export class Model {
   get accounts() {
     return this.app.accounts;
   }
+  private sorted: { projects?: Project[]; messages?: Message[] } = {};
+  // The user's own first.
   get projects() {
-    return this.app.projects;
+    return (this.sorted.projects ??= [...this.ownProjects, ...this.app.projects.filter((p) => p.found)]);
+  }
+  // Those that take tasks and chats.
+  get ownProjects() {
+    return this.app.projects.filter((p) => !p.found);
   }
   get tasks() {
     return this.app.tasks;
   }
+  // By their time: what two found chats wrote each other before the app knew them comes in late.
   get messages() {
-    return this.app.messages;
+    return (this.sorted.messages ??= [...this.app.messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
   }
   private paired: Exchange[] | null = null;
   get exchanges(): Exchange[] {
-    return (this.paired ??= exchanges(this.app.messages));
+    return (this.paired ??= exchanges(this.messages));
   }
   // The exchange a message belongs to, by the question's or the answer's id.
   exchange(messageId: Id): Exchange | undefined {
@@ -553,7 +565,7 @@ export class Model {
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
     if (this.offline) return false;
-    if (awaitsAnswer(c) || c.screenWaits || c.needs?.length) return true;
+    if (awaitsAnswer(c) || c.screenWaits || c.needs?.length || asksThere(c)) return true;
     const trouble = troubleOf(c);
     if (trouble) return !this.seen.includes(trouble);
     return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
@@ -656,6 +668,7 @@ export class Model {
     if (this.offline) return 'Not known: not connected to the engine';
     if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
+    if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
