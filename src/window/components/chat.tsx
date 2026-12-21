@@ -51,9 +51,9 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
   const accountHint = !others.length
     ? null
     : hasSame && hasOther
-      ? `Another ${a.provider === 'claude' ? 'Claude' : 'Gemini'} account copies the session; switching providers starts fresh with a summary.`
+      ? `Another ${a.provider === 'claude' ? 'Claude' : 'Gemini'} account copies the session, with the whole conversation and the files read in it; switching providers starts fresh with a summary.`
       : hasSame
-        ? 'Copies the session to the new account.'
+        ? 'Copies the session to the new account, with the whole conversation and the files read in it.'
         : 'Starts fresh on the new account with a summary of this chat.';
   // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
   const models = a.models.some((m) => m.id === c.model)
