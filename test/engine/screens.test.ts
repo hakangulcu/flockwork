@@ -17,6 +17,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 let h: Harness;
 let records: () => any[];
 let letAgentsEnd: () => void;
+let logged: string[];
 afterEach(() => h.close());
 
 async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
@@ -26,7 +27,8 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {})
     { name: 'Claude Personal', provider: 'claude' as const, configDir: path.join(home, 'personal'), look: { color: 'orange' as const, icon: 'person' as const } },
     { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
   ];
-  h = await startHarness({ quietCheckMs: 200, home, accounts });
+  logged = [];
+  h = await startHarness({ quietCheckMs: 200, home, accounts, log: (line) => logged.push(line) });
   const s = scenario(home, { turns: [], ...cli });
   ({ records, letAgentsEnd } = s);
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
@@ -35,7 +37,7 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {})
     return real.start(o) as never;
   };
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Claude Work'])));
-  if (!cli.trust) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
+  if (!cli.trust && !cli.fails) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
 }
 const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
 const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
@@ -140,8 +142,13 @@ it('a message whose Enter was lost goes out once the user has cleared the line',
 
 it('a folder the CLI asks about first: the app says so, answers nothing and sends nothing', async () => {
   await begin(['A'], { trust: true });
+  const began = Date.now();
   await send('hello');
   await h.waitFor(() => h.chat('A').screenWaits?.includes('trust this folder'), 'the reason');
+  expect(Date.now() - began).toBeLessThan(6_000); // as soon as the screen shows it
+  const shown = h.events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : []));
+  expect(h.chat('A').state).toBe('starting');
+  expect(shown.filter((c) => c.state === 'working' || c.step?.text === 'Thinking')).toEqual([]); // it has not begun to work
   expect(h.events.filter((e) => e.type === 'notify').at(-1)).toMatchObject({ title: 'A needs you' });
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
   expect(h.chat('A').step).toBeNull(); // it waits for the user, it does not think
@@ -151,6 +158,65 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   await answered('done: hello');
   expect(h.chat('A').screenWaits).toBeNull();
   expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
+});
+
+it('a CLI that is closed at its question before the start is stopped, and what waited is read once it has started', async () => {
+  await begin(['A'], { trust: true });
+  await send('hello');
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question');
+  await keys('\x1b[B');
+  await keys('2');
+  await h.waitFor(() => !h.chat('A').runs && h.chat('A').state !== 'starting', 'the end');
+  expect(h.chat('A')).toMatchObject({ state: 'stopped', screenWaits: null });
+  const last = (await items()).at(-1)!.item;
+  expect(last).toMatchObject({ type: 'note', text: expect.stringMatching(/closed at its question.*Write to it/) });
+  expect((await items()).filter(({ item }) => item.type === 'error')).toEqual([]);
+  expect(status('hello')).toBe('queued');
+  await send('again');
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
+  await keys('\r');
+  await until('both', async () => prompts().join().includes('hello') && prompts().join().includes('again'));
+});
+
+it('a CLI that the app ends at the question before the start does not leave its chat starting', async () => {
+  await begin(['A'], { trust: true });
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question');
+  // Its account signed in again.
+  (h.engine as unknown as { dropStaleIdleProcesses(id: string): void }).dropStaleIdleProcesses(h.chat('A').accountId);
+  expect(h.chat('A')).toMatchObject({ state: 'idle', runs: null, screenWaits: null });
+  await send('hello');
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
+  await keys('\r');
+  await answered('done: hello');
+});
+
+it('a CLI that cannot start says why, without what only a terminal understands', async () => {
+  await begin(['A'], { fails: true });
+  await h.waitFor(() => h.chat('A').state === 'crashed', 'the end');
+  expect((await items()).flatMap(({ item }) => (item.type === 'error' ? [item.text] : []))).toEqual(['Error: its settings are broken']);
+});
+
+it('says once per run that a line could not be read, and notifies once for a version of the CLI; the lines after it count', async () => {
+  await begin(['A', 'B']);
+  const notes = async (chat: string) => (await items(chat)).flatMap(({ item }) => (item.type === 'note' && item.text.includes('could not read') ? [item.text] : []));
+  await send('BROKEN one');
+  await answered('done: BROKEN one');
+  await send('BROKEN two');
+  await answered('done: BROKEN two');
+  expect(await notes('A')).toEqual([expect.stringMatching(/^The app could not read part of what Claude Code wrote \(version [^)]+\), so something may be missing here\. Its own screen shows everything\.$/)]);
+  await send('fine', 'B');
+  await answered('done: fine', 'B');
+  expect(await notes('B')).toEqual([]);
+  await send('RENAMED', 'B'); // only the hook at the end has the reply
+  await until('the note', async () => (await notes('B')).length === 1);
+  expect(h.events.filter((e) => e.type === 'notify' && e.body.includes('could not read'))).toHaveLength(1);
+
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  const lines = logged.filter((l) => l.includes('could not'));
+  expect(lines.join('\n')).toMatch(/claude \S+.*type assistant.*TypeError/);
+  expect(lines.join('\n')).toMatch(/not JSON.*2|2.*not JSON/);
+  expect(lines.join('\n')).toContain('model_reply');
+  expect(logged.join('\n')).not.toContain('secret');
 });
 
 it('a permission request and a question can be answered on the map and on the screen, and close on both', async () => {

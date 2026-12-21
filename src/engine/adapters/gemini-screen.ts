@@ -23,13 +23,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
 import type { ChatProcess, PromptImage } from './types.js';
+import { AGY_LOG_LINES, TurnLines, failedOn } from './unreadable.js';
 
 type Json = Record<string, any>;
 
@@ -46,7 +47,6 @@ const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes o
 const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
-const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
 const SIGN_IN = 'agy asks you to sign in: do it on its screen.';
 const NO_SIGNAL = 'agy runs, but does not tell the app what it does. Choose "No screen" for Gemini chats in Setup.';
 const NO_TOOLS = 'The app\'s tools did not start in this chat, so it cannot reach other chats. Stop it and start it again; on its screen, /mcp shows why.';
@@ -74,9 +74,6 @@ export interface GeminiScreenOptions {
 
 export class GeminiScreen extends CliScreen implements ChatProcess {
   readonly provider = 'gemini' as const;
-  get sessionOpened(): boolean {
-    return this.ready;
-  }
   protected readonly cli = 'agy';
   protected readonly line: AgyLine;
   private readonly lookTimer: NodeJS.Timeout;
@@ -92,6 +89,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private since = 0; // older lines of the log are of before
   private readonly lines: Json[] = []; // of the log, not handled yet
   private reading = false;
+  private readonly turnLines = new TurnLines(AGY_LOG_LINES);
 
   private turnOpen = false; // the engine's turn: from prompt() or 'typed' to its one turn_end
   private workAt = 0; // when it took the last prompt
@@ -121,7 +119,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs);
-    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item));
+    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line));
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
       if (!this.ready && this.asking) return this.asking === TRUST ? 'menu' : 'question'; // a sign-in takes a text
@@ -209,6 +207,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.releaseKeys();
     this.interrupting = false;
     this.line.turnEnded(true);
+    this.turnLines.begins(); // what it was stopped in need not have a reply
     // Still at work, e.g. on a question that Esc does not close: the engine ends the CLI then.
     if (this.turnOpen && !this.busy) this.endTurn();
     return unread.map((o) => o.text);
@@ -394,9 +393,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.ready) {
       const { at } = this.signal;
       const ask = (why: string) => {
-        if (this.signal.at !== at) return;
-        this.held = null; // what was pressed before goes nowhere; from here on the user sees what the keys answer
-        this.waitsFor(why);
+        if (this.signal.at === at && !this.start.trust) this.asksUser(why);
       };
       if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
       else ask(TRUST);
@@ -407,6 +404,23 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer on its screen.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
     else this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer on its screen.`);
+  }
+
+  // What was pressed before goes nowhere; from here on the user sees what the keys answer.
+  private asksUser(why: string): void {
+    this.held = null;
+    this.waitsFor(why);
+  }
+
+  protected onTrust(open: boolean): void {
+    if (open) {
+      // agy's signal can come before its screen is read, and the user can have answered since: then the keys are held again.
+      if (this.asking !== TRUST) this.asksUser(TRUST);
+    } else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
+  }
+
+  protected override asksFirst(): boolean {
+    return this.asking !== null;
   }
 
   // What agy waits for goes before what a message of the app waits for.
@@ -424,7 +438,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   // panel opens: the app opens it, and closes it again. A question can open here too, and the user may have typed already.
   private async started(): Promise<void> {
     if (this.starting) return;
-    this.starting = this.ready = true;
+    this.starting = true;
+    this.nowReady();
     this.keysFrom = Date.now();
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const listed = () => existsSync(path.join(this.options.dir, 'listed'));
@@ -504,7 +519,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private follow(id: string, from: number): void {
     const first = !this.sessionId;
     this.tail?.close();
-    this.tail = new Tail(logOf(this.options.brain, id), from, () => this.readLog());
+    this.tail = new Tail(logOf(this.options.brain, id), from, () => this.readLog(), (line) => this.unreadable(line));
     this.since = first ? 0 : Date.now() - 5_000;
     this.sessionId = id;
     if (!first) this.line.ran();
@@ -554,14 +569,16 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     for (let line = this.lines.shift(); line; line = this.lines.shift()) {
       try {
         if (Date.parse(String(line.created_at)) >= this.since || !this.since) this.onLine(line);
-      } catch {
+      } catch (error) {
         // A line this adapter does not understand must never reach the engine as an exception.
+        this.unreadable(failedOn(line.type, error));
       }
     }
     this.reading = false;
   }
 
   private onLine(l: Json): void {
+    this.turnLines.got(l);
     switch (l.type) {
       case 'USER_INPUT': {
         // agy puts the time, changed settings and the like behind the words.
@@ -598,11 +615,13 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.outbox.some((o) => o.prompt)) this.emit({ type: 'works' });
     if (l.thinking) this.item({ type: 'thinking', text: String(l.thinking) });
     if (String(l.content ?? '').trim()) {
+      this.turnLines.said();
       this.item({ type: 'assistant_text', text: String(l.content) });
       this.lastTexts = this.textOpen ? [...this.lastTexts, String(l.content)] : [String(l.content)];
       this.textOpen = true;
     }
     const calls = callsIn(l, this.sessionId, this.options.server);
+    if (calls.length) this.turnLines.said();
     for (const call of calls) {
       this.calls.push(call);
       if (call.name !== `mcp__${this.options.server}__tell`) {
@@ -628,6 +647,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private openTurn(): void {
     this.turnOpen = true;
+    this.turnLines.begins();
     this.kept = [];
     this.lastTexts = [];
     this.textOpen = this.sentDuring = false;
@@ -674,6 +694,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.confirmed();
     this.setWaits(null);
     this.turnOpen = false;
+    const odd = this.turnLines.ends();
+    if (!error) this.unreadable(...odd);
     this.readState();
     this.settings();
     if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
@@ -706,6 +728,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   // A slash command of the app that agy ran by itself, without the model.
   private commandDone(): void {
     this.command = null;
+    this.turnLines.said();
     this.outbox.shift();
     this.line.opened();
     this.menuIsOurs = true;

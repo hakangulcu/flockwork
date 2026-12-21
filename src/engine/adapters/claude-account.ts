@@ -5,8 +5,7 @@
 // uses too, because nothing else says which line the pointer stands on. Whatever differs from the screens known here is the
 // user's.
 
-import { createRequire } from 'node:module';
-import type { Terminal } from '@xterm/xterm';
+import { DrawnRows } from './pty-screen.js';
 
 const LOOK_MS = 100;
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet, and is drawn by then
@@ -40,7 +39,7 @@ function askedIn(rows: string[], second: boolean): Asked | null {
 }
 
 export class AccountQuestion {
-  private readonly model: Terminal;
+  private readonly drawn: DrawnRows;
   private readonly timer: NodeJS.Timeout;
   private over = false; // both answered, or left to the user
   private step = 0; // how many are answered
@@ -60,17 +59,13 @@ export class AccountQuestion {
       answered(): void;
     },
   ) {
-    const { Terminal: Model } = createRequire(import.meta.url)('@xterm/xterm') as typeof import('@xterm/xterm');
-    this.model = new Model({ ...cli.size(), scrollback: 0, allowProposedApi: true });
+    this.drawn = new DrawnRows(() => cli.size());
     this.timer = setInterval(() => this.look(), LOOK_MS);
     this.timer.unref();
   }
 
   draw(data: string): void {
-    if (this.over) return;
-    const { cols, rows } = this.cli.size();
-    if (cols !== this.model.cols || rows !== this.model.rows) this.model.write('', () => this.over || this.model.resize(cols, rows));
-    this.model.write(data);
+    this.drawn.draw(data);
   }
 
   // The CLI waits: is that one of the two, which the app answers or has just answered? Also while it cannot tell yet.
@@ -86,7 +81,7 @@ export class AccountQuestion {
     this.over = true;
     this.answeredAt = -Infinity;
     clearInterval(this.timer);
-    this.model.dispose();
+    this.drawn.close();
   }
 
   private look(): void {
@@ -96,9 +91,7 @@ export class AccountQuestion {
     }
     const now = Date.now();
     this.openedAt ??= now;
-    const { active } = this.model.buffer;
-    const rows = Array.from({ length: this.model.rows }, (_, y) => active.getLine(active.baseY + y)?.translateToString(true) ?? '');
-    const asked = askedIn(rows, this.step === 1);
+    const asked = askedIn(this.drawn.rows, this.step === 1);
     if (!asked) {
       if (this.seenAt !== null && now - this.lastAt > MENU_MS) this.end(); // not half drawn: something else took its place
       return;

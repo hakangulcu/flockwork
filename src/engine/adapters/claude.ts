@@ -53,6 +53,7 @@ import {
   type StartOptions,
   type TurnUsage,
 } from './types.js';
+import { CLAUDE_STREAM_LINES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from './unreadable.js';
 
 export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353'];
 
@@ -482,6 +483,7 @@ export class ClaudeChat implements ChatProcess {
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
   private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
+  private readonly turnLines = new TurnLines(CLAUDE_STREAM_LINES);
   private stopping = false;
   private exited = false;
   private controlCounter = 0;
@@ -506,8 +508,10 @@ export class ClaudeChat implements ChatProcess {
       try {
         const m = parseLine(line);
         if (m) this.handle(m);
-      } catch {
+        else if (line.trim() && !child.stdout.readableEnded) this.unreadable(NOT_JSON); // the end may have cut its last one
+      } catch (error) {
         // A line this adapter does not understand must never reach the engine as an exception.
+        this.unreadable(failedOn(parseLine(line)?.type, error));
       }
     });
     child.once('exit', (code, signal) => this.onExit(code, signal));
@@ -528,6 +532,7 @@ export class ClaudeChat implements ChatProcess {
 
   prompt(text: string, images: PromptImage[] = []): void {
     this.turnOpen = true;
+    this.turnLines.begins();
     this.interrupted = false;
     this.earlier = [];
     this.unseen = [];
@@ -667,8 +672,13 @@ export class ClaudeChat implements ChatProcess {
     this.emit({ type: 'session', sessionId });
   }
 
+  private unreadable(...lines: UnreadableLine[]): void {
+    if (lines.length) this.emit({ type: 'unreadable', lines });
+  }
+
   private handle(m: Json): void {
     this.emit({ type: 'alive' });
+    this.turnLines.got(m);
     if (typeof m.session_id === 'string' && m.session_id !== this.forkFrom) this.reportSession(m.session_id);
     switch (m.type) {
       case 'control_response':
@@ -755,10 +765,12 @@ export class ClaudeChat implements ChatProcess {
         if (EDIT_TOOLS.includes(String(block.name)) && block.input && typeof block.input === 'object') {
           this.edits.set(String(block.id), { name: String(block.name), input: block.input });
         }
+        if (!parent) this.turnLines.said();
         this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
       } else if (parent) {
         continue; // a subagent's own words stay inside the subagent; its tool calls are shown
       } else if (block.type === 'text' && block.text) {
+        this.turnLines.said();
         if (synthetic) this.syntheticTexts.push(block.text);
         else this.item({ type: 'assistant_text', text: block.text });
       } else if (block.type === 'thinking' && block.thinking) {
@@ -921,6 +933,8 @@ export class ClaudeChat implements ChatProcess {
       contextWindow: resolvedWindow,
     };
     this.turnOpen = false;
+    const odd = this.turnLines.ends();
+    if (!isError && !this.interrupted) this.unreadable(...odd);
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     if (!this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429)) {
       const parsed = parseClaudeLimit(this.limitType, text);
