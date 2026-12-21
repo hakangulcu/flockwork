@@ -2145,6 +2145,7 @@ export class Engine {
         const onEnd = (event: ChatProcessEvent) => {
           if (event.type !== 'exit' || ended) return;
           ended = true;
+          this.outside.ownCliEnded(chat);
           this.logEnd(chat, event, r.proc === proc && !r.stopping);
         };
         void this.rememberPid(chat.id, proc.pid, () => r.proc === proc);

@@ -9,6 +9,8 @@
 // and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes).
 // crash: print this to stderr and exit at once.
+// cliDir: an antigravity-cli folder; like agy, it writes the session's conversations/<id>.db there when it opens the
+// session and in every prompt.
 // Like agy 1.6.0: a prompt sent while another is open ends that one's request at once (end_turn), and the turn goes on
 // under the new one: the steps left of the earlier turn run first, then its own. session/cancel ends the open prompt
 // (stopReason cancelled) and drops its steps. Two prompts open at the same time are recorded.
@@ -119,6 +121,13 @@ if (scenario.crash) {
   process.exit(1);
 }
 
+const wrote = (sessionId) => {
+  if (!scenario.cliDir) return;
+  const dir = path.join(scenario.cliDir, 'conversations');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, `${sessionId}.db`), 'x');
+};
+
 let turn = 0;
 let open = null; // the open prompt: { answer(response), steps (a promise), cancelled }
 let nudge = () => {}; // ends a { hold: true }
@@ -131,6 +140,7 @@ const app = acp
   }))
   .onRequest('session/new', ({ params, client }) => {
     record({ kind: 'request', method: 'session/new', params });
+    wrote(scenario.sessionId);
     setTimeout(async () => {
       for (const update of scenario.afterOpen ?? []) await client.notify('session/update', { sessionId: scenario.sessionId, update });
     }, 0);
@@ -140,6 +150,7 @@ const app = acp
   .onRequest('session/load', async ({ params, client }) => {
     record({ kind: 'request', method: 'session/load', params });
     if (scenario.loadFail) throw new acp.RequestError(-32603, scenario.loadFail);
+    wrote(params.sessionId);
     for (const update of scenario.replay ?? []) await client.notify('session/update', { sessionId: params.sessionId, update });
     const meta = scenario.tier ? { _meta: { antigravity: { tier: { name: scenario.tier } } } } : {};
     return { configOptions, ...meta };
@@ -152,6 +163,7 @@ const app = acp
   })
   .onRequest('session/prompt', ({ params, client }) => {
     record({ kind: 'request', method: 'session/prompt', params });
+    wrote(params.sessionId);
     const steps = scenario.turns?.[turn++] ?? [];
     const before = open;
     if (before) record({ kind: 'overlap' });

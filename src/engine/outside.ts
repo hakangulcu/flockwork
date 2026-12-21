@@ -247,6 +247,7 @@ export class OutsideFollower {
   private readonly known = new Map<Id, Known>();
   private readonly ownTurns = new Set<Id>(); // chats whose own turn began and is not marked as over
   private readonly changing = new Map<Id, Promise<unknown>>(); // one change of a chat between open, free and caught up at a time
+  private readonly ownRan = new Map<Id, number>(); // when the app's own CLI of a chat was last seen running, or ended (wall clock)
   private followTimer: NodeJS.Timeout | null = null;
   private lookTimer: NodeJS.Timeout | null = null;
   private looking = false;
@@ -309,6 +310,11 @@ export class OutsideFollower {
     if (!cursor.own) saveFollowCursor(this.deps.store, chat.id, { ...cursor, own: true });
   }
 
+  // The app's own CLI of the chat ended: what its session files got until now was written by the app.
+  ownCliEnded(chat: Chat): void {
+    this.ownRan.set(chat.id, Date.now());
+  }
+
   // It is over: what is in the file now is in the transcript already.
   ownTurnOver(chat: Chat): void {
     if (!this.ownTurns.has(chat.id) || this.deps.ownCli(chat.id) === 'busy') return;
@@ -339,7 +345,7 @@ export class OutsideFollower {
     const sessionId = chat.sessionId;
     let open: boolean;
     try {
-      open = (await this.openIds(account, adapter, [chat], false)).has(sessionId);
+      open = (await this.openIds(account, adapter, [chat], false, starting)).has(sessionId);
     } catch {
       return chat.openElsewhere;
     }
@@ -429,12 +435,16 @@ export class OutsideFollower {
     return chat.openElsewhere && this.canFollow(chat);
   }
 
-  private async openIds(account: Account, adapter: Adapter, chats: Chat[], look: boolean): Promise<ReadonlySet<string>> {
+  // starting: the chat's own CLI does not run yet, though it counts as busy.
+  private async openIds(account: Account, adapter: Adapter, chats: Chat[], look: boolean, starting = false): Promise<ReadonlySet<string>> {
     if (!adapter.openElsewhereIds) return new Set((await adapter.listExisting(account)).filter((e) => e.openElsewhere).map((e) => e.sessionId));
+    // What the app's own CLI wrote, while it runs and before it ended, is no sign of an outside one.
     const ownUntil = new Map<string, number>();
     for (const c of chats) {
+      if (!starting && this.deps.ownCli(c.id) !== 'none') this.ownRan.set(c.id, Date.now());
       const floor = loadFollowCursor(this.deps.store, c.id)?.floor;
-      if (floor) ownUntil.set(c.sessionId!, Date.parse(floor));
+      const until = Math.max(floor ? Date.parse(floor) : 0, this.ownRan.get(c.id) ?? 0);
+      if (until) ownUntil.set(c.sessionId!, until);
     }
     return adapter.openElsewhereIds(account, chats.map((c) => c.sessionId!), { look, ownUntil });
   }

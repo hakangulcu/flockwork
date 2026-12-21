@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cpSync, mkdtempSync } from 'node:fs';
+import fs, { cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
@@ -2897,6 +2898,33 @@ describe('a message that waits', () => {
     await send('G', 'next');
     await h.waitFor(() => status('RESULT-42', 'USERMSG', 'next').every((s) => s === 'delivered'), 'read');
     expect(prompts().at(-1)).toMatch(/RESULT-42\n\nUSERMSG\n\nnext$/);
+  });
+
+  it('of a new Gemini chat in a task goes in: what its own agy writes is no sign of a chat open elsewhere, what an outside one writes later is', async () => {
+    h = await startHarness({ openElsewhereCheckMs: 30, followPollMs: 25 });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const cliDir = geminiCliDir({ configDir: null }, h.dataDir);
+    const answer = [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'ok' } } }];
+    const s = scenario(h.dataDir, { sessionId: 'g-own', configOptions: [], cliDir, turns: [answer] });
+    const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE_AGY, s.file], home: h.dataDir });
+    h.gemini.start = (o) => real.start({ ...o, screen: null }) as never;
+    Object.assign(h.gemini, { openElsewhereIds: real.openElsewhereIds });
+    const starts = () => s.records().filter((r) => r.kind === 'start').length;
+    const gemini = h.account('Gemini').id;
+    await h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name: 'G', accountId: gemini, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: 'FIRST' });
+    await h.waitFor(() => status('FIRST')[0] === 'delivered' && h.chat('G').state === 'finished_unread', 'the first message goes in');
+    await new Promise((r) => setTimeout(r, 200)); // a few looks
+    expect(h.chat('G').openElsewhere).toBe(false);
+    expect(starts()).toBe(1);
+
+    // Its own agy ends; then an outside one writes the session.
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('G').id });
+    await h.waitFor(() => h.chat('G').state === 'stopped', 'stopped');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.chat('G').openElsewhere).toBe(false);
+    const later = new Date(Date.now() + 2_000);
+    fs.utimesSync(path.join(cliDir, 'conversations', 'g-own.db'), later, later);
+    await h.waitFor(() => h.chat('G').openElsewhere, 'open elsewhere');
   });
 
   it('is sent after a failed turn only with what the user writes next, also a command', async () => {
