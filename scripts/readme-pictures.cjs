@@ -8,7 +8,8 @@
 //   img2webp /tmp/orchestrator-readme-frames/args.txt
 //
 // Uses 2x-sized offscreen windows with setZoomFactor(2) so captures are 2x sharp even when offscreen
-// ignores deviceScaleFactor. Writes nothing until all three windows succeed; stops after 60 s.
+// ignores deviceScaleFactor. A window that fails is named with its picture and the
+// reason, its old picture stays, and the others are written; stops after 60 s.
 
 const { app, BrowserWindow, nativeImage } = require('electron');
 const fs = require('node:fs');
@@ -46,7 +47,13 @@ const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-readme-u
 app.setPath('userData', userDataDir);
 app.dock?.hide();
 
-const cleanup = () => fs.rmSync(userDataDir, { recursive: true, force: true });
+const cleanup = () => {
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // Chromium still writes there: the system clears its temporary folder.
+  }
+};
 
 function clampRect(r, maxW, maxH) {
   const x = Math.max(0, Math.floor(r.x));
@@ -503,41 +510,42 @@ app.whenReady().then(async () => {
   }, TIMEOUT_MS);
 
   try {
-    // Capture everything into memory first; write nothing on disk until all three windows succeed.
-    const [stills, home, liveMap] = await Promise.all([
-      captureDesignStills(),
-      captureHome(),
-      captureLiveMapFrames(),
-    ]);
+    const pictures = ['docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png', 'docs/home.png', WEBP_REL];
+    const got = await Promise.allSettled([captureDesignStills(), captureHome(), captureLiveMapFrames()]);
+    const [stills, home, liveMap] = got.map((x) => (x.status === 'fulfilled' ? x.value : null));
+    const failed = got.flatMap((x, i) => (x.status === 'rejected' ? [`CANNOT MAKE ${pictures[i]}: ${x.reason?.message ?? x.reason}`] : []));
 
     fs.mkdirSync(DOCS, { recursive: true });
-    for (const s of [...stills, home]) {
+    for (const s of [...(stills ?? []), ...(home ? [home] : [])]) {
       writeAtomic(s.out, s.buf);
       logShot(s.out, s.width, s.height, s.buf.length);
     }
 
-    fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
-    fs.mkdirSync(FRAMES_DIR, { recursive: true });
-    const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
-    for (const f of liveMap.frames) {
-      const file = path.join(FRAMES_DIR, f.name);
-      fs.writeFileSync(file, f.buf);
-      argsLines.push('-d', String(f.durationMs), file);
+    if (liveMap) {
+      fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
+      fs.mkdirSync(FRAMES_DIR, { recursive: true });
+      const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
+      for (const f of liveMap.frames) {
+        const file = path.join(FRAMES_DIR, f.name);
+        fs.writeFileSync(file, f.buf);
+        argsLines.push('-d', String(f.durationMs), file);
+      }
+      argsLines.push('-o', WEBP_REL);
+      const argsPath = path.join(FRAMES_DIR, 'args.txt');
+      fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
+      const f0 = liveMap.frames[0];
+      const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
+      console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
+      console.log('Next run:\n  img2webp ' + argsPath);
     }
-    argsLines.push('-o', WEBP_REL);
-    const argsPath = path.join(FRAMES_DIR, 'args.txt');
-    fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
-    const f0 = liveMap.frames[0];
-    const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
-    console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
 
     clearTimeout(watchdog);
     cleanup();
-    console.log('\nDone. Next run:\n  img2webp ' + argsPath);
-    app.exit(0);
+    for (const line of failed) console.error(line);
+    app.exit(failed.length ? 1 : 0);
   } catch (err) {
     clearTimeout(watchdog);
-    console.error('FAILED (no files written):', err instanceof Error ? err.stack || err.message : String(err));
+    console.error('FAILED:', err instanceof Error ? err.stack || err.message : String(err));
     cleanup();
     app.exit(1);
   }

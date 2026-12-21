@@ -72,7 +72,19 @@ export function withDay(data: DemoData, day: Day, now = Date.now()): DemoData {
     const limits = state.limits.map((l): AccountLimits => (l.accountId === 'acc-gemini' ? { ...l, fiveHour: { usedPct: 67, resetsAt: l.fiveHour!.resetsAt } } : l));
     // Nothing asks today; "Refund flow" keeps its story, with the question that was answered.
     const said = data.events.slice(1).filter((e) => e.type === 'transcript' && (e.event.chatId.startsWith('t-sw1-') || !['question', 'permission_request'].includes(e.event.item.type)));
-    return with_({ chats: [...chats, ...terminals], limits, tasks: state.tasks.map(merged('Rate limits', 12)) }, said, { tick: undefined, live: [[]], ready: [taskOf('Cost report')] });
+    // The orders behind the lines of "Since you last looked", and what came of them.
+    const told = (chat: Chat | undefined, from: number, to: number | null, order: string, answer: string): EngineEvent[] => {
+      const items: [number, TranscriptItem][] = [[from, { type: 'user_text', text: order, from: 'user' }], [to ?? from - 1, { type: 'assistant_text', text: answer }]];
+      if (to !== null) items.push([to, { type: 'turn_end', costUsd: null, inputTokens: 41_000, outputTokens: 2_300 }]);
+      return chat && !said.some((e) => e.type === 'transcript' && e.event.chatId === chat.id) ? items.map(([min, item], i) => ({ type: 'transcript', event: { chatId: chat.id, seq: i + 1, at: ago(min), item } })) : [];
+    };
+    const agentsOf = chats.find((c) => c.taskId === works[0] && c.agents);
+    const story = [
+      ...told(chats.find((c) => c.id === state.tasks.find((t) => t.name === 'Cost report')!.coderChatId), 58, 25, 'Add a report of the cost of each day, by account.', 'The report is in: one line for each day and account, with a sum below. The tests pass.'),
+      ...told(chats.find((c) => c.name === 'Rename the env vars'), 41, 27, 'Rename the env vars so that all of them start with SHOP_.', 'All 14 have the new names, in the code and in the docs.'),
+      ...told(agentsOf, 95, null, 'Move the orders to Postgres. Read every caller first.', 'I read the callers with one agent for each part.'),
+    ];
+    return with_({ chats: [...chats, ...terminals], limits, tasks: state.tasks.map(merged('Rate limits', 12)) }, [...said, ...story], { tick: undefined, live: [[]], ready: [taskOf('Cost report')] });
   }
 
   const alerts = state.tasks.find((t) => t.name === 'Push alerts')!;

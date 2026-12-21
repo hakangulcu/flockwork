@@ -12,7 +12,7 @@ The window opens on **Home**. It shows, from top to bottom:
 - Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
 - **What you can still use**: what is left of each account's limits, and when they reset.
 
-A click opens the chat or task on the **Map**; `Esc` brings you back. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
+A click opens the chat or task on the **Map**; `Esc` brings you back. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
 
 ## Own CLI screens and drawn terminals
 
@@ -65,7 +65,7 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 
 ## What happened: the trail of an order
 
-**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on its card (for its last order; point at the card to see the button) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
+**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on Home at each line of work (point at the line to see the button), on its card (for its last order; point at the card to see the button) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
 
 - **Left, a tree**: who worked on the order, what each was asked, its state and how long it took. Agents, chats that were asked, and chats that a command started are branches. What was only read is counted ("12 files read"). More than six commands in a row are one line ("Ran 23 commands, 2 failed") that opens; failed ones, those still running, your own and commits stay in sight below it. Filters show only decisions, changes or problems. The arrow keys move and fold.
 - **Right, the chosen step in full**: the order, the files changed, the commands, what was read, and the answer, with its tokens if known. A command is one line, of a script its first; a click shows all of it and its output. Of a long list the failed and the last ones show, and a line says how many more there are. Long texts are cut; **Show all** gives that step whole, up to 4 MB. **Open the chat here** shows it at that place, and `Esc` returns to the trail. A chat that is off the map because it was closed is in History, and the button leads there.

@@ -25,6 +25,7 @@ html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
 .hm-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .hm-card>.ui-actions{flex:none;margin-top:auto;padding-top:var(--s8);flex-wrap:nowrap}.hm-card.hm-wide>.ui-actions{padding-top:var(--s16)}
 .hm-input{margin-top:var(--s8);overflow:auto;overflow-wrap:anywhere}
+.hm-card .permit{gap:var(--s16);margin:var(--s8) 0 0;padding:0;background:none}.hm-card .permit :is(.opt,.ui-input){background:var(--card)}
 .hm-more{display:flex;align-items:center;gap:var(--s12);flex:none;height:28px;border-radius:var(--r-card)}.hm-more:first-of-type{margin-top:var(--s12)}.hm-more:hover{color:var(--link)}
 .hm-more span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm-fewer{grid-column:1/-1}

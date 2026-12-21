@@ -29,6 +29,9 @@ export type HomeAct =
 type Act = (a: HomeAct) => void;
 
 let lastItem = ''; // where the user went from here: back on it when they return
+const leaveFrom = (el: Element | null) => {
+  lastItem = el?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
+};
 
 export function Home({ model, view, conn, lookedAt, noAccount, onAct, children }: {
   model: Model;
@@ -46,7 +49,7 @@ export function Home({ model, view, conn, lookedAt, noAccount, onAct, children }
   const latest = useRef(onAct);
   latest.current = onAct;
   const act = useCallback<Act>((a) => {
-    if (a.do === 'chat' || a.do === 'task') lastItem = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
+    if (a.do === 'chat' || a.do === 'task') leaveFrom(document.activeElement);
     latest.current(a);
   }, []);
 
@@ -63,7 +66,7 @@ export function Home({ model, view, conn, lookedAt, noAccount, onAct, children }
 
   return (
     <div className="hm-box">
-      <main className="hm" aria-label="Home" ref={box} onKeyDown={arrows}>
+      <main className="hm" aria-label="Home" ref={box} onKeyDown={arrows} onClickCapture={(e) => (e.target as Element).closest('.trail-go') && leaveFrom(e.target as Element)}>
         <div className="hm-in">
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />

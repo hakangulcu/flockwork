@@ -434,9 +434,9 @@ export function homeOf(model: Model, view: string, merges: Merges, since: string
 // How much fits, in the window's own pixels: it shows less, never smaller. The heights are those of home.css.
 export function roomFor(width: number, height: number, has: { needs: boolean; since: number; left: boolean }): { cards: number; lines: number; news: number } {
   const cards = Math.max(1, Math.min(4, Math.floor((width - 80 + 16) / (280 + 16))));
-  const news = Math.max(3, Math.min(5, Math.floor((height - 100 - 76 - 32 - 88 - 76 - 3 * 48) / 48))); // beside three lines of the lists
-  const top = has.needs ? 216 + 32 : has.since ? 76 + 48 * Math.min(news, has.since) + 32 : 0;
-  const lines = Math.floor((height - 100 - top - (has.left ? 216 : 0) - 88 - 76) / 48);
+  const news = Math.max(3, Math.min(5, Math.floor((height - 100 - 80 - 32 - 88 - 80 - 3 * 48) / 48))); // beside three lines of the lists
+  const top = has.needs ? 216 + 32 : has.since ? 80 + 48 * Math.min(news, has.since) + 32 : 0;
+  const lines = Math.floor((height - 100 - top - (has.left ? 216 : 0) - 88 - 80) / 48);
   return { cards, lines: Math.max(3, Math.min(5, lines)), news };
 }
 
