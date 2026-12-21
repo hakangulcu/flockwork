@@ -138,7 +138,7 @@ export async function lookAtLines(place: ShellPlace, preview = false): Promise<S
     state: !block ? 'none' : there === lines.trimEnd() ? 'added' : 'outdated',
     lines,
     after: above ? above.split('\n').length : 0,
-    problem: problem ?? (names.length ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. Copy the lines if you want them in its place.` : null),
+    problem: problem ?? (names.length ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. If you want these lines in its place, take yours out and copy them.` : null),
     stamp: stampOf(file, bytes, lines),
   };
 }

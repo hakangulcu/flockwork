@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
 import { Modes } from '../shared/modes.js';
+import { setWidths } from '../shared/widths.js';
 
 const { Terminal: Model } = createRequire(import.meta.url)('@xterm/xterm') as typeof import('@xterm/xterm'); // without a page it only keeps the picture
 
@@ -36,6 +37,7 @@ export class Picture {
     private own: Size,
   ) {
     this.model = new Model({ ...own, scrollback: 0, allowProposedApi: true });
+    setWidths(this.model);
   }
 
   get wantsFocus(): boolean {
