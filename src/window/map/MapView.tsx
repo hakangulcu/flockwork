@@ -47,6 +47,7 @@ export interface MapProps {
   onSwitchModel(chatId: Id, model: string): void; // switches a model-limited chat to another model on the same account and continues
   onRules(chatId: Id): void; // opens Rules to configure automatic handover
   onRemove(chatId: Id): void;
+  onContinue(chatId: Id): void; // a found chat goes on in the app
   onBlank(): void;
 }
 
@@ -195,7 +196,7 @@ export function RemoveButton({ c, onRemove }: { c: Chat; onRemove(id: Id): void 
   return (
     <button
       className="mini"
-      title="Take it off the map and out of the lists. Its session stays on this Mac: Existing chats can bring it back."
+      title={`Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`}
       aria-label={`Remove ${c.name}`}
       onClick={(e) => {
         e.stopPropagation(); // on a map card: do not open the chat as well
@@ -472,6 +473,7 @@ export function MapView(props: MapProps) {
       switchModel: (c, modelId) => go((p) => p.onSwitchModel(c.id, modelId)),
       rules: (c) => go((p) => p.onRules(c.id)),
       remove: (id) => go((p) => p.onRemove(id)),
+      goOn: (c) => go((p) => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id))),
     };
   }, []);
 
@@ -650,7 +652,7 @@ export function MapView(props: MapProps) {
           tray={trays.get(k)}
           x={n.x}
           y={n.y}
-          manages={model.kids(k).filter((x) => model.live(x)).length}
+          manages={model.managed(k).length}
           sel={sel === k}
           fade={!!only && c.accountId !== only}
           act={act}
@@ -752,6 +754,7 @@ export function MapView(props: MapProps) {
 }
 
 interface CardActs {
+  goOn(c: Chat): void;
   open(c: Chat): void;
   full(c: Chat): void;
   agent(c: Chat, agentId: Id): void;
@@ -858,7 +861,12 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
         </div>
         <div className="d">
           <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
-          <span title={info.doing}>{c.found && !asksThere(c) ? `${c.closedAt ? 'Closed' : 'Open'} in ${foundPlace(c)} · ${model.does(c)}` : model.does(c)}</span>
+          <span title={info.doing}>{c.found && !asksThere(c) ? [c.found === 'command' ? model.whereFound(c) : c.closedAt ? `Closed at ${clock(c.closedAt)}` : `In ${foundPlace(c)}`, model.does(c)].filter(Boolean).join(' · ') : model.does(c)}</span>
+          {c.found && (
+            <button className="mini" title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `${c.found === 'command' ? model.whereFound(c) : `Still open in ${foundPlace(c)}`}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
+              Continue here{c.closedAt ? '' : '…'}
+            </button>
+          )}
           {(c.state === 'stopped' || c.state === 'crashed') && <RemoveButton c={c} onRemove={act.remove} />}
         </div>
         {!pending && c.state !== 'crashed' && c.state !== 'account_limit' && <Meter model={model} c={c} jobs={info.jobs} />}
@@ -1021,7 +1029,7 @@ function ProjCard({
           </span>
         )}
       </h3>
-      <code>{shortPath(p.repoPath)}</code>
+      <code title={shortPath(p.repoPath)}>{shortPath(p.repoPath)}</code>
       {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
       <ul>
         {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id), () => onGoTask(projectId, t.id)))}

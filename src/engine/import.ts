@@ -67,11 +67,17 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
   ]);
 
   // Resolve each distinct cwd once in parallel.
-  const folderCache = new Map<string, Promise<{ realCwd: string | null; place: GitPlace | null }>>();
+  const folderCache = new Map<string, Promise<{ realCwd: string | null; place: GitPlace | null; tree: string | null }>>();
   const folderOf = (cwd: string) => {
     let pending = folderCache.get(cwd);
     if (!pending) {
-      pending = Promise.all([fs.realpath(cwd).catch(() => null), gitPlace(cwd, ctx.home)]).then(([realCwd, place]) => ({ realCwd, place }));
+      pending = (async () => {
+        const [realCwd, place] = await Promise.all([fs.realpath(cwd).catch(() => null), gitPlace(cwd, ctx.home)]);
+        // The git repository or worktree it is in, or was in when the folder is gone.
+        let near = path.resolve(cwd);
+        while (!realCwd && !(await fs.stat(near).catch(() => null))) near = path.dirname(near);
+        return { realCwd, place, tree: (realCwd ? place : await gitPlace(near, ctx.home))?.worktreePath ?? null };
+      })();
       folderCache.set(cwd, pending);
     }
     return pending;
@@ -80,7 +86,9 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
 
   const annotated = await Promise.all(
     chats.map(async (e): Promise<ExistingChat> => {
-      const { realCwd, place } = await folderOf(e.cwd);
+      const { realCwd, place, tree } = await folderOf(e.cwd);
+      // A repository below a project's folder is not the project's: a project without git can hold many.
+      const mayHold = (p: { realRepo: string }) => !tree || inside(p.realRepo, tree);
       const matchingTask =
         tasks.find(
           (t) =>
@@ -93,10 +101,10 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
         projectId = projects.find((p) => p.realRepo === place.repoPath)?.project.id ?? null;
       }
       if (!projectId && realCwd) {
-        projectId = projects.find((p) => inside(realCwd, p.realRepo))?.project.id ?? null;
+        projectId = projects.find((p) => mayHold(p) && inside(realCwd, p.realRepo))?.project.id ?? null;
       }
       if (!projectId) {
-        projectId = projects.find((p) => inside(e.cwd, p.project.repoPath))?.project.id ?? null;
+        projectId = projects.find((p) => mayHold(p) && inside(e.cwd, p.project.repoPath))?.project.id ?? null;
       }
 
       const placed = { ...e, projectId, worktreePath: place?.worktreePath ?? null, branch: place?.branch ?? null };

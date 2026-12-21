@@ -383,6 +383,13 @@ export class OutsideFollower {
     return chat.openElsewhere;
   }
 
+  // Asked anew, for a chat on the map or not. Changes nothing.
+  async isOpen(chat: Chat): Promise<boolean> {
+    const account = this.deps.getAccount(chat.accountId);
+    const adapter = account && this.deps.getAdapter(account.provider);
+    return !!adapter && (await this.openIds(account!, adapter, [chat], false)).has(chat.sessionId!);
+  }
+
   // Which sessions are open outside now, one question per account.
   async look(): Promise<void> {
     if (this.looking || this.deps.closing()) return;

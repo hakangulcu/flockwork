@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Chat, Id, Message, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, TakenOver, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
 import { ChatView } from './components/ChatView';
+import { FirstStart, type GoOn } from './components/Found';
 import { Log } from './components/messages';
 import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
-import { Model, awaitsAnswer, isRunning, readNow, withoutProject } from './model';
+import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import type { PaletteAction } from './palette';
 import { matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
@@ -19,7 +20,7 @@ import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
-import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize, useTerminal } from './state/sizes';
+import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
 interface Toast {
@@ -49,9 +50,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const filterRef = useRef<HTMLInputElement>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'task' | 'remove'>('dialog', '');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'task' | 'remove'>('dialog', '');
   const [guideOpen, setGuideOpen] = useState(false);
-  const guideAutoChecked = useRef(false);
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [lastRun, setLastRun] = useSession<string | null>('lastRun', null); // the last run ended without closing: until dismissed
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
@@ -65,7 +65,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [bodyHeight, setBodyHeight] = useState(() => innerHeight);
   const [logSize, setLogSize] = usePanelSize('log');
   const [sideSize, setSideSize] = usePanelSize('side');
-  const [term, setTerm] = useTerminal();
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
@@ -83,20 +82,17 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const openChat = panel === 'chat' ? sel : null;
+  // A chat opens on its CLI's screen. These the user turned to messages, each until they turn it back or the window closes.
+  const [asMessages, setAsMessages] = useSession<Id[]>('chat:messages', []);
+  const term = !openChat || !asMessages.includes(openChat);
+  const showOnScreen = (id: Id, on: boolean) => setAsMessages((ids) => [...ids.filter((x) => x !== id), ...(on ? [] : [id])]);
+  const [waitsFor, setWaitsFor] = useState<Id | null>(null); // goes on here once it is closed where it is open, while its panel is open
+  const [taking, setTaking] = useState(false);
   // Whose agents show in place of the chat, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   openChatRef.current = openChat;
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
-
-  // Auto-open guided setup only on a start without projects and without setupCompletedAt.
-  useEffect(() => {
-    if (guideAutoChecked.current || !client.app) return;
-    guideAutoChecked.current = true;
-    if (!client.app.projects.some((p) => !p.found) && client.app.setup && !client.app.setup.completedAt) {
-      setGuideOpen(true);
-    }
-  }, [client.app]);
 
   useEffect(() => {
     if (demo === null) void bridge?.lastRun().then((text) => text && setLastRun(text));
@@ -257,13 +253,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
   }, [bridge, needs]);
 
-  // First view: the first project in demo mode, otherwise the project with the most chats.
+  // First view: the first project in demo mode, otherwise the project with the most chats, and all of them while none is the user's.
   useEffect(() => {
     if (!app) return;
     if (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view))) {
       const done = new Set(app.tasks.filter((t) => t.status === 'done').map((t) => t.id));
       const count = (p: Id) => app.chats.filter((c) => c.projectId === p && !(c.taskId && done.has(c.taskId))).length;
-      const best = demo !== null ? app.projects[0] : [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
+      const best = demo !== null ? app.projects[0] : app.projects.every((p) => p.found) ? undefined : [...app.projects].sort((a, b) => count(b.id) - count(a.id))[0];
       setView(best?.id ?? 'all');
     }
   }, [app, view, demo]);
@@ -293,6 +289,30 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   useEffect(() => bridge?.onOpenChat((id) => openRef.current(id)), [bridge]);
   // After a dialog, the new chat arrives with the next state update: open it then.
   const openSoon = (id: Id) => setTimeout(() => openRef.current(id), 50);
+
+  // "Continue here" on a found chat: it goes on in the app and opens on its screen.
+  const takeOver = (chatId: Id, copy = false) => {
+    if (taking) return;
+    setWaitsFor(null);
+    setTaking(true);
+    run({ type: 'take_over_chat', chatId, ...(copy ? { copy } : {}) })
+      .then((r) => {
+        const { said } = r as TakenOver;
+        if (said) say(said);
+        showOnScreen(chatId, true);
+        openSoon(chatId);
+      })
+      .catch(() => {})
+      .finally(() => setTaking(false));
+  };
+  // Tried once: takeOver() ends the wait first.
+  const nowHere = waitsFor && !offline ? goesOnNow(waitsFor === openChat ? model?.chat(waitsFor) : undefined) : false;
+  useEffect(() => {
+    if (nowHere) takeOver(waitsFor!);
+    else if (nowHere === null) setWaitsFor(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nowHere, waitsFor]);
+  const goOn: GoOn = { waits: !!waitsFor && waitsFor === openChat, busy: taking, onWait: (on) => setWaitsFor(on ? openChat : null), onContinue: takeOver };
 
   const startSuggested = (id: Id) => {
     if (startingTasks.has(id)) return;
@@ -391,7 +411,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const agents = { agentId: hasAgents ? agentOf!.agentId : undefined, onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }) };
   const showAs = (t: boolean) => {
     setAgentOf(null);
-    setTerm(t);
+    if (openChat) showOnScreen(openChat, t);
   };
   const openFull = (id: Id) => {
     leaveRules(() => {
@@ -516,13 +536,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   };
 
   const remove = (chatId: Id) => {
-    const c = model?.chat(chatId);
+    const c = model?.named(chatId); // also one of the history that left the map
     if (!c) return;
     const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
     if (was || sel === chatId) shutAll();
     hideThen(
       chatId,
-      isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
+      c.found ? `${c.name} removed. It will not come back by itself.` : isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
       () => run({ type: 'remove_chat', chatId }),
       () => {
         if (!was) return;
@@ -540,7 +560,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     go('all');
     hideThen(
       projectId,
-      stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
+      p.found ? `${p.name} removed. It and its chats will not come back by themselves.` : stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
       () => run({ type: 'remove_project', projectId }),
       () => go(projectId),
     );
@@ -674,6 +694,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
+  // Until the user has a project or closes the line.
+  const firstFound = model.app.setup && !model.app.setup.completedAt && !model.ownProjects.length ? model.chats.filter((c) => c.found) : [];
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
   const emptyProject =
     view !== 'all' &&
@@ -690,6 +712,12 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       setSel(null);
       setPanel('setup');
     }, 'open Setup');
+  };
+  const openHistory = () => {
+    leaveRules(() => {
+      setSel(null);
+      setPanel('history');
+    }, 'open History');
   };
   const openProjectSettings = () => {
     leaveRules(() => {
@@ -727,6 +755,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         return;
       case 'existing':
         setDialog('existing');
+        return;
+      case 'history':
+        openHistory();
         return;
       case 'rules':
         setPanel('rules');
@@ -795,6 +826,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onToggleFold={toggleFold}
           onOnly={setOnly}
           onNeedsOnly={setNeedsOnly}
+          history={panel === 'history'}
+          onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
         />
         {fullChat && (
           <ChatView
@@ -807,6 +840,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
             onRemove={remove}
+            goOn={goOn}
             term={term}
             onTerm={showAs}
             agents={agents}
@@ -825,14 +859,14 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         )}
         {/* The map stays mounted under the full view, so coming back finds it as it was. */}
         <div className="mid" hidden={!!fullChat}>
+          {firstFound.length > 0 && <FirstStart chats={firstFound} onGuide={() => setGuideOpen(true)} onDismiss={() => void run({ type: 'complete_setup', skipped: true }).catch(() => {})} />}
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}
               <div className="empty" style={{ position: 'absolute', inset: 0 }}>
-                <h2>No projects yet</h2>
-                <p>A project is a repository folder on this Mac. Its chats and tasks work in that folder, and tasks branch off its base branch.</p>
-                <button className="btn main" onClick={() => setDialog('project')}>
-                  New project
+                <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
+                <button className="btn main" title="First you choose the folder it works in" onClick={() => setDialog('first')}>
+                  New chat
                 </button>
                 {noAccount && (
                   <p>
@@ -889,6 +923,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               setPanel('rules');
             }}
             onRemove={remove}
+            onContinue={takeOver}
             onBlank={() => (sel || panel) && shutAll()}
             toast={
               <>
@@ -945,6 +980,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onMerge={merge}
           onRemove={remove}
           onRemoveProject={askRemoveProject}
+          goOn={goOn}
+          onImport={() => setDialog('existing')}
           term={term}
           onTerm={showAs}
           agents={agents}
@@ -1016,7 +1053,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onCreated={(id) => setTimeout(() => openTask(id), 50)}
         />
       )}
-      {dialog === 'project' && (
+      {(dialog === 'project' || dialog === 'first') && (
         <NewProjectDialog
           bridge={bridge}
           run={run}
@@ -1025,7 +1062,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             forget('newproject:');
           }}
           onCreated={(id) => {
-            setTimeout(() => go(id), 50);
+            setTimeout(() => {
+              go(id);
+              if (dialog === 'first') setDialog('new');
+            }, 50);
             say('Project added');
           }}
           onOpen={go}
