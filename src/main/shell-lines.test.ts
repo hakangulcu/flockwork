@@ -108,19 +108,19 @@ it('takes the file bash reads in a new terminal window, and none for another she
 });
 
 const block = () => linesFor(place.orch);
-it.each<[string, () => string, string | null]>([
-  ['commented out', () => block().replace(/^(?=.)/gm, '# '), 'line 2 to'],
-  ['edited', () => block().replace('-t 0', '-t 1'), 'line 2 to'],
-  ['doubled', () => block() + block(), 'line 2 to'],
-  ['without its end', () => block().split('\n').slice(0, -4).join('\n') + '\n', 'line 2 to'],
-  ['without its markers', () => block().split('\n').slice(1, -2).join('\n') + '\n', 'line'],
-  ['with Windows line breaks', () => block().replaceAll('\n', '\r\n'), 'line 2 to'],
-  ['whose end goes on with a command', () => block().trimEnd() + '; export B=2\n', 'line 2 to'],
+it.each<[string, () => string, string]>([
+  ['commented out', () => block().replace(/^(?=.)/gm, '# '), 'between line 2 and'],
+  ['edited', () => block().replace('-t 0', '-t 1'), 'between line 2 and'],
+  ['doubled', () => block() + block(), 'between line 2 and'],
+  ['without its end', () => block().split('\n').slice(0, -4).join('\n') + '\n', 'between line 2 and'],
+  ['without its markers', () => block().split('\n').slice(1, -2).join('\n') + '\n', 'between line'],
+  ['with Windows line breaks', () => block().replaceAll('\n', '\r\n'), 'between line 2 and'],
+  ['whose end goes on with a command', () => block().trimEnd() + '; export B=2\n', 'between line 2 and'],
 ])('touches no block that is not as it wrote it: %s', async (_, text, where) => {
   const whole = `a=1\n${text()}c=3\n`;
   writeFileSync(file, whole);
   const now = await lookAtLines(place, true);
-  expect(now).toMatchObject({ state: 'broken', problem: expect.stringContaining(where!) });
+  expect(now).toMatchObject({ state: 'broken', problem: expect.stringContaining(where) });
   expect((await addLines(place, now.stamp)).state).toBe('broken');
   expect((await removeLines(place)).state).toBe('broken');
   expect(readFileSync(file, 'utf8')).toBe(whole);

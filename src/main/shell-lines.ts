@@ -125,7 +125,7 @@ function read(file: string): Content {
     ...nothing,
     bytes,
     broken: true,
-    problem: `${from === to ? `Line ${from} of the file is` : `In line ${from} to ${to} of the file are lines`} of the app, but not as the app wrote them, so the app leaves the file alone. Take them out yourself, then open Setup again.`,
+    problem: `The file has ${from === to ? `text of the app in line ${from}` : `lines of the app between line ${from} and ${to}`}, but not as the app wrote them, so the app leaves the file alone. Take them out yourself, then open Setup again.`,
   };
 }
 
