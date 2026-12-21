@@ -1595,7 +1595,7 @@ describe('restart', () => {
 
     h = await startHarness({ dataDir });
     const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!.status;
-    expect([status('fyi, done earlier'), status('ready when you are'), status('status?'), status('cut me')]).toEqual(['delivered', 'queued', 'queued', 'failed']);
+    expect([status('fyi, done earlier'), status('ready when you are'), status('status?'), status('cut me')]).toEqual(['answered', 'queued', 'queued', 'failed']); // Asker's turn replied to the first tell
     const notes = h.engine.snapshot().messages.filter((m) => m.kind === 'note');
     const noteTo = (name: string) => notes.filter((n) => n.to === h.chat(name).id).map((n) => n.text);
     expect(notes).toHaveLength(2);
@@ -1611,7 +1611,7 @@ describe('restart', () => {
     const busy = h.turns.filter((t) => t.chat === 'Busy');
     expect(busy).toHaveLength(1);
     expect(busy[0]!.prompt).toMatch(/ready when you are[^]*status\?[^]*\n\nnext$/);
-    expect(status('ready when you are')).toBe('delivered');
+    expect(status('ready when you are')).toBe('answered'); // with the reply of that turn
     const woken = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt.includes('[Answer to your ask')), 'Asker woken');
     expect(woken.prompt).toContain('From chat "Busy"'); // a fresh harness: Busy answers "done: <its prompt>"
     expect(woken.prompt).toContain('status?');

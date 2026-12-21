@@ -1,4 +1,5 @@
-// What chats say to each other, as the Messages panel and the map show it: an ask and its answer are one exchange.
+// What chats say to each other, as the Messages panel and the map show it: an ask and its answer are one exchange, and so
+// are a tell and the reply of the turn that read it.
 // Pure: no React, no I/O.
 import { USER_LINE, type Id, type Message } from '../shared/protocol';
 import { firstSentence, preview } from './markdown';
@@ -15,14 +16,15 @@ export interface Exchange {
 
 const stateOf = (ask: Message, answer: Message | null): ExchangeState => {
   if (ask.status === 'failed') return 'failed';
+  if (answer || ask.status === 'answered') return 'answered';
   if (ask.kind !== 'ask') return ask.status === 'queued' ? 'queued' : 'sent';
-  return answer || ask.status === 'answered' ? 'answered' : 'waiting';
+  return 'waiting';
 };
 
 // Newest first. An answer whose question is not among the messages (it is older than the loaded ones) is an exchange
 // of its own, and joins its question once that is loaded.
 export function exchanges(messages: Message[]): Exchange[] {
-  const asks = new Set(messages.filter((m) => m.kind === 'ask').map((m) => m.id));
+  const asks = new Set(messages.filter((m) => m.kind === 'ask' || m.kind === 'tell').map((m) => m.id));
   const answers = new Map<Id, Message>();
   const rest: Message[] = [];
   for (const m of messages) {
@@ -52,7 +54,7 @@ export interface Incoming {
   text: string;
 }
 
-const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|Answer to your ask, ticket [^\]\n]*\] From chat "[^\n]*)\n/;
+const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|(?:Answer to your ask, ticket [^\]\n]*|Reply to your message)\] From chat "[^\n]*)\n/;
 
 // The frame around a local model's answer (engine/ranks.ts) is for the chat that reads it, not for the user.
 const MATERIAL = /^\[Output of the local model [^\n]* with (\w+)\.\]\n([^]*)\n\[End of output \1\]$/;
@@ -77,7 +79,7 @@ export function readIncoming(text: string, sender?: string): Incoming {
     rest = end < 0 ? '' : rest.slice(end + 1);
   }
   return {
-    how: head[0].includes('[Answer to your ask') ? 'answer' : 'message',
+    how: head[0].includes('[Answer to your ask') || head[0].includes('[Reply to your message') ? 'answer' : 'message',
     notes: text.slice(0, head.index).replaceAll('[Note from the app] ', '').trim(),
     summary,
     text: rest.trim().replace(MATERIAL, '$2'),

@@ -22,9 +22,10 @@ describe('exchanges', () => {
     expect(appWords('[From the app] x was merged.')).toBe('x was merged.');
   });
 
-  it('an ask and its answer are one entry, placed by the last thing that happened', () => {
-    const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' }), msg('n', 'note', 6, { status: 'dropped' })]);
+  it('an ask and its answer are one entry, and so are a tell and its reply, placed by the last thing that happened', () => {
+    const list = exchanges([msg('q1', 'ask', 1), msg('q2', 'ask', 2, { status: 'delivered' }), msg('t', 'tell', 3), msg('q3', 'ask', 4, { status: 'failed' }), msg('a1', 'answer', 5, { replyTo: 'q1' }), msg('n', 'note', 6, { status: 'dropped' }), msg('t2', 'tell', 7, { status: 'answered' }), msg('r2', 'answer', 8, { replyTo: 't2' })]);
     expect(list.map((e) => [e.id, e.ask?.id, e.answer?.id, e.state])).toEqual([
+      ['t2', 't2', 'r2', 'answered'],
       ['q1', 'q1', 'a1', 'answered'],
       ['q3', 'q3', undefined, 'failed'],
       ['t', 't', undefined, 'sent'],
@@ -56,6 +57,7 @@ describe('a message as a chat got it', () => {
     expect(readIncoming(`${head}For the user: Check the parser\nRead it.\n\nThen report.`)).toEqual({ how: 'message', notes: '', summary: 'Check the parser', text: 'Read it.\n\nThen report.' });
     expect(readIncoming(`[Note from the app] You have a new master.\n\n${head}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
     expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
+    expect(readIncoming('[Reply to your message] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming(`[Answer to your ask, ticket 1a2b] From chat "Qwen", project Demo, account Ollama\n${asMaterial('Qwen', 'Two errors.\n\nBoth old.')}`)).toMatchObject({ text: 'Two errors.\n\nBoth old.' });
   });
 
