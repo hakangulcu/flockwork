@@ -3,6 +3,7 @@
 import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import type { Terminal } from '@xterm/xterm';
 import type { IPty } from 'node-pty';
 import { Modes } from '../../shared/modes.js';
 import type { ChatScreen } from './types.js';
@@ -52,6 +53,56 @@ export class Drawn {
     if (this.whole) return this.parts.join('');
     this.modes.set.delete('2026'); // "hold the picture back": only for one frame
     return `\x1bc${[...this.modes.set].map(([name, on]) => `\x1b[?${name}${on}`).join('')}${this.parts.join('')}`;
+  }
+}
+
+// The rows of a screen, as a terminal shows them.
+export class DrawnRows {
+  private readonly model: Terminal;
+  private closed = false;
+
+  constructor(private readonly size: () => { cols: number; rows: number }) {
+    const { Terminal: Model } = require('@xterm/xterm') as typeof import('@xterm/xterm');
+    this.model = new Model({ ...size(), scrollback: 0, allowProposedApi: true });
+  }
+
+  draw(data: string): void {
+    if (this.closed) return;
+    const { cols, rows } = this.size();
+    if (cols !== this.model.cols || rows !== this.model.rows) this.model.write('', () => this.closed || this.model.resize(cols, rows));
+    this.model.write(data);
+  }
+
+  // Once all that was drawn so far is in the rows.
+  drawn(then: () => void): void {
+    this.model.write('', then);
+  }
+
+  get rows(): string[] {
+    return this.read().map((r) => r.text);
+  }
+
+  // What stands there, line by line: one that goes on in the next row is one line.
+  lines(): string[] {
+    const lines: string[] = [];
+    for (const { text, goesOn } of this.read()) {
+      if (goesOn && lines.length) lines.push(lines.pop()! + text);
+      else lines.push(text);
+    }
+    return lines.map((l) => l.trim()).filter(Boolean);
+  }
+
+  close(): void {
+    if (!this.closed) this.model.dispose();
+    this.closed = true;
+  }
+
+  private read(): { text: string; goesOn: boolean }[] {
+    const { active } = this.model.buffer;
+    return Array.from({ length: this.model.rows }, (_, y) => {
+      const line = active.getLine(active.baseY + y);
+      return { text: line?.translateToString(true) ?? '', goesOn: !!line?.isWrapped };
+    });
   }
 }
 

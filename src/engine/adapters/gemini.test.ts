@@ -68,6 +68,27 @@ const askedId = (events: ChatProcessEvent[]): string => {
 let firstProcessId = '';
 
 describe('gemini adapter', () => {
+  it('says what it could not read: a line that is not JSON, an update in an unknown form, and one of an unknown type when the turn brought nothing else', async () => {
+    const text = (t: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: t, content: { type: 'text', text: t } } });
+    const { start } = setup({
+      turns: [
+        [{ update: { sessionUpdate: 'news' } }, text('one')],
+        [{ raw: 'not json' }, { update: { sessionUpdate: 'agent_message_chunk', content: 'new form' } }, text('two')],
+        [{ update: { sessionUpdate: 'reply', text: 'three' } }],
+      ],
+    });
+    const chat = await start();
+    const { events } = recorder(chat);
+    const turn = async (n: number) => {
+      chat.prompt(String(n));
+      for (const end = Date.now() + 10_000; events.filter((e) => e.type === 'turn_end').length < n && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+      return events.splice(0, events.length, ...events.filter((e) => e.type === 'turn_end')).flatMap((e): (string | object)[] => (e.type === 'unreadable' ? e.lines : e.type === 'turn_end' && e.resultText ? [e.resultText] : []));
+    };
+    expect(await turn(1)).toEqual(['one']);
+    expect(await turn(2)).toEqual(['one', { type: 'none', why: 'not JSON' }, { type: 'agent_message_chunk', why: 'an unknown form' }, 'two']);
+    expect(await turn(3)).toEqual(['one', 'two', { type: 'reply', why: 'a type that the app does not know' }]);
+  });
+
   it('opens a new session with the app MCP server and maps a turn; manual mode asks for all but the app tools', async () => {
     const { start, requests, records } = setup({
       turns: [
