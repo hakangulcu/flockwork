@@ -291,7 +291,7 @@ async function captureDesignStills() {
 // Window 2: Home on a heavy day (2x, the window with rounded corners)
 // ---------------------------------------------------------------------------
 async function captureHome() {
-  const win = makeWindow(HOME_W, HOME_H, { backgroundColor: '#17181c' }, 'home');
+  const win = makeWindow(HOME_W, HOME_H, { backgroundColor: '#16181d' }, 'home');
   try {
     await win.loadAt2x(INDEX, HOME_W, 'swarm');
     await win.waitFor('Home with cards', `!!document.querySelector('.hm-card') && !!document.querySelector('.proto button')`);

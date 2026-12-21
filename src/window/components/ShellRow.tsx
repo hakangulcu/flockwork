@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { ShellLines, ShellLinesAction } from '../../main/bridge';
 import { shortPath } from '../model';
 import { useCopy } from './Markdown';
+import { Actions, Button } from './parts';
 
 // What the app says went wrong, without Electron's words around it.
 export const bridgeError = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
@@ -34,10 +35,10 @@ export function ShellRow({ installed }: { installed: boolean }) {
   const added = now?.state === 'added';
   return (
     <div>
-      <h3 style={{ marginTop: 18 }}>
+      <h3 className="head">
         Typing <code>claude</code> or <code>agy</code> in a terminal opens the chat here too
       </h3>
-      <p className="note" style={{ margin: '6px 0', overflowWrap: 'anywhere' }}>
+      <p className="note">
         {added ? (
           <>
             On, by a few lines in <code>{file}</code>. New terminal windows have it.
@@ -65,12 +66,12 @@ export function ShellRow({ installed }: { installed: boolean }) {
         )}
       </p>
       {!installed && (added || now?.state === 'outdated') && (
-        <p className="note" role="status" style={{ margin: '6px 0' }}>
+        <p className="note" role="status">
           Until <code>orch</code> is installed and up to date (above), only the CLI itself starts.
         </p>
       )}
       {(error || now?.problem) && (
-        <p className="note" role="alert" style={{ margin: '6px 0', overflowWrap: 'anywhere' }}>
+        <p className="note" role="alert">
           {error || now?.problem}
         </p>
       )}
@@ -93,33 +94,33 @@ export function ShellRow({ installed }: { installed: boolean }) {
           </pre>
         </div>
       )}
-      <div className="acct-acts">
+      <Actions>
         {!open && !added && now?.state !== 'broken' && (
-          <button type="button" className="btn" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
+          <Button type="button" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
             {busy ? 'Looking…' : 'Show the lines'}
-          </button>
+          </Button>
         )}
         {open && now?.file && !now.problem && (
-          <button type="button" className="btn main" disabled={busy} onClick={() => act('add')}>
+          <Button kind="filled" type="button" disabled={busy} onClick={() => act('add')}>
             {now.state === 'outdated' ? 'Renew them' : 'Add them'}
-          </button>
+          </Button>
         )}
         {open && now?.state !== 'broken' && (
           <>
-            <button type="button" className="btn" onClick={click}>
+            <Button type="button" onClick={click}>
               {said || 'Copy'}
-            </button>
-            <button type="button" className="btn" onClick={() => setOpen(false)}>
+            </Button>
+            <Button type="button" onClick={() => setOpen(false)}>
               Close
-            </button>
+            </Button>
           </>
         )}
         {(added || now?.state === 'outdated') && (
-          <button type="button" className="btn" disabled={busy} onClick={() => act('remove')}>
+          <Button type="button" disabled={busy} onClick={() => act('remove')}>
             Remove
-          </button>
+          </Button>
         )}
-      </div>
+      </Actions>
     </div>
   );
 }

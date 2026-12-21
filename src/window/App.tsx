@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Chat, Id, Message, TakenOver, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, TakenOver, TrailOf, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, runningCount } from './components/chrome';
@@ -11,6 +11,8 @@ import { type GoOn } from './components/Found';
 import { Log } from './components/messages';
 import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
+import { TrailView } from './components/Trail';
+import { OpenTrail } from './components/TrailButton';
 import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
 import { needYou } from './home';
@@ -26,6 +28,14 @@ import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
+import { Actions, Button, Empty, MessageBar } from './components/parts';
+
+interface OpenTrail {
+  of: TrailOf;
+  here: string;
+  at?: string; // the step that was chosen in it
+  from?: OpenTrail; // the one that led to it: closing goes back there
+}
 
 interface Toast {
   id: number;
@@ -97,6 +107,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Whose agents show in place of the chat, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   openChatRef.current = openChat;
+  // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
+  const here = [page, view, sel, panel, full].join(' ');
+  const [trail, setTrail] = useState<OpenTrail | null>(null);
+  const [place, setPlace] = useState<{ chatId: Id; seq: number; back: () => void } | null>(null); // a chat opened from it
+  const trailOf = trail?.here === here ? trail.of : null;
+  const closeTrail = () => setTrail((t) => t?.from ?? null);
+  const openTrail = useCallback((of: TrailOf) => leaveRules(() => setTrail({ of, here }), 'open what happened'), [here, leaveRules]);
+  useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
 
@@ -276,6 +294,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           setFitKey((k) => k + 1);
         }
         setAgentOf(null);
+        setPlace(null);
         setSel(id);
         setShowKey((k) => k + 1);
         setPanel('chat');
@@ -340,7 +359,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'switch views');
   };
   const goPage = (to: Page) => {
-    if (to === page) return;
+    if (to === page) return setTrail(null);
     leaveRules(() => {
       if (to === 'home' && fromHome) setView(fromHome.view);
       setFromHome(null);
@@ -429,6 +448,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const agents = { agentId: hasAgents ? agentOf!.agentId : undefined, onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }) };
   const showAs = (t: boolean) => {
     setAgentOf(null);
+    setPlace(null);
     if (openChat) showOnScreen(openChat, t);
   };
   const openFull = (id: Id) => {
@@ -437,8 +457,27 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setFull(true);
     }, 'open that chat');
   };
+  const openFromTrail = (id: Id, seq: number, at: string) => {
+    openFull(id);
+    setPlace({
+      chatId: id,
+      seq,
+      back: () => {
+        setPage(page);
+        setFromHome(fromHome);
+        setView(view);
+        setSel(sel);
+        setPanel(panel);
+        setFull(full);
+        setPlace(null);
+        setTrail({ ...trail!, at });
+      },
+    });
+  };
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
+  const placed = place && place.chatId === fullChat?.id ? place : null;
+  const leaveFull = () => (placed ? placed.back() : setFull(false));
   useEffect(() => {
     if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
   }, [full, app, panel, sel]);
@@ -446,7 +485,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (dialog || paletteOpen) return;
-        if (fullChat) setFull(false); // back to the map, the same chat still selected
+        if (trailOf) closeTrail();
+        else if (fullChat) leaveFull(); // back to the map, the same chat still selected, or to the trail
         else if (page === 'map' && fromHome?.back) goPage('home');
         else if (sel || panel) shutAll();
         return;
@@ -662,9 +702,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       <>
         <Bare />
         <div className="body">
-          <p className="note" style={{ margin: 'auto' }}>
-            {engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}
-          </p>
+          <Empty>{engineNote || (status === 'open' ? 'Reading the state…' : 'Connecting to the engine…')}</Empty>
         </div>
         {stoppingCover}
       </>
@@ -672,22 +710,24 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }
 
   const offbar = offline && (
-    <div className="offbar" role="status">
-      <i className="st offline" />
-      <span>
-        {engineNote || 'Not connected to the engine. Reconnecting…'} Chat states are not known until it is back.
-      </span>
-      {engine?.state === 'failed' && bridge && (
-        <>
-          <button className="btn" onClick={() => bridge.retryEngine()}>
-            Try again
-          </button>
-          <button className="btn" onClick={() => bridge.useDemo()}>
-            Use demo data
-          </button>
-        </>
-      )}
-    </div>
+    <MessageBar
+      className="offbar"
+      tone="needs"
+      actions={
+        engine?.state === 'failed' && bridge ? (
+          <>
+            <Button small onClick={() => bridge.retryEngine()}>
+              Try again
+            </Button>
+            <Button small onClick={() => bridge.useDemo()}>
+              Use demo data
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      {engineNote || 'Not connected to the engine. Reconnecting…'} Chat states are not known until it is back.
+    </MessageBar>
   );
   const toastBox = (toast || undos.length > 0) && (
     <div className="toasts" onClick={(e) => e.stopPropagation()}>
@@ -700,7 +740,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <button onClick={t.undo}>Undo</button>
+            <Button small onClick={t.undo}>
+              Undo
+            </Button>
           </div>
         ))}
       </div>
@@ -710,7 +752,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width);
-  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) : SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) + 16 : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -838,7 +880,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
 
   return (
-    <>
+    <OpenTrail value={openTrail}>
       <TopBar
         page={page}
         view={view}
@@ -888,7 +930,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             model={model}
             c={fullChat}
             run={run}
-            onBack={() => setFull(false)}
+            onBack={leaveFull}
+            place={placed?.seq}
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
@@ -915,19 +958,21 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}
-              <div className="empty" style={{ position: 'absolute', inset: 0 }}>
+              <div className="over">
+                <Empty>
                 <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
-                <button className="btn main" title="First you choose the folder it works in" onClick={() => setDialog('first')}>
+                <Button kind="filled" title="First you choose the folder it works in" onClick={() => setDialog('first')}>
                   New chat
-                </button>
+                </Button>
                 {noAccount && (
                   <p>
                     {noAccount}{' '}
-                    <button className="btn" onClick={openSetup}>
+                    <Button onClick={openSetup}>
                       Open Setup
-                    </button>
+                    </Button>
                   </p>
                 )}
+                </Empty>
               </div>
               {toastBox}
             </main>
@@ -981,21 +1026,22 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               <>
                 {offbar}
                 {emptyProject && (
-                  <div className="empty" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                    <h2>{model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}</h2>
+                  <div className="over pass">
+                    <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
                     <p>
                       Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
                       branch and worktree, and one chat in it writes the code.
                     </p>
-                    <p style={{ display: 'flex', gap: 8, pointerEvents: 'auto' }}>
-                      <button className="btn main" onClick={() => setDialog('new')}>
+                    <Actions>
+                      <Button kind="filled" onClick={() => setDialog('new')}>
                         New chat
-                      </button>
-                      <button className="btn" onClick={() => setDialog('task')}>
+                      </Button>
+                      <Button onClick={() => setDialog('task')}>
                         New task
-                      </button>
-                    </p>
-                    {noAccount && <p style={{ pointerEvents: 'auto' }}>{noAccount} <button className="btn" onClick={openSetup}>Open Setup</button></p>}
+                      </Button>
+                    </Actions>
+                    {noAccount && <p>{noAccount} <Button onClick={openSetup}>Open Setup</Button></p>}
+                    </Empty>
                   </div>
                 )}
                 {toastBox}
@@ -1049,28 +1095,28 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onNewChatIn={newChatIn}
           onOpenGuide={() => setGuideOpen(true)}
         />
+        {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
       </div>
       {page === 'map' && <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />}
       {demo === null && lastRun && (
-        <div className="proto" role="status">
-          <span>{lastRun}</span>
-          <button className="x" aria-label="Dismiss" onClick={() => setLastRun(null)}>
-            ×
-          </button>
-        </div>
+        <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
+          {lastRun}
+        </MessageBar>
       )}
       {demo !== null && (
-        <div className="proto">
-          <span>
-            <b>Demo data.</b> Recorded sample events, not your chats. {demo}
-          </span>
-          <div className="acct-acts">
-            <button type="button" className="mini" onClick={() => setGuideOpen(true)}>
-              Guided setup
-            </button>
-            <ThemeSwitch />
-          </div>
-        </div>
+        <MessageBar
+          className="at-end proto"
+          actions={
+            <>
+              <Button small type="button" onClick={() => setGuideOpen(true)}>
+                Guided setup
+              </Button>
+              <ThemeSwitch />
+            </>
+          }
+        >
+          <b>Demo data.</b> Recorded sample events, not your chats. {demo}
+        </MessageBar>
       )}
       {guideOpen && <SetupGuide model={model} run={run} onClose={() => setGuideOpen(false)} />}
       {dialog === 'new' && projectForNew && (
@@ -1151,7 +1197,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onOpened={openSoon}
         />
       )}
-    </>
+    </OpenTrail>
   );
 }
 
@@ -1161,19 +1207,23 @@ export function EngineDown({ reason, bridge }: { reason: string; bridge: Orchest
     <>
       <Bare />
       <div className="body">
-        <div className="empty" role="alert">
-          <h2>The engine is not running</h2>
+        <Empty
+          role="alert"
+          title="The engine is not running"
+          actions={
+            <>
+              <Button kind="filled" onClick={() => bridge.retryEngine()}>
+                Try again
+              </Button>
+              <Button onClick={() => bridge.useDemo()}>
+                Use demo data
+              </Button>
+            </>
+          }
+        >
           <p>{reason}</p>
           <p>Your chats are not shown because the engine could not be reached. Demo data shows recorded sample events, not your chats.</p>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn main" onClick={() => bridge.retryEngine()}>
-              Try again
-            </button>
-            <button className="btn" onClick={() => bridge.useDemo()}>
-              Use demo data
-            </button>
-          </div>
-        </div>
+        </Empty>
       </div>
     </>
   );

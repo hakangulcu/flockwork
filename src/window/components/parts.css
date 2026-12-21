@@ -11,7 +11,7 @@
 .ui-button:is(.filled,.danger):focus-visible{outline-offset:2px}
 .ui-button svg.ic{width:12px;height:12px}
 .ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s8)}.ui-actions.end{justify-content:flex-end}
-.ui-actions:not(.end)>.ui-button.text:first-child{margin-left:calc(-1*var(--s8))} /* its words stand in line with the text above */
+.ui-actions:not(.end):has(>.ui-button.text:first-child){margin-left:calc(-1*var(--s8))} /* its words stand in line with the text above */
 .ui-icon-button{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:var(--r-card);color:var(--second);transition:background var(--fast)}
 .ui-icon-button:hover:not(:disabled){background:var(--hover);color:var(--text)}.ui-icon-button:disabled{opacity:.5}
 .ui-icon-button.small{width:24px;height:24px}

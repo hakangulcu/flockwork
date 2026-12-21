@@ -24,7 +24,9 @@ import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { ContinueHere, History, type GoOn } from './Found';
+import { TrailButton } from './TrailButton';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
+import { AccountIcon, Actions, Button, Card, Check, Chip, Field, IconButton, Input, MessageBar, Segments, Select, Sign, Textarea, Word } from './parts';
 
 export type Panel = '' | 'history' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
 
@@ -83,11 +85,7 @@ export function SidePanel(props: PanelProps) {
 }
 
 function Close({ onClose }: { onClose(): void }) {
-  return (
-    <button className="x" aria-label="Close" onClick={onClose}>
-      ×
-    </button>
-  );
+  return <IconButton icon="close" label="Close" onClick={onClose} />;
 }
 
 const ITEMS = 150;
@@ -149,39 +147,41 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
       </div>
       <header className="ch">
         <h2>{c.name}</h2>
+        <Button small title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
+          Full size
+        </Button>
+        <Close onClose={onClose} />
         <div>
           <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
           {taskFolded && (
-            <button className="mini" title="Show this chat's task on the map" onClick={() => props.onToggleFold(c.taskId!)}>
+            <Button small title="Show this chat's task on the map" onClick={() => props.onToggleFold(c.taskId!)}>
               Unfold task
-            </button>
+            </Button>
           )}
-          <button className="mini" title="Open this chat full size: tool calls, diffs, images and its commands" onClick={() => onFull(c.id)}>
-            Full size
-          </button>
           {stoppable && (
-            <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+            <Button small title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
               Stop
-            </button>
+            </Button>
           )}
           {c.state === 'crashed' && (
-            <button className="mini" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
+            <Button small title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
               Restart
-            </button>
+            </Button>
           )}
           <RemoveButton c={c} onRemove={onRemove} />
-          <Close onClose={onClose} />
         </div>
         <p>
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, ${c.found || up.found ? 'started' : 'managed'} by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
+          {' · '}
+          <TrailButton of={{ chatId: c.id }} />
         </p>
       </header>
       {c.found ? (
         <ContinueHere model={model} c={c} goOn={props.goOn} />
       ) : (
-        c.openElsewhere && <div className="ro live">Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</div>
+        c.openElsewhere && <MessageBar>Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</MessageBar>
       )}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
@@ -208,6 +208,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                     <div key={seq} className="row you">
                       <div className="who">
                         <b>You</b>
+                        <TrailButton of={{ chatId: c.id, seq }} />
                       </div>
                       {item.text && <div className="txt">{item.text}</div>}
                       {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
@@ -239,10 +240,10 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                   const text = `${s?.name ?? (item.description || 'Agent')}, ${s ? agentState(s) : 'finished'}`;
                   return (
                     <div key={seq} className="row">
-                      <button className="sub" style={{ display: 'inline-flex' }} disabled={!s} onClick={() => s && props.agents.onAgent(s.id)}>
-                        <i className={'st ' + (s?.state === 'working' ? 'working' : '')} />
+                      <Button small disabled={!s} onClick={() => s && props.agents.onAgent(s.id)}>
+                        <Sign is={s?.state === 'working' ? 'working' : 'done'} />
                         {text}
-                      </button>
+                      </Button>
                     </div>
                   );
                 }
@@ -353,7 +354,7 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
             {b.items.length ? ':' : '.'}
           </p>
           {b.items.length > 0 && (
-            <ul style={{ maxHeight: 220, overflowY: 'auto' }}>
+            <ul>
               {b.items.map((x) => (
                 <li key={x}>
                   <code>{x}</code>
@@ -365,9 +366,9 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
         </div>
       ))}
       {kept.ignored.length > 0 && (
-        <button className="btn danger" style={{ marginTop: 8 }} disabled={busy} onClick={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
+        <Button kind="danger" disabled={busy} onClick={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
           {busy ? 'Deleting…' : 'Delete these and finish'}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -387,20 +388,20 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
           </p>
         </div>
         {t.status === 'open' && (
-          <button
-            className="mini"
+          <Button
+            small
             title={isFolded ? 'Unfold task on the map and in the list' : 'Fold task on the map and in the list'}
             onClick={() => onToggleFold(t.id)}
           >
             {isFolded ? 'Unfold' : 'Fold'}
-          </button>
+          </Button>
         )}
         <Close onClose={onClose} />
       </header>
       <div className="scroll">
         {t.status === 'suggested' || t.status === 'dismissed' ? (
           <>
-            <p style={{ marginBottom: 12 }}>
+            <p>
               {by ? (
                 <>
                   Suggested by <Own account={model.account(by.accountId)} /> <b>{by.name}</b>.{' '}
@@ -410,17 +411,17 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
             </p>
             {t.status === 'suggested' && (
               <>
-                <p className="note" style={{ marginBottom: 12 }}>
+                <p className="note">
                   Start makes its worktree: a branch task/… from the newest {t.baseBranch}.
                 </p>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="btn main" disabled={starting.has(t.id)} onClick={() => onStartTask(t.id)}>
+                <Actions>
+                  <Button kind="filled" disabled={starting.has(t.id)} onClick={() => onStartTask(t.id)}>
                     {starting.has(t.id) ? 'Starting…' : 'Start'}
-                  </button>
-                  <button className="btn" disabled={starting.has(t.id)} onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+                  </Button>
+                  <Button disabled={starting.has(t.id)} onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
                     Dismiss
-                  </button>
-                </div>
+                  </Button>
+                </Actions>
               </>
             )}
           </>
@@ -444,10 +445,13 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
               <dd>{coder ? coder.name : 'nobody yet'}</dd>
             </dl>
             {finished && (
-              <div className={'result' + (t.worktreePath ? ' kept' : '')} role="status">
-                <b>{t.worktreePath ? 'Worktree kept' : 'Worktree removed'}</b>
+              <Card className="result" role="status">
+                <b>
+                  <Sign is={t.worktreePath ? 'waiting' : 'done'} />
+                  {t.worktreePath ? 'Worktree kept' : 'Worktree removed'}
+                </b>
                 {blockers || <p>{finished.text}</p>}
-              </div>
+              </Card>
             )}
             {t.status === 'open' && t.worktreePath && t.branch && <MergeBox t={t} coder={coder} run={run} />}
             <p className="tchats-h">
@@ -462,16 +466,16 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
                   return (
                     <button key={c.id} className={'tchat' + (edge && ' ' + edge)} onClick={() => onOpenChat(c.id)}>
                       <div className="top">
-                        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+                        <Sign is={model.dot(c)} title={model.label(c)} />
                         <strong>{c.name}</strong>
-                        {c.isCoder && <span className="tag">coder</span>}
-                        <Own account={model.account(c.accountId)} />
+                        {c.isCoder && <Chip small>coder</Chip>}
+                        <AccountIcon account={model.account(c.accountId)} />
                         <span className="pct" title={`${tok(c.contextTokens ?? 0)} tokens in context`}>
                           {pct != null ? `${pct}%` : tok(c.contextTokens ?? 0)}
                         </span>
                       </div>
                       <div className="doing">
-                        <b className={'sw ' + model.dot(c)}>{model.word(c)}</b> {model.does(c)}
+                        <Word is={model.dot(c)}>{model.word(c)}</Word> {model.does(c)}
                       </div>
                     </button>
                   );
@@ -481,60 +485,63 @@ function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onTog
               <p className="note">No chats in this task yet.</p>
             )}
             {t.status === 'done' && t.worktreePath && (
-              <div style={{ marginTop: 16 }}>
-                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-                  <button className="btn" disabled={busy} onClick={reopen}>
+              <div className="group">
+                <Actions>
+                  <Button disabled={busy} onClick={reopen}>
                     Reopen task
-                  </button>
-                  <button className="btn" disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
+                  </Button>
+                  <Button disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
                     {busy ? 'Checking…' : 'Finish again'}
-                  </button>
-                </div>
+                  </Button>
+                </Actions>
                 <p className="note">Finish again removes the kept worktree once nothing in it would be lost.</p>
               </div>
             )}
             {t.status === 'open' && kept && (
-              <div className="result kept" role="status">
-                <b>Not finished: the task stays open</b>
+              <Card className="result" role="status">
+                <b>
+                  <Sign is="waiting" />
+                  Not finished: the task stays open
+                </b>
                 {blockers}
-                <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                  <button className="btn" disabled={busy} onClick={() => finish()}>
+                <Actions>
+                  <Button disabled={busy} onClick={() => finish()}>
                     {busy ? 'Checking…' : 'Check again'}
-                  </button>
-                  <button className="btn" disabled={busy} onClick={() => finish({ anyway: true })}>
+                  </Button>
+                  <Button disabled={busy} onClick={() => finish({ anyway: true })}>
                     Finish anyway
-                  </button>
-                </div>
+                  </Button>
+                </Actions>
                 <p className="note">Finish anyway stops its chats and closes the task. The worktree and its branch stay on this Mac, and you can reopen it.</p>
-              </div>
+              </Card>
             )}
             {t.status === 'open' &&
               (asking ? (
-                <div className="confirm">
+                <Card className="confirm">
                   <p>Finish first checks that nothing would be lost. Then it stops the chats of this task and removes its worktree. If something is uncommitted, or not pushed or merged, the task stays open and you see what. Branches are never deleted.</p>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn main" disabled={busy} onClick={() => finish()}>
+                  <Actions>
+                    <Button kind="filled" disabled={busy} onClick={() => finish()}>
                       {busy ? 'Checking…' : 'Finish task'}
-                    </button>
-                    <button className="btn" disabled={busy} onClick={() => setAsking(false)}>
+                    </Button>
+                    <Button disabled={busy} onClick={() => setAsking(false)}>
                       Cancel
-                    </button>
-                  </div>
-                </div>
+                    </Button>
+                  </Actions>
+                </Card>
               ) : (
-                <div style={{ display: 'flex', gap: 6, marginTop: 16, flexWrap: 'wrap' }}>
-                  <button className="btn" onClick={() => onNewChatIn(t.id)}>
+                <Actions>
+                  <Button onClick={() => onNewChatIn(t.id)}>
                     New chat here
-                  </button>
-                  <button className="btn" disabled={!running} onClick={() => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`)}>
+                  </Button>
+                  <Button disabled={!running} onClick={() => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`)}>
                     Stop everyone
-                  </button>
+                  </Button>
                   {!kept && (
-                    <button className="btn main" onClick={() => setAsking(true)}>
+                    <Button kind="filled" onClick={() => setAsking(true)}>
                       Finish task
-                    </button>
+                    </Button>
                   )}
-                </div>
+                </Actions>
               ))}
             {t.log.length > 0 && (
               <>
@@ -584,25 +591,25 @@ function ProjectPanel({ run, onClose, onRemoveProject, p }: PanelProps & { p: Pr
       >
         <BranchPicker wide run={run} from={{ projectId: p.id }} value={base} onChange={setBase} />
         <p className="note w">New tasks branch off the newest {base} (the remote's, if there is one); the New task dialog can pick another.</p>
-        <label className="w">
+        <Field className="w">
           Setup command
-          <input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
-        </label>
+          <Input placeholder="None, e.g. npm ci" value={setup} onChange={(e) => setSetup(e.target.value)} />
+        </Field>
         <p className="note w">Runs in each new worktree with your login shell. Its output goes to the task log; the task's chats start after it.</p>
-        <label className="w">
+        <Field className="w">
           Files to copy
-          <textarea rows={3} placeholder={'None, one path per line, e.g.\n.env'} value={files} onChange={(e) => setFiles(e.target.value)} />
-        </label>
+          <Textarea rows={3} placeholder={'None, one path per line, e.g.\n.env'} value={files} onChange={(e) => setFiles(e.target.value)} />
+        </Field>
         <p className="note w">Paths inside the repository, copied into each new worktree. Useful for files git ignores.</p>
-        <div className="end">
-          <button className="btn main" disabled={!changed || !base.trim()}>
+        <Actions end className="w">
+          <Button kind="filled" disabled={!changed || !base.trim()}>
             Save
-          </button>
-        </div>
+          </Button>
+        </Actions>
         <div className="apart w">
-          <button type="button" className="btn" onClick={() => onRemoveProject(p.id)}>
+          <Button type="button" onClick={() => onRemoveProject(p.id)}>
             Remove project
-          </button>
+          </Button>
           <p className="note">Takes it out of the app and stops its chats. Its folder, worktrees and branches stay; add the repository again to bring it all back.</p>
         </div>
       </form>
@@ -622,14 +629,14 @@ function FoundProject({ run, onClose, onRemoveProject, p }: Pick<PanelProps, 'ru
       </header>
       <div className="scroll form">
         <p className="note w">It is here because a chat is open in this folder, and it leaves with the last one. Add it as a project to make tasks and chats in it.</p>
-        <div className="end">
-          <button className="btn" title="Its chats leave the map, and new ones in this folder do not show" onClick={() => onRemoveProject(p.id)}>
+        <Actions end className="w">
+          <Button title="Its chats leave the map, and new ones in this folder do not show" onClick={() => onRemoveProject(p.id)}>
             Do not show it
-          </button>
-          <button className="btn main" onClick={() => void run({ type: 'create_project', name: p.name, repoPath: p.repoPath, baseBranch: p.baseBranch }, `Added ${p.name}`).catch(() => {})}>
+          </Button>
+          <Button kind="filled" onClick={() => void run({ type: 'create_project', name: p.name, repoPath: p.repoPath, baseBranch: p.baseBranch }, `Added ${p.name}`).catch(() => {})}>
             Add project
-          </button>
-        </div>
+          </Button>
+        </Actions>
       </div>
     </>
   );
@@ -660,9 +667,9 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
       <div className="scroll">
         {onOpenGuide && (
           <div className="sg-setup-bar">
-            <button type="button" className="btn" onClick={onOpenGuide}>
+            <Button type="button" onClick={onOpenGuide}>
               Guided setup
-            </button>
+            </Button>
             {showReviewHint && <span className="note">Review what your accounts share</span>}
           </div>
         )}
@@ -674,7 +681,7 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
             and start it without the key.
           </p>
         )}
-        <p className="note" style={{ margin: '10px 0', overflowWrap: 'anywhere' }}>
+        <p className="note about-app">
           The app finds Claude Code in <code>~/.claude</code> and in every <code>~/.claude-&lt;name&gt;</code> folder with a config, and the
           Antigravity CLI (<code>agy</code>) in <code>~/.gemini</code> and in every <code>~/.gemini-&lt;name&gt;</code> folder with a config. Accounts are listed in{' '}
           <code>{file ? shortPath(file) : 'accounts.json in the data folder'}</code>: add one there with a name, <code>"provider": "claude"</code> or{' '}
@@ -682,10 +689,10 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
           <code>{file ? shortPath(file).replace(/accounts\.json$/, 'logs/orchestrator.log') : 'logs/orchestrator.log in the data folder'}</code>. Installed or signed in
           since? Rescan; your projects, chats and messages stay.
         </p>
-        <button className="btn" disabled={scanning} onClick={() => void rescan()}>
+        <Button disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
-        </button>
-        <h3 style={{ marginTop: 18 }}>Look</h3>
+        </Button>
+        <h3 className="head">Look</h3>
         <ThemeSwitch />
         <TerminalRow />
         <OrchRow />
@@ -694,16 +701,17 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
           const cli = p.id === 'claude' ? 'Claude Code' : 'Antigravity (agy)';
           return (
             <div key={p.id}>
-              <h3 style={{ marginTop: 18 }}>{p.name} chats</h3>
-              <div className="seg" role="group" aria-label={`${p.name} chats`}>
-                <button aria-pressed={on} onClick={() => void run({ type: 'set_own_screen', provider: p.id, on: true })}>
-                  Own screen
-                </button>
-                <button aria-pressed={!on} onClick={() => void run({ type: 'set_own_screen', provider: p.id, on: false })}>
-                  No screen
-                </button>
-              </div>
-              <p className="note" style={{ margin: '6px 0' }}>
+              <h3 className="head">{p.name} chats</h3>
+              <Segments
+                label={`${p.name} chats`}
+                value={on}
+                onChoose={(x) => void run({ type: 'set_own_screen', provider: p.id, on: x })}
+                options={[
+                  { value: true, label: 'Own screen' },
+                  { value: false, label: 'No screen' },
+                ]}
+              />
+              <p className="note">
                 {on
                   ? `Each chat runs ${cli} as your terminal does: open it and type there.`
                   : `${cli} runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.`}{' '}
@@ -713,50 +721,47 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
             </div>
           );
         })}
-        <h3 style={{ marginTop: 18 }}>Chats talking across accounts</h3>
-        <div className="seg" role="group" aria-label="Chats talking across accounts">
-          <button
-            aria-pressed={setup?.chatsCrossAccount !== false}
-            onClick={() => void run({ type: 'set_chats_cross_account', on: true })}
-          >
-            On
-          </button>
-          <button
-            aria-pressed={setup?.chatsCrossAccount === false}
-            onClick={() => void run({ type: 'set_chats_cross_account', on: false })}
-          >
-            Off
-          </button>
-        </div>
-        <p className="note" style={{ margin: '6px 0' }}>
+        <h3 className="head">Chats talking across accounts</h3>
+        <Segments
+          label="Chats talking across accounts"
+          value={setup?.chatsCrossAccount !== false}
+          onChoose={(on) => void run({ type: 'set_chats_cross_account', on })}
+          options={[
+            { value: true, label: 'On' },
+            { value: false, label: 'Off' },
+          ]}
+        />
+        <p className="note">
           {setup?.chatsCrossAccount === false
             ? 'Chats can only see and message chats on the same account.'
             : 'Chats in the app can message across accounts. Work chat text can reach a personal account.'}
         </p>
-        <h3 style={{ marginTop: 18 }}>Show the chats that are open on this Mac</h3>
-        <div className="seg" role="group" aria-label="Show the chats that are open on this Mac">
-          <button aria-pressed={model.app.showOpenChats} onClick={() => void run({ type: 'set_show_open_chats', on: true })}>
-            On
-          </button>
-          <button aria-pressed={!model.app.showOpenChats} onClick={() => void run({ type: 'set_show_open_chats', on: false })}>
-            Off
-          </button>
-        </div>
-        <p className="note" style={{ margin: '6px 0' }}>
+        <h3 className="head">Show the chats that are open on this Mac</h3>
+        <Segments
+          label="Show the chats that are open on this Mac"
+          value={model.app.showOpenChats}
+          onChoose={(on) => void run({ type: 'set_show_open_chats', on })}
+          options={[
+            { value: true, label: 'On' },
+            { value: false, label: 'Off' },
+          ]}
+        />
+        <p className="note">
           {model.app.showOpenChats
             ? 'Claude and Gemini chats that you open in a terminal or in the Claude app show on the map by themselves, read only.'
             : 'Only the chats you open here or import are on the map.'}
         </p>
-        <h3 style={{ marginTop: 18 }}>Chats that write to each other</h3>
-        <div className="seg" role="group" aria-label="Chats that write to each other">
-          <button aria-pressed={model.app.loopBrake} onClick={() => void run({ type: 'set_loop_brake', on: true })}>
-            Ask me after {LOOP_MESSAGES} messages
-          </button>
-          <button aria-pressed={!model.app.loopBrake} onClick={() => void run({ type: 'set_loop_brake', on: false })}>
-            Never ask
-          </button>
-        </div>
-        <p className="note" style={{ margin: '6px 0' }}>
+        <h3 className="head">Chats that write to each other</h3>
+        <Segments
+          label="Chats that write to each other"
+          value={model.app.loopBrake}
+          onChoose={(on) => void run({ type: 'set_loop_brake', on })}
+          options={[
+            { value: true, label: `Ask me after ${LOOP_MESSAGES} messages` },
+            { value: false, label: 'Never ask' },
+          ]}
+        />
+        <p className="note">
           {model.app.loopBrake
             ? `When two chats have written to each other ${LOOP_MESSAGES} times without a word from you, they wait and you are asked whether they go on.`
             : 'Two chats that go in circles do so until you stop them or the account hits its limit.'}
@@ -907,78 +912,74 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
         <Close onClose={onClose} />
       </header>
       {pending && (
-        <div
-          className="unsaved-bar"
-          role="status"
+        <MessageBar
+          tone="needs"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.stopPropagation();
               setPending(null);
             }
           }}
-        >
-          <p>
-            <b>Unsaved changes</b> to {scope ? scopeLabel(model, scope) : 'Rules'}. Save before you {pending.what}?
-          </p>
-          <div>
-            <button
-              ref={saveBarRef}
-              type="button"
-              className="mini go"
-              disabled={saving}
-              onClick={() =>
-                void saveDraft().then((ok) => {
-                  if (!ok) return;
+          actions={
+            <>
+              <Button
+                small
+                kind="filled"
+                ref={saveBarRef}
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  void saveDraft().then((ok) => {
+                    if (!ok) return;
+                    const next = pending.proceed;
+                    dirtyRef.current = false;
+                    setPending(null);
+                    next();
+                  })
+                }
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </Button>
+              <Button
+                small
+                type="button"
+                disabled={saving}
+                onClick={() => {
                   const next = pending.proceed;
                   dirtyRef.current = false;
+                  setDraft(saved);
+                  setHandoverError(null);
                   setPending(null);
                   next();
-                })
-              }
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-            <button
-              type="button"
-              className="mini"
-              disabled={saving}
-              onClick={() => {
-                const next = pending.proceed;
-                dirtyRef.current = false;
-                setDraft(saved);
-                setHandoverError(null);
-                setPending(null);
-                next();
-              }}
-            >
-              Discard
-            </button>
-            <button type="button" className="mini" disabled={saving} onClick={() => setPending(null)}>
-              Keep editing
-            </button>
-          </div>
-        </div>
+                }}
+              >
+                Discard
+              </Button>
+              <Button small type="button" disabled={saving} onClick={() => setPending(null)}>
+                Keep editing
+              </Button>
+            </>
+          }
+        >
+          <b>Unsaved changes</b> to {scope ? scopeLabel(model, scope) : 'Rules'}. Save before you {pending.what}?
+        </MessageBar>
       )}
       <div className="scroll">
-        <div className="seg scope" role="group" aria-label="Level">
-          <button aria-pressed={level === 'app'} onClick={() => level !== 'app' && guardLeave(() => setLevel('app'), 'switch to Whole app')}>
-            Whole app
-          </button>
-          <button
-            aria-pressed={level === 'project'}
-            disabled={!project}
-            onClick={() => project && level !== 'project' && guardLeave(() => setLevel('project'), `switch to ${project.name}`)}
-          >
-            {project ? project.name : 'Project'}
-          </button>
-          <button aria-pressed={level === 'task'} disabled={!tasks.length} onClick={() => level !== 'task' && guardLeave(() => setLevel('task'), 'switch to Task')}>
-            Task
-          </button>
-        </div>
+        <Segments
+          label="Level"
+          className="scope"
+          value={level}
+          onChoose={(to) => to !== level && guardLeave(() => setLevel(to), `switch to ${to === 'app' ? 'Whole app' : to === 'project' ? project!.name : 'Task'}`)}
+          options={[
+            { value: 'app', label: 'Whole app' },
+            { value: 'project', label: project ? project.name : 'Project', disabled: !project },
+            { value: 'task', label: 'Task', disabled: !tasks.length },
+          ]}
+        />
         {level === 'task' && tasks.length > 0 && (
-          <label style={{ marginBottom: 12 }}>
+          <Field>
             Task
-            <select
+            <Select
               value={taskId}
               onChange={(e) => {
                 const next = e.target.value;
@@ -990,8 +991,8 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                   {t.name}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
         )}
         {!d ? (
           <p className="note">Open a project to set its rules.</p>
@@ -1007,46 +1008,38 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
             <fieldset className="w">
               <legend>Accounts</legend>
               <div className="checks">
-                <label>
-                  <input type="checkbox" checked={d.allowedAccounts === null} onChange={(e) => set({ allowedAccounts: e.target.checked ? null : model.accounts.map((a) => a.id) })} />
+                <Check checked={d.allowedAccounts === null} onChange={(e) => set({ allowedAccounts: e.target.checked ? null : model.accounts.map((a) => a.id) })}>
                   Any
-                </label>
+                </Check>
                 {model.accounts.map((a) => (
-                  <label key={a.id}>
-                    <input
-                      type="checkbox"
+                  <Check key={a.id}
                       disabled={d.allowedAccounts === null}
                       checked={d.allowedAccounts === null || d.allowedAccounts.includes(a.id)}
-                      onChange={() => set({ allowedAccounts: toggle(d.allowedAccounts, a.id, model.accounts.map((x) => x.id)) })}
-                    />
+                      onChange={() => set({ allowedAccounts: toggle(d.allowedAccounts, a.id, model.accounts.map((x) => x.id)) })}>
                     <Own account={a} full />
-                  </label>
+                  </Check>
                 ))}
               </div>
             </fieldset>
             <fieldset className="w">
               <legend>Providers</legend>
               <div className="checks">
-                <label>
-                  <input type="checkbox" checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : providers.map((p) => p.id) })} />
+                <Check checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : providers.map((p) => p.id) })}>
                   Any
-                </label>
+                </Check>
                 {providers.map((p) => (
-                  <label key={p.id}>
-                    <input
-                      type="checkbox"
+                  <Check key={p.id}
                       disabled={d.allowedProviders === null}
                       checked={d.allowedProviders === null || d.allowedProviders.includes(p.id)}
-                      onChange={() => set({ allowedProviders: toggle(d.allowedProviders, p.id, providers.map((x) => x.id)) })}
-                    />
+                      onChange={() => set({ allowedProviders: toggle(d.allowedProviders, p.id, providers.map((x) => x.id)) })}>
                     {p.name}
-                  </label>
+                  </Check>
                 ))}
               </div>
             </fieldset>
-            <label>
+            <Field>
               Default account
-              <select
+              <Select
                 value={d.defaults.accountId ?? ''}
                 onChange={(e) => set({ defaults: { accountId: e.target.value || null, model: null, effort: d.defaults.effort } })}
               >
@@ -1056,33 +1049,33 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                     {a.name}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
+              </Select>
+            </Field>
+            <Field>
               Default model
-              <select value={d.defaults.model ?? ''} disabled={!acc} onChange={(e) => set({ defaults: { ...d.defaults, model: e.target.value || null } })}>
+              <Select value={d.defaults.model ?? ''} disabled={!acc} onChange={(e) => set({ defaults: { ...d.defaults, model: e.target.value || null } })}>
                 <option value="">{acc ? 'Not set here' : 'Pick an account first'}</option>
                 {modelOpts.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
+              </Select>
+            </Field>
+            <Field>
               Default effort
-              <select value={d.defaults.effort ?? ''} onChange={(e) => set({ defaults: { ...d.defaults, effort: (e.target.value || null) as Effort | null } })}>
+              <Select value={d.defaults.effort ?? ''} onChange={(e) => set({ defaults: { ...d.defaults, effort: (e.target.value || null) as Effort | null } })}>
                 <option value="">Not set here</option>
                 {effortOpts.map((x) => (
                   <option key={x} value={x}>
                     {x}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
+              </Select>
+            </Field>
+            <Field>
               Do not reuse chats idle for
-              <select
+              <Select
                 value={d.maxChatAgeMinutes ?? ''}
                 onChange={(e) => set({ maxChatAgeMinutes: e.target.value ? Number(e.target.value) : null })}
               >
@@ -1094,11 +1087,11 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                       {m < 60 ? `${m} min` : m < 1440 ? `${m / 60} h` : m < 10080 ? `${m / 1440} d` : m === 10080 ? '1 week' : `${m / 10080} weeks`}
                     </option>
                   ))}
-              </select>
-            </label>
-            <label className="w">
+              </Select>
+            </Field>
+            <Field className="w">
               When an account limit is full
-              <select
+              <Select
                 value={d.handover?.mode ?? ''}
                 onChange={(e) => {
                   const v = e.target.value as '' | LimitHandoverMode;
@@ -1110,8 +1103,8 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 <option value="off">Stop</option>
                 <option value="most_weekly">Move to account with most weekly limit left</option>
                 <option value="order">Move in this order</option>
-              </select>
-            </label>
+              </Select>
+            </Field>
             {d.handover && d.handover.mode !== 'off' && (
               <fieldset className="w">
                 <legend>Accounts that may take over</legend>
@@ -1134,9 +1127,7 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                       set({ handover: { ...d.handover!, accounts: next } });
                     };
                     return (
-                      <label key={a.id} title={blocked ?? undefined}>
-                        <input
-                          type="checkbox"
+                      <Check key={a.id} title={blocked ?? undefined}
                           disabled={!!blocked}
                           checked={picked}
                           onChange={() =>
@@ -1146,27 +1137,16 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                                 accounts: picked ? pickedAllowed.filter((id) => id !== a.id) : [...pickedAllowed, a.id],
                               },
                             })
-                          }
-                        />
+                          }>
                         <Own account={a} full />
                         {blocked && <span className="note">not allowed</span>}
                         {d.handover!.mode === 'order' && picked && (
                           <>
-                            <button type="button" className="mini" disabled={idx === 0} aria-label={`Move ${a.name} up`} onClick={(e) => (e.preventDefault(), move(-1))}>
-                              ↑
-                            </button>
-                            <button
-                              type="button"
-                              className="mini"
-                              disabled={idx === pickedAllowed.length - 1}
-                              aria-label={`Move ${a.name} down`}
-                              onClick={(e) => (e.preventDefault(), move(1))}
-                            >
-                              ↓
-                            </button>
+                            <IconButton small icon="up" type="button" disabled={idx === 0} label={`Move ${a.name} up`} onClick={(e) => (e.preventDefault(), move(-1))} />
+                            <IconButton small icon="down" type="button" disabled={idx === pickedAllowed.length - 1} label={`Move ${a.name} down`} onClick={(e) => (e.preventDefault(), move(1))} />
                           </>
                         )}
-                      </label>
+                      </Check>
                     );
                   })}
                 </div>
@@ -1178,51 +1158,50 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
               </p>
             )}
             <p className="note w">Moving between accounts of the same provider copies the session: the other account then has the whole conversation, with the files that were read in it. Switching providers or to a local account starts with a summary. Local accounts are only used if ticked above.</p>
-            <label className="w">
+            <Field className="w">
               Small jobs: try a local model first
-              <select
+              <Select
                 value={d.localFirst == null ? '' : d.localFirst ? 'yes' : 'no'}
                 onChange={(e) => set({ localFirst: e.target.value ? e.target.value === 'yes' : null })}
               >
                 <option value="">Not set here</option>
                 <option value="yes">Yes</option>
                 <option value="no">No</option>
-              </select>
-            </label>
+              </Select>
+            </Field>
             <p className="note w">
               Off by default. When on, chats try a local model first for small jobs (one to three files with a check or line quote) and go back to a frontier model after two failed checks.
             </p>
             <p className="note w">{RANKS_RULE}</p>
-            <label className="w">
+            <Field className="w">
               Chats may push their task's branch and open its pull request
-              <select
+              <Select
                 value={d.mayPublish == null ? '' : d.mayPublish ? 'yes' : 'no'}
                 onChange={(e) => set({ mayPublish: e.target.value ? e.target.value === 'yes' : null })}
               >
                 <option value="">Not set here</option>
                 <option value="yes">Yes</option>
                 <option value="no">No</option>
-              </select>
-            </label>
+              </Select>
+            </Field>
             <p className="note w">
               The app tells its chats this as your word: only the task's coder pushes, and nobody but you merges. Not set anywhere means No. No is not a
               lock: the app cannot stop a push in a shell.
             </p>
-            <label className="w">
+            <Field className="w">
               Anything else, in your words
-              <textarea
+              <Textarea
                 value={d.text}
                 placeholder={providers.length > 1 ? 'No Gemini in this task. Keep answers short.' : 'Keep answers short. Run the tests before you finish.'}
                 onChange={(e) => set({ text: e.target.value })}
               />
-            </label>
+            </Field>
             <p className="note w">Accounts, providers, defaults and idle time are enforced. The default effort is also the most a chat can give a chat it opens. What chats are
               told, such as your words here, is usually followed, not guaranteed.</p>
-            <div className="end">
-              {dirty && <span className="note" style={{ marginRight: 'auto', alignSelf: 'center' }}>Unsaved changes</span>}
-              <button
+            <Actions end className="w">
+              {dirty && <span className="note at-start">Unsaved changes</span>}
+              <Button
                 type="button"
-                className="btn"
                 disabled={!dirty || saving}
                 onClick={() => {
                   setDraft(saved);
@@ -1231,11 +1210,11 @@ function RulesPanel({ model, run, onClose, view, sel, rulesGuard }: PanelProps) 
                 }}
               >
                 Reset
-              </button>
-              <button className="btn main" disabled={!dirty || saving}>
+              </Button>
+              <Button kind="filled" disabled={!dirty || saving}>
                 {saving ? 'Saving…' : 'Save'}
-              </button>
-            </div>
+              </Button>
+            </Actions>
           </form>
         )}
       </div>

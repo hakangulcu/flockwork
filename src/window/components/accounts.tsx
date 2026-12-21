@@ -15,15 +15,16 @@ import { accountProblem, type Account, type Id, type LocalAccountConfig, type Lo
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
+import { THEMES } from '../state/look';
 import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
 import type { Run } from './chat';
 import { Icon, Own } from './icons';
 import { AccountSharingEditor } from './SetupGuide';
+import { Actions, Button, Check, Dialog, Field, IconButton, Input, MessageBar, Segments, Select } from './parts';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
 const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 const EXPIRY_WARN_MS = 24 * 60 * 60_000;
-const AUTH_THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
 function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
   if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');
@@ -42,25 +43,13 @@ function CopyCmd({ cmd }: { cmd: string }) {
     }
   };
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }}>
+    <span className="cmd-copy">
       <code>{cmd}</code>
-      <button type="button" className="mini" onClick={() => void copy()}>
+      <Button small type="button" onClick={() => void copy()}>
         {copied ? 'Copied' : 'Copy'}
-      </button>
+      </Button>
     </span>
   );
-}
-
-function useModal(onClose: () => void) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    const close = () => onClose();
-    d.addEventListener('close', close);
-    return () => d.removeEventListener('close', close);
-  }, [onClose]);
-  return ref;
 }
 
 export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
@@ -95,17 +84,17 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
         ) : adding ? (
           <AddAccountForm provider={adding} model={model} run={run} onClose={() => setAdding('')} />
         ) : (
-          <div className="acct-acts">
-            <button type="button" className="btn" onClick={() => setAdding('claude')}>
+          <Actions>
+            <Button type="button" onClick={() => setAdding('claude')}>
               + Add Claude account
-            </button>
-            <button type="button" className="btn" onClick={() => setAdding('gemini')}>
+            </Button>
+            <Button type="button" onClick={() => setAdding('gemini')}>
               + Add Gemini account
-            </button>
-            <button type="button" className="btn" onClick={() => setAdding('local')}>
+            </Button>
+            <Button type="button" onClick={() => setAdding('local')}>
               + Add local model
-            </button>
-          </div>
+            </Button>
+          </Actions>
         )}
       </div>
       {removed.length > 0 && (
@@ -115,13 +104,13 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
             <div key={r.id} className="acct-head acct-rem-row">
               <div>
                 <Own account={model.account(r.id)} full />
-                <p className="note" style={{ margin: '2px 0 0' }}>
+                <p className="note">
                   <code>{accountFolder(r)}</code>
                 </p>
               </div>
-              <button type="button" className="mini go" disabled={restoring === r.id || model.offline} onClick={() => void restore(r)}>
+              <Button small kind="filled" type="button" disabled={restoring === r.id || model.offline} onClick={() => void restore(r)}>
                 {restoring === r.id ? 'Adding…' : 'Add back'}
-              </button>
+              </Button>
             </div>
           ))}
         </div>
@@ -314,25 +303,25 @@ export function AccountSignInRow({
             {mainContent}
           </button>
         ) : (
-          <div className="acct-toggle" style={{ cursor: 'default' }}>
+          <div className="acct-toggle">
             {mainContent}
           </div>
         )}
         {allowSignIn &&
           (signingIn ? (
-            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+            <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
               Cancel
-            </button>
+            </Button>
           ) : signingOut ? (
             <span className="note">Signing out…</span>
           ) : needsSignIn ? (
-            <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+            <Button small kind="filled" type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
               Sign in
-            </button>
+            </Button>
           ) : onToggle ? (
-            <button type="button" className="mini" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+            <Button small type="button" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
               {open ? 'Done' : 'Edit'}
-            </button>
+            </Button>
           ) : null)}
       </div>
       {allowSignIn && signingIn && (
@@ -342,33 +331,35 @@ export function AccountSignInRow({
               ? `Waiting for sign-in in your browser for ${a.name}. To use another Google account, open this link and choose it there.`
               : `Waiting for sign-in in your browser for ${a.name}. Finish there, or open the CLI view if nothing opened.`}
           </p>
-          <div className="acct-acts">
+          <Actions>
             {(a.provider === 'gemini' || authUrl) && (
-              <button type="button" className="mini go" disabled={!authUrl} onClick={() => void copyAuthLink()}>
+              <Button small kind="filled" type="button" disabled={!authUrl} onClick={() => void copyAuthLink()}>
                 {copiedLink ? 'Copied' : 'Copy sign-in link'}
-              </button>
+              </Button>
             )}
-            <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
+            <Button small type="button" onClick={() => setShowCli((s) => !s)}>
               {showCli ? 'Hide CLI' : 'Show CLI'}
-            </button>
-            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+            </Button>
+            <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
               Cancel
-            </button>
-          </div>
+            </Button>
+          </Actions>
           {showCli && <AuthScreen accountId={a.id} run={run} />}
         </div>
       )}
       {sameEmail.length > 0 && !signingIn && !signingOut && (
-        <div className="acct-warn" role="status">
-          <span>
-            Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
-          </span>
-          {allowSignIn && (
-            <button type="button" className="mini" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-              Sign in with another account
-            </button>
-          )}
-        </div>
+        <MessageBar
+          tone="needs"
+          actions={
+            allowSignIn && (
+              <Button small type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+                Sign in with another account
+              </Button>
+            )
+          }
+        >
+          Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
+        </MessageBar>
       )}
     </>
   );
@@ -455,32 +446,34 @@ export function AccountSetup({
         onToggle={() => setOpen((o) => !o)}
       />
       {a.securityWarning && (
-        <div className="acct-warn" role="status">
-          <span>{a.securityWarning}</span>
-        </div>
+        <MessageBar tone="needs">{a.securityWarning}</MessageBar>
       )}
       {sharing?.warning && (
-        <div className="acct-warn" role="status">
-          <span>{sharing.warning}</span>
-        </div>
+        <MessageBar tone="needs">{sharing.warning}</MessageBar>
       )}
       {needsSharingReview && !open && (
-        <div className="acct-handover" role="status">
+        <MessageBar
+          actions={
+            <Button small type="button" onClick={() => setOpen(true)}>
+              Review sharing
+            </Button>
+          }
+        >
           <span>{sharing.needsReview ? 'You have not chosen yet what this account shares.' : 'New sharing option available.'}</span>
-          <button type="button" className="mini" onClick={() => setOpen(true)}>
-            Review sharing
-          </button>
-        </div>
+        </MessageBar>
       )}
       {missingHandover.length > 0 && (
-        <div className="acct-handover" role="status">
+        <MessageBar
+          actions={
+            <Button small type="button" disabled={handoverBusy || model.offline} onClick={() => void includeInHandover()}>
+              {handoverBusy ? 'Adding…' : 'Let it take over'}
+            </Button>
+          }
+        >
           <span title={`Not listed in “When an account limit is full” (${missingHandover.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>
             Not used when another account hits its limit.
           </span>
-          <button type="button" className="mini" disabled={handoverBusy || model.offline} onClick={() => void includeInHandover()}>
-            {handoverBusy ? 'Adding…' : 'Let it take over'}
-          </button>
-        </div>
+        </MessageBar>
       )}
       {open && (
         <div id={bodyId} className="acct-body">
@@ -518,57 +511,55 @@ export function AccountSetup({
               );
             }}
           >
-            <label className="w">
+            <Field className="w">
               Name
-              <input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <label>
+              <Input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field>
               Colour
-              <select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
+              <Select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
                 {COLOR_NAMES.map((c) => (
                   <option key={c} value={c}>
                     {COLOR_WORDS[c]}
                   </option>
                 ))}
-              </select>
-            </label>
+              </Select>
+            </Field>
             <fieldset className="icons">
               <legend>Icon</legend>
               {ICON_NAMES.map((i) => (
-                <button key={i} type="button" className="mini" aria-label={i} aria-pressed={look.icon === i} onClick={() => setLook({ ...look, icon: i })}>
-                  <Icon name={i} />
-                </button>
+                <IconButton small key={i} type="button" icon={i} label={i} aria-pressed={look.icon === i} onClick={() => setLook({ ...look, icon: i })} />
               ))}
             </fieldset>
             {isLocal && a.local && (
               <>
-                <label className="w">
+                <Field className="w">
                   Address
-                  <input value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} />
-                </label>
-                <label className="w">
+                  <Input value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} />
+                </Field>
+                <Field className="w">
                   Default model
                   {a.models.length > 0 ? (
-                    <select value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)}>
+                    <Select value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)}>
                       <option value="">First listed model</option>
                       {a.models.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
-                    <input placeholder="e.g. qwen3.5:4b" value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)} />
+                    <Input placeholder="e.g. qwen3.5:4b" value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)} />
                   )}
-                </label>
-                <label>
+                </Field>
+                <Field>
                   Context window
-                  <input type="number" min={2048} max={2000000} step={1024} value={localCtx} onChange={(e) => setLocalCtx(e.target.value)} />
-                </label>
-                <label>
+                  <Input type="number" min={2048} max={2000000} step={1024} value={localCtx} onChange={(e) => setLocalCtx(e.target.value)} />
+                </Field>
+                <Field>
                   Turns at a time
-                  <input type="number" min={1} max={64} value={localConc} onChange={(e) => setLocalConc(e.target.value)} />
-                </label>
+                  <Input type="number" min={1} max={64} value={localConc} onChange={(e) => setLocalConc(e.target.value)} />
+                </Field>
                 {localEditErr && (
                   <p className="err w" role="alert">
                     {localEditErr}
@@ -576,19 +567,19 @@ export function AccountSetup({
                 )}
               </>
             )}
-            <div className="acct-foot w">
+            <Actions className="w acct-foot">
               {!isLocal && a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
-                <button type="button" className="mini" disabled={model.offline} onClick={onAskSignOut}>
+                <Button small type="button" disabled={model.offline} onClick={onAskSignOut}>
                   Sign out
-                </button>
+                </Button>
               )}
-              <button type="button" className="mini" disabled={signingIn || signingOut || model.offline} onClick={onAskRemove}>
+              <Button small type="button" disabled={signingIn || signingOut || model.offline} onClick={onAskRemove}>
                 Remove
-              </button>
-              <button className="btn main" style={{ marginLeft: 'auto' }} disabled={!changed || !name.trim()}>
+              </Button>
+              <Button kind="filled" disabled={!changed || !name.trim()}>
                 Save
-              </button>
-            </div>
+              </Button>
+            </Actions>
           </form>
           <AccountSharingEditor a={a} model={model} run={run} />
         </div>
@@ -783,7 +774,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       fontFamily: getComputedStyle(el).getPropertyValue('--mono'),
       fontSize: 12,
       scrollback: 1_000,
-      theme: AUTH_THEME,
+      theme: THEMES.dark,
       macOptionClickForcesSelection: true,
       linkHandler: { activate: () => {} },
     });
@@ -834,7 +825,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       send({ type: 'close_auth_screen', accountId });
     };
   }, [accountId, run]);
-  return <div className="auth-term" ref={box} />;
+  return <div className="auth-term" style={{ background: THEMES.dark.background }} ref={box} />;
 }
 
 export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
@@ -934,78 +925,80 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
 
   return (
     <form className="form auth-box" onSubmit={(e) => void submit(e)}>
-      <h3 className="w" style={{ margin: 0 }}>
+      <h3 className="w">
         Add local model
       </h3>
-      <div className="seg w" role="group" aria-label="Local model source">
-        <button type="button" aria-pressed={kind === 'ollama'} onClick={() => switchKind('ollama')}>
-          Ollama on this Mac
-        </button>
-        <button type="button" aria-pressed={kind === 'server'} onClick={() => switchKind('server')}>
-          Server address
-        </button>
+      <div className="w">
+        <Segments
+          label="Local model source"
+          value={kind}
+          onChoose={switchKind}
+          options={[
+            { value: 'ollama', label: 'Ollama on this Mac' },
+            { value: 'server', label: 'Server address' },
+          ]}
+        />
       </div>
-      <label className="w">
+      <Field className="w">
         Name
-        <input required maxLength={40} placeholder={kind === 'ollama' ? 'Ollama' : 'e.g. Company GPU'} value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label className="w">
+        <Input required maxLength={40} placeholder={kind === 'ollama' ? 'Ollama' : 'e.g. Company GPU'} value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field className="w">
         Address
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
+        <div className="with-button">
+          <Input
             required
-            style={{ flex: 1 }}
             placeholder={kind === 'ollama' ? DEFAULT_OLLAMA_URL : 'https://llm.company.internal'}
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
           />
-          <button type="button" className="btn" disabled={probing || !baseUrl.trim() || model.offline} onClick={() => void runProbe(kind, baseUrl)}>
+          <Button type="button" disabled={probing || !baseUrl.trim() || model.offline} onClick={() => void runProbe(kind, baseUrl)}>
             {probing ? 'Checking…' : kind === 'ollama' ? 'Check' : 'Test connection'}
-          </button>
+          </Button>
         </div>
-      </label>
+      </Field>
       {baseUrl.trim() && !checked.ok && (
-        <p className="err w" role="alert" style={{ margin: 0 }}>
+        <p className="err w" role="alert">
           {checked.error}
         </p>
       )}
       {checked.ok && !checked.isThisMac && (
-        <p className="warn w" role="status" style={{ margin: 0 }}>
+        <p className="warn w" role="status">
           This address is not on this Mac: your chat text and files will be sent to {checked.baseUrl}.
         </p>
       )}
       {probing && (
-        <p className="note w" role="status" style={{ margin: 0 }}>
+        <p className="note w" role="status">
           Checking {checked.ok ? checked.baseUrl : baseUrl}…
         </p>
       )}
       {ollamaOffline && (
-        <div className="note w" role="status" style={{ margin: 0 }}>
-          <p className="err" style={{ margin: '0 0 4px' }}>
+        <div className="note w" role="status">
+          <p className="err">
             Ollama is not running at {checked.ok ? checked.baseUrl : baseUrl}.
           </p>
-          <p style={{ margin: 0 }}>
+          <p>
             Start it yourself: <CopyCmd cmd="ollama serve" />
           </p>
         </div>
       )}
       {ollamaEmpty && (
-        <div className="note w" role="status" style={{ margin: 0 }}>
-          <p style={{ margin: '0 0 4px' }}>Ollama is running, with no models installed yet.</p>
-          <p style={{ margin: 0 }}>
+        <div className="note w" role="status">
+          <p>Ollama is running, with no models installed yet.</p>
+          <p>
             Download one yourself: <CopyCmd cmd="ollama pull qwen3.5:4b" />
           </p>
         </div>
       )}
       {kind === 'server' && !probing && probe && !probe.reachable && (
-        <p className="err w" role="status" style={{ margin: 0 }}>
+        <p className="err w" role="status">
           Could not reach {checked.ok ? checked.baseUrl : baseUrl} ({probe.error ?? 'offline'}).
         </p>
       )}
-      <label className="w">
+      <Field className="w">
         Default model
         {models.length > 0 ? (
-          <select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
+          <Select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
             {models.map((m) => {
               const sz = formatDiskSize(m.sizeBytes);
               return (
@@ -1014,20 +1007,20 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
                 </option>
               );
             })}
-          </select>
+          </Select>
         ) : (
-          <input placeholder={kind === 'ollama' ? 'e.g. qwen3.5:4b' : 'Model ID from server'} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} />
+          <Input placeholder={kind === 'ollama' ? 'e.g. qwen3.5:4b' : 'Model ID from server'} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} />
         )}
-      </label>
-      <label>
+      </Field>
+      <Field>
         Context window
-        <input type="number" min={2048} max={2000000} step={1024} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
-      </label>
-      <label>
+        <Input type="number" min={2048} max={2000000} step={1024} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
+      </Field>
+      <Field>
         Turns at a time
-        <input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
-      </label>
-      <p className="note w" style={{ margin: 0 }}>
+        <Input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
+      </Field>
+      <p className="note w">
         Runs through Claude Code in its own folder without sign-in (<code>{folder}</code>). No API keys are carried or stored, and Orchestrator never starts Ollama or downloads models.
       </p>
       {error && (
@@ -1035,14 +1028,14 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
           {error}
         </p>
       )}
-      <div className="end">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+      <Actions end className="w">
+        <Button type="button" disabled={busy} onClick={onClose}>
           Cancel
-        </button>
-        <button className="btn main" disabled={busy || !trimmed || !checked.ok}>
+        </Button>
+        <Button kind="filled" disabled={busy || !trimmed || !checked.ok}>
           {busy ? 'Adding…' : 'Add local model'}
-        </button>
-      </div>
+        </Button>
+      </Actions>
     </form>
   );
 }
@@ -1110,12 +1103,12 @@ export function AddAccountForm({
 
   return (
     <form className="form auth-box" onSubmit={(e) => void submit(e)}>
-      <h3 className="w" style={{ margin: 0 }}>
+      <h3 className="w">
         {isGemini ? 'Add Gemini account' : 'Add Claude account'}
       </h3>
-      <label className="w">
+      <Field className="w">
         Name
-        <input
+        <Input
           required
           autoFocus
           maxLength={40}
@@ -1123,42 +1116,35 @@ export function AddAccountForm({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-      </label>
-      <p className="note w" style={{ margin: 0 }}>
+      </Field>
+      <p className="note w">
         Folder: <code>{folder}</code>
       </p>
       {!onQueue && (
         <>
-          <label className="w chk">
-            <input type="checkbox" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)} />
+          <Check className="w" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)}>
             Settings and rules ({isGemini ? 'syncs allow rules and AGENTS.md, links rules folders' : 'links settings.json, hooks and CLAUDE.md'})
-          </label>
-          <label className="w chk">
-            <input type="checkbox" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)} />
+          </Check>
+          <Check className="w" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)}>
             Skills, plugins and tools ({isGemini ? 'writes mcp_config.json, links plugins, skills and workflows' : 'links skills, agents and plugins; MCP servers stay separate'})
-          </label>
+          </Check>
           {!isGemini && (
-            <label className="w chk">
-              <input type="checkbox" checked={shareSessions} onChange={(e) => setShareSessions(e.target.checked)} />
+            <Check className="w" checked={shareSessions} onChange={(e) => setShareSessions(e.target.checked)}>
               Terminal Claude sessions seeing each other (links sessions to ~/.claude/sessions)
-            </label>
+            </Check>
           )}
-          <label className="w chk">
-            <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
+          <Check className="w" checked={signIn} onChange={(e) => setSignIn(e.target.checked)}>
             Sign in right away
-          </label>
+          </Check>
           {handoverRules.length > 0 && (
-            <label className="w chk">
-              <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
-              <span>
+            <Check className="w" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)}>
                 Move chats at a limit
-                <small className="note" style={{ display: 'block' }}>
+                <small>
                   Include in “When an account limit is full” ({handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}).
                 </small>
-              </span>
-            </label>
+              </Check>
           )}
-          <p className="note w" style={{ margin: 0 }}>
+          <p className="note w">
             {isGemini
               ? 'Safety blocks, sandbox switches and hooks from ~/.gemini always stay on; sign-in, trust and chats stay separate.'
               : 'Existing files are never overwritten. Existing Claude folders are used without changing anything inside.'}
@@ -1170,20 +1156,20 @@ export function AddAccountForm({
           {error}
         </p>
       )}
-      <div className="end">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+      <Actions end className="w">
+        <Button type="button" disabled={busy} onClick={onClose}>
           Cancel
-        </button>
-        <button className="btn main" disabled={busy || !trimmed}>
+        </Button>
+        <Button kind="filled" disabled={busy || !trimmed}>
           {onQueue ? 'Queue account' : busy ? 'Adding…' : 'Add account'}
-        </button>
-      </div>
+        </Button>
+      </Actions>
     </form>
   );
 }
 
 function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const cli = a.provider === 'claude' ? 'claude auth' : 'agy';
@@ -1210,11 +1196,8 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
   };
 
   return (
-    <dialog ref={ref} aria-labelledby="signout-title">
-      <header>
-        <h2 id="signout-title">Sign out of {a.name}?</h2>
-      </header>
-      <div className="body">
+    <Dialog ref={ref} className="sure" title={`Sign out of ${a.name}?`} onClose={onClose}>
+      <div>
         <p>
           This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator.
         </p>
@@ -1231,20 +1214,20 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
           </p>
         )}
       </div>
-      <footer>
-        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+      <Actions end>
+        <Button type="button" disabled={busy} onClick={() => ref.current?.close()}>
           Cancel
-        </button>
-        <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+        </Button>
+        <Button kind="filled" type="button" disabled={busy} onClick={() => void confirm()}>
           {busy ? 'Signing out…' : stopping.length > 0 ? 'Stop chats and sign out' : 'Sign out'}
-        </button>
-      </footer>
-    </dialog>
+        </Button>
+      </Actions>
+    </Dialog>
   );
 }
 
 function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const folder = accountFolder(a);
@@ -1264,11 +1247,8 @@ function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Mo
   };
 
   return (
-    <dialog ref={ref} aria-labelledby="remove-acct-title">
-      <header>
-        <h2 id="remove-acct-title">Remove {a.name}?</h2>
-      </header>
-      <div className="body">
+    <Dialog ref={ref} className="sure" title={`Remove ${a.name}?`} onClose={onClose}>
+      <div>
         {live.length > 0 ? (
           <p>
             Stop and remove its {live.length} {live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.
@@ -1284,16 +1264,16 @@ function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Mo
           </p>
         )}
       </div>
-      <footer>
-        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+      <Actions end>
+        <Button type="button" disabled={busy} onClick={() => ref.current?.close()}>
           {live.length > 0 ? 'Close' : 'Cancel'}
-        </button>
+        </Button>
         {live.length === 0 && (
-          <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+          <Button kind="danger" type="button" disabled={busy} onClick={() => void confirm()}>
             {busy ? 'Removing…' : 'Remove'}
-          </button>
+          </Button>
         )}
-      </footer>
-    </dialog>
+      </Actions>
+    </Dialog>
   );
 }

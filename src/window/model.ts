@@ -112,8 +112,17 @@ export const ago = (iso: string, now = Date.now()) => {
   const m = Math.round((now - Date.parse(iso)) / MIN);
   return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d';
 };
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-// Formats a future limit reset time: "at 04:00 PM" today, weekday + time within 6 days, month + day + time beyond that.
+// The locale that times are written in: the Mac's own way, told at the start, else the browser's. 04:00 or 4:00 AM.
+let times: string | undefined;
+let time: Intl.DateTimeFormatOptions;
+export function tellTimesAs(locale?: string): void {
+  times = locale;
+  const twelve = new Intl.DateTimeFormat(times, { hour: 'numeric' }).resolvedOptions().hour12;
+  time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
+}
+tellTimesAs();
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString(times, time);
+// Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
 export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
   const tz = timeZone ? { timeZone } : {};
   const dayOf = (ms: number) => {
@@ -124,9 +133,9 @@ export function resetTime(iso: string, now = Date.now(), timeZone?: string): str
   const targetMs = Date.parse(iso);
   const diffDays = Math.round((dayOf(targetMs) - dayOf(now)) / 86_400_000);
   const date = new Date(targetMs);
-  if (diffDays === 0) return `at ${date.toLocaleTimeString([], { ...tz, hour: '2-digit', minute: '2-digit' })}`;
-  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString([], { ...tz, weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  return date.toLocaleString([], { ...tz, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (diffDays === 0) return `at ${date.toLocaleTimeString(times, { ...tz, ...time })}`;
+  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString(times, { ...tz, weekday: 'short', ...time });
+  return date.toLocaleString(times, { ...tz, month: 'short', day: 'numeric', ...time });
 }
 export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
@@ -524,6 +533,10 @@ export class Model {
       groups.set(key, group);
     }
     return [...groups.values()].sort((a, b) => Number(b.key === view) - Number(a.key === view));
+  }
+  // A found chat that is off the map, and in the history.
+  leftChat(id: Id): Chat | undefined {
+    return this.app.removedChats.find((c) => c.id === id && !!c.found && !c.removedAt && !this.hidden.has(id));
   }
   // Where a found chat is open, or was. A command has no window: the chat it ran for says more.
   whereFound(c: Chat): string {

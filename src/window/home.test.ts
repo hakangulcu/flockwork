@@ -91,12 +91,12 @@ describe('since you last looked', () => {
     const merges: Merges = new Map([[asks.find((a) => a.taskId === cost)!.key, { step: 'ready', way: 'merge' }]]);
     const h = homeOf(model, 'all', merges, since);
     expect(h.title).toBe('Nothing needs you');
-    expect(h.since.map((r) => [r.name, r.text, r.act])).toEqual([
-      ['Rate limits', 'Merged into main', null],
-      ['Cost report', 'Ready to merge', 'Review'],
-      ['Rename the env vars', 'Finished', 'Open'],
-      ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null],
-      ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look'],
+    expect(h.since.map((r) => [r.name, r.text, r.act, !!r.trail])).toEqual([
+      ['Rate limits', 'Merged into main', null, false],
+      ['Cost report', 'Ready to merge', 'Review', true],
+      ['Rename the env vars', 'Finished', 'Open', true],
+      ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null, false],
+      ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look', true],
     ]);
     expect(homeOf(model, 'all', merges, ago(0)).since).toEqual([]);
     // A chat that works again is no news.

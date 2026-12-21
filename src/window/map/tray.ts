@@ -1,5 +1,5 @@
 // The agents under a card: each a node under the one that started it, and seven or more under one parent a cluster of
-// squares. Pure: takes a chat, returns boxes and lines in the card's own space (0,0 is its bottom left corner).
+// dots. Pure: takes a chat, returns boxes and lines in the card's own space (0,0 is its bottom left corner).
 //
 // They stand in a tray that hangs under the card. Its room has a few fixed heights and only grows while the chat's turn
 // runs, so that agents come and go without moving other chats or lines. The smallest room lies in the gap the layout
@@ -21,14 +21,14 @@ export interface AgentNode extends TrayBox {
 }
 export interface AgentGroup extends TrayBox {
   agents: ChatAgent[]; // with those they started, in the order they started
-  cols: number; // squares in a row
+  cols: number; // dots in a row
 }
 export interface Tray {
   of: Chat;
   open: readonly Id[];
   runs: boolean;
   room: number; // what the layout keeps free under the card
-  pitch: number; // from one square to the next
+  pitch: number; // from one dot to the next
   nodes: AgentNode[];
   clusters: AgentGroup[];
   titles: AgentGroup[]; // over a group the user unfolded
@@ -37,9 +37,9 @@ export interface Tray {
 
 export const CLUSTER = 7;
 const LEVELS = 3;
-const ROOMS = [AGENTS_FOOT, 126, 206]; // one, three and five rows
-const ROW = 80; // and by two rows more, only for what the user unfolded
-const NODE = 32;
+const ROOMS = [AGENTS_FOOT, 146, 242]; // one, three and five rows
+const ROW = 96; // and by two rows more, only for what the user unfolded
+const NODE = 40;
 const GAP = 8;
 const TITLE = 20;
 const RIGHT = W - 6;
@@ -127,7 +127,7 @@ export function trayOf(c: Chat, open: readonly Id[] = NONE, was?: Tray): Tray | 
   if (!c.agents?.length) return null;
   if (was?.of === c && was.open === open) return was;
   const runs = IN_TURN.includes(c.state) || workingAgents(c).length > 0;
-  // At rest the agents step back into the smallest room, as smaller squares.
+  // At rest the agents step back into the smallest room, as smaller dots.
   const [most, pitch] = runs ? [ROOMS.at(-1)!, 13] : [ROOMS[0]!, 8];
   const roots = tree(c.agents);
   const at = (fold: number, p: number) => draw(roots, c.agents!, open, fold, p);

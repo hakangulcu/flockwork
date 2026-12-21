@@ -45,7 +45,7 @@ export function withDay(data: DemoData, day: Day, now = Date.now()): DemoData {
       found('f-5', 'Update the icons', 'acc-personal', { ...at('found-app', 4), ...doing('Editing icons.ts', 0) }),
       found('f-6', 'Rename photos by date', 'acc-personal', { ...at('found-scripts', 5), state: 'idle', lastTurnAt: ago(26) }),
     ];
-    return with_({ projects: folders, tasks: [], chats, messages: [], removedChats: [] }, [], { tick: undefined });
+    return with_({ projects: folders, tasks: [], chats, messages: [], removedChats: [] }, [], { tick: undefined, live: [[]] });
   }
 
   const taskOf = (name: string) => state.tasks.find((t) => t.name === name)!.id;
@@ -70,7 +70,9 @@ export function withDay(data: DemoData, day: Day, now = Date.now()): DemoData {
         return n ? { ...c, ...doing(steps[n]!, 0), agents: undefined, ...(n === 3 ? { accountId: 'acc-work', model: 'sonnet-5.5', moved } : {}) } : rest;
       });
     const limits = state.limits.map((l): AccountLimits => (l.accountId === 'acc-gemini' ? { ...l, fiveHour: { usedPct: 67, resetsAt: l.fiveHour!.resetsAt } } : l));
-    return with_({ chats: [...chats, ...terminals], limits, tasks: state.tasks.map(merged('Rate limits', 12)) }, [], { tick: undefined, ready: [taskOf('Cost report')] });
+    // Nothing asks today; "Refund flow" keeps its story, with the question that was answered.
+    const said = data.events.slice(1).filter((e) => e.type === 'transcript' && (e.event.chatId.startsWith('t-sw1-') || !['question', 'permission_request'].includes(e.event.item.type)));
+    return with_({ chats: [...chats, ...terminals], limits, tasks: state.tasks.map(merged('Rate limits', 12)) }, said, { tick: undefined, live: [[]], ready: [taskOf('Cost report')] });
   }
 
   const alerts = state.tasks.find((t) => t.name === 'Push alerts')!;

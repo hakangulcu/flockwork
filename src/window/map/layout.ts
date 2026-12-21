@@ -103,27 +103,27 @@ export interface Shape {
   stack: boolean; // a task's lone chats under its trees, not beside them
 }
 
-export const W = 252;
-export const FOLD_W = 380;
-export const FOLD_H = 108;
-export const PROJ_W = 330;
-export const PORT_H = 44;
-export const SUGGEST_H = 128;
-export const SUGGEST_W = 300;
-export const LABEL_H = 21;
+export const W = 256;
+export const FOLD_W = 400;
+export const FOLD_H = 124;
+export const PROJ_W = 360;
+export const PORT_H = 48;
+export const SUGGEST_H = 152;
+export const SUGGEST_W = 320;
+export const LABEL_H = 24;
 export const LABEL_W = 224; // the widest label (CSS max-width)
 const GX = 40; // between sibling trees
-const GY = 88; // from a chat down to its chats
+const GY = 80; // from a chat down to its chats
 const LGX = 40; // between columns of a grid
-const LGY = 60; // between rows of a grid of helpers
-const SGX = 96; // between lone chats: room for a label on a line between two of them
+const LGY = 56; // between rows of a grid of helpers
+const SGX = 88; // between lone chats: room for a label on a line between two of them
 const SGY = 56; // between rows of lone chats
 const PAD = 20;
-const LOW = 54; // under a task's cards: room for what hangs under the lowest
+const LOW = 58; // under a task's cards: room for what hangs under the lowest
 const HEAD = 52; // a task region's header and the room under it
-const RHEAD = 34; // the drawn header: task name and branch
+export const RHEAD = 44; // the drawn header: task name and branch
 export const AGENTS_FOOT = 50; // the room for agents that every gap under a card has
-const NODE_H = 106;
+const NODE_H = 116;
 const M = 6; // lines keep this far from cards they do not connect
 
 export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
@@ -131,7 +131,7 @@ export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a)
 export function projH(input: MapInput, projectId: string): number {
   const tasks = input.tasks.filter((t) => t.project === projectId).length;
   const lone = input.chats.some((c) => c.project === projectId && !c.task) ? 1 : 0;
-  return 126 + 24 * Math.max(1, tasks + lone);
+  return 164 + 32 * Math.max(1, tasks + lone);
 }
 
 // Which two boxes a message connects in this view, or null when it is not drawn.

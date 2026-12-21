@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
 import { DiffView } from './chat';
 import { useCopy } from './Markdown';
+import { Actions, Button, Card, Sign } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
@@ -55,14 +56,14 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
       .finally(() => setCancelling(false));
   };
   const ask = (job: CoderJob, label = ASK[job]) => (
-    <button className="btn main" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onClick={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+    <Button kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onClick={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
-    </button>
+    </Button>
   );
   const again = (
-    <button className="btn" disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
+    <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
       {doing === 'look' ? 'Checking…' : 'Check again'}
-    </button>
+    </Button>
   );
 
   if (!m) return error ? <p className="note">{error}</p> : null;
@@ -71,9 +72,9 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
   if (running) {
     return (
       <Box title={running === 'merge' ? `Merging ${m.branch} into ${m.base}…` : `Pushing ${m.branch}…`}>
-        <button className="btn" disabled={cancelling} onClick={cancel}>
+        <Button disabled={cancelling} onClick={cancel}>
           {cancelling ? 'Cancelling…' : 'Cancel'}
-        </button>
+        </Button>
       </Box>
     );
   }
@@ -98,9 +99,9 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
         >
           {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
           {m.unfinished && (
-            <button className="btn" disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onClick={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
+            <Button disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onClick={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
               Cancel the merge
-            </button>
+            </Button>
           )}
         </Box>
       );
@@ -127,9 +128,9 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
           below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} stale={look} />}
         >
           {m.step === 'ready' && (
-            <button className="btn main" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+            <Button kind="filled" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
               {push ? 'Push branch' : `Merge into ${m.base}`}
-            </button>
+            </Button>
           )}
           {conflicts && ask('merge')}
         </Box>
@@ -190,9 +191,9 @@ function Changes({ t, m, run, stale }: { t: Task; m: MergeState; run: Run; stale
         ))}
       </ul>
       {fold && (
-        <button className="more" onClick={() => setAll(!all)}>
+        <Button small onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `Show all ${counted(c.files.length, 'file')}`}
-        </button>
+        </Button>
       )}
       {c.fileCount > c.files.length && (all || !fold) && <p className="note">And {counted(c.fileCount - c.files.length, 'more file')}, too many to list here.</p>}
     </div>
@@ -247,8 +248,11 @@ function Box({ title, text, files = [], filesTitle, note, after, below, kept, ch
   children?: ReactNode;
 }) {
   return (
-    <div className={'result' + (kept ? ' kept' : '')} role="status">
-      <b>{title}</b>
+    <Card className="result" role="status">
+      <b>
+        {kept && <Sign is="waiting" />}
+        {title}
+      </b>
       {text && <p>{text}</p>}
       {files.length > 0 && (
         <div className="offer">
@@ -264,9 +268,9 @@ function Box({ title, text, files = [], filesTitle, note, after, below, kept, ch
       )}
       {note && <p className="note">{note}</p>}
       {after}
-      {children && <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>{children}</div>}
+      {children && <Actions>{children}</Actions>}
       {below}
-    </div>
+    </Card>
   );
 }
 
@@ -276,10 +280,10 @@ function Copy({ text, note }: { text: string; note: string }) {
     <>
       <p>{note}</p>
       <p>
-        <code style={{ userSelect: 'text' }}>{text}</code>{' '}
-        <button className="mini" onClick={click}>
+        <code className="copied">{text}</code>{' '}
+        <Button small onClick={click}>
           {said || 'Copy'}
-        </button>
+        </Button>
       </p>
     </>
   );

@@ -37,7 +37,7 @@ export const useLook = (): Look => useSyncExternalStore(onLook, lookNow);
 export const fontOf = ({ font }: Look, own: string): string => (font.trim() ? `"${font.trim().replace(/["\\]/g, '')}", ${own}` : own);
 
 export const THEMES: Record<Look['theme'], ITheme> = {
-  dark: { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' },
+  dark: { background: '#111318', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#111318', selectionBackground: '#3a5f8a' },
   light: {
     background: '#fcfcfc', foreground: '#1f1f1f', cursor: '#1f1f1f', cursorAccent: '#fcfcfc', selectionBackground: '#add6ff',
     black: '#1f1f1f', red: '#c4314b', green: '#1a7f37', yellow: '#8a6100', blue: '#0451a5', magenta: '#a21caf', cyan: '#0e7490', white: '#616161',

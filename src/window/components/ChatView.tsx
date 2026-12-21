@@ -14,7 +14,9 @@ import { Markdown } from './Markdown';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { ContinueHere, type GoOn } from './Found';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
+import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
+import { Button, MessageBar, Sign } from './parts';
 
 export function ChatView(props: {
   model: Model;
@@ -28,6 +30,7 @@ export function ChatView(props: {
   onRemove(chatId: Id): void;
   goOn: GoOn;
   term: boolean; // shows as its terminal
+  place?: number; // the line to show it at, in its messages
   onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   draft: string; // text to put in the composer once
@@ -36,7 +39,8 @@ export function ChatView(props: {
   onUnfoldTask?(): void;
   toast?: React.ReactNode;
 }) {
-  const { model, c, run, onAnswered } = props;
+  const { model, c, run, onAnswered, place } = props;
+  const term = props.term && place === undefined; // a screen cannot go back to a line
   const a = model.account(c.accountId);
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
@@ -69,6 +73,7 @@ export function ChatView(props: {
           <div className="row you">
             <div className="who">
               <b>You</b>
+              <TrailButton of={{ chatId: c.id }} row={row.key} />
             </div>
             {row.text && <div className="txt">{row.text}</div>}
             {row.images.length > 0 && (
@@ -90,7 +95,7 @@ export function ChatView(props: {
         return (
           <div className="row think">
             <button className="tl" aria-expanded={open.has(row.key)} onClick={() => toggle(row.key)}>
-              <Chevron open={open.has(row.key)} />
+              <Icon name="chevron" />
               <span className="arg">Thinking</span>
             </button>
             {open.has(row.key) && <Folded id={row.key} className="out" text={row.text} lines={40} />}
@@ -129,6 +134,7 @@ export function ChatView(props: {
               {row.costUsd != null ? ` · $${row.costUsd.toFixed(3)}` : ''}
               {row.outputTokens != null ? ` · ${row.outputTokens.toLocaleString()} tokens out` : ''}
             </span>
+            <TrailButton of={{ chatId: c.id }} row={row.key} />
           </div>
         );
     }
@@ -144,42 +150,44 @@ export function ChatView(props: {
         <span className="m">{a.plan ?? ''}</span>
       </div>
       <header className="cvh">
-        <button className="mini" title="Back to the map (Esc)" onClick={props.onBack}>
-          ← Map
-        </button>
-        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+        <Button small title={place === undefined ? 'Back to the map (Esc)' : 'Back to what happened (Esc)'} onClick={props.onBack}>
+          <Icon name="back" />
+          {place === undefined ? 'Map' : 'Back'}
+        </Button>
+        <Sign is={model.dot(c)} title={model.label(c)} />
         <div>
           <h2>{c.name}</h2>
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
-        <ViewSwitch c={c} term={props.term} onTerm={props.onTerm} {...props.agents} />
+        <TrailButton of={{ chatId: c.id }} />
+        <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
         {props.taskFolded && props.onUnfoldTask && (
-          <button className="mini" title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
+          <Button small title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
             Unfold task
-          </button>
+          </Button>
         )}
         {stoppable && (
-          <button className="mini" title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+          <Button small title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
             Stop
-          </button>
+          </Button>
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
       {c.found ? (
         <ContinueHere model={model} c={c} goOn={props.goOn} />
       ) : (
-        c.openElsewhere && <div className="ro live">Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</div>
+        c.openElsewhere && <MessageBar>Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</MessageBar>
       )}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
       {props.agents.agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />
-      ) : props.term && hasScreen(model, c) ? (
+      ) : term && hasScreen(model, c) ? (
         <Screen model={model} c={c} run={run} rests={rests} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>
-      ) : props.term ? (
+      ) : term ? (
         <>
           <NoScreen model={model} c={c} />
           {terminal}
@@ -187,7 +195,7 @@ export function ChatView(props: {
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
-          <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} />
+          <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} />
           <Composer
             big
             model={model}
@@ -206,10 +214,6 @@ export function ChatView(props: {
   );
 }
 
-function Chevron({ open }: { open: boolean }) {
-  return <span className="chev">{open ? '▾' : '▸'}</span>;
-}
-
 function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<string>; toggle(key: string): void; run: Run }) {
   const { item, open, toggle } = props;
   const isOpen = open.has(item.key);
@@ -220,7 +224,7 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
     return (
       <div className="tool-row">
         <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-          <Chevron open={isOpen} />
+          <Icon name="chevron" />
           <Status status={running ? 'running' : failed ? 'failed' : stopped ? 'stopped' : 'ok'} />
           <span className="arg">{groupLabel(item.tools)}</span>
           <span className="n">{item.tools.length}</span>
@@ -241,7 +245,7 @@ function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<strin
   return (
     <div className="tool-row">
       <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-        <Chevron open={isOpen} />
+        <Icon name="chevron" />
         <Status status={t.status} />
         <b>{t.subagent ? 'Subagent' : toolName(t.name)}</b>
         <span className="arg" title={arg}>
@@ -288,15 +292,7 @@ function countCalls(items: ToolItem[]): number {
 }
 
 function Status({ status }: { status: ToolCall['status'] }) {
-  if (status === 'running') return <i className="st working" title="Running" />;
-  if (status === 'stopped') return <i className="st" title="Stopped before it finished" />;
-  return status === 'ok' ? (
-    <span className="ok" title="Done">
-      ✓
-    </span>
-  ) : (
-    <span className="bad" title="Failed">
-      ✕
-    </span>
-  );
+  if (status === 'running') return <Sign is="working" title="Running" />;
+  if (status === 'stopped') return <Sign is="new" title="Stopped before it finished" />;
+  return status === 'ok' ? <Sign is="done" title="Done" /> : <Sign is="crashed" title="Failed" />;
 }

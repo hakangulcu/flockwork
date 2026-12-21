@@ -10,6 +10,8 @@ import { Long } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Splitter } from './Splitter';
+import { Actions, Button, Chip, IconButton, Sign } from './parts';
+import { TrailButton } from './TrailButton';
 
 type Side = Id | 'user' | 'app';
 
@@ -28,7 +30,7 @@ const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'An
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };
 
 // A chat by its name, in its account's colour and with its icon, as on the map.
-function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
+export function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
   if (!c) return <b className="whom">A closed chat</b>;
@@ -93,17 +95,15 @@ export function Log(props: {
       <header onClick={props.onToggle} title={shut ? 'Show messages' : 'Hide messages'}>
         <strong>Messages</strong>
         {shut && waiting > 0 && (
-          <span className="badge" title="Questions waiting for an answer">
+          <Chip small title="Questions waiting for an answer">
             {waiting} waiting
-          </span>
+          </Chip>
         )}
-        <span>
+        <span className="where">
           {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
           {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
         </span>
-        <button className="x" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} messages`}>
-          {shut ? '▴' : '▾'}
-        </button>
+        <IconButton small icon={shut ? 'up' : 'down'} aria-expanded={!shut} label={`${shut ? 'Show' : 'Hide'} messages`} />
       </header>
       {!shut && (
         <div className="rows">
@@ -111,13 +111,13 @@ export function Log(props: {
             <Entry key={e.id} model={model} e={e} view={view} on={props.picked === e.id} onPick={() => props.onPick(e.id)} />
           ))}
           {!list.length && (
-            <p className="note" style={{ padding: '6px 12px' }}>
+            <p className="note">
               {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
             </p>
           )}
           {(all.length > n || hidden > 0) && (
-            <button
-              className="more"
+            <Button
+              small
               disabled={props.loadingOlder}
               onClick={() => {
                 setRows({ view, n: n + ROWS });
@@ -125,7 +125,7 @@ export function Log(props: {
               }}
             >
               {props.loadingOlder ? 'Reading older messages…' : 'Show older'}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -204,7 +204,7 @@ export function ExchangePanel({ model, e, onOpenChat, close }: { model: Model; e
         {e.state === 'answered' && !answer && <p className="note xn">It was answered, but the answer is not loaded here.</p>}
         {e.state === 'waiting' && (
           <p className="note xn">
-            <i className="st working" /> {other?.name ?? 'The other chat'} has not answered yet.
+            <Sign is="working" /> {other?.name ?? 'The other chat'} has not answered yet.
           </p>
         )}
         {e.state === 'failed' && (
@@ -220,15 +220,14 @@ export function ExchangePanel({ model, e, onOpenChat, close }: { model: Model; e
             <b>{e.state === 'failed' && m.statusReason === undefined ? 'Reason' : (WHY[m.kind] ?? 'Reason')}</b> {m.reason}
           </p>
         )}
-        {chats.length > 0 && (
-          <div className="xo">
-            {chats.map((c) => (
-              <button key={c.id} className="btn" onClick={() => onOpenChat(c.id)}>
-                Open {c.name}
-              </button>
-            ))}
-          </div>
-        )}
+        <Actions>
+          <TrailButton of={{ messageId: m.id }} large />
+          {chats.map((c) => (
+            <Button key={c.id} onClick={() => onOpenChat(c.id)}>
+              Open {c.name}
+            </Button>
+          ))}
+        </Actions>
       </div>
     </>
   );

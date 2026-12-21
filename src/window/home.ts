@@ -269,6 +269,7 @@ export interface SinceRow {
   chatId: Id | null;
   taskId: Id | null;
   projectId: Id;
+  trail: Id | null; // the chat whose last order tells what happened, for work that ended or failed
 }
 
 const atRest = (c: Chat) => (c.state === 'idle' || c.state === 'finished_unread') && !workingAgents(c).length;
@@ -279,18 +280,18 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
   const from = Date.parse(since);
   const news = (at: string | null | undefined): at is string => !!at && Date.parse(at) > from;
   const rows: SinceRow[] = [];
-  const row = (key: string, sign: SinceRow['sign'], c: Chat, text: string, at: string, act: SinceRow['act']) => rows.push({ key: `${key}:${c.id}`, sign, name: model.task(c.taskId)?.name ?? c.name, text, at, act, chatId: c.id, taskId: null, projectId: c.projectId });
+  const row = (key: string, sign: SinceRow['sign'], c: Chat, text: string, at: string, act: SinceRow['act']) => rows.push({ key: `${key}:${c.id}`, sign, name: model.task(c.taskId)?.name ?? c.name, text, at, act, chatId: c.id, taskId: null, projectId: c.projectId, trail: sign === 'moved' ? null : c.id });
 
   for (const t of model.tasks) {
     if (!inView(t.projectId) || (t.status !== 'open' && t.status !== 'done')) continue;
-    const of = { name: t.name, chatId: null, taskId: t.id, projectId: t.projectId };
+    const of = { name: t.name, chatId: null, taskId: t.id, projectId: t.projectId, trail: null };
     if (news(t.merged?.at)) rows.push({ key: `merged:${t.id}`, sign: 'done', ...of, text: `Merged into ${t.baseBranch}`, at: t.merged.at, act: null });
     if (t.status !== 'open' || t.merged) continue;
     const own = model.chats.filter((c) => c.taskId === t.id && !c.found);
-    const ended = own.flatMap((c) => (atRest(c) && c.lastTurnAt ? [c.lastTurnAt] : [])).sort().at(-1);
-    if (!news(ended) || own.some((c) => (!atRest(c) && c.state !== 'stopped') || model.needsYou(c))) continue;
+    const last = own.filter((c) => atRest(c) && c.lastTurnAt).sort((a, b) => a.lastTurnAt!.localeCompare(b.lastTurnAt!)).at(-1);
+    if (!last || !news(last.lastTurnAt) || own.some((c) => (!atRest(c) && c.state !== 'stopped') || model.needsYou(c))) continue;
     const r = ready.find((x) => x.taskId === t.id);
-    rows.push({ key: `ended:${t.id}`, sign: 'done', ...of, text: r ? `Ready to ${r.push ? 'push' : 'merge'}` : 'Finished', at: ended, act: r ? 'Review' : 'Open' });
+    rows.push({ key: `ended:${t.id}`, sign: 'done', ...of, text: r ? `Ready to ${r.push ? 'push' : 'merge'}` : 'Finished', at: last.lastTurnAt, trail: last.id, act: r ? 'Review' : 'Open' });
   }
   for (const c of chats) {
     if ((!c.taskId || c.found) && c.found !== 'command' && atRest(c) && news(c.lastTurnAt) && !model.needsYou(c)) row('ended', 'done', c, 'Finished', c.lastTurnAt, 'Open');

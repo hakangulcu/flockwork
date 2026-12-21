@@ -4,6 +4,7 @@
 import type { Chat, ChatAgent, ChatState, EngineEvent, Id, Message, MessageKind, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import type { DemoData } from './data';
+import { refundStory } from './trail';
 
 const MIN = 60_000;
 const PROJECTS: { id: Id; name: string; dir: string; tasks: string[]; shared: string[] }[] = [
@@ -115,7 +116,7 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
         const third = chat(`${id}-rev`, n % 2 ? 'Tester' : 'Reviewer', project, task, lead.id, THIRDS[n % THIRDS.length]!);
         if (third.state === 'asked_you') say(third.id, { type: 'question', requestId: `q-${id}`, questions: [{ question: 'Keep the old endpoint for one more release?', header: 'Endpoint', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false }] });
         if (third.state === 'finished_unread') say(third.id, { type: 'assistant_text', text: 'Two small notes, nothing that blocks.' });
-        send(third.id, coder.id, 'ask', 'Which test covers the empty case?', 30 - n);
+        if (n !== 1) send(third.id, coder.id, 'ask', 'Which test covers the empty case?', 30 - n);
       }
     });
     send(`${p.id}-x0`, `${tasks.at(-1)!.id}-lead`, 'ask', 'Is the old config still read anywhere?', 8);
@@ -139,6 +140,13 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
   ];
   chats.splice(-left.length);
 
+  // What happened in one of the tasks, line by line (trail.ts).
+  const story = refundStory(chats.find((c) => c.id === 't-sw1-lead')!, now);
+  chats.push(...story.chats);
+  messages.push(...story.messages);
+  transcripts.push(...story.transcripts);
+  for (const id of ['t-sw1-lead', 't-sw1-code', 't-sw1-rev']) most.delete(id);
+
   for (const [id, n] of most) {
     const c = chats.find((x) => x.id === id)!;
     c.agents = Array.from({ length: n }, (_, k) => {
@@ -148,7 +156,7 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
   }
 
   const state = { ...snap.state, projects, tasks, chats, messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: left, rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
-  return { ...data, events: [{ type: 'snapshot', state }, ...transcripts], live: [[]], older: [], tick: (all, n) => turnOn(all, n, most) };
+  return { ...data, events: [{ type: 'snapshot', state }, ...transcripts], live: story.live, older: [], tick: (all, n) => turnOn(all, n, most) };
 }
 
 // One moment later: in each of these chats some agents go on, one ends, new ones start. When all have ended the chat rests,

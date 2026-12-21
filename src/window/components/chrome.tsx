@@ -7,6 +7,7 @@ import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
+import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
 
 export function Tree(props: {
   model: Model;
@@ -50,13 +51,13 @@ export function Tree(props: {
         onClick={() => props.onOpen(c.id)}
         onDoubleClick={() => props.onFull(c.id)}
       >
-        <i className={'st ' + model.dot(c)} title={model.label(c)} />
+        <Sign is={model.dot(c)} title={model.label(c)} />
         <span className={'n' + (c.unread ? ' unread' : '')}>
           {c.name}
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
-        <span className={'sw ' + model.dot(c)}>{model.word(c)}</span>
-        <Own account={model.account(c.accountId)} all={model.accounts} />
+        <Word is={model.dot(c)}>{model.word(c)}</Word>
+        <AccountIcon account={model.account(c.accountId)} />
       </button>
     );
   };
@@ -109,16 +110,16 @@ export function Tree(props: {
     return (
       <div key={t.id} style={{ display: 'contents' }}>
         <div className={'tr task fold-row' + (sel === 't:' + t.id ? ' on' : '')} style={{ '--d': depth } as React.CSSProperties}>
-          <button
-            className="chev-btn"
+          <IconButton
+            small
+            icon="chevron"
+            className="chev"
             aria-expanded={!isFolded}
             aria-controls={listId}
-            aria-label={`${isFolded ? 'Unfold' : 'Fold'} ${t.name}`}
+            label={`${isFolded ? 'Unfold' : 'Fold'} ${t.name}`}
             title={isFolded ? 'Unfold task (Option+click or ⌥⌘] for all)' : 'Fold task (Option+click or ⌥⌘[ for all)'}
             onClick={(e) => props.onToggleFold(t.id, e.altKey)}
-          >
-            <Icon name="chevron" />
-          </button>
+            />
           <button
             className="task-btn"
             data-tree-row=""
@@ -127,20 +128,21 @@ export function Tree(props: {
             title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
-            {isFolded ? <i className={'st ' + sum.dot} /> : <Icon name="branch" />}
+            {isFolded ? <Sign is={sum.dot} /> : <Icon name="branch" />}
             <span className="n">{t.name}</span>
             {isFolded && sum.needCount > 0 && (
-              <span
-                className={'badge' + (sum.border === 'bad' ? ' bad' : '')}
+              <Chip
+                small
+                tone={sum.border === 'bad' ? 'stuck' : 'needs'}
                 title={sum.border === 'bad' ? 'Crashed or at limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
-              </span>
+              </Chip>
             )}
             {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <span className="badge bad" title="Crashed or at limit">
+              <Chip small tone="stuck" title="Crashed or at limit">
                 !
-              </span>
+              </Chip>
             )}
             {t.merged && (
               <span className="q" title={`Its work is in ${t.baseBranch}`}>
@@ -192,7 +194,7 @@ export function Tree(props: {
       rows[rows.length - 1]?.focus();
     } else if (e.key === 'ArrowRight') {
       const chev = rowEl.previousElementSibling as HTMLButtonElement | null;
-      if (chev?.classList.contains('chev-btn')) {
+      if (chev?.classList.contains('chev')) {
         e.preventDefault();
         if (chev.getAttribute('aria-expanded') === 'false') chev.click();
         else rows.find((r) => r.dataset.treeParent === rowEl.dataset.treeId)?.focus();
@@ -205,7 +207,7 @@ export function Tree(props: {
       }
     } else if (e.key === 'ArrowLeft') {
       const chev = rowEl.previousElementSibling as HTMLButtonElement | null;
-      if (chev?.classList.contains('chev-btn') && chev.getAttribute('aria-expanded') === 'true') {
+      if (chev?.classList.contains('chev') && chev.getAttribute('aria-expanded') === 'true') {
         e.preventDefault();
         chev.click();
       } else if (rowEl.dataset.treeParent) {
@@ -221,7 +223,7 @@ export function Tree(props: {
   return (
     <nav className="tree" aria-label="Chats" ref={navRef} onKeyDown={onTreeKeyDown}>
       {(model.projects.length > 0 || filter) && (
-        <input
+        <Input
           ref={props.filterRef}
           type="search"
           className="filter"
@@ -240,17 +242,19 @@ export function Tree(props: {
       )}
       {(needChats.length > 0 || needsOnly) && (
         <div className="tree-bar">
-          <button
+          <Button
+            small
             type="button"
-            className={'tree-pill' + (needsOnly ? ' on' : '')}
             aria-pressed={needsOnly}
             title="Show only chats that need you in this list"
             onClick={() => props.onNeedsOnly(!needsOnly)}
           >
-            <i className="st waiting" />
-            <span>Needs you</span>
-            <span className="badge">{needChats.length}</span>
-          </button>
+            <Sign is="waiting" />
+            Needs you
+            <Chip small tone="needs">
+              {needChats.length}
+            </Chip>
+          </Button>
         </div>
       )}
       {found ? (
@@ -280,16 +284,16 @@ export function Tree(props: {
             return (
               <div key={p.id} style={{ display: 'contents' }}>
                 <div className="tr fold-row">
-                  <button
-                    className="chev-btn"
+                  <IconButton
+                    small
+                    icon="chevron"
+                    className="chev"
                     aria-expanded={projOpen}
                     aria-controls={listId}
-                    aria-label={`${projOpen ? 'Fold' : 'Unfold'} ${p.name}`}
+                    label={`${projOpen ? 'Fold' : 'Unfold'} ${p.name}`}
                     title={projOpen ? `Hide ${p.name} tasks and chats` : `Show ${p.name} tasks and chats`}
                     onClick={() => toggleProj(p.id)}
-                  >
-                    <Icon name="chevron" />
-                  </button>
+                    />
                   <button
                     className="task-btn"
                     data-tree-row=""
@@ -297,7 +301,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <i className={'st ' + (l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : '')} />
+                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -307,7 +311,7 @@ export function Tree(props: {
                     {pTasks.map((t) => renderTask(t, l, 1, 'p:' + p.id, () => props.onGoTask(p.id, t.id)))}
                     {pLone.filter(rootOf(null)).map((c) => leaf(c, 1, 'p:' + p.id))}
                     {!pTasks.length && !pLone.length && (
-                      <p className="note" style={{ paddingLeft: 32 }}>
+                      <p className="note in">
                         No open tasks or chats.
                       </p>
                     )}
@@ -392,15 +396,17 @@ export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
   if (!build || build.id === dismissed) return null;
   return (
-    <div className="proto" role="status">
+    <MessageBar
+      className="at-end"
+      actions={
+        <Button small kind="filled" onClick={() => bridge.restart()}>
+          Restart
+        </Button>
+      }
+      onDismiss={() => setDismissed(build.id)}
+    >
       <b>A new version is ready.</b>
-      <button className="mini go" onClick={() => bridge.restart()}>
-        Restart
-      </button>
-      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(build.id)}>
-        ×
-      </button>
-    </div>
+    </MessageBar>
   );
 }
 
@@ -411,15 +417,10 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   useEffect(() => bridge.onNotesOff(setWhy), [bridge]);
   if (!why || dismissed) return null;
   return (
-    <div className="proto" role="status">
-      <span>
-        <b>macOS is not showing notifications from Orchestrator.</b>{' '}
-        {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
-      </span>
-      <button className="x" aria-label="Dismiss" onClick={() => setDismissed(true)}>
-        ×
-      </button>
-    </div>
+    <MessageBar className="at-end" onDismiss={() => setDismissed(true)}>
+      <b>macOS is not showing notifications from Orchestrator.</b>{' '}
+      {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
+    </MessageBar>
   );
 }
 
@@ -441,12 +442,12 @@ export function StatusBar({
     <div className={'status' + (many ? ' many' : '')}>
       {model.offline ? (
         <span className="conn">
-          <i className="st offline" />
+          <Sign is="offline" />
           {engineNote || (status === 'connecting' ? 'Not connected to the engine. Reconnecting…' : 'Not connected to the engine.')}
         </span>
       ) : (
         <span>
-          <i className="st working" />
+          <Sign is="working" />
           {live.filter(isWorking).length} working
         </span>
       )}

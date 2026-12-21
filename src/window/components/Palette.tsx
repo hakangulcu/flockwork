@@ -2,7 +2,8 @@
 // Never approves a permission: Enter on a waiting chat only opens it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection, type PaletteAction, type PaletteContext, type PaletteKind } from '../palette';
-import { Icon, Own } from './icons';
+import { Icon } from './icons';
+import { AccountIcon, Dialog, Input, Sign } from './parts';
 
 const KIND_LABEL: Record<PaletteKind, string> = { chat: 'Chat', task: 'Task', project: 'Project', action: 'Action' };
 
@@ -12,17 +13,7 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const onCloseRef = useRef(props.onClose);
-  onCloseRef.current = props.onClose;
-
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    inputRef.current?.focus();
-    const close = () => onCloseRef.current();
-    d.addEventListener('close', close);
-    return () => d.removeEventListener('close', close);
-  }, []);
+  useEffect(() => inputRef.current?.focus(), []);
 
   const all = useMemo(
     () =>
@@ -53,8 +44,9 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
   };
 
   return (
-    <dialog
+    <Dialog
       ref={ref}
+      onClose={props.onClose}
       className="pal"
       aria-label="Command palette"
       onMouseDown={(e) => {
@@ -62,7 +54,7 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
       }}
     >
       <div className="pal-in">
-        <input
+        <Input
           ref={inputRef}
           type="text"
           aria-label="Jump to project, task, chat, or action"
@@ -100,23 +92,23 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
           >
             <span className="pal-lead">
               {item.dot !== undefined ? (
-                <i className={'st ' + item.dot} />
+                <Sign is={item.dot} />
               ) : item.kind === 'task' ? (
                 <Icon name="branch" />
               ) : (
-                <span className="pal-k">{KIND_LABEL[item.kind]}</span>
+                <small>{KIND_LABEL[item.kind]}</small>
               )}
             </span>
             <span className="pal-main">
               <strong>{item.label}</strong>
               {item.sub && <small>{item.sub}</small>}
             </span>
-            {item.account && <Own account={item.account} />}
+            {item.account && <AccountIcon account={item.account} />}
             {item.shortcut && <kbd>{item.shortcut}</kbd>}
           </button>
         ))}
         {!shown.length && <p className="note pal-empty">Nothing matches “{query.trim()}”.</p>}
       </div>
-    </dialog>
+    </Dialog>
   );
 }

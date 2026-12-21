@@ -1,0 +1,46 @@
+/* What happened: the trail of an order, over the window. Two areas: who worked on it, and the chosen step. */
+.trail{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;gap:var(--s16);padding:var(--s16) var(--s40) var(--s24);background:var(--back)}
+.trail-h{display:flex;align-items:center;gap:var(--s16);flex:none;white-space:nowrap}.trail-h h1{flex:none}.trail-h p{flex:1;padding-top:var(--s4);color:var(--second);overflow:hidden;text-overflow:ellipsis}.trail-h .ui-segments{flex:none}
+.trail-b{flex:1;min-height:0;display:grid;grid-template-columns:minmax(360px,40%) minmax(0,1fr);gap:var(--s24)}
+.trail-l,.trail-d{min-height:0;border-radius:var(--r-area);background:var(--area)}
+.trail-l{display:flex;flex-direction:column;overflow:hidden}.trail-l>.ui-bar{margin:var(--s12) var(--s12) 0}
+.trail-t{flex:1;min-height:0;padding:var(--s16) var(--s12);border-radius:var(--r-area);overflow-y:auto;overflow-x:hidden}.trail-none{padding:var(--s8) var(--s12);color:var(--second)}
+/* a line, 32 px high; who worked on it 64 (Trail.tsx counts on both). --d: how far in it stands */
+.trail-r{position:relative;height:32px;padding-left:calc(var(--d)*var(--s24));white-space:nowrap;cursor:default}.trail-r.part{height:64px}
+.trail-r .box{display:flex;align-items:center;gap:var(--s8);height:100%;padding:0 var(--s8) 0 var(--s12);border-radius:var(--r-card)}.trail-r:hover .box{background:var(--hover)}
+.trail-t:focus-visible{outline:0}.trail-r.on .box{background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}.trail-t:focus .trail-r.on .box{box-shadow:inset 0 0 0 2px var(--fill)}
+.trail-r .box>:is(.ic,.trail-dot){flex:none;width:12px;height:12px;color:var(--second)}
+.trail-r.part .box>.ui-sign{align-self:flex-start;margin-top:14px}
+.trail-r .two{flex:1}.trail-r .two>div{display:flex;align-items:center;gap:var(--s8)}.trail-r .two .gist{display:block}
+.trail :is(.trail-r,.trail-d h2) .whom{flex-direction:row-reverse;font-weight:600}.trail-r .box>.whom{flex:0 1 auto;max-width:45%}
+.trail-r .gist{flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--second)}.trail-r .gist.code{color:var(--text);font:var(--small)/20px var(--mono)}.trail-r.now .gist{color:var(--working-text)}
+.trail-r:not(.part) :is(.verb,.gist:not(.code)),.trail-r .ui-word,.trail-r time,.trail-m{font-size:var(--small)}.trail-r time,.trail-m,.trail-m>span{flex:none;color:var(--second)}
+.trail-dot{display:grid;place-items:center}.trail-dot::before{content:"";width:4px;height:4px;border-radius:var(--r-round);background:var(--line)}
+.fold-at{display:grid;place-items:center;flex:none;width:16px;height:32px;color:var(--second)}.fold-at svg.ic{width:12px;height:12px;transition:transform var(--fast)}.fold-at.open svg.ic{transform:rotate(90deg)}
+/* the lines that lead from who gave an order to who worked on it. --k: whose */
+.trail-r .rail{position:absolute;left:calc(var(--k)*var(--s24) + 17px);top:0;bottom:0;width:1px;background:var(--line);pointer-events:none}
+.trail-r .rail.turn{bottom:auto;width:var(--s12);height:calc(var(--s16) + .5px);border:1px solid var(--line);border-width:0 0 1px 1px;border-bottom-left-radius:var(--s8);background:none}.trail-r.part .rail.turn{height:20px}
+.trail-r .rail.down{top:26px}.trail-r.part .rail.down{top:32px}
+/* the chosen step */
+.trail-d{padding:var(--s24);overflow-y:auto}
+.trail-d>header{margin-bottom:var(--s24)}.trail-d>header>div{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--s4) var(--s16);margin-bottom:var(--s4)}.trail-d h2{flex:1 1 240px;display:flex;flex-wrap:wrap;gap:0 var(--s8);align-items:baseline}.trail-d h2 .verb{color:inherit}
+.trail-d>header p{color:var(--second);font-size:var(--small)}.trail-d>header .trail-w{margin-top:var(--s4);color:var(--needs)}
+.trail-d section{margin-bottom:var(--s32)}.trail-d h3{margin-bottom:var(--s8)}.trail-d>.note{margin-bottom:var(--s24)}.trail-d>.err{color:var(--stuck)}
+.trail-d :is(.md,.txt),.trail-o{max-width:76ch}
+.trail-d .term{display:block;flex:none;margin:var(--s4) 0 var(--s12);padding:var(--s12) var(--s16);border-radius:var(--r-card);background:var(--card);--well:var(--area)}.trail-d .term .ln1+.ln1{margin-top:var(--s8)}
+.trail-c{display:flex;align-items:center;gap:var(--s12);width:calc(100% + var(--s16));min-height:32px;margin:0 calc(-1*var(--s8));padding:0 var(--s8);border-radius:var(--r-card);white-space:nowrap}.trail-c:hover{background:var(--hover)}
+.trail-c code{flex:1 1 40%;overflow:hidden;text-overflow:ellipsis}.trail-c .bad{flex:0 1 auto;color:var(--stuck);font-size:var(--small);overflow:hidden;text-overflow:ellipsis}.trail-c .ui-word{font-size:var(--small)}
+.trail-c>svg.ic,.trail-o-h>svg.ic{width:12px;height:12px;color:var(--second);transition:transform var(--fast)}:is(.trail-c,.trail-o-h)[aria-expanded=true]>svg.ic{transform:rotate(90deg)}
+.trail-o-h{display:flex;align-items:center;gap:var(--s8);min-height:24px;border-radius:var(--s4)}.trail-d .trail-o-h h3{margin:0}
+.trail-o{margin-bottom:var(--s8);white-space:pre-wrap;overflow-wrap:anywhere}.trail-o.bad{color:var(--stuck)}
+.trail-e{list-style:none;margin:var(--s8) 0 0;padding:0;font:var(--small)/24px var(--mono)}.trail-e li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-e span{color:var(--second)}
+@media (max-width:1100px){.trail{padding:var(--s16) var(--s24)}}
+@media (max-width:860px){.trail-h{flex-wrap:wrap}.trail-h p{flex-basis:100%;order:1}.trail-b{grid-template-columns:none;grid-template-rows:minmax(0,45%) minmax(0,1fr)}}
+
+/* the ways to it */
+.who .trail-go{margin-left:auto}.turn .trail-go,.dim.end .trail-go{margin-left:var(--s8);font-family:var(--font)}
+.ln1.mine{position:relative}.ln1.mine .trail-go{position:absolute;right:0;top:-2px;background:var(--screen);font-family:var(--font);opacity:0}.ln1.mine:is(:hover,:focus-within) .trail-go{opacity:1}
+.ch p .trail-go{height:20px;margin:0 calc(-1*var(--s8))}
+.nb .t{position:relative}.nb .t .trail-go{position:absolute;right:-4px;top:50%;translate:0 -50%;background:var(--card);opacity:0}.node:is(:hover,:focus-within,.sel) .trail-go{opacity:1}
+.cv [data-key].here>*{animation:trail-here 2s ease-out}@keyframes trail-here{from{background:var(--pick)}}
+@media (prefers-reduced-motion:reduce){.cv [data-key].here>*{background:var(--pick)}}

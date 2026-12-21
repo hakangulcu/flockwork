@@ -12,6 +12,7 @@ import { AllowButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Chip, Empty, Row, Sign } from './parts';
+import { TrailButton } from './TrailButton';
 import { ToolInput } from './writePreview';
 import './home.css';
 
@@ -297,7 +298,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
         )}
         {answers && (
           <>
-            <AllowButton requestKey={`${c.id}:${p.requestId}`} place={place} className="ui-button text" onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <AllowButton requestKey={`${c.id}:${p.requestId}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
             <Button onClick={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>Deny</Button>
           </>
         )}
@@ -354,10 +355,11 @@ const List = memo(function List({ id, title, rows, lines, none, act }: { id: str
 
 const goTo = (r: { chatId: Id | null; taskId: Id | null; projectId: Id }): HomeAct => (r.taskId ? { do: 'task', taskId: r.taskId, projectId: r.projectId } : { do: 'chat', chatId: r.chatId! });
 
+// "What happened" shows on the line that is pointed at or has the focus: on each it would be noise.
 const WorkLine = memo(function WorkLine({ row: r, act }: { row: WorkRow; act: Act }) {
   return (
     <div data-item={r.key}>
-      <Row lead={<AccountIcon account={r.account} tile state={r.state} />} name={r.name} title={`${r.name}: ${r.says}. ${r.does}`} onOpen={() => act(goTo(r))}>
+      <Row lead={<AccountIcon account={r.account} tile state={r.state} />} name={r.name} title={`${r.name}: ${r.says}. ${r.does}`} onOpen={() => act(goTo(r))} end={<TrailButton large of={{ chatId: r.chatId }} />}>
         {r.does}
       </Row>
     </div>
@@ -397,6 +399,7 @@ const Since = memo(function Since({ rows, lines, since, act, onHide }: { rows: S
             onOpen={() => act(goTo(r))}
             end={
               <>
+                {r.trail && <TrailButton large of={{ chatId: r.trail }} />}
                 <time dateTime={r.at}>{clock(r.at)}</time>
                 <span className="hm-act">
                   {r.act && (

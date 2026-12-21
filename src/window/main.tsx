@@ -2,7 +2,9 @@ import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
+import { Empty } from './components/parts';
 import type { Day } from './demo/days';
+import { tellTimesAs } from './model';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './look.css';
@@ -19,6 +21,7 @@ declare global {
 async function start() {
   const bridge = window.orchestrator;
   if (bridge) document.documentElement.classList.add('electron');
+  tellTimesAs(bridge?.times);
   let info: ConnectionInfo;
   try {
     info = bridge ? await bridge.connection() : { mode: 'demo', reason: 'Opened outside the app.' };
@@ -65,9 +68,7 @@ async function start() {
 function Waiting({ text }: { text: string }) {
   return (
     <div className="body">
-      <p className="note" style={{ margin: 'auto', maxWidth: 420, textAlign: 'center' }} role="status">
-        {text}
-      </p>
+      <Empty role="status">{text}</Empty>
     </div>
   );
 }

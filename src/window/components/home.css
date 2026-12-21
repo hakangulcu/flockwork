@@ -36,6 +36,8 @@ html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
 .hm-list>header{margin-bottom:var(--s12)}.hm-none{color:var(--second);line-height:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm .ui-area>header small{margin-left:var(--s8);color:var(--second);font-size:var(--normal);font-weight:400}
 .hm-since .ui-row-main b{width:204px}.hm-since time{color:var(--second)}.hm-act{display:flex;justify-content:flex-end;width:96px}
+.hm-list .ui-row{position:relative}.hm-list .trail-go{opacity:0;transition:none}.hm-list .ui-row:is(:hover,:focus-within) .trail-go{opacity:1}
+.hm-list:not(.hm-since) .trail-go{position:absolute;right:var(--s8);background:linear-gradient(var(--hover),var(--hover)),var(--area)}
 .hm-sign{display:grid;place-items:center;width:12px;color:var(--faint)}.hm-sign .ic-back{transform:scaleX(-1)}
 
 .hm-left{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--s24) var(--s40)}
