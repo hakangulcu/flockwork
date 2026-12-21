@@ -2626,6 +2626,21 @@ describe('moving a chat to another account', () => {
       expect(told().length).toBeLessThanOrEqual(4);
     });
 
+    it('never in a loop where each refusal names a reset that soon passes: one start before limitRetryMs is over, then none', async () => {
+      const now = stillClock();
+      after = new Set();
+      await start(['Loop'], { 'Claude Work': inClock(2_000), 'Claude Personal': FAR }, { limitRetryMs: 60_000, now });
+      const before = h.turns.length;
+      h.claude.readLimits = async (a) => ({ fiveHour: { usedPct: a.name === 'Claude Work' ? 5 : 100, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
+      for (const until = clock + 50_000; clock < until; clock += 1_000) {
+        full['Claude Work'] = inClock(2_000);
+        after.add('Loop');
+        await read('Claude Work');
+        await wait(15);
+      }
+      expect(h.turns.length - before).toBe(2);
+    });
+
     it("a cut turn goes on in front of what another chat's message brings, and the reply to a tell comes from the turn that ends it", async () => {
       h = await startHarness({ accounts: [...TWO_CLAUDES, { ...TWO_CLAUDES[1]!, name: 'Third', configDir: '~/.claude-third' }], limitRetryMs: 60_000 });
       await h.setup({ Boss: 'Third', Told: 'Claude Work' });
