@@ -168,7 +168,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         <p>
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
-          {c.isCoder ? ', answers for the code' : ', reads only'}
+          {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
         </p>
       </header>
       {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
