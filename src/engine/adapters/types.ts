@@ -16,6 +16,7 @@ import type {
   SlashCommand,
   TranscriptItem,
 } from '../../shared/protocol.js';
+import type { TurnState, UnreadableLine } from './unreadable.js';
 
 // An ask waits this long for the answer inside the tool call, then returns a ticket
 // and the asker is woken once when the answer comes.
@@ -150,6 +151,7 @@ export type ChatProcessEvent =
   // byUser: the user ended it on its screen (/exit); else, without a stop() call, this means crashed
   // signal: what ended it, when one did; a screen gives its number
   | { type: 'exit'; code: number | null; signal?: string | number; error: string | null; byUser?: boolean }
+  | { type: 'unreadable'; lines: UnreadableLine[] } // of what the CLI wrote; the ones after them are read
   // Only a CLI with a screen of its own sends these, as the user can use it there without the app:
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.
@@ -237,6 +239,7 @@ export interface FollowCursor {
   own?: boolean;
   floor?: IsoTime | null;
   gate?: boolean;
+  lines?: TurnState; // of the turn that runs
 }
 
 // What a CLI that runs outside the app says of itself, apart from its session file.

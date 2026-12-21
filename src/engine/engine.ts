@@ -136,6 +136,7 @@ import { PeerMessages } from './peers.js';
 import { OutsideFollower, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
+import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -527,6 +528,7 @@ export class Engine {
   readonly screens = new Screens();
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
+  private readonly unreadable: Unreadable;
   private readonly called: CalledChats;
   private readonly peers: PeerMessages;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
@@ -671,6 +673,17 @@ export class Engine {
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
       log: (line) => this.log(line),
     });
+    this.unreadable = new Unreadable({
+      store: this.store,
+      cli: (chat) => {
+        const { provider, cliVersion } = this.accountOf(chat);
+        return { provider, version: cliVersion };
+      },
+      who: (chat) => this.who(chat.id, chat),
+      note: (chat, text) => this.transcript(chat.id, { type: 'note', text }),
+      notify: (chat, title, body) => this.notify(chat, title, body),
+      log: (line) => this.log(line),
+    });
     this.outside = new OutsideFollower(
       {
         now: () => this.now(),
@@ -691,8 +704,13 @@ export class Engine {
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.clearLimit(chat, this.runtime(chat.id));
+          this.unreadable.ended(chat); // of a run before this one
         },
-        freed: (chat) => this.freed(chat),
+        freed: (chat) => {
+          this.unreadable.ended(chat);
+          this.freed(chat);
+        },
+        unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries) => {
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
@@ -2193,6 +2211,7 @@ export class Engine {
         r.startPromise = null;
         r.proc = proc;
         chat.runs = proc.screen ? 'screen' : 'plain';
+        this.unreadable.ended(chat); // of the run before
         if (proc.screen) this.screens.started(chat.id, proc.screen);
         const startKind = chat.sessionId ? 'resumed' : this.store.handoff(chat.id)?.fork ? 'forked' : 'new';
         this.log(
@@ -2287,6 +2306,9 @@ export class Engine {
     this.sign(chat, r);
     switch (event.type) {
       case 'alive':
+        return;
+      case 'unreadable':
+        this.unreadable.got(chat, event.lines, proc.screen ? 'screen' : 'plain');
         return;
       case 'works':
         this.tookUp(chat, r);
@@ -2561,6 +2583,7 @@ export class Engine {
     r.unsubscribe = null;
     r.proc = null;
     r.restart = false;
+    this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
     r.aside = false;

@@ -7,7 +7,8 @@
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
 // to this account, in two questions as 2.1.353 drew them; again: both of them twice) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
-// What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
+// What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
+// unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
 // refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long, AGENTS runs a tree of agents until the file <record>.end is there (with
@@ -138,7 +139,8 @@ async function screen() {
       if (spoke) user('[Request interrupted by user]');
       else line = prompt;
     } else {
-      says({ type: 'text', text: how });
+      if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
+      else says({ type: 'text', text: how });
       await hook('Stop', { last_assistant_message: how, background_tasks: running });
       await afterStop?.();
       afterStop = null;
@@ -165,6 +167,10 @@ async function screen() {
   async function work(word, prompt) {
     if (word === 'MUTE') return new Promise(() => {});
     turn.spoke = true;
+    if (word === 'BROKEN') {
+      fs.appendFileSync(transcript(), '{"type":"assistant","message":"my secret code\n');
+      says({ type: 'text', text: { secret: 'my secret code' } });
+    }
     if (word === 'LIMIT' && !limited) return (limited = 'limit');
     if (word === 'FABLE_LIMIT' && model === 'fable') return 'fable_limit';
     if (word === 'ERR') return 'error';

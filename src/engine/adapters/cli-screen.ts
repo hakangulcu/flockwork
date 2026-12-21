@@ -10,6 +10,7 @@ import type { TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, killTree, parseLine, stopProcess } from './common.js';
 import { PtyScreen } from './pty-screen.js';
 import type { ChatProcessEvent, PromptImage } from './types.js';
+import { NOT_JSON, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
 
@@ -31,11 +32,13 @@ export const sizeOf = (file: string): number => statSync(file, { throwIfNoEntry:
 export class Tail {
   private rest = Buffer.alloc(0);
   private watcher: FSWatcher | null = null;
+  private midLine = false; // reading began inside a line, whose rest says nothing
 
   constructor(
     readonly file: string,
     private offset: number,
     private readonly onChange: () => void,
+    private readonly onUnreadable: (line: UnreadableLine) => void,
   ) {}
 
   read(): Json[] {
@@ -46,6 +49,10 @@ export class Tail {
       return []; // not made yet
     }
     try {
+      if (!this.watcher && this.offset) {
+        const before = Buffer.alloc(1);
+        this.midLine = readSync(fd, before, 0, 1, this.offset - 1) === 1 && before[0] !== 10;
+      }
       this.watcher ??= watch(this.file, () => this.onChange()).on('error', () => {});
       const chunk = Buffer.alloc(Math.max(0, fstatSync(fd).size - this.offset));
       if (!chunk.length) return [];
@@ -54,7 +61,13 @@ export class Tail {
       const all = Buffer.concat([this.rest, chunk.subarray(0, n)]);
       const end = all.lastIndexOf(10) + 1;
       this.rest = Buffer.from(all.subarray(end));
-      return all.subarray(0, end).toString('utf8').split('\n').flatMap((l) => parseLine(l) ?? []);
+      if (!end) return [];
+      return all.subarray(0, end).toString('utf8').split('\n').flatMap((l) => {
+        const line = parseLine(l);
+        if (!line && l.trim() && !this.midLine) this.onUnreadable(NOT_JSON);
+        this.midLine = false;
+        return line ?? [];
+      });
     } finally {
       closeSync(fd);
     }
@@ -267,6 +280,10 @@ export abstract class CliScreen {
 
   protected emit(event: ChatProcessEvent): void {
     this.hub.emit(event);
+  }
+
+  protected unreadable(...lines: UnreadableLine[]): void {
+    if (lines.length) this.emit({ type: 'unreadable', lines });
   }
 
   protected item(item: TranscriptItem): void {

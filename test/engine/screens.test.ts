@@ -17,6 +17,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 let h: Harness;
 let records: () => any[];
 let letAgentsEnd: () => void;
+let logged: string[];
 afterEach(() => h.close());
 
 async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
@@ -26,7 +27,8 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {})
     { name: 'Claude Personal', provider: 'claude' as const, configDir: path.join(home, 'personal'), look: { color: 'orange' as const, icon: 'person' as const } },
     { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
   ];
-  h = await startHarness({ quietCheckMs: 200, home, accounts });
+  logged = [];
+  h = await startHarness({ quietCheckMs: 200, home, accounts, log: (line) => logged.push(line) });
   const s = scenario(home, { turns: [], ...cli });
   ({ records, letAgentsEnd } = s);
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
@@ -151,6 +153,29 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   await answered('done: hello');
   expect(h.chat('A').screenWaits).toBeNull();
   expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
+});
+
+it('says once per run that a line could not be read, and notifies once for a version of the CLI; the lines after it count', async () => {
+  await begin(['A', 'B']);
+  const notes = async (chat: string) => (await items(chat)).flatMap(({ item }) => (item.type === 'note' && item.text.includes('could not read') ? [item.text] : []));
+  await send('BROKEN one');
+  await answered('done: BROKEN one');
+  await send('BROKEN two');
+  await answered('done: BROKEN two');
+  expect(await notes('A')).toEqual([expect.stringMatching(/^The app could not read part of what Claude Code wrote \(version [^)]+\), so something may be missing here\. Its own screen shows everything\.$/)]);
+  await send('fine', 'B');
+  await answered('done: fine', 'B');
+  expect(await notes('B')).toEqual([]);
+  await send('RENAMED', 'B'); // only the hook at the end has the reply
+  await until('the note', async () => (await notes('B')).length === 1);
+  expect(h.events.filter((e) => e.type === 'notify' && e.body.includes('could not read'))).toHaveLength(1);
+
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  const lines = logged.filter((l) => l.includes('could not'));
+  expect(lines.join('\n')).toMatch(/claude \S+.*type assistant.*TypeError/);
+  expect(lines.join('\n')).toMatch(/not JSON.*2|2.*not JSON/);
+  expect(lines.join('\n')).toContain('model_reply');
+  expect(logged.join('\n')).not.toContain('secret');
 });
 
 it('a permission request and a question can be answered on the map and on the screen, and close on both', async () => {

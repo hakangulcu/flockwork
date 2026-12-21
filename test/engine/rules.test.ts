@@ -1169,6 +1169,49 @@ describe('existing chats', () => {
     await h.waitFor(() => h.chat('Live Claude').state === 'idle', 'at rest');
   });
 
+  it('says in a followed outside chat that a line could not be read, once, reads the ones after it, and never logs what stood in it', async () => {
+    const logged: string[] = [];
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 5_000, log: (line) => logged.push(line) });
+    const { projectId } = await h.setup({});
+    const line = (obj: object) => JSON.stringify({ timestamp: new Date().toISOString(), created_at: new Date().toISOString(), ...obj }) + '\n';
+    const file = path.join(h.dataDir, 'claude.jsonl');
+    const log = path.join(h.dataDir, 'brain/agy-1/.system_generated/logs/transcript_full.jsonl');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(file, line({ type: 'user', message: { role: 'user', content: 'start' } }));
+    fs.writeFileSync(log, line({ type: 'USER_INPUT', content: 'start' }));
+    h.claude.onSessionFile = () => file;
+    h.gemini.onSessionFile = () => log;
+    const existing = (name: string) => ({ accountId: h.account(name).id, sessionId: name === 'Gemini' ? 'agy-1' : 'claude-1', cwd: h.repo, title: `${name} outside`, model: null, lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true });
+    h.claude.existing = [existing('Claude Work')];
+    h.gemini.existing = [existing('Gemini')];
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [...h.claude.existing, ...h.gemini.existing].map(({ accountId, sessionId }) => ({ accountId, sessionId })) });
+    const itemsOf = async (name: string) => (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).map((e) => e.item);
+    const has = async (name: string, text: string) => {
+      for (const end = Date.now() + 10_000; !(await itemsOf(name)).some((i) => i.text === text); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`${text} is missing: ${JSON.stringify(await itemsOf(name))}`);
+    };
+    const notes = async (name: string) => (await itemsOf(name)).flatMap((i) => (i.type === 'note' && i.text!.includes('could not read') ? [i.text] : []));
+    const says = (text: string) => line({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+    const over = line({ type: 'system', subtype: 'turn_duration' });
+
+    await has('Claude Work outside', 'start');
+    await has('Gemini outside', 'start');
+    fs.appendFileSync(file, line({ type: 'news' }) + says('fine') + over);
+    await has('Claude Work outside', 'fine');
+    expect(await notes('Claude Work outside')).toEqual([]);
+    fs.appendFileSync(file, `{"type":"assistant","message":"my secret\n${says('after')}${over}{"type":"assist`);
+    await has('Claude Work outside', 'after');
+    fs.appendFileSync(file, `ant"}\n${line({ type: 'model_reply', message: 'my secret' })}${over}${says('last')}`);
+    await has('Claude Work outside', 'last');
+    expect(await notes('Claude Work outside')).toEqual([expect.stringContaining('Claude Code wrote')]);
+    fs.appendFileSync(log, line({ type: 'PLANNER_RESPONSE', content: 'my secret', tool_calls: [null] }) + line({ type: 'PLANNER_RESPONSE', content: 'after' }));
+    await has('Gemini outside', 'after');
+    expect(await notes('Gemini outside')).toEqual([expect.stringContaining('agy wrote')]);
+    expect(h.events.filter((e) => e.type === 'notify')).toHaveLength(2); // one for each CLI
+    const lines = logged.filter((l) => l.includes('could not')).join('\n');
+    for (const part of ['not JSON', 'model_reply', 'PLANNER_RESPONSE, TypeError']) expect(lines).toContain(part);
+    expect(logged.join('\n')).not.toContain('secret');
+  });
+
   it('offers a Gemini chat that an outside chat called, adds it with one click, and not again after a no', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});

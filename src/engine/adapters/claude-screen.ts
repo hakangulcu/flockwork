@@ -39,6 +39,7 @@ import { parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
+import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
 
@@ -99,6 +100,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private tail: Tail | null = null;
   private readonly lines: Json[] = []; // of the transcript, not handled yet
   private reading = false;
+  private readonly turnLines = new TurnLines(CLAUDE_FILE_LINES);
 
   private turnOpen = false; // the engine's turn: from prompt() or 'typed' to its one turn_end
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
@@ -249,6 +251,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.line.cleared();
     }
     this.interrupting = false;
+    this.turnLines.begins(); // what it was stopped in need not have a reply
     if (this.turnOpen) this.endTurn('');
     const { left } = this;
     this.left = this.runs = [];
@@ -485,7 +488,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       const prevFile = this.tail?.file ?? null;
       this.tail?.close();
       const offset = before ? sizeOf(file) : 0;
-      this.tail = new Tail(file, offset, () => this.readTranscript());
+      this.tail = new Tail(file, offset, () => this.readTranscript(), (line) => this.unreadable(line));
       if (!before) {
         this.lineFilter = null;
       } else if (expectingFork && this.forkFilter) {
@@ -692,8 +695,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     for (let line = this.lines.shift(); line; line = this.lines.shift()) {
       try {
         this.onLine(line);
-      } catch {
+      } catch (error) {
         // A line this adapter does not understand must never reach the engine as an exception.
+        this.unreadable(failedOn(line.type, error));
       }
     }
     this.reading = false;
@@ -719,6 +723,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private onLine(m: Json): void {
     if (m.isSidechain) return; // a subagent's: its calls come with the hooks
     if (this.skipCopied(m)) return;
+    this.turnLines.got(m);
     if (m.type === 'assistant') return this.onAssistant(m.message ?? {});
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
     if (m.type === 'attachment' && m.attachment?.type === 'queued_command') return this.read(textOf(m.attachment.prompt));
@@ -771,8 +776,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         const name = String(block.name);
         const input = (block.input ?? {}) as Json;
         if (EDIT_TOOLS.includes(name)) this.edits.set(callId, { name, input });
+        this.turnLines.said();
         this.item({ type: 'tool_call', callId, name, input, subagentOf: null });
       } else if (block?.type === 'text' && block.text) {
+        this.turnLines.said();
         this.lastWords = squash(block.text);
         if (this.lastWords === this.said) this.said = '';
         else this.item({ type: 'assistant_text', text: block.text });
@@ -786,6 +793,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private openTurn(): void {
     this.turnOpen = true;
+    this.turnLines.begins();
     this.earlier = [];
     this.unread = [];
     this.spent.clear();
@@ -848,6 +856,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.confirmed();
     this.setWaits(null);
     this.turnOpen = false;
+    const odd = this.turnLines.ends();
+    if (!error) this.unreadable(...odd);
     const spent = [...this.spent.values()];
     const sum = (of: 'input' | 'cached' | 'output') => (spent.length ? spent.reduce((n, s) => n + s[of], 0) : null);
     const before = this.costSoFar ?? 0;
@@ -882,6 +892,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // A slash command of the app that the CLI ran by itself, without the model.
   private commandDone(text: string): void {
     this.command = null;
+    this.turnLines.said(); // the CLI's own words, or none
     this.outbox.shift();
     if (text) this.item({ type: 'assistant_text', text });
     this.cliDone(text);
