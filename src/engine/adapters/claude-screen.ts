@@ -147,8 +147,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.costSoFar = options.costSoFar;
     this.shown = { model: null, effort: null, mode: options.permissionMode };
     this.chosen = options.permissionMode;
+    // Until it has started, what it asks first (trust this folder? use this MCP server?) takes the keys, and the line is empty.
     this.line = new InputLine(
-      () => (this.requests.size || this.status() === 'waiting' ? 'menu' : this.busy ? 'busy' : null),
+      () => (!this.ready || this.requests.size || this.status() === 'waiting' ? 'menu' : this.busy ? 'busy' : null),
       () => this.screen.size.cols,
     );
     ownPids.add(this.pty.pid);

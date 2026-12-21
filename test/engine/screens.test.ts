@@ -146,7 +146,8 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
   expect(h.chat('A').step).toBeNull(); // it waits for the user, it does not think
   const from = h.events.length;
-  await keys('y');
+  await keys('\x1b[B'); // as the user does on the screen: an arrow to the answer, and Enter
+  await keys('\r');
   await answered('done: hello');
   expect(h.chat('A').screenWaits).toBeNull();
   expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
