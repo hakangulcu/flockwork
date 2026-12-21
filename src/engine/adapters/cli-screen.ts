@@ -20,7 +20,7 @@ const TYPING_MS = 1_500; // the user pressed a key this recently: the app types 
 
 export const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
 export const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
-export const INTERRUPTED = 'You interrupted it on its screen.';
+export { INTERRUPTED_HERE as INTERRUPTED } from '../../shared/cuts.js';
 
 // As the app types it: without colours, and no text can end its own paste.
 export const plain = (text: string): string => stripVTControlCharacters(text).replaceAll('\x1b', '');

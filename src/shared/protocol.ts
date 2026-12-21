@@ -362,8 +362,9 @@ export interface Chat {
   lastTurnAt: IsoTime | null;
   warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
   openElsewhere: boolean; // the same session runs outside the app right now: read only
-  // Until when it last ran outside the app, for one that goes on in the app since. Missing: the app did not see it.
-  outsideUntil?: IsoTime;
+  // Which lines of its transcript come from a session file, as numbers from and to (null: it still runs outside, or is found).
+  // The newest ones. Missing: none, or the app took it up before 35.
+  outside?: [number, number | null][];
   // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
   // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
@@ -470,20 +471,25 @@ export interface PairCount {
 /* ---------- transcript: side panel and full-size chat view ---------- */
 
 export type TranscriptItem =
-  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[] }
-  | { type: 'assistant_text'; text: string }
+  // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
+  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id }
+  // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
+  | { type: 'assistant_text'; text: string; goesOn?: true }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed
-  | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[] }
+  // refused: the session file says that the user refused it in the CLI
+  | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true }
   // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
-  | { type: 'permission_closed'; requestId: string } // answered on the chat's own screen, or withdrawn by its CLI
+  | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null } // costUsd: this turn's
+  // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
+  // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit' }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
   | { type: 'shell'; id: Id; command: string }
@@ -550,7 +556,8 @@ export interface LiveText {
 
 // Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
 // message was sent for.
-export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id };
+// only: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
+export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true };
 
 // stopped: it did not go on to its end, or the app did not see one.
 export type TrailState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
@@ -563,6 +570,7 @@ export interface TrailRows {
   chatId: Id;
   ranges: [from: number, to: number][];
   agent?: string[]; // only what this agent did: the calls that started or woke it
+  reads?: true; // only what it read
   calls?: string[]; // only these calls
   messageId?: Id; // the ask or tell that brought the order
 }
@@ -611,6 +619,7 @@ export interface TrailStep {
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed
   rows?: TrailRows; // missing: the app has no lines of it
+  more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
 export interface Trail {
@@ -626,6 +635,7 @@ export interface TrailDetail {
   events: TranscriptEvent[]; // its calls with their results, and what it noted, asked or failed at; long outputs are cut
   answer: string | null;
   hidden: number; // later lines that were left out
+  cut: boolean; // a long text is not whole; with `whole` it is, up to a limit
 }
 
 /* ---------- rules for the app's chats ---------- */
@@ -870,7 +880,8 @@ export type WindowCommandBody =
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
   // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
   // Trail; with rows: the TrailDetail of that step.
-  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows }
+  // whole: long texts of the step in full, up to a limit.
+  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

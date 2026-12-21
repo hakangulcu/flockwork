@@ -1,14 +1,14 @@
 // One full trail for the demo at full work: an order to the lead of "Refund flow", its agents, a question to the user, a
 // Gemini chat that a command started, a tester, and the coder that is still at it. Every name here is made up.
 import type { Chat, EngineEvent, FileDiff, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
-import { buildTrail, trailDetail, type TrailSource } from '../../shared/trail';
+import { buildTrail, finish, trailDetail, type TrailSource } from '../../shared/trail';
 import type { ClientState } from '../state/reducer';
 
 const MIN = 60_000;
 const [LEAD, CODER, TESTER, GEM] = ['t-sw1-lead', 't-sw1-code', 't-sw1-rev', 't-sw1-gem'];
 
 // What the engine reads from its store.
-export function demoTrail(state: ClientState, of: TrailOf, rows?: TrailRows): Trail | TrailDetail {
+export function demoTrail(state: ClientState, of: TrailOf, rows?: TrailRows, whole?: boolean): Trail | TrailDetail {
   const app = state.app!;
   const lines = (id: Id) => state.transcripts[id] ?? [];
   const isMark = (e: TranscriptEvent) => e.item.type === 'user_text' || e.item.type === 'turn_end';
@@ -21,11 +21,14 @@ export function demoTrail(state: ClientState, of: TrailOf, rows?: TrailRows): Tr
       return newest ? all.slice(-limit) : all.slice(0, limit);
     },
     rows: (id, from, to, limit) => lines(id).filter((e) => e.seq >= from && e.seq <= to).slice(0, limit),
+    full: (id, from, to, limit) => lines(id).filter((e) => e.seq >= from && e.seq <= to).slice(0, limit),
+    lastAt: (id, at, from, to) => lines(id).findLast((e) => e.seq >= from && e.seq <= to && e.at <= at)?.seq ?? 0,
+    startOf: (id, callId, before) => lines(id).findLast((e) => e.seq <= before && e.item.type === 'subagent' && e.item.callId === callId && e.item.status === 'started')?.seq ?? 0,
     marks: (id, from, limit) => lines(id).filter((e) => e.seq >= from && isMark(e)).slice(0, limit),
     markBefore: (id, seq) => lines(id).findLast((e) => e.seq <= seq && isMark(e)),
     seqAt: (id, at) => lines(id).findLast((e) => isMark(e) && e.at <= at)?.seq ?? (lines(id)[0] && lines(id)[0]!.at <= at ? lines(id)[0]!.seq : 0),
   };
-  return rows ? trailDetail(src, rows) : buildTrail(src, of);
+  return rows ? finish(trailDetail(src, rows, whole)) : finish(buildTrail(src, of));
 }
 
 const diff = (path: string, start: number, ...lines: string[]): FileDiff => ({ path, created: false, truncated: false, hunks: [{ oldStart: start, newStart: start, lines }] });
@@ -137,6 +140,7 @@ export function refundStory(lead: Chat, now: number): Story {
     [17.9, back('c6', '[task/refund-flow 4c1d2ab] Split a refund over all charges')],
     [17, { type: 'permission_request', requestId: 'rf-p', tool: 'Bash', input: { command: 'git push origin task/refund-flow' } }],
     [17, call('c7', 'Bash', { command: 'git push origin task/refund-flow' })],
+    [15, { type: 'permission_closed', requestId: 'rf-p', allow: false }],
     [15, back('c7', 'The user refused this in Orchestrator.', false)],
     [14, call('c8', 'Edit', { file_path: `${where}/src/returns/desk.ts` })],
     [13.9, back('c8', '', true, [diff(`${where}/src/returns/desk.ts`, 41, '-    return retry(() => refund(order, amount));', '+    return refund(order, amount); // a second try could pay twice')])],

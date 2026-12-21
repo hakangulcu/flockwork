@@ -37,8 +37,8 @@ const message = (id: string, from: string, to: string, kind: Message['kind'], te
   store.putMessage(m);
   return m;
 };
-const read = (of: TrailOf) => readTrail(store, (id) => chats.get(id), of) as Trail;
-const detail = (rows: TrailRows | undefined) => readTrail(store, (id) => chats.get(id), { chatId: '' }, rows) as TrailDetail;
+const read = (of: TrailOf) => readTrail(store, (id) => chats.get(id), of) as Promise<Trail>;
+const detail = (rows: TrailRows | undefined, whole = false) => readTrail(store, (id) => chats.get(id), { chatId: '' }, rows, whole) as Promise<TrailDetail>;
 // The tree as text: "- ask Beta: What is X? [done]".
 const drawn = (t: Trail) => {
   const depth = new Map<string | null, number>([[null, -1]]);
@@ -72,14 +72,14 @@ function story() {
   message(`run-Gem-${seq}-answer`, 'Gem', 'Lead', 'answer', 'Looks fine', { replyTo: `run-Gem-${seq}` });
   lines('Lead', back('5', 'Looks fine'));
   lines('Lead', call('6', 'Edit', { file_path: '/r/a.ts' }), back('6', '', true, '/r/a.ts'), call('7', 'Bash', { command: 'npm test' }), back('7', '1 failed', false), call('8', 'Edit', { file_path: '/r/a.ts' }), back('8', '', true, '/r/a.ts'), call('9', 'Bash', { command: 'npm test' }), back('9'));
-  lines('Lead', { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'git push' } }, call('10', 'Bash', { command: 'git push' }), back('10', 'The user refused this in Orchestrator.', false), call('11', 'Bash', { command: 'git commit -m fix' }), back('11'), says('Fixed.'), end);
+  lines('Lead', { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'git push' } }, call('10', 'Bash', { command: 'git push' }), { type: 'permission_closed', requestId: 'p', allow: false }, back('10', 'The user refused this in Orchestrator.', false), call('11', 'Bash', { command: 'git commit -m fix' }), back('11'), says('Fixed.'), end);
   lines('Lead', user('Now the docs'), call('12', 'Write', { file_path: '/r/README.md' }), back('12', '', true, '/r/README.md'), says('Written'), end);
   return { order, beta };
 }
 
-it('shows one order as a tree: agents at any depth, chats that were asked or started, what each changed and ran', () => {
+it('shows one order as a tree: agents at any depth, chats that were asked or started, what each changed and ran', async () => {
   const { order, beta } = story();
-  const t = read({ chatId: 'Lead', seq: order });
+  const t = await read({ chatId: 'Lead', seq: order });
   expect(drawn(t)).toEqual([
     'order Lead: Fix the login [done]',
     '  agent Find callers: Find every caller of login() [done]',
@@ -108,17 +108,17 @@ it('shows one order as a tree: agents at any depth, chats that were asked or sta
     [{ chatId: 'Beta', seq: beta }, 'm:ask-1'],
     [{ chatId: 'Gamma' }, 'm:ask-2'],
     [{ chatId: 'Gem' }, 'm:run-Gem-1'],
-  ] as [TrailOf, string][]) expect(read(of)).toEqual({ ...t, at });
-  expect(drawn(read({ chatId: 'Lead' }))[0]).toBe('order Lead: Now the docs [done]');
+  ] as [TrailOf, string][]) expect(await read(of)).toEqual({ ...t, at });
+  expect(drawn(await read({ chatId: 'Lead' }))[0]).toBe('order Lead: Now the docs [done]');
 
   // Each part in full.
-  expect(detail(t.steps[0]!.rows)).toMatchObject({ order: { text: 'Fix the login' }, answer: 'Fixed.', hidden: 0 });
-  expect(detail(by('Find every caller of login()').rows)).toMatchObject({ order: { text: 'Find every caller of login()' }, answer: 'Two callers', events: [] });
-  expect(detail(by('Is null possible?').rows)).toMatchObject({ order: { text: 'Is null possible?' }, answer: 'Yes' });
-  expect(detail(by('npm test').rows).events.map((e) => e.item.type)).toEqual(['tool_call', 'tool_result']); // of Gem, the first one
+  expect(await detail(t.steps[0]!.rows)).toMatchObject({ order: { text: 'Fix the login' }, answer: 'Fixed.', hidden: 0 });
+  expect(await detail(by('Find every caller of login()').rows)).toMatchObject({ order: { text: 'Find every caller of login()' }, answer: 'Two callers', events: [] });
+  expect(await detail(by('Is null possible?').rows)).toMatchObject({ order: { text: 'Is null possible?' }, answer: 'Yes' });
+  expect((await detail(by('npm test').rows)).events.map((e) => e.item.type)).toEqual(['tool_call', 'tool_result']); // of Gem, the first one
 });
 
-it('gives an answer and an agent that come after the next order to the order that they are for', () => {
+it('gives an answer and an agent that come after the next order to the order that they are for', async () => {
   chat('Lead');
   chat('Beta');
   const first = lines('Lead', user('Ask Beta'), call('1', 'mcp__orchestrator__ask', { chat: 'Beta', message: 'Slow one' }), call('bg', 'Agent', { description: 'Behind', prompt: 'Go' }), { type: 'subagent', callId: 'bg', status: 'started', description: '', agentId: 'b' }, back('bg', 'Async agent launched'));
@@ -127,18 +127,18 @@ it('gives an answer and an agent that come after the next order to the order tha
   const second = lines('Lead', user('Something else'), call('late', 'Bash', { command: 'make' }, 'bg'), back('late'), call('own', 'Bash', { command: 'npm run lint' }), back('own'), { type: 'subagent', callId: 'bg', status: 'done', description: '', text: 'Built' }, says('Linted'), end);
   message('t1-answer', 'Beta', 'Lead', 'answer', 'It is 7', { replyTo: 'ticket-1' });
   lines('Lead', letter('Beta', 'It is 7', 'Answer to your ask, ticket ticket-1] '), call('w', 'Write', { file_path: '/r/seven' }), back('w'), says('Seven'), end);
-  expect(drawn(read({ chatId: 'Lead', seq: first }))).toEqual([
+  expect(drawn(await read({ chatId: 'Lead', seq: first }))).toEqual([
     'order Lead: Ask Beta [done]',
     '  ask Beta: Slow one [done]',
     '  agent Behind: Go [done]',
     '    command Lead: make [done]',
     '  file Lead: /r/seven [done change]',
   ]);
-  expect(drawn(read({ chatId: 'Lead', seq: second }))).toEqual(['order Lead: Something else [done]', '  command Lead: npm run lint [done]']);
-  expect(drawn(read({ chatId: 'Lead' }))[0]).toBe('order Lead: Ask Beta [done]'); // the last turn was for the first order
+  expect(drawn(await read({ chatId: 'Lead', seq: second }))).toEqual(['order Lead: Something else [done]', '  command Lead: npm run lint [done]']);
+  expect(drawn(await read({ chatId: 'Lead' }))[0]).toBe('order Lead: Ask Beta [done]'); // the last turn was for the first order
 });
 
-it('says what works now, and what the app does not know, and never calls that a success', () => {
+it('says what works now, and what the app does not know, and never calls that a success', async () => {
   chat('Lead', { state: 'waiting_for_chat', step: { text: 'Asking Beta', since: '' } });
   chat('Beta', { state: 'working', step: { text: 'Running npm test', since: '' }, found: 'terminal' });
   chat('Old', { found: 'terminal' });
@@ -150,7 +150,7 @@ it('says what works now, and what the app does not know, and never calls that a 
   message('gone-answer', 'Old', 'Lead', 'answer', 'Yes', { replyTo: 'gone' });
   message('open', 'Lead', 'Beta', 'ask', 'Test it', { status: 'delivered' });
   lines('Beta', letter('Lead', 'Test it'), call('t', 'Bash', { command: 'npm test' }));
-  const t = read({ chatId: 'Lead' });
+  const t = await read({ chatId: 'Lead' });
   expect(drawn(t)).toEqual([
     'order Lead: Go [waiting]',
     '  refused Lead: Asking Wall [failed decision problem]',
@@ -168,20 +168,213 @@ it('says what works now, and what the app does not know, and never calls that a 
   expect(by('Test it')).toMatchObject({ now: 'Running npm test', fromFile: true, ms: null });
   // What the chat above did it for is not known: its part stands alone, and says so.
   message('stray', 'Nobody', 'Lead', 'tell', 'Hello');
-  expect(read({ messageId: 'stray' })).toMatchObject({ at: 'm:stray', steps: [{ kind: 'tell' }], notes: [expect.stringContaining('is not known')] });
+  expect(await read({ messageId: 'stray' })).toMatchObject({ at: 'm:stray', steps: [{ kind: 'tell' }], notes: [expect.stringContaining('is not known')] });
 });
 
-it('reads a chat from its session file: the order can be older than its lines, and lines of agents can come late', () => {
+it('reads a chat from its session file: the order can be older than its lines, and lines of agents can come late', async () => {
   chat('Out', { found: 'terminal' });
   lines('Out', call('1', 'Edit', { file_path: '/r/a.ts' }), back('1', '', true, '/r/a.ts'), says('All done'));
   // Found later in the files of its agents, with the times of then.
   const then = new Date(now - 25_000).toISOString();
   for (const item of [call('a', 'Agent', { description: 'Look', prompt: 'Look around' }), call('b', 'Bash', { command: 'make' }, 'a'), back('b')]) store.appendTranscript('Out', then, item);
-  const t = read({ chatId: 'Out' });
+  const t = await read({ chatId: 'Out' });
   expect(t).toMatchObject({ live: false, steps: [{ kind: 'order', state: 'done', text: '', fromFile: true, notes: [expect.stringContaining('The order itself is not in the app')] }, {}, {}, {}] });
   expect(t.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['Look around', 'make', '/r/a.ts']));
   chat('Empty');
-  expect(read({ chatId: 'Empty' }).steps[0]).toMatchObject({ kind: 'order', state: 'stopped', notes: [expect.stringContaining('no order in this chat')] });
+  expect((await read({ chatId: 'Empty' })).steps[0]).toMatchObject({ kind: 'order', state: 'stopped', notes: [expect.stringContaining('no order in this chat')] });
+});
+
+it('keeps a word that came in the middle of a turn in its order, whoever sent it, and where the CLI says that the turn goes on', async () => {
+  chat('Lead', { state: 'working' });
+  chat('Beta');
+  chat('Out', { found: 'terminal' });
+  const write = [call('1', 'Write', { file_path: '/r/a.ts' }), back('1', '', true, '/r/a.ts')];
+  lines('Lead', user('Fix the login'), says('I write the file now.'), user('Keep the old name'), ...write);
+  lines('Beta', user('Fix the login'), says('I write the file now.'));
+  message('fyi', 'Lead', 'Beta', 'tell', 'The name is x');
+  lines('Beta', { ...letter('Lead', 'The name is x'), messageId: 'fyi' } as TranscriptItem, ...write, end);
+  lines('Out', user('Fix the login'), { type: 'assistant_text', text: 'I write the file now.', goesOn: true }, user('Keep the old name'), ...write, says('Done'), user('Next one'));
+  expect(drawn(await read({ chatId: 'Lead' }))).toEqual(['order Lead: Fix the login [working]', '  said Lead: Keep the old name [done decision]', '  file Lead: /r/a.ts [done change]', '  tell Beta: The name is x [done]']);
+  expect(drawn(await read({ chatId: 'Beta' }))).toEqual(['order Beta: Fix the login [done]', '  file Beta: /r/a.ts [done change]']);
+  expect(drawn(await read({ chatId: 'Out', seq: 1 }))).toEqual(['order Out: Fix the login [done]', '  said Out: Keep the old name [done decision]', '  file Out: /r/a.ts [done change]']);
+});
+
+it('gives what an agent sent behind the next order to the order that started the agent, from the message too', async () => {
+  chat('Lead');
+  chat('Beta');
+  const one = lines('Lead', user('Order one'), call('bg', 'Agent', { description: 'Behind', prompt: 'Go' }), { type: 'subagent', callId: 'bg', status: 'started', description: '', agentId: 'b' }, back('bg', 'Async agent launched'), says('Started'), end);
+  const two = lines('Lead', user('Order two'), call('x', 'Bash', { command: 'npm run lint' }), call('q', 'mcp__orchestrator__ask', { chat: 'Beta', message: 'What is X?' }, 'bg'));
+  message('ask', 'Lead', 'Beta', 'ask', 'What is X?');
+  lines('Beta', letter('Lead', 'What is X?'), says('1'), end);
+  message('answer', 'Beta', 'Lead', 'answer', '1', { replyTo: 'ask' });
+  lines('Lead', back('q', '1'), back('x'), { type: 'subagent', callId: 'bg', status: 'done', description: '', text: 'Built' }, says('Linted'), end);
+  const first = ['order Lead: Order one [done]', '  agent Behind: Go [done]', '    ask Beta: What is X? [done]'];
+  expect(drawn(await read({ chatId: 'Lead', seq: one }))).toEqual(first);
+  expect(drawn(await read({ chatId: 'Lead', seq: two }))).toEqual(['order Lead: Order two [done]', '  command Lead: npm run lint [done]']);
+  expect(drawn(await read({ messageId: 'ask' }))).toEqual(first);
+});
+
+it('gives work to the ask that was read, not to one with the same words that failed before', async () => {
+  chat('Lead');
+  chat('Beta');
+  lines('Lead', user('Go'), call('1', 'mcp__orchestrator__ask', { chat: 'Beta', message: 'Run the tests' }));
+  message('lost', 'Lead', 'Beta', 'ask', 'Run the tests', { status: 'failed', statusReason: 'It is at its limit.' });
+  lines('Lead', back('1', 'at its limit', false), call('2', 'mcp__orchestrator__ask', { chat: 'Beta', message: 'Run the tests' }));
+  message('read', 'Lead', 'Beta', 'ask', 'Run the tests');
+  lines('Beta', letter('Lead', 'Run the tests'), call('t', 'Bash', { command: 'npm test' }), back('t'), says('Green'), end);
+  message('green', 'Beta', 'Lead', 'answer', 'Green', { replyTo: 'read' });
+  lines('Lead', back('2', 'Green'), says('ok'), end);
+  expect(drawn(await read({ chatId: 'Lead' }))).toEqual(['order Lead: Go [done]', '  ask Beta: Run the tests [failed problem]', '  ask Beta: Run the tests [done]', '    command Beta: npm test [done]']);
+});
+
+it('takes the answer to a permission from its record, never from what a command printed', async () => {
+  const asks = (id: string, command: string): TranscriptItem[] => [{ type: 'permission_request', requestId: id, tool: 'Bash', input: { command } }, call(id, 'Bash', { command })];
+  chat('Lead');
+  const denied = 'git@github.com: Permission denied (publickey).';
+  lines('Lead', user('Push'), ...asks('1', 'git push'), { type: 'permission_closed', requestId: '1', allow: true }, back('1', denied, false), ...asks('2', 'make'), { type: 'permission_closed', requestId: '2' }, back('2', denied, false), call('3', 'Bash', { command: './run.sh' }), back('3', 'zsh: permission denied: ./run.sh', false), end);
+  const t = await read({ chatId: 'Lead' });
+  expect(drawn(t).slice(1)).toEqual(['  permission Lead: git push [done decision]', '  commit Lead: git push [failed problem]', '  permission Lead: make [stopped decision]', '  command Lead: make [failed problem]', '  command Lead: ./run.sh [failed problem]']);
+  expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
+});
+
+it('says at each place what it leaves out, and shows that from there', async () => {
+  for (let i = 0; i <= 70; i++) chat(`N${i}`);
+  lines('N0', user('Top'));
+  for (let i = 0; i < 70; i++) {
+    message(`d${i}`, `N${i}`, `N${i + 1}`, 'ask', `Question ${i}`);
+    lines(`N${i + 1}`, letter(`N${i}`, `Question ${i}`));
+  }
+  lines('N70', call('e', 'Edit', { file_path: '/r/deep.ts' }), back('e'), says('ok'), end);
+  for (let i = 69; i >= 0; i--) {
+    message(`r${i}`, `N${i + 1}`, `N${i}`, 'answer', 'ok', { replyTo: `d${i}` });
+    lines(`N${i}`, says('ok'), end);
+  }
+  const deep = (await read({ chatId: 'N0' })).steps.at(-1)!;
+  expect(deep).toMatchObject({ more: true, notes: [expect.stringContaining('left out here')] });
+  const rest = await read({ messageId: deep.id.slice(2), only: true });
+  expect(rest.steps[0]!.id).toBe(deep.id);
+  expect(rest.steps.at(-1)).toMatchObject({ kind: 'file', text: '/r/deep.ts' });
+  const alone = await read({ chatId: 'N70' });
+  expect(alone.steps[0]).toMatchObject({ kind: 'ask', chatId: 'N70' });
+  expect(alone.notes).toEqual([expect.stringContaining('too large to show')]);
+
+  chat('Many');
+  lines('Many', user('Tell it'));
+  for (let i = 0; i < 520; i++) message(`t${i}`, 'Many', 'N0', 'tell', `note ${i}`);
+  lines('Many', says('done'), end);
+  const many = await read({ chatId: 'Many' });
+  expect(many.steps).toHaveLength(501);
+  expect(many.steps[0]!.notes).toEqual([expect.stringContaining('Only the first 500 messages')]);
+});
+
+it('gives a step with long texts cut, and whole when that is asked for', async () => {
+  chat('Lead');
+  const long = 'line of output\n'.repeat(60_000);
+  lines('Lead', user('Go'), ...Array.from({ length: 300 }, (_, i) => [call(`c${i}`, 'Bash', { command: `make ${i}` }), back(`c${i}`, long.slice(0, 9_000))]).flat(), call('w', 'Bash', { command: 'make all' }), back('w', long), says('Made'), end);
+  const { steps } = await read({ chatId: 'Lead' });
+  const all = await detail(steps[0]!.rows);
+  expect(JSON.stringify(all).length).toBeLessThan(1_000_000);
+  expect(all).toMatchObject({ cut: true, answer: 'Made', hidden: expect.any(Number) });
+  expect(all.hidden).toBeGreaterThan(0);
+  const last = steps.find((s) => s.text === 'make all')!;
+  const output = (d: TrailDetail) => d.events.flatMap(({ item }) => (item.type === 'tool_result' ? [item.text] : []))[0]!;
+  const short = await detail(last.rows);
+  expect([short.cut, output(short).length < 5_000]).toEqual([true, true]);
+  expect(output(await detail(last.rows, true))).toBe(long);
+});
+
+it('tells the lines of a session file from its own by where they stand, whatever the clocks say, and messages of one millisecond by what sent them', async () => {
+  // The clock of the file is an hour ahead. The turn was cut there, then the chat went on in the app.
+  chat('Out', { outside: [[1, 3]] });
+  now += 3_600_000;
+  lines('Out', user('There'), call('1', 'Bash', { command: 'npm test' }), back('1'));
+  now -= 3_600_000;
+  const here = lines('Out', user('Here'), says('Yes'), end);
+  expect(drawn(await read({ chatId: 'Out' }))).toEqual(['order Out: Here [done]']);
+  const there = await read({ chatId: 'Out', seq: here - 1 });
+  expect(drawn(there)).toEqual(['order Out: There [stopped]', '  command Out: npm test [done]']);
+  expect(there.steps[0]).toMatchObject({ fromFile: true, notes: ['The app did not see it end.'] });
+
+  // One order ends, and the next begins, in the millisecond in which a message was sent.
+  chat('Lead');
+  chat('Beta');
+  const at = new Date(now).toISOString();
+  const put = (...items: TranscriptItem[]) => items.map((item) => store.appendTranscript('Lead', at, item).seq)[0]!;
+  const one = put(user('One'), call('a', 'mcp__orchestrator__tell', { chat: 'Beta', message: 'From one' }));
+  message('m1', 'Lead', 'Beta', 'tell', 'From one', { at });
+  put(back('a'), end);
+  const two = put(user('Two'), call('b', 'mcp__orchestrator__tell', { chat: 'Beta', message: 'From two' }));
+  message('m2', 'Lead', 'Beta', 'tell', 'From two', { at });
+  put(back('b'), end);
+  expect(drawn(await read({ chatId: 'Lead', seq: one }))).toEqual(['order Lead: One [done]', '  tell Beta: From one [done]']);
+  expect(drawn(await read({ chatId: 'Lead', seq: two }))).toEqual(['order Lead: Two [done]', '  tell Beta: From two [done]']);
+  expect(drawn(await read({ messageId: 'm1' }))[0]).toBe('order Lead: One [done]');
+});
+
+it('gives each run of a started chat to the chat that made that run', async () => {
+  for (const id of ['One', 'Two']) chat(id);
+  chat('Gem', { found: 'command' });
+  for (const by of ['One', 'Two']) {
+    lines(by, user(`Order ${by}`), call('c', 'Bash', { command: 'agy -p "review"' }));
+    const seq = lines('Gem', user('review'));
+    message(`run-Gem-${seq}`, by, 'Gem', 'ask', 'review');
+    lines('Gem', says(`For ${by}`));
+    message(`run-Gem-${seq}-answer`, 'Gem', by, 'answer', `For ${by}`, { replyTo: `run-Gem-${seq}` });
+    lines(by, back('c'), says('ok'), end);
+  }
+  expect(drawn(await read({ chatId: 'Gem' }))).toEqual(['order Two: Order Two [done]', '  started Gem: review [done]']);
+  expect(drawn(await read({ chatId: 'Gem', seq: 1 }))).toEqual(['order One: Order One [done]', '  started Gem: review [done]']);
+});
+
+it('never shows a turn that was cut as finished: interrupted, stopped, at a limit, or cut by the quit of the app', async () => {
+  let h = await startHarness();
+  try {
+    await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work', Gamma: 'Gemini', Boss: 'Claude Work' });
+    for (const name of ['Alpha', 'Beta', 'Gamma', 'Delta']) {
+      h.scripts.set(name, async (_p, ctx) => {
+        ctx.emit({ type: 'item', item: says('I start with the tests.') });
+        await new Promise((r) => setTimeout(r, 60_000).unref());
+        return 'x';
+      });
+    }
+    const [alpha, beta, gamma, boss] = ['Alpha', 'Beta', 'Gamma', 'Boss'].map((n) => h.chat(n).id) as [string, string, string, string];
+    const seen = (chatId: string) => h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.chatId === chatId && e.event.item.type === 'assistant_text'), 'its first words');
+    for (const id of [alpha, beta, gamma]) await h.cmd({ type: 'send', chatId: id, text: 'Big job' });
+    for (const id of [alpha, beta, gamma]) await seen(id);
+    const first = async (chatId: string) => (await h.cmd<Trail>({ type: 'get_trail', of: { chatId } })).steps[0];
+    await h.cmd({ type: 'stop_chat', chatId: beta });
+    expect(await first(beta)).toMatchObject({ state: 'stopped', notes: ['It was stopped before it was done.'] });
+    h.scripts.set('Boss', async (_p, ctx) => {
+      await ctx.call('open_chat', { name: 'Delta', account: 'Claude Work', purpose: 'p', knows: 'x', send_me: 'y', reason: 'r' });
+      await ctx.call('tell', { chat: 'Delta', message: 'Build it' });
+      await seen(h.chat('Delta').id);
+      return (await ctx.call('interrupt', { chat: 'Delta', reason: 'wrong branch' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: boss, text: 'Lead them' });
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Boss' && t.result), 'the interrupt');
+    const told = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: boss } })).steps.find((s) => s.kind === 'tell');
+    expect(told).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+    h.proc('Gamma').breakOff({ type: 'account_limit', resetsAt: null });
+    await h.waitFor(() => h.chat('Gamma').state === 'account_limit', 'the limit');
+    expect(await first(gamma)).toMatchObject({ state: 'waiting' });
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(await first(alpha)).toMatchObject({ state: 'stopped', notes: ['The app quit before it was done.'] });
+    expect(await first(gamma)).toMatchObject({ state: 'stopped', notes: ['It was cut at a limit of its account.'] });
+    // What the user asks then is an order of its own.
+    h.scripts.set('Alpha', () => 'Hello');
+    await h.cmd({ type: 'send', chatId: alpha, text: 'Hi' });
+    await h.waitFor(() => h.turns.some((t) => t.result === 'Hello') && h.chat('Alpha').state !== 'working', 'the next turn');
+    expect(await first(alpha)).toMatchObject({ text: 'Hi', state: 'done' });
+  } finally {
+    await h.close();
+  }
+  chat('Lead');
+  for (const text of ['Interrupted in its terminal.', '"Boss" interrupted this turn: wrong branch']) {
+    lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, end);
+    expect((await read({ chatId: 'Lead' })).steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+  }
 });
 
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {

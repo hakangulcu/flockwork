@@ -81,9 +81,11 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE chat_handoff (chat_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
-  // For the trail of an order (trail.ts): where the turns of a chat begin and end, what a chat sent when, and the answers.
+  // For the trail of an order (trail.ts): where the turns of a chat begin and end, its agents, what it sent when, and the
+  // answers.
   `
   CREATE INDEX IF NOT EXISTS transcript_turns ON transcript (chat_id, seq) WHERE json_extract(item, '$.type') IN ('user_text', 'turn_end');
+  CREATE INDEX IF NOT EXISTS transcript_agents ON transcript (chat_id, json_extract(item, '$.callId'), seq) WHERE json_extract(item, '$.type') = 'subagent';
   CREATE INDEX IF NOT EXISTS messages_from ON messages (json_extract(data, '$.from'), json_extract(data, '$.at'));
   CREATE INDEX IF NOT EXISTS messages_reply ON messages (json_extract(data, '$.replyTo')) WHERE json_extract(data, '$.replyTo') IS NOT NULL;
   `,
@@ -452,10 +454,13 @@ export class Store {
   /* transcript */
 
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
-    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row;
-    const seq = Number(row.s) + 1;
+    const seq = this.lastSeq(chatId) + 1;
     this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
     return { chatId, seq, at, item };
+  }
+
+  lastSeq(chatId: Id): number {
+    return Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
   }
 
   // The chat's newest transcript item, or its newest of one type. The user's shell commands are no part of its turns.

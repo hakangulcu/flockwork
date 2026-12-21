@@ -470,6 +470,9 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   h.scripts.set('Fix the login', () => 'on it');
   await h.cmd({ type: 'send', chatId: id, text: 'go on' });
   await h.waitFor(() => h.turns.find((t) => t.result === 'on it'), 'it goes on in the app');
+  const trail = async (seq?: number) => (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: id, ...(seq ? { seq } : {}) } })).steps.map((s) => [s.text, s.state, !!s.fromFile]);
+  expect((await trail(1))[0]).toEqual(['Fix the login', 'done', true]);
+  expect(await trail()).toEqual([['go on', 'done', false]]);
 });
 
 it('goes on here with a closed chat: the same session, now a chat of the app in a project of the user, and no turn starts by itself', async () => {
@@ -534,6 +537,13 @@ it('goes on in a copy of a chat that is still open, in the task it stands in and
   await h.waitFor(() => replies.length, 'the answer');
   expect(replies[0]).toMatchObject({ isError: false, text: expect.stringContaining('the answer') });
   expect(h.claude.started.find((s) => s.name === 'Beta')!.options).toMatchObject({ resumeSessionId: 's-1', forkSession: true, cwd: below });
+  // The order that goes on in the terminal ends in the copy where the copy began. What it is asked here is another one.
+  const { seq } = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Beta').id, afterSeq: 0 })).find((e) => e.item.type === 'tool_call')!;
+  const there = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Beta').id, seq } })).steps;
+  expect(there.map((s) => [s.kind, s.state])).toEqual([['order', 'stopped'], ['file', 'stopped']]);
+  expect(there[0]).toMatchObject({ text: 'And the tests', fromFile: true });
+  const { steps } = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Beta').id } });
+  expect(steps.map((s) => [s.kind, s.text, !!s.fromFile])).toEqual([['order', 'go', false], ['ask', 'what is it?', false]]);
 });
 
 it('goes on here with a chat that left the map, in the repository it was in, and removes one for good', async () => {

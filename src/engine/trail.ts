@@ -1,4 +1,5 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
+import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import type { Store } from './store.js';
@@ -8,9 +9,62 @@ type Row = Record<string, unknown>;
 const TURNS = "json_extract(item, '$.type') IN ('user_text', 'turn_end')";
 const SENT = "json_extract(data, '$.from')";
 const AT = "json_extract(data, '$.at')";
+const SLICE_MS = 12; // of work before the engine may do something else
+const READ_CHARS = 1_000_000; // of lines read at once
+const PAGE = 100;
+const PAGES = 400;
+const KEPT_CHARS = 24_000_000; // of all pages kept
+const LONG = 600; // what a trail needs of a long text
 
-function sourceOf({ db }: Store, chat: (id: Id) => Chat | undefined): TrailSource {
-  const event = (chatId: Id) => (r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
+const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
+
+// A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
+function slim(e: TranscriptEvent): TranscriptEvent {
+  const { item } = e;
+  if (item.type === 'tool_result') return { ...e, item: { ...item, text: item.text.slice(0, LONG), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
+  if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input) } };
+  return item.type === 'thinking' || item.type === 'subagent' ? { ...e, item: { ...item, text: '' } } : e;
+}
+// The length stays in it: two commands that begin alike are not the same one.
+function short(value: unknown): unknown {
+  if (typeof value === 'string') return value.length > 2 * LONG ? `${value.slice(0, 2 * LONG)}… (${value.length})` : value;
+  if (Array.isArray(value)) return value.map(short);
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v)])) : value;
+}
+
+// Lines of a transcript never change: those that a trail read stay here for the next look at it, until others need the room.
+class Pages {
+  private readonly kept = new Map<string, { rows: TranscriptEvent[]; chars: number }>();
+  private chars = 0;
+
+  // The lines of one page that are there, from `from` on; fewer when they are long.
+  read(chatId: Id, page: number, from: number, load: (from: number, to: number) => { rows: TranscriptEvent[]; chars: number }): TranscriptEvent[] {
+    const key = `${chatId} ${page}`;
+    const [first, last] = [page * PAGE + 1, (page + 1) * PAGE];
+    const has = this.kept.get(key) ?? { rows: [], chars: 0 };
+    this.kept.delete(key);
+    this.kept.set(key, has);
+    while (has.rows.length < PAGE && first + has.rows.length <= from) {
+      const more = load(first + has.rows.length, last);
+      if (!more.rows.length) break;
+      has.rows.push(...more.rows);
+      has.chars += more.chars;
+      this.chars += more.chars;
+    }
+    for (const [k, p] of this.kept) {
+      if ((this.kept.size <= PAGES && this.chars <= KEPT_CHARS) || k === key) break;
+      this.kept.delete(k);
+      this.chars -= p.chars;
+    }
+    return has.rows.slice(from - first);
+  }
+}
+const pagesOf = new WeakMap<Store, Pages>();
+
+function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource {
+  const { db } = store;
+  let pages = pagesOf.get(store);
+  if (!pages) pagesOf.set(store, (pages = new Pages()));
   const message = (r: Row | undefined): Message | undefined => r && (JSON.parse(String(r.data)) as Message);
   const end = (n: number) => Math.min(n, Number.MAX_SAFE_INTEGER);
   const rows = db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? ORDER BY seq LIMIT ?');
@@ -18,10 +72,25 @@ function sourceOf({ db }: Store, chat: (id: Id) => Chat | undefined): TrailSourc
   const before = db.prepare(`SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq <= ? AND ${TURNS} ORDER BY seq DESC LIMIT 1`);
   const markAt = db.prepare(`SELECT seq FROM transcript WHERE chat_id = ? AND ${TURNS} AND at <= ? ORDER BY seq DESC LIMIT 1`);
   const first = db.prepare('SELECT seq, at FROM transcript WHERE chat_id = ? ORDER BY seq LIMIT 1');
+  const lastAt = db.prepare('SELECT seq FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? AND at <= ? ORDER BY seq DESC LIMIT 1');
+  const startOf = db.prepare("SELECT seq FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = 'subagent' AND json_extract(item, '$.callId') = ? AND seq <= ? AND json_extract(item, '$.status') = 'started' ORDER BY seq DESC LIMIT 1");
   const byId = db.prepare('SELECT data FROM messages WHERE id = ?');
   const reply = db.prepare("SELECT data FROM messages WHERE json_extract(data, '$.replyTo') = ? AND kind = 'answer' ORDER BY seq LIMIT 1");
-  const sent = (order: string) => db.prepare(`SELECT data FROM messages WHERE ${SENT} = ? AND ${AT} >= ? AND ${AT} <= ? ORDER BY ${AT} ${order} LIMIT ?`);
+  const sent = (order: string) => db.prepare(`SELECT data FROM messages WHERE ${SENT} = ? AND ${AT} >= ? AND ${AT} <= ? ORDER BY ${AT} ${order}, seq ${order} LIMIT ?`);
   const [oldest, newest] = [sent('ASC'), sent('DESC')];
+  // Stops early behind long lines.
+  const load = (chatId: Id, from: number, to: number, limit: number, make: (e: TranscriptEvent) => TranscriptEvent) => {
+    const out = { rows: [] as TranscriptEvent[], chars: 0 };
+    let read = 0;
+    for (const r of rows.iterate(chatId, from, end(to), limit) as Iterable<Row>) {
+      const e = make(parse(chatId, r));
+      out.rows.push(e);
+      read += String(r.item).length;
+      out.chars += e.item.type === 'tool_result' ? e.item.text.length + 300 : Math.min(String(r.item).length, 20_000);
+      if (read > READ_CHARS) break;
+    }
+    return out;
+  };
   return {
     chat,
     message: (id) => message(byId.get(id)),
@@ -30,21 +99,37 @@ function sourceOf({ db }: Store, chat: (id: Id) => Chat | undefined): TrailSourc
       const list = (fromEnd ? newest : oldest).all(id, from ?? '', to ?? '9', limit).map((r) => message(r)!);
       return fromEnd ? list.reverse() : list;
     },
-    rows: (id, from, to, limit) => rows.all(id, from, end(to), limit).map(event(id)),
-    marks: (id, from, limit) => marks.all(id, from, limit).map(event(id)),
+    rows: (id, from, to, limit) => {
+      const at = Math.max(1, from);
+      if (at > to) return [];
+      const got = pages.read(id, Math.floor((at - 1) / PAGE), at, (a, b) => load(id, a, b, PAGE, slim));
+      return got.slice(0, Math.min(limit, to - at + 1));
+    },
+    full: (id, from, to, limit) => load(id, from, to, limit, (e) => e).rows,
+    marks: (id, from, limit) => marks.all(id, from, limit).map((r) => parse(id, r)),
     markBefore: (id, seq) => {
       const r = before.get(id, end(seq));
-      return r && event(id)(r);
+      return r && parse(id, r);
     },
     seqAt: (id, at) => {
       const start = first.get(id);
       return Number(markAt.get(id, at)?.seq ?? (start && String(start.at) <= at ? start.seq : 0));
     },
+    lastAt: (id, at, from, to) => Number(lastAt.get(id, from, end(to), at)?.seq ?? 0),
+    startOf: (id, callId, seq) => Number(startOf.get(id, callId, end(seq))?.seq ?? 0),
   };
 }
 
-// chat: any chat that the app has or had. The user sees all of their own; no chat ever gets a trail.
-export function readTrail(store: Store, chat: (id: Id) => Chat | undefined, of: TrailOf, rows?: TrailRows): Trail | TrailDetail {
+// chat: any chat that the app has or had. The user sees all of their own; no chat ever gets a trail. A large one is made in
+// short stretches: the engine serves the chats in between.
+export async function readTrail(store: Store, chat: (id: Id) => Chat | undefined, of: TrailOf, rows?: TrailRows, whole = false): Promise<Trail | TrailDetail> {
   const source = sourceOf(store, chat);
-  return rows ? trailDetail(source, rows) : buildTrail(source, of);
+  const work: Generator<undefined, Trail | TrailDetail> = rows ? trailDetail(source, rows, whole) : buildTrail(source, of);
+  for (let since = performance.now(); ; ) {
+    const r = work.next();
+    if (r.done) return r.value;
+    if (performance.now() - since < SLICE_MS) continue;
+    await breath();
+    since = performance.now();
+  }
 }

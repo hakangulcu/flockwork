@@ -235,7 +235,7 @@ it('a permission request and a question can be answered on the map and on the sc
   const there = await open('permission_request', 2);
   await keys('y');
   await answered('allowed: null');
-  expect((await items()).filter(({ item }) => item.type === 'permission_closed')).toMatchObject([{ item: { requestId: there } }]);
+  expect((await items()).filter(({ item }) => item.type === 'permission_closed')).toMatchObject([{ item: { allow: false } }, { item: { requestId: there } }]);
   await send('ASK cat');
   await open('permission_request', 3);
   await keys('\x1b');
