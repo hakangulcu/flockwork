@@ -829,6 +829,7 @@ export interface OtherChatsRuleState {
   // user_rule: the file has the user's own "## My other chats" heading; unreadable: left as it is (see message)
   status: 'own' | 'from_primary' | 'user_rule' | 'unreadable';
   file: string; // the file that is written, symlinks followed (with ~ where under home)
+  mainFile?: boolean; // secondary only: ~/.claude/CLAUDE.md is there, so "Settings and rules" links this CLAUDE.md to it
   message?: string;
 }
 
