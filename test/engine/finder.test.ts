@@ -880,6 +880,63 @@ it('keeps a Gemini chat under the first chat that called it, also one of the app
   expect(chats()).toHaveLength(2);
 });
 
+it('names a Gemini chat that a script runs in a temporary folder by the first line of its prompt, and one in a real folder by that', async () => {
+  const dir = repo('code/app');
+  session('s-c', dir, 'Caller');
+  const caller = await open('s-c', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => h.chat('Caller'), 'the caller');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const prompt = (line: string) => ({ type: 'USER_INPUT', content: `<USER_REQUEST>\n${line}\n\nRead all of it first, then say in ten lines or fewer what is wrong with it.\n</USER_REQUEST>` });
+  const nameOf = async (id: string, cwd: string, line: string) => {
+    agyLogOf(id, prompt(line), { type: 'PLANNER_RESPONSE', content: 'ok' });
+    const over = agy(caller.pid, { sessionId: id, cwd });
+    await h.waitFor(() => chats().some((c) => c.sessionId === id), 'the chat');
+    over();
+    return chats().find((c) => c.sessionId === id)!.name;
+  };
+  expect(await nameOf(GEMINI, temp, '/plan Check the login')).toBe('Check the login');
+  expect(await nameOf(GEMINI.replace(/a/g, 'b'), temp, 'Check the layout of the settings page against the new design')).toBe('Check the layout of the settings page against…');
+  expect(await nameOf(GEMINI.replace(/a/g, 'c'), folder('code/side'), 'Check the login')).toBe('side');
+  fs.rmSync(temp, { recursive: true });
+});
+
+it('knows how large the context of a chat is from what chats of the app said of its model, also after a restart, and not when it holds more', async () => {
+  const dir = repo('code/app');
+  const used = (sid: string, uuid: string, tokens: number) => write(fileOf(sid, dir, '.claude-personal'), { type: 'assistant', uuid, message: { model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: tokens }, content: [{ type: 'text', text: 'ok' }] } });
+  for (const [sid, title, tokens] of [['s-1', 'Small', 50_000], ['s-2', 'Large', 306_221]] as const) {
+    write(fileOf(sid, dir, '.claude-personal'), said(dir, `${sid}-u`, title));
+    used(sid, `${sid}-a`, tokens);
+    await open(sid, dir);
+  }
+  await start();
+  await h.waitFor(() => chats().length === 2, 'the chats');
+  await h.setup({ Alpha: 'Claude Work' });
+  const says = async (contextWindow: number) => {
+    h.claude.turnUsage = { contextWindow };
+    await h.cmd({ type: 'send', chatId: h.chat('Alpha').id, text: 'go' });
+    await h.waitFor(() => h.chat('Alpha').contextWindow === contextWindow && h.chat('Alpha').state !== 'working', 'its turn');
+  };
+  const sizes = () => ['Small', 'Large'].map((n) => h.chat(n).contextWindow);
+  await says(200_000);
+  expect(sizes()).toEqual([200_000, null]);
+  // It holds less now, but its context is as large as before.
+  used('s-2', 'less', 4_000);
+  await h.waitFor(() => h.chat('Large').contextTokens === 4_000, 'the next usage');
+  expect(sizes()).toEqual([200_000, null]);
+
+  await h.close(true);
+  await start();
+  write(fileOf('s-3', dir, '.claude-personal'), said(dir, 's-3-u', 'New'));
+  used('s-3', 's-3-a', 10_000);
+  await open('s-3', dir);
+  await h.waitFor(() => h.chat('New'), 'the new chat');
+  expect([...sizes(), h.chat('New').contextWindow]).toEqual([200_000, null, 200_000]);
+  await says(1_000_000);
+  expect(sizes()).toEqual([1_000_000, 1_000_000]);
+});
+
 it('adds a chat that only a command names under its caller, and says so when it is not sure', async () => {
   const dir = repo('code/app');
   session('s-c', dir, 'Caller');

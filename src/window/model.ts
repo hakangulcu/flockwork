@@ -708,6 +708,11 @@ export class Model {
   ctxPct(c: Chat): number | null {
     return c.contextTokens != null && c.contextWindow ? Math.min(100, Math.round((c.contextTokens / c.contextWindow) * 100)) : null;
   }
+  // How full its context is, or how much it holds while nobody knows how large that is.
+  ctxText(c: Chat): string | null {
+    const pct = this.ctxPct(c);
+    return pct !== null ? `${pct}% context` : c.contextTokens ? `${tok(c.contextTokens)} in context` : null;
+  }
   // warm: the prompt cache still holds, so the next message is cheap.
   heat(c: Chat): 'warm' | 'cold' | null {
     if (!c.warmUntil || this.account(c.accountId).provider !== 'claude') return null;
