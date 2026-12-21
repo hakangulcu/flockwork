@@ -272,7 +272,7 @@ export interface ClaudeParseState {
 
 export interface ClaudeParseResult {
   entries: ImportedTranscriptEntry[];
-  unreadable: { at: string; line: UnreadableLine }[]; // at: the time of the lines around it
+  unreadable: { at: string; n: number; line: UnreadableLine }[]; // at: the time of the lines around it; n: which of the lines
   userPrompts: string[];
   model: string | null;
   costUsd: number | null;
@@ -289,13 +289,13 @@ export function parseClaudeLines(
   mode: 'append' | 'replace',
   agentOf: string | null = null, // the lines are of the subagent that this call started
 ): ClaudeParseResult {
-  const parsed: { m: Json | null; key: string }[] = []; // null: not JSON
-  for (const raw of lines) {
+  const parsed: { m: Json | null; key: string; n: number }[] = []; // null: not JSON
+  for (const [n, raw] of lines.entries()) {
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const m = parse(trimmed);
     if (!m && !trimmed.trim()) continue;
     const key = typeof m?.uuid === 'string' && m.uuid ? `u:${m.uuid}` : `h:${lineHash(trimmed)}`;
-    parsed.push({ m, key });
+    parsed.push({ m, key, n });
   }
 
   const seenSet = new Set(initial.seenKeys);
@@ -325,7 +325,7 @@ export function parseClaudeLines(
   let lastTurnAt: string | null = null;
 
   for (let i = 0; i < parsed.length; i++) {
-    const { m, key } = parsed[i]!;
+    const { m, key, n } = parsed[i]!;
     let fresh = false;
     try {
       if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
@@ -336,7 +336,7 @@ export function parseClaudeLines(
         addedKeys.push(key);
       }
       if (!m) {
-        if (emit) unreadable.push({ at: lastAt, line: NOT_JSON });
+        if (emit) unreadable.push({ at: lastAt, n, line: NOT_JSON });
         continue;
       }
 
@@ -359,7 +359,7 @@ export function parseClaudeLines(
           calls.length = 0;
           step = null;
           lastTurnAt = at;
-          for (const line of turn.ends()) if (emit) unreadable.push({ at, line });
+          for (const line of turn.ends()) if (emit) unreadable.push({ at, n, line });
         }
         continue;
       }
@@ -496,7 +496,7 @@ export function parseClaudeLines(
       }
     } catch (error) {
       // The lines after it still count.
-      if (fresh) unreadable.push({ at: lastAt, line: failedOn(m?.type, error) });
+      if (fresh) unreadable.push({ at: lastAt, n, line: failedOn(m?.type, error) });
     }
   }
 

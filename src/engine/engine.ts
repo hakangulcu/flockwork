@@ -700,6 +700,7 @@ export class Engine {
           const proc = r.proc!;
           this.letGo(chat, r);
           r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+          this.saveChat(chat);
         },
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
@@ -2605,6 +2606,8 @@ export class Engine {
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    // It had not begun: nothing would say any more that it has.
+    if (chat.state === 'starting') chat.state = chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     r.aside = false;
     if (chat.step?.text.startsWith('Waiting for ')) this.showStep(chat, null);
     this.releaseLocalSlot(chat.id);

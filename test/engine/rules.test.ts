@@ -1212,6 +1212,27 @@ describe('existing chats', () => {
     expect(logged.join('\n')).not.toContain('secret');
   });
 
+  it('says it too when all that a terminal adds to a chat of the app cannot be read, and does not count what its own CLI wrote', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    await h.setup({ Own: 'Claude Work' });
+    const file = path.join(h.dataDir, 'own.jsonl');
+    fs.writeFileSync(file, '');
+    h.claude.onSessionFile = () => file;
+    await h.cmd({ type: 'send', chatId: h.chat('Own').id, text: 'go' });
+    await h.waitFor(() => h.chat('Own').state === 'finished_unread', 'its turn');
+    const notes = async () => (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Own').id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'note' && item.text!.includes('could not read') ? [item.text] : []));
+
+    // Its own CLI still runs, and wrote one more line when the session opens in a terminal.
+    fs.appendFileSync(file, 'cut by its own CLI\n');
+    h.claude.existing = [{ accountId: h.account('Claude Work').id, sessionId: h.chat('Own').sessionId!, cwd: h.repo, title: 'Own', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true }];
+    await h.waitFor(() => h.chat('Own').openElsewhere && !h.chat('Own').runs, 'open in the terminal');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await notes()).toEqual([]);
+    fs.appendFileSync(file, 'a new form\n');
+    for (const end = Date.now() + 5_000; !(await notes()).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    expect(await notes()).toEqual([expect.stringContaining('Its terminal window shows everything.')]);
+  });
+
   it('offers a Gemini chat that an outside chat called, adds it with one click, and not again after a no', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});
