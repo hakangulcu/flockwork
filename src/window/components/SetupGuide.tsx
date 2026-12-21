@@ -66,7 +66,9 @@ function initialChoicesForAccount(a: Account, model: Model): AccountSharingChoic
     sessions: !separate && isSecondary && a.provider === 'claude' ? (s ? s.sessions.on : false) : false,
     separate,
     ...(isLocal ? {} : { handover: !separate && appHandoverIncludes(model, a.id) }),
-    ...(a.provider === 'claude' ? { otherChats: s?.otherChats?.on === true } : {}),
+    // A CLAUDE.md that comes from the main folder is ticked there, not here: off here, so a block that comes back when
+    // the link goes is taken out unless the user ticks it.
+    ...(a.provider === 'claude' ? { otherChats: s?.otherChats?.status !== 'from_primary' && s?.otherChats?.on === true } : {}),
   };
 }
 
@@ -86,7 +88,8 @@ function OtherChatsOption({
   onChange(on: boolean): void;
   strong: boolean;
 }) {
-  const fromPrimary = state?.status === 'from_primary' || (isSecondary && settingsOn);
+  // As the engine plans it: linked to the main CLAUDE.md now, or about to be (Settings and rules ticked, and it is there).
+  const fromPrimary = state?.status === 'from_primary' || (isSecondary && settingsOn && state?.mainFile === true);
   const blocked = fromPrimary || state?.status === 'user_rule' || state?.status === 'unreadable';
   const file = state?.file ?? 'CLAUDE.md';
   const title = 'Terminal Claude chats work for each other';
@@ -102,7 +105,7 @@ function OtherChatsOption({
             : state?.status === 'unreadable'
               ? `${state.message ?? `Cannot read ${file}.`} Left as it is.`
               : state?.status === 'user_rule'
-                ? `${file} already has a "## My other chats" heading, so nothing is written.`
+                ? `${file} already has a "My other chats" heading, so nothing is written.`
                 : `Adds a marked "My other chats" rule to ${file}: a terminal Claude chat does read-only work another of your chats asks for, without asking you, and still asks you for anything else. Unticking removes exactly that block. Terminal chats that are already open read it only after they restart.`}
         </small>
         {!blocked && (

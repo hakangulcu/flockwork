@@ -1,15 +1,29 @@
 // Reads, adds and removes the app's marked "My other chats" block in a Claude account's CLAUDE.md.
-// Never touches a line outside the markers, and writes nothing when the user wrote their own "## My other chats".
+// Never touches a line outside the markers, and writes nothing when the user wrote their own "My other chats" heading.
 
 import fs from 'node:fs';
-import { OTHER_CHATS_END, OTHER_CHATS_RULE_BLOCK } from '../shared/other-chats-rule.js';
+import { OTHER_CHATS_END, OTHER_CHATS_RULE_BLOCK, OTHER_CHATS_START } from '../shared/other-chats-rule.js';
 
 // The start marker without its note, so a later wording of the note is still found.
 const START_PREFIX = '<!-- orchestrator:other-chats';
-const USER_HEADING = /^##[ \t]+My other chats[ \t]*$/m;
+// A file that did not end with a newline gets the block after "\n\n", and this start marker, so turning it off takes
+// both newlines out again and the file is as it was, byte for byte.
+const NO_NEWLINE_PREFIX = '<!-- orchestrator:other-chats no-newline-before';
+const NO_NEWLINE_BLOCK = OTHER_CHATS_RULE_BLOCK.replace(OTHER_CHATS_START, OTHER_CHATS_START.replace(START_PREFIX, NO_NEWLINE_PREFIX));
+// The user's own rule: a heading of any level, in any case.
+const USER_HEADING = /^#+[ \t]+my other chats[ \t]*\r?$/im;
+
+// The text that goes in the file: the block as shown, or with the marker that says no newline came before it.
+export function ruleBlockText(noNewlineBefore: boolean): string {
+  return noNewlineBefore ? NO_NEWLINE_BLOCK : OTHER_CHATS_RULE_BLOCK;
+}
 
 export type RuleText =
-  | { ok: true; block: { start: number; end: number; current: boolean } | null; userRule: boolean }
+  | {
+      ok: true;
+      block: { start: number; end: number; current: boolean; noNewlineBefore: boolean } | null;
+      userRule: boolean;
+    }
   | { ok: false };
 
 // Where the app's block is ([start, end) covers its lines and their last newline), and whether the user has their own rule.
@@ -23,26 +37,27 @@ export function readRuleText(content: string): RuleText {
   if (s > 0 && content[s - 1] !== '\n') return { ok: false };
   let end = e + OTHER_CHATS_END.length;
   if (content[end] === '\n') end++;
+  const noNewlineBefore = content.startsWith(NO_NEWLINE_PREFIX, s);
   const outside = content.slice(0, s) + content.slice(end);
   return {
     ok: true,
-    block: { start: s, end, current: content.slice(s, end) === OTHER_CHATS_RULE_BLOCK },
+    block: { start: s, end, current: content.slice(s, end) === ruleBlockText(noNewlineBefore), noNewlineBefore },
     userRule: USER_HEADING.test(outside),
   };
 }
 
 // The block goes at the end, after one blank line.
 export function withRule(content: string, text: RuleText & { ok: true }): string {
-  if (text.block) return content.slice(0, text.block.start) + OTHER_CHATS_RULE_BLOCK + content.slice(text.block.end);
+  if (text.block) return content.slice(0, text.block.start) + ruleBlockText(text.block.noNewlineBefore) + content.slice(text.block.end);
   if (content === '') return OTHER_CHATS_RULE_BLOCK;
-  return content + (content.endsWith('\n') ? '\n' : '\n\n') + OTHER_CHATS_RULE_BLOCK;
+  return content.endsWith('\n') ? `${content}\n${OTHER_CHATS_RULE_BLOCK}` : `${content}\n\n${NO_NEWLINE_BLOCK}`;
 }
 
-// Takes out the block and the one blank line withRule put before it.
+// Takes out the block and the newlines withRule put before it.
 export function withoutRule(content: string, text: RuleText & { ok: true }): string {
   if (!text.block) return content;
   let start = text.block.start;
-  if (start >= 2 && content[start - 1] === '\n' && content[start - 2] === '\n') start--;
+  if (start >= 2 && content[start - 1] === '\n' && content[start - 2] === '\n') start -= text.block.noNewlineBefore ? 2 : 1;
   return content.slice(0, start) + content.slice(text.block.end);
 }
 

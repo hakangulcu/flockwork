@@ -722,6 +722,15 @@ describe('"My other chats" rule in a Claude account\'s CLAUDE.md', () => {
     expect(fs.readFileSync(md, 'utf8')).toBe(mine + after);
     expect(inspectAccountSharing(main, home, undefined, null).otherChats?.on).toBe(false);
 
+    // A file without a final newline, and one with Windows line ends, come back byte for byte too.
+    for (const original of ['abc', 'a\r\nb', 'a\r\nb\r\n']) {
+      fs.writeFileSync(md, original);
+      expect(applySharing(planSharing(main, choices(true), home), home).ok).toBe(true);
+      expect(planSharing(main, choices(true), home).ops).toEqual([]);
+      expect(applySharing(planSharing(main, choices(false), home), home).ok).toBe(true);
+      expect(fs.readFileSync(md, 'utf8')).toBe(original);
+    }
+
     const store = recordAccountConsent(emptyConsentStore(), main, home, choices(true), true, '2026-12-21T10:00:00Z');
     const record = Object.values(parseSharingConsent(serializeSharingConsent(store)).accounts)[0]!;
     expect(record.choices.otherChats).toBe(true);
@@ -764,5 +773,57 @@ describe('"My other chats" rule in a Claude account\'s CLAUDE.md', () => {
     expect(applySharing(ownPlan, home).ok).toBe(true);
     expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe(own);
     expect(inspectAccountSharing(main, home, undefined, null).otherChats?.status).toBe('user_rule');
+  });
+
+  it('does not bring back a rule that was turned off while CLAUDE.md was linked to the main one', () => {
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Main\n');
+    const work = path.join(home, '.claude-work');
+    fs.mkdirSync(work, { recursive: true });
+    const md = path.join(work, 'CLAUDE.md');
+    fs.writeFileSync(md, '# Work\n');
+    const acc = { id: 'c-work', name: 'Work', provider: 'claude' as const, configDir: work };
+
+    expect(applySharing(planSharing(acc, choices(true), home), home).ok).toBe(true);
+    expect(fs.readFileSync(md, 'utf8')).toContain(OTHER_CHATS_RULE_BLOCK);
+    // Off, and linked to ~/.claude/CLAUDE.md in the same Apply: the copy set aside loses the block.
+    expect(applySharing(planSharing(acc, choices(false, true), home), home).ok).toBe(true);
+    expect(fs.lstatSync(md).isSymbolicLink()).toBe(true);
+    // The link goes again: the file that comes back has no block.
+    expect(applySharing(planSharing(acc, choices(false, false), home), home).ok).toBe(true);
+    expect(fs.readFileSync(md, 'utf8')).toBe('# Work\n');
+    expect(inspectAccountSharing(acc, home, undefined, null).otherChats).toMatchObject({ on: false, status: 'own' });
+  });
+
+  it('undoes the whole Apply when the rule cannot be written, and leaves a file with only a start marker alone', () => {
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}\n');
+    const kitDir = path.join(home, 'kit');
+    fs.mkdirSync(kitDir);
+    fs.writeFileSync(path.join(kitDir, 'CLAUDE.md'), '# Kit\n');
+    const work = path.join(home, '.claude-work');
+    fs.mkdirSync(work);
+    fs.symlinkSync(path.join(kitDir, 'CLAUDE.md'), path.join(work, 'CLAUDE.md'));
+    const acc = { id: 'c-work', name: 'Work', provider: 'claude' as const, configDir: work };
+    const before = snapshotTree(home);
+
+    fs.chmodSync(kitDir, 0o555); // the temp file for the write cannot be made next to the target
+    try {
+      const plan = planSharing(acc, choices(true, true), home);
+      expect(plan.ops.map((o) => o.kind)).toEqual(['link', 'rule_block']);
+      expect(() => applySharing(plan, home)).toThrow();
+    } finally {
+      fs.chmodSync(kitDir, 0o755);
+    }
+    expect(snapshotTree(home)).toEqual(before);
+
+    const halfMarked = '# Kit\n<!-- orchestrator:other-chats (added by Orchestrator; turn it off in its Setup) -->\n## My other chats\n';
+    fs.writeFileSync(path.join(kitDir, 'CLAUDE.md'), halfMarked);
+    expect(planSharing(acc, choices(true), home).ops).toEqual([]);
+    expect(planSharing(acc, choices(false), home).ops).toEqual([]);
+    expect(applySharing(planSharing(acc, choices(true), home), home).ok).toBe(true);
+    expect(fs.readFileSync(path.join(kitDir, 'CLAUDE.md'), 'utf8')).toBe(halfMarked);
   });
 });
