@@ -3,9 +3,12 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
+import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
+import { setWidths } from '../../shared/widths';
 import { Model } from '../model';
+import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
 import { PermissionCard, type Run } from './chat';
 
@@ -29,7 +32,6 @@ export function NoScreen({ model, c }: { model: Model; c: Chat }) {
   return why && <div className="ro live">{why}</div>;
 }
 
-const FONT = 13;
 const HINT_MS = 400;
 
 // A Gemini chat that ran outside while it is on show here may be one of many background runs of a script: a CLI of the app
@@ -40,14 +42,24 @@ export function useFollowed(model: Model, c: Chat): boolean {
   return followed.current === c.id && model.account(c.accountId).provider === 'gemini';
 }
 
-// Dark in both themes, as the CLI's colours are made for it.
-const THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
-
 // What a Mac terminal sends for these, which xterm leaves to the app.
 function macKey(e: KeyboardEvent): string | null {
   if (e.metaKey && !e.ctrlKey && !e.altKey) return { ArrowLeft: '\x01', ArrowRight: '\x05', Backspace: '\x15' }[e.key] ?? null;
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) return { ArrowLeft: '\x1bb', ArrowRight: '\x1bf' }[e.key] ?? null; // a word back, a word on
   return e.key === 'Enter' && e.shiftKey ? '\x1b\r' : null; // a new line
 }
+
+// Cmd with +, - and 0: the size of the signs, on every screen. Null: another key.
+function sizeKey(e: KeyboardEvent): number | null {
+  if (!e.metaKey || e.ctrlKey || e.altKey) return null;
+  const { size } = lookNow();
+  if (e.key === '+' || e.key === '=') return size + 1;
+  if (e.key === '-') return size - 1;
+  return e.key === '0' ? USUAL.size : null;
+}
+
+// As a Mac terminal writes the path of a file that is dropped on it.
+const typedPath = (path: string): string => path.replace(/[^\p{L}\p{N}\p{M}_@%+=:,./~-]/gu, '\\$&');
 
 const BUSY = ['stopped', 'crashed', 'account_limit']; // the user, or a limit, ended it: it starts again only with a click or a message
 
@@ -73,6 +85,7 @@ export function Screen(props: {
   // The app's own requests: the CLI's are on its screen.
   const asks = model.infoOf(c).open.filter((o) => OWN_REQUESTS.includes(o.tool));
   const cli = model.account(c.accountId).provider === 'gemini' ? 'Antigravity' : 'Claude';
+  const { theme } = useLook();
   return (
     <>
       {asks.map((o) => (
@@ -92,7 +105,7 @@ export function Screen(props: {
       {c.runs === 'screen' ? (
         <Live c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
-        <div className="screen">
+        <div className="screen" data-look={theme}>
           <p>Starting {cli}…</p>
         </div>
       ) : (
@@ -114,25 +127,29 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
   const [other, setOther] = useState(false); // drawn for the size of another view
+  const { theme } = useLook();
   useEffect(() => {
     const el = box.current!;
+    const own = getComputedStyle(el).getPropertyValue('--mono');
+    let look = lookNow();
+    const drawnAs = () => ({ fontFamily: fontOf(look, own), fontSize: look.size, theme: THEMES[look.theme], minimumContrastRatio: CONTRAST[look.theme] });
     const term = new Xterm({
-      fontFamily: getComputedStyle(el).getPropertyValue('--mono'),
-      fontSize: FONT,
+      ...drawnAs(),
       scrollback: 5_000,
-      theme: THEME,
+      allowProposedApi: true, // for the widths
       macOptionClickForcesSelection: true, // Option and drag marks text while the CLI has the mouse
       linkHandler: { activate: () => {} }, // nothing on the screen opens anything
     });
+    setWidths(term);
     const send = (body: Parameters<Run>[0]) => void run(body, false).catch(() => {});
     let wish = { cols: 0, rows: 0 }; // what there is room for here; the engine says what the CLI draws at
-    let cell = { width: 0, height: 0 }; // of one sign at FONT
+    let cell = { width: 0, height: 0 }; // of one sign at the chosen size
     let replaying = 0;
     let hint: ReturnType<typeof setTimeout> | undefined;
     const fit = (focus = false) => {
       const shown = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!shown?.width || !shown.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
-      if (term.options.fontSize === FONT) cell = { width: shown.width / term.cols, height: shown.height / term.rows };
+      if (term.options.fontSize === look.size) cell = { width: shown.width / term.cols, height: shown.height / term.rows };
       const [width, height] = [el.clientWidth - 24, el.clientHeight - 12];
       const cols = Math.max(20, Math.floor(width / cell.width));
       const rows = Math.max(5, Math.floor(height / cell.height));
@@ -142,13 +159,25 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       }
       // Drawn for a larger view: smaller signs, so that all of it shows. What still does not fit is cut off.
       const scale = Math.min(1, width / (term.cols * cell.width), height / (term.rows * cell.height));
-      const font = Math.max(4, Math.floor(FONT * scale * 2) / 2);
+      const font = Math.max(4, Math.floor(look.size * scale * 2) / 2);
       if (font !== term.options.fontSize) term.options.fontSize = font;
       clearTimeout(hint);
       hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
     };
     type.current = (data) => send({ type: 'type_screen', chatId: c.id, data });
+    const offLook = onLook(() => {
+      look = lookNow();
+      term.options = drawnAs();
+      if (!replaying) fit();
+    });
     term.attachCustomKeyEventHandler((e) => {
+      if (e.isComposing) return true; // the input method's
+      const size = sizeKey(e);
+      if (size !== null) {
+        e.preventDefault();
+        if (e.type === 'keydown') setLook({ size });
+        return false;
+      }
       const data = macKey(e);
       if (!data) return true;
       e.preventDefault();
@@ -181,19 +210,42 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
         fit();
       });
     });
-    term.onData((data) => replaying || type.current(data));
+    term.onData((data) => {
+      // While the picture so far is drawn, what the terminal itself says is no answer to anything; what the user types is.
+      const keys = replaying ? [...keysOf(data)].flatMap((k) => (k.typed ? [k.key] : [])).join('') : data;
+      if (keys) type.current(keys);
+    });
     term.onBinary((data) => replaying || type.current(data));
     // The app's own shortcuts do not see the keys that go to the CLI.
     const keys = (e: KeyboardEvent) => e.stopPropagation();
     el.addEventListener('keydown', keys);
+    const insert = (text: string) => term.paste(text.replaceAll('\x1b', '')); // no text can end its own paste
     // An image has no text to paste: Ctrl+V makes the CLI take it from the clipboard itself.
     const paste = (e: ClipboardEvent) => {
-      if (e.clipboardData?.getData('text/plain') || !e.clipboardData?.files.length) return;
+      const text = e.clipboardData?.getData('text/plain');
+      if (!text && !e.clipboardData?.files.length) return;
       e.preventDefault();
       e.stopPropagation();
-      type.current('\x16');
+      if (text) insert(text);
+      else type.current('\x16');
     };
     el.addEventListener('paste', paste, true);
+    // A file that is dropped here: its path, as in a terminal.
+    const over = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    };
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.files.length) return;
+      e.preventDefault();
+      const paths = [...e.dataTransfer.files].flatMap((f) => window.orchestrator?.pathOf(f) || []);
+      if (paths.length) insert(paths.map((p) => `${typedPath(p)} `).join(''));
+      term.focus();
+      fit(true);
+    };
+    el.addEventListener('dragover', over);
+    el.addEventListener('drop', drop);
     // The user turned to it: a click here, or back to the app while the cursor was here. Not that it opened with the cursor.
     const turned = () => fit(true);
     const back = () => el.contains(document.activeElement) && turned();
@@ -209,11 +261,14 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     term.focus();
     return () => {
       off();
+      offLook();
       clearTimeout(timer);
       clearTimeout(hint);
       seen.disconnect();
       el.removeEventListener('keydown', keys);
       el.removeEventListener('paste', paste, true);
+      el.removeEventListener('dragover', over);
+      el.removeEventListener('drop', drop);
       el.removeEventListener('pointerdown', turned);
       window.removeEventListener('focus', back);
       term.dispose();
@@ -228,7 +283,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
   }, [draft, onDrafted]);
   return (
     <div className="screen-box">
-      <div className="screen" ref={box} />
+      <div className="screen" data-look={theme} ref={box} />
       {other && (
         <div className="screen-hint" role="status">
           Shown at the size of your terminal window. Click the screen to use it at this size.

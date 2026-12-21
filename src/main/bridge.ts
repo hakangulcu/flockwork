@@ -28,6 +28,18 @@ export interface OrchCommand {
 }
 export type OrchAction = 'look' | 'install' | 'remove';
 
+// The lines in the user's shell file that make a plain `claude` or `agy` open in the app too.
+export interface ShellLines {
+  file: string | null; // null: a shell the app does not know
+  state: 'none' | 'added' | 'outdated' | 'broken'; // outdated: ours, but not the lines below; broken: ours, but changed by someone
+  lines: string; // exactly what goes into the file
+  after: number; // how many lines of the file stand before them
+  problem: string | null; // why the app does not write them
+  stamp: string; // of the file and the lines together
+  changed?: boolean; // the file is not the one the preview showed, so nothing was written: this is the new preview
+}
+export type ShellLinesAction = 'look' | 'preview' | 'add' | 'remove';
+
 export interface OrchestratorBridge {
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
@@ -43,6 +55,8 @@ export interface OrchestratorBridge {
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
+  shellLines(action: ShellLinesAction, stamp?: string): Promise<ShellLines>; // add: with the preview's stamp
+  pathOf(file: File): string; // where a file is that was dragged into the window
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 
@@ -61,4 +75,5 @@ export const CHANNELS = {
   newBuild: 'orchestrator:new-build',
   restart: 'orchestrator:restart',
   orchCommand: 'orchestrator:orch-command',
+  shellLines: 'orchestrator:shell-lines',
 } as const;

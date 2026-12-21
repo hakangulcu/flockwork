@@ -132,6 +132,7 @@ import {
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
+import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
@@ -139,9 +140,10 @@ import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from '
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
+import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
-import { OutsideFollower, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
+import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
 import { Unreadable } from './unreadable.js';
@@ -182,6 +184,8 @@ const COMMON = new Set(
 );
 const words = (text: string) => new Set((text.match(/[\p{L}\p{N}]{2,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !COMMON.has(w)));
 // Of a job, a word of two or three letters counts only in capitals: it is a name then, like MCP or S3.
+const withId = (messageId: Id | null) => (messageId ? { messageId } : {});
+const cutAs = (cut: TurnCut | null) => (cut ? { cut } : {});
 const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,3}(?![\p{L}\p{N}])/gu, (w) => (/\p{Lu}/u.test(w) && w === w.toUpperCase() ? w : ' ')));
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const PAST_MESSAGES_MS = 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
@@ -700,7 +704,9 @@ export class Engine {
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries, model) => {
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
-          if (this.windowFromOthers(chat) || other) this.saveChat(chat);
+          const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
+          if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
+          if (this.windowFromOthers(chat) || other || between) this.saveChat(chat);
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
         },
@@ -884,9 +890,10 @@ export class Engine {
         chat.state = chat.unread ? 'finished_unread' : 'idle';
       } else if (['working', 'needs_permission', 'waiting_for_chat', 'asked_you'].includes(chat.state)) {
         // Its turn was cut when the app quit: say so where the user looks.
+        this.store.appendTranscript(chat.id, new Date(this.now()).toISOString(), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'quit' });
         this.store.appendTranscript(chat.id, new Date(this.now()).toISOString(), {
           type: 'note',
-          text: 'Stopped when the app quit; your last message may not have been handled.',
+          text: APP_QUIT,
         });
         chat.state = 'finished_unread';
         chat.unread = true;
@@ -1895,6 +1902,11 @@ export class Engine {
     this.transcriptAt(chatId, this.iso(), item);
   }
 
+  // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
+  private endsCut(chatId: Id, cut: TurnCut): void {
+    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
+  }
+
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
     if (item.type === 'permission_request') {
       // agy may give a title where the name is missing, and that can hold the command.
@@ -2535,6 +2547,7 @@ export class Engine {
           costUsd: event.usage.costUsd,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
+          ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
@@ -2572,8 +2585,8 @@ export class Engine {
         this.settleFork(chat);
         const hit = this.atLimit.takeHit(chatId);
         if ((event.byUser || event.asked) && !r.stopping) {
-          this.transcript(chatId, { type: 'note', text: event.byUser ? 'You ended it on its screen.' : 'It was closed at its question on its screen, before it had started. Write to it to start it again.' });
-          void this.stopChat(chat, `The user ended "${chat.name}".`);
+          void this.stopChat(chat, `The user ended "${chat.name}".`); // ends its turn at once
+          this.transcript(chatId, { type: 'note', text: event.byUser ? ENDED_HERE : 'It was closed at its question on its screen, before it had started. Write to it to start it again.' });
           return;
         }
         const hitBeforeEnd = !r.stopping ? hit : null;
@@ -2597,6 +2610,7 @@ export class Engine {
           this.ensureProcess(chat);
           return;
         }
+        if (wasInTurn && hitBeforeEnd) this.endsCut(chatId, 'limit');
         if (hitBeforeEnd) {
           // The CLI exited between account_limit and turn_end: still hand over the cut turn cleanly instead of crashing.
           this.clearPermissions(r);
@@ -2614,6 +2628,7 @@ export class Engine {
         chat.waitingFor = null;
         this.saveChat(chat);
         const text = event.error ?? `The process ended with code ${event.code ?? 'unknown'}.`;
+        if (wasInTurn) this.endsCut(chatId, 'error');
         this.transcript(chatId, { type: 'error', text });
         this.notify(chat, `${chat.name} crashed`, text);
         this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
@@ -3385,7 +3400,7 @@ export class Engine {
     const step = this.doing(target);
     const was = step ? `It was ${step[0]!.toLowerCase()}${step.slice(1)}, for ${span(this.now() - Date.parse(target.step!.since))}. ` : '';
     this.newMessage({ from: caller.id, to: target.id, kind: 'interrupt', text: args.reason, status: 'delivered' });
-    this.transcript(target.id, { type: 'note', text: `"${caller.name}" interrupted this turn: ${args.reason}` });
+    this.transcript(target.id, { type: 'note', text: interruptedBy(caller.name, args.reason) });
 
     // Its waiting calls end with the turn, and the jobs that needed them. Its tickets stay: their answers come to it as
     // messages, as it was told.
@@ -4272,7 +4287,7 @@ export class Engine {
       for (const n of notes) {
         r.given!.push(n.id);
         // From a chat: an answer that was kept for this turn.
-        if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from });
+        if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
     r.telling = null;
@@ -4286,7 +4301,7 @@ export class Engine {
       r.sendingBrief = true;
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
-    for (const q of [...restored, d]) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}) });
+    for (const q of [...restored, d]) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
@@ -4890,6 +4905,7 @@ export class Engine {
     this.saveChat(from);
     const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
     const did = tool === GO_ON ? `let ${from.name} and ${name} go on` : `let ${from.name} give ${name} work`;
+    if (remember) this.transcript(from.id, { type: 'permission_closed', requestId, allow: yes });
     if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You ${did}.` : `You did not ${did}.` });
     this.afterAnswer(from, r);
     const held = new Set([...waiting].map((w) => w.by));
@@ -5273,7 +5289,7 @@ export class Engine {
       }
       const d: Delivery = { text, from: from ?? to.id, waiter: null, messageId: answer ?? null, answerTo: rec };
       if (this.goesIn(caller.id, r)) {
-        this.transcript(caller.id, { type: 'user_text', text, from: d.from });
+        this.transcript(caller.id, { type: 'user_text', text, from: d.from, ...withId(d.messageId) });
         r.sentNow.push(d);
         r.proc!.sendNow(text);
       } else this.deliver(caller, d);
@@ -5331,7 +5347,7 @@ export class Engine {
     const live = tr.outgoing.filter((a) => a.call && !a.done);
     if (!live.length) {
       tr.resumes = rec.resumes;
-      this.transcript(target.id, { type: 'user_text', text: d.text, from: caller.id });
+      this.transcript(target.id, { type: 'user_text', text: d.text, from: caller.id, ...withId(d.messageId) });
       tr.proc!.sendNow(
         `${d.text}\n\n[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
           `${later} The reply you end this turn with does not go to "${caller.name}".`,
@@ -5494,7 +5510,7 @@ export class Engine {
   private sendInto(target: Chat, d: Delivery): boolean {
     const tr = this.runtime(target.id);
     if (!this.goesIn(target.id, tr) || tr.queue.some((q) => q.from === d.from)) return false;
-    this.transcript(target.id, { type: 'user_text', text: d.text, from: d.from });
+    this.transcript(target.id, { type: 'user_text', text: d.text, from: d.from, ...withId(d.messageId) });
     if (tr.turnFor === 'chat') tr.turnFor = 'own';
     tr.userSpokeLast = false;
     tr.sentNow.push(d);
@@ -6522,7 +6538,7 @@ export class Engine {
   }
 
   private saidInTurn(chat: Chat, r: Runtime, d: Delivery): void {
-    this.transcript(chat.id, { type: 'user_text', text: d.text, from: 'user', ...(d.images ? { images: d.images.refs } : {}) });
+    this.transcript(chat.id, { type: 'user_text', text: d.text, from: 'user', ...(d.images ? { images: d.images.refs } : {}), ...withId(d.messageId) });
     r.turnFor = 'user';
     this.userSpoke(chat, r, d.text);
   }
@@ -6903,6 +6919,8 @@ export class Engine {
   private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void): void {
     if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
     for (const e of transcript?.entries ?? []) add(e.at, e.item);
+    ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
+    this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
   }
@@ -6944,6 +6962,7 @@ export class Engine {
     const proc = r.proc;
     const start = r.startPromise;
     r.proc = null;
+    if (r.inTurn) this.endsCut(chat.id, 'stopped');
     r.inTurn = false;
     this.dropLive(chat.id);
     this.clearPermissions(r, 'The user stopped you');
@@ -7286,7 +7305,7 @@ export class Engine {
       const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, parts });
       if (!r.proc || !r.inTurn) return false;
       const now = `[Note from the app] ${text}`;
-      this.transcript(c.id, { type: 'user_text', text: now, from: 'app' });
+      this.transcript(c.id, { type: 'user_text', text: now, from: 'app', messageId: m.id });
       r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
       r.proc.sendNow(now);
       return true;
@@ -7635,6 +7654,7 @@ export class Engine {
         if (cmd.requestId.startsWith(PAIR)) throw new Error('That request is not open any more: nothing was sent.');
         if (!r.proc) throw new Error('That chat is not running.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
+        this.transcript(cmd.chatId, { type: 'permission_closed', requestId: cmd.requestId, allow: cmd.allow });
         answered();
         r.permissionRequests.delete(cmd.requestId);
         const chat = this.chat(cmd.chatId);
@@ -7851,6 +7871,8 @@ export class Engine {
       case 'get_transcript':
         this.chat(cmd.chatId);
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+      case 'get_trail':
+        return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
@@ -8139,6 +8161,9 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          const last = this.store.lastSeq(chat.id);
+          if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
+          this.saveChat(chat);
           if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
           else if (brief) this.store.putHandoff(chat.id, { brief });
           else this.store.dropHandoff(chat.id);

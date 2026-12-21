@@ -252,6 +252,15 @@ interface Known {
   retryAt: number;
 }
 
+// Keeps which lines of a chat ran outside the app (Chat.outside). from null: up to `to`, from where that began.
+export function ranOutside(chat: Chat, from: number | null, to: number | null): void {
+  const list = [...(chat.outside ?? [])];
+  const open = list.at(-1)?.[1] === null ? list.pop()! : null;
+  const start = open?.[0] ?? from;
+  if (start === null) return;
+  chat.outside = to !== null && to < start ? list : [...list, [start, to] as [number, number | null]].slice(-50);
+}
+
 export class OutsideFollower {
   private readonly followPollMs: number;
   private readonly lookMs: number;
@@ -506,6 +515,7 @@ export class OutsideFollower {
   private async lock(chat: Chat, starting: boolean): Promise<void> {
     if (!starting && this.deps.ownCli(chat.id) === 'idle') this.deps.endOwnCli(chat);
     chat.openElsewhere = true;
+    ranOutside(chat, this.deps.store.lastSeq(chat.id) + 1, null);
     this.deps.locked(chat);
     this.deps.saveChat(chat);
     this.watch(chat, { catchUp: true });
@@ -522,6 +532,7 @@ export class OutsideFollower {
     if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
     this.atRest(chat);
     chat.openElsewhere = false;
+    ranOutside(chat, null, this.deps.store.lastSeq(chat.id));
     chat.step = null;
     chat.quietSince = null;
     this.deps.freed(chat);

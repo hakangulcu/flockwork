@@ -9,6 +9,7 @@ Reference for CLI screens inside the app, drawn terminals, live subagents, `!com
 - **A chat as its terminal (No screen).** Chats without a screen render as a terminal drawn by the app, showing what the chat writes, thinks, runs and changes live. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and `/resume` work with the keyboard, and `Esc` stops the chat. **Chat** in the header switches to messages only.
 - **The real screen comes first.** Every chat opens on its CLI's own screen, in the panel and full size. **Chat** shows that one chat as messages, until you press **Terminal** again or close the window. A chat without a real screen says why in one line.
 
+- **It works like your terminal.** **Setup > Terminal** has the font, the size (10 to 20) and dark or light, for all screens at once. On a screen, `Cmd +`, `Cmd -` and `Cmd 0` change the size. `Option` or `Cmd` with an arrow moves by a word or to the end of the line, `Shift+Enter` makes a new line, and a file you drop on the screen types its path. The CLI chooses its own colours (in Claude Code with `/theme`); on a light screen the app darkens text that would be too light to read. Links on the screen open nothing, and `Ctrl+Z` does nothing, because no shell is there to bring the CLI back.
 - **One screen, several views.** A screen can be open in several windows and in a terminal (see below). The CLI draws at the size of the view you typed in, clicked or turned to last; the others show the same picture smaller or cut, with a line that says so. Only that view's terminal answers what the CLI asks.
 
 ## The `orch` command: a chat in your own terminal
@@ -21,10 +22,25 @@ orch claude --account "Claude Personal" --model opus --effort high "look at the 
 ```
 
 - The chat opens in the app, under the same rules as in **New chat**, and its screen is in your terminal at the same time. In a repository that is no project yet, it asks first whether to add it.
-- Without `--account` it takes the account whose folder `CLAUDE_CONFIG_DIR` names, else the main one. It takes no other flags of `claude` or `agy` and says so.
+- Without `--account` it takes the account whose folder the CLI itself would use there (`CLAUDE_CONFIG_DIR`, else `.claude` in `HOME`; for `agy`, `HOME`), else the main one. It takes no other flags of `claude` or `agy` and says so.
 - The chat asks before it runs commands, and reads only, like every chat that is not a task's coder.
 - `Ctrl+\` or closing the window leaves the chat running in the app. `/exit` ends it. Quitting the app ends `orch` too.
-- The app must be open: `orch` starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
+- The app must be open: `orch` itself starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
+
+### Typing just `claude` or `agy`
+
+**Setup > Typing `claude` or `agy` in a terminal opens the chat here too** makes the plain names do what `orch claude` and `orch agy` do. It is off until you add it. It shows the exact lines and the file they go into (`~/.zshrc`, or the file bash reads at login), and writes them only when you click **Add them**. If the file changed after you looked, it writes nothing and shows you how it is now. **Remove** takes out those lines and nothing else. If you changed the lines yourself, Setup says where they are and leaves them to you. New terminal windows have the change. If your shell has an alias or function with one of these names, or is neither zsh nor bash, the app only offers the lines to copy.
+
+The CLI itself starts, with everything you typed, when:
+
+- the folder is in none of your projects, or in another repository or worktree inside one;
+- there is an argument other than `--account`, `--model`, `--effort` and a first message, or the message is one word, because that may be a command of the CLI (`claude mcp`);
+- input, output or errors do not go to a terminal, or a chat or a CLI's own shell tool runs it;
+- the app is closed, `orch` is missing or old, or the chat cannot open for another reason (`orch claude` says which);
+- the folder the CLI would use (`CLAUDE_CONFIG_DIR`, else `.claude` in `HOME`; for `agy`, `HOME`) is of no account of the app. If it is of one, the chat runs on that account;
+- the shell sets a variable that chooses the account, the bill or the endpoint, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `GEMINI_API_KEY`, `GOOGLE_CLOUD_PROJECT` or `AGY_ACCOUNT`. Only its name is looked at.
+
+A chat that opens this way follows the same rules as with `orch`: it reads only, unless it writes a task's code. A line in the terminal says so. `command claude` always starts the CLI itself.
 
 ## Live subagents
 
@@ -33,6 +49,19 @@ Subagents started by a chat, and nested subagents they start, stand under the ch
 Clicking a node or a square opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay there and on the map until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
 
 A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are not. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed.
+
+## What happened: the trail of an order
+
+**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on its card (for its last order; point at the card to see the button) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
+
+- **Left, a tree**: who worked on the order, what each was asked, its state, how long it took, and its tokens if known. Agents, chats that were asked, and chats that a command started are branches. What was only read is counted ("12 files read"). Filters show only decisions, changes or problems. The arrow keys move and fold.
+- **Right, the chosen step in full**: the order, the files changed, the commands with their output, what was read, and the answer. Long texts are cut; **Show all** gives that step whole, up to 4 MB. **Open the chat here** shows it at that place, and `Esc` returns to the trail. A chat that is off the map because it was closed is in History, and the button leads there.
+- What another chat told or asked this chat in the middle of the order stands at its place, with who wrote it. **Show its own trail** leads to what that chat was doing. Between two chats in terminals only the note of it shows.
+- While the order runs, the trail grows, and a line at the left marks what works now.
+- A chat keeps one trail per order when it moves to another account, and when you continue it here: what it did in its terminal, also an order that was cut there, stays apart from what you ask here.
+- It says what the app cannot know: a part that was read from a session file, lines that are no longer there, a chat that was "probably started by" another. A turn that was interrupted, stopped, or cut when the app quit never shows as finished. Whether you allowed something comes from your answer, never from what a command printed. Orders from before this version have less of this on record, and say so. Files that a command changed are not listed as changes, because only edit tools report them. Gemini chats without a screen do not report their subagents, so those are missing.
+- A very large order is not shown whole: at most 2,500 steps, 400 of one chat or agent, 60 chats deep. Each place where something is left out says so, and **Show what it did** opens a trail from there.
+- Only you see it. No chat can ask for a trail.
 
 ## Running shell commands (`!command`)
 

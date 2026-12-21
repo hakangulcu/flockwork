@@ -1,0 +1,17 @@
+// The app's words where a turn was cut, in one place: the engine writes them, and what reads a transcript knows them. The
+// end of a turn of the app says it too (turn_end.cut); lines of session files and of older versions have only these.
+import type { TranscriptItem } from './protocol.js';
+
+export type TurnCut = NonNullable<Extract<TranscriptItem, { type: 'turn_end' }>['cut']>;
+
+export const INTERRUPTED_THERE = 'Interrupted in its terminal.'; // from the CLI's session file
+export const INTERRUPTED_HERE = 'You interrupted it on its screen.';
+export const ENDED_HERE = 'You ended it on its screen.';
+export const APP_QUIT = 'Stopped when the app quit; your last message may not have been handled.';
+export const interruptedBy = (name: string, reason: string): string => `"${name}" interrupted this turn: ${reason}`;
+
+export function cutOf(note: string): TurnCut | null {
+  if (note === APP_QUIT) return 'quit';
+  if (note === ENDED_HERE) return 'stopped';
+  return note === INTERRUPTED_THERE || note === INTERRUPTED_HERE || /^".*" interrupted this turn: /.test(note) ? 'interrupted' : null;
+}

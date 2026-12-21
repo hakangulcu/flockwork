@@ -18,10 +18,12 @@ import { Agents } from './Agents';
 import { SetupAccounts } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { OrchRow } from './OrchRow';
+import { TerminalRow } from './TerminalRow';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { ContinueHere, History, type GoOn } from './Found';
+import { TrailButton } from './TrailButton';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 
 export type Panel = '' | 'history' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
@@ -174,6 +176,8 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, ${c.found || up.found ? 'started' : 'managed'} by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
+          {' · '}
+          <TrailButton of={{ chatId: c.id }} className="trail-go" />
         </p>
       </header>
       {c.found ? (
@@ -206,6 +210,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                     <div key={seq} className="row you">
                       <div className="who">
                         <b>You</b>
+                        <TrailButton of={{ chatId: c.id, seq }} className="trail-go" />
                       </div>
                       {item.text && <div className="txt">{item.text}</div>}
                       {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}
@@ -683,6 +688,7 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
+        <TerminalRow />
         <OrchRow />
         {PROVIDERS.filter((p) => p.id !== 'local' && model.accounts.some((a) => a.provider === p.id)).map((p) => {
           const on = model.app.ownScreen[p.id];

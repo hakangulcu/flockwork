@@ -203,6 +203,11 @@ export class AtLimit {
     }
   }
 
+  // The turn that ends now, was it a limit that cut it (turn_end.cut)?
+  cutsTurn(chat: Chat): boolean {
+    return !!this.of(chat.id).hit || chat.state === 'account_limit';
+  }
+
   // The turn has ended, or its CLI: did it hit a limit that has the chat move (turnCut)?
   takeHit(chatId: Id): Hit | null {
     const c = this.of(chatId);
