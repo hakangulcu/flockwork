@@ -41,7 +41,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 - **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets a tab of its own, in italics after your projects, which leaves with its last chat. It has no tasks until you press **Add project** in its settings.
 - **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in **need you**. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
-- **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file.
+- **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
 - **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs), chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
 - **Remove** a chat or such a tab and it does not show by itself again. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
 - **To go on with one in the app**, close it where it is open, or copy it, with **Import** below.
