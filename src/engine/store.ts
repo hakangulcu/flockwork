@@ -259,9 +259,23 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key = ?').run(`follow:${id}`);
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(`follow:${id}`, `untitled:${id}`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
+  }
+
+  // Who the chat wrote with: chats, 'user' or 'app'.
+  wroteWith(id: Id): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").all(id, id) as Row[];
+    return rows.map((r) => String(r.a === id ? r.b : r.a));
+  }
+
+  // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts).
+  usedChats(): Set<Id> {
+    const rows = this.db
+      .prepare("SELECT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE NOT (kind = 'tell' AND json_extract(data, '$.reason') IS NULL AND json_extract(data, '$.from') NOT IN ('user', 'app'))")
+      .all() as Row[];
+    return new Set(rows.flatMap((r) => [String(r.a), String(r.b)]));
   }
 
   toldRules(chatId: Id): string | undefined {

@@ -166,7 +166,7 @@ let presenceSign = '';
 export async function geminiOpenSessions(accounts: readonly Account[], realHome: string, processes: readonly Process[], opts: GeminiPresenceOptions = {}): Promise<OpenSession[]> {
   const own = opts.ownPids ?? ownGeminiPids;
   const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
-  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && p.tty && !own.has(p.pid) && !NO_CHAT.test(p.command) && !runsPrint(p.command));
+  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && p.tty && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && !runsPrint(p.command));
   const keys = new Set(running.map(keyOf));
   for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
   if (!running.length) return [];

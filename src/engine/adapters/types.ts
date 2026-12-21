@@ -244,6 +244,7 @@ export interface FollowCursor {
   own?: boolean;
   floor?: IsoTime | null;
   gate?: boolean;
+  ownTo?: number; // with `gate`: the size of the file when the app's own CLI ended, so all behind it is of an outside one
   lines?: TurnState; // of the turn that runs
 }
 
@@ -263,6 +264,9 @@ export interface OpenSession {
   where: NonNullable<Chat['found']>;
   headless: boolean; // nobody sits at it: it runs one prompt, or a program drives it
 }
+
+// untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does.
+export type DescribedSession = ExistingChat & { untitled?: boolean };
 
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped
@@ -302,7 +306,7 @@ export interface Adapter {
   // cheap while nothing changes. Throws when it cannot tell.
   openSessions?(accounts: readonly Account[], processes: readonly Process[]): Promise<OpenSession[]>;
   // One of them, as listExisting gives it. Null: there is nothing to show yet.
-  describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<ExistingChat | null>;
+  describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<DescribedSession | null>;
   // Claude: what a session wrote to other Claude chats, and got from them, since this time (ms).
   peerLines?(account: Account, sessionId: string, since: number): Promise<ImportedTranscriptEntry[]>;
   // Of a session that is open outside. Null: the CLI does not say.

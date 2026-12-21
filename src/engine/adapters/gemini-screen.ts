@@ -413,8 +413,10 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   protected onTrust(open: boolean): void {
-    if (open) this.asksUser(TRUST);
-    else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
+    if (open) {
+      // agy's signal can come before its screen is read, and the user can have answered since: then the keys are held again.
+      if (this.asking !== TRUST) this.asksUser(TRUST);
+    } else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
   }
 
   protected override asksFirst(): boolean {

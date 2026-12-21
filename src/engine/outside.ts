@@ -71,6 +71,7 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
       ...(parsed.own ? { own: true } : {}),
       ...(typeof parsed.floor === 'string' ? { floor: parsed.floor } : {}),
       ...(parsed.gate ? { gate: true } : {}),
+      ...(typeof parsed.ownTo === 'number' ? { ownTo: parsed.ownTo } : {}),
       ...(Array.isArray(parsed.lines?.odd) ? { lines: parsed.lines } : {}),
     };
   } catch {
@@ -254,6 +255,7 @@ export class OutsideFollower {
   private readonly known = new Map<Id, Known>();
   private readonly ownTurns = new Set<Id>(); // chats whose own turn began and is not marked as over
   private readonly changing = new Map<Id, Promise<unknown>>(); // one change of a chat between open, free and caught up at a time
+  private readonly ownAlive = new Set<Id>(); // chats whose own CLI had a turn and has not ended
   private readonly ownRan = new Map<Id, number>(); // when the app's own CLI of a chat was last seen running, or ended (wall clock)
   private followTimer: NodeJS.Timeout | null = null;
   private lookTimer: NodeJS.Timeout | null = null;
@@ -317,6 +319,7 @@ export class OutsideFollower {
   // A turn of the app begins: what the session file gets from here on is the app's. The session may have no id yet: a new
   // chat's, or the one that a move to another account starts.
   ownTurn(chat: Chat): void {
+    this.ownAlive.add(chat.id);
     if (!this.mayFollow(chat) || this.ownTurns.has(chat.id)) return;
     this.ownTurns.add(chat.id);
     const cursor = loadFollowCursor(this.deps.store, chat.id) ?? this.blankCursor();
@@ -326,6 +329,13 @@ export class OutsideFollower {
   // The app's own CLI of the chat ended: what its session files got until now was written by the app.
   ownCliEnded(chat: Chat): void {
     this.ownRan.set(chat.id, Date.now());
+    this.ownAlive.delete(chat.id);
+    try {
+      const cursor = loadFollowCursor(this.deps.store, chat.id);
+      if (cursor?.gate && cursor.file) saveFollowCursor(this.deps.store, chat.id, { ...cursor, ownTo: fs.statSync(cursor.file, { throwIfNoEntry: false })?.size ?? 0 });
+    } catch (err) {
+      this.deps.log(`keeping where a chat's own CLI ended failed: ${appError(err)}`); // the app quits, for example
+    }
   }
 
   // It is over: what is in the file now is in the transcript already.
@@ -705,7 +715,7 @@ export class OutsideFollower {
     const mode = read.status === 'appended' ? 'append' : 'replace';
     const state = { lastAt: prev?.file || prev?.floor ? prev.lastAt : new Date(read.mtimeMs).toISOString(), inTurn: prev?.inTurn ?? false, step: prev?.step ?? null, seenKeys: prev?.seenKeys ?? [], lines: prev?.lines };
     const place = { file, dev: read.dev, ino: read.ino, offset: read.offset, lastActivityMs: read.mtimeMs, ...(prev?.agents ? { agents: prev.agents } : {}) };
-    let parsed: { entries: ImportedTranscriptEntry[]; unreadable: { at: string; line: UnreadableLine }[]; lastTurnAt: string | null; model: string | null };
+    let parsed: { entries: ImportedTranscriptEntry[]; unreadable: { at: string; n: number; line: UnreadableLine }[]; lastTurnAt: string | null; model: string | null };
     let next: FollowCursor;
     let costUsd: number | null = null;
     let contextTokens: number | null | undefined = undefined;
@@ -729,13 +739,21 @@ export class OutsideFollower {
     let { unreadable } = parsed;
     if (prev?.floor) {
       const { floor, gate } = prev;
+      const ownTo = gate ? loadFollowCursor(this.deps.store, chat.id)?.ownTo : undefined; // the CLI can have ended during this read
       const prompt = gate && mode === 'append' ? fresh.findIndex((e) => e.item.type === 'user_text') : -1;
       if (gate || prev.own || mode === 'replace') {
         fresh = fresh.filter((e, i) => e.at > floor || (prompt >= 0 && i >= prompt));
-        unreadable = fresh.length ? unreadable.filter((u) => u.at > floor || (mode === 'append' && u.at === floor)) : [];
+        if (mode === 'replace') unreadable = unreadable.filter((u) => u.at > floor);
+        else {
+          // They have no time of their own, but a place in the file. Until the app's own CLI has ended, that says nothing yet.
+          if (unreadable.length && !fresh.length && this.ownAlive.has(chat.id) && this.deps.ownCli(chat.id) !== 'idle') return false;
+          let to = read.offset;
+          const starts = read.lines.map((l) => Buffer.byteLength(l) + 1).reverse().map((bytes) => (to -= bytes)).reverse();
+          unreadable = unreadable.filter((u) => starts[u.n]! >= (ownTo ?? 0));
+        }
       }
       next.floor = floor;
-      if (gate && !fresh.length) next.gate = true;
+      if (gate && !fresh.length) Object.assign(next, { gate, ...(ownTo === undefined ? {} : { ownTo }) });
     }
     if (!followed) {
       const own = opts.starting ? 'none' : this.deps.ownCli(chat.id);
