@@ -42,6 +42,7 @@ const GEMINI_MODELS: ModelInfo[] = [
 export interface DemoData {
   events: EngineEvent[]; // the snapshot first, then the transcripts
   live: EngineEvent[][]; // played one step at a time, in a loop
+  tick?(chats: Chat[], step: number): Chat[]; // the chats that changed by the next step
   older: Message[]; // what get_messages returns: the messages the snapshot left out
   existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
 }

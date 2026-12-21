@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AGENTS_FOOT, CHIP_FOOT, FOLD_H, FOLD_W, chooseLayout, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import type { Chat, ChatAgent } from '../../shared/protocol';
+import { AGENTS_FOOT, FOLD_H, FOLD_W, W, chooseLayout, crosses, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
+import { trayOf, type Tray } from './tray';
 
 // The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
 const AREA = { width: 1194, height: 676 };
@@ -53,7 +55,10 @@ function expectClean(L: Layout, i: MapInput) {
     const to = endOf(c);
     if (from === to || seenBoss.has(`${from}>${to}`) || !L.pos[from] || !L.pos[to]) continue;
     seenBoss.add(`${from}>${to}`);
-    expect(crossed(L.boss[n++]!, [to, from]), `line ${from} to ${to}`).toEqual([]);
+    const boss = L.boss[n++]!;
+    expect(crossed(boss, [to, from]), `line ${from} to ${to}`).toEqual([]);
+    const { x, y, w, h, foot = 0 } = L.pos[from]!;
+    expect(crosses(boss, [{ x: x + 1, y: y + h, w: w - 2, h: foot - 1 }]), `line ${from} to ${to} over the agents of ${from}`).toBe(false);
   }
   expect(L.boss).toHaveLength(n);
   const labels: { k: string; x: number; y: number; w: number; h: number }[] = [];
@@ -66,7 +71,7 @@ function expectClean(L: Layout, i: MapInput) {
             x: L.pos[k]!.x + 1,
             y: L.pos[k]!.y + 1,
             w: L.pos[k]!.w - 2,
-            h: L.pos[k]!.h - 2,
+            h: L.pos[k]!.h + (L.pos[k]!.foot ?? 0) - 2,
           }),
         ),
         `line ${r.p.k} back through ${k}`,
@@ -107,6 +112,18 @@ function rng(seed: number) {
   };
 }
 
+const agent = (id: string, parentId: string | null = null, state: ChatAgent['state'] = 'working'): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state, step: null, startedAt: '', endedAt: null });
+const withAgents = (agents: ChatAgent[], state: Chat['state'] = 'working') => ({ id: 'c', state, agents }) as Chat;
+const many = (n: number, parentId: string | null = null, state?: ChatAgent['state']) => Array.from({ length: n }, (_, k) => agent(`${parentId ?? 'a'}.${k}`, parentId, state));
+
+// A chat with 1 to 50 agents, each started by the chat or by one before it.
+function randomChat(r: () => number): Chat {
+  const agents: ChatAgent[] = [];
+  const n = 1 + Math.floor(r() * (r() < 0.6 ? 6 : 50));
+  for (let k = 0; k < n; k++) agents.push(agent(`s${k}`, k && r() < 0.6 ? `s${Math.floor(r() * k)}` : null, (['working', 'done', 'failed'] as const)[Math.floor(r() * 3)]));
+  return withAgents(agents, r() < 0.7 ? 'working' : 'idle');
+}
+
 // A map like the ones people make: shared chats and tasks, masters with helpers, masters that staff a task,
 // asks between peers, a loop of masters after a hand-over, a chat in another project, a suggested task.
 function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] } {
@@ -127,7 +144,7 @@ function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] }
       project: 'p',
       task,
       parent,
-      foot: r() < 0.35 ? (r() < 0.5 ? AGENTS_FOOT : CHIP_FOOT) : 0,
+      foot: r() < 0.35 ? trayOf(randomChat(r))!.room : 0,
     });
   }
   if (n > 2 && r() < 0.2) {
@@ -312,6 +329,19 @@ describe('a map laid out before', () => {
     expect(moved(board, next)).toEqual([]);
   });
 
+  it('lets a chat with many agents only push down what is below it: no card changes its column, and all go back after', () => {
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 200; seed++) {
+      const { i } = randomMap(seed);
+      const none = { ...i, chats: i.chats.map((c) => ({ ...c, foot: 0 })) };
+      const calm = placeMap(none, AREA);
+      const busy = placeMap(i, AREA, calm.kept);
+      const wrong = Object.keys(calm.pos).filter((k) => busy.pos[k]!.x !== calm.pos[k]!.x || busy.pos[k]!.y < calm.pos[k]!.y);
+      if (wrong.length || moved(calm, placeMap(none, AREA, busy.kept)).length) bad.push(`seed ${seed}: ${wrong.join(' ')}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('gives a task its box before it has a chat, and the first chat moves nothing', () => {
     const task = { ...before, tasks: [{ id: 't', project: 'p' }] };
     const empty = placeMap(task, AREA, board.kept);
@@ -433,5 +463,74 @@ describe('a map laid out before', () => {
     // boss manages two chats inside t1: deduplicated to one boss line; internal c1 -> c3 hidden.
     expect(L.boss).toHaveLength(1);
     expectClean(L, base);
+  });
+});
+
+const boxes = (t: Tray) => [...t.nodes, ...t.clusters, ...t.titles];
+
+function expectCleanTray(t: Tray, c: Chat) {
+  const bs = boxes(t);
+  for (const [n, a] of bs.entries()) {
+    expect(a.x >= 0 && a.x + a.w <= W && a.y >= 0 && a.y + a.h <= t.room, `${a.key} in its tray`).toBe(true);
+    for (const b of bs.slice(n + 1)) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.key} and ${b.key}`).toBe(true);
+  }
+  for (const l of t.lines) expect(crosses(l, bs)).toBe(false);
+  // Every agent is somewhere, once.
+  expect(t.nodes.reduce((s, x) => s + 1 + x.under, 0) + t.clusters.reduce((s, x) => s + x.agents.length, 0)).toBe(c.agents!.length);
+}
+
+describe('the agents under a card', () => {
+  it('are nodes under the one that started them, three levels deep; what is deeper counts into its ancestor', () => {
+    const t = trayOf(withAgents([agent('a'), agent('b'), agent('a1', 'a'), agent('a2', 'a1'), agent('a3', 'a2'), agent('a4', 'a3'), agent('a5', 'a4')]))!;
+    expect(t.clusters).toEqual([]);
+    expect(t.nodes.map((x) => [x.key, x.under])).toEqual([['a', 0], ['a1', 0], ['a2', 3], ['b', 0]]);
+    const [a, a1, a2] = t.nodes;
+    expect(a!.x < a1!.x && a1!.x < a2!.x && a!.y < a1!.y && a1!.y < a2!.y).toBe(true);
+    // Two that started none stand beside each other.
+    const two = trayOf(withAgents(many(2)))!.nodes;
+    expect([two[0]!.y === two[1]!.y, two[0]!.x < two[1]!.x]).toEqual([true, true]);
+  });
+
+  it('are a cluster from seven under one parent on, with those they started, and nodes again once the user unfolds it', () => {
+    expect(trayOf(withAgents(many(6)))!.clusters).toEqual([]);
+    const c = withAgents([...many(7), agent('x', 'a.2', 'failed')]);
+    const t = trayOf(c)!;
+    expect([t.nodes.length, t.clusters.map((g) => g.agents.map((a) => a.id))]).toEqual([0, [c.agents!.map((a) => a.id)]]);
+    const open = trayOf(c, [''])!;
+    expect([open.nodes.length, open.clusters.length, open.titles.map((g) => g.agents.length)]).toEqual([8, 0, [8]]);
+    // Unfolding fifty folds the groups below: one click opens one level.
+    const deep = trayOf(withAgents([...many(8), ...many(6, 'a.1'), ...many(6, 'a.2'), ...many(30, 'a.3')]), [''])!;
+    expect([deep.nodes.length, deep.clusters.map((g) => g.key)]).toEqual([8, ['a.1', 'a.2', 'a.3']]);
+  });
+
+  it('take a room that only grows while the turn runs, in few steps, and give way after it', () => {
+    const all = Array.from({ length: 50 }, (_, k) => agent(`s${k}`, k > 5 ? `s${k % 6}` : null));
+    let t: Tray | undefined;
+    const rooms: number[] = [];
+    for (let n = 1; n <= 50; n++) {
+      const list = all.slice(0, n).map((a, k) => (k < n - 5 ? { ...a, state: 'done' as const } : a));
+      t = trayOf(withAgents(list), undefined, t)!;
+      rooms.push(t.room);
+      expectCleanTray(t, withAgents(list));
+    }
+    expect(rooms).toEqual([...rooms].sort((a, b) => a - b));
+    expect(rooms[0]).toBe(AGENTS_FOOT);
+    expect(new Set(rooms).size).toBeLessThanOrEqual(3);
+    const ended = all.map((a) => ({ ...a, state: 'done' as const }));
+    // The chat's own turn is over, its agents go on: nothing moves yet.
+    expect(trayOf(withAgents(all, 'idle'), undefined, t)!.room).toBe(t!.room);
+    const rest = trayOf(withAgents(ended, 'idle'), undefined, t)!;
+    expect(rest.room).toBe(AGENTS_FOOT);
+    expectCleanTray(rest, withAgents(ended));
+  });
+
+  it('never overlap, leave their tray or are crossed by a line, whatever the tree', () => {
+    let s = 7;
+    const r = () => (s = (s * 48271) % 2147483647) / 2147483647;
+    for (let k = 0; k < 500; k++) {
+      const c = randomChat(r);
+      const open = k % 3 ? undefined : ['', ...c.agents!.filter(() => r() < 0.3).map((a) => a.id)];
+      expectCleanTray(trayOf(c, open)!, c);
+    }
   });
 });
