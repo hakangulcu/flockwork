@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGeminiAccountFolder } from '../accounts.js';
+import { processStart } from './common.js';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
@@ -1347,9 +1348,21 @@ describe('gemini adapter', () => {
       // What the app itself wrote is no sign of somebody else.
       expect([...(await adapter.openElsewhereIds!(acc, ['nolock-recent'], { ownUntil: new Map([['nolock-recent', Date.now()]]) }))]).toEqual([]);
 
+      // A look over all processes finds the conversation of that one, without agy's own list. Not of one that runs a prompt.
+      const proc = { pid: holder.pid!, ppid: 1, tty: 'ttys001', startedAt: (await processStart(holder.pid!))!, command: '/opt/bin/agy --model x' };
+      const find = (command = proc.command) => adapter.openSessions!([acc], [{ ...proc, command }]);
+      const open = { pid: holder.pid, sessionId: 'held-1', accountId: acc.id, cwd: fs.realpathSync(process.cwd()), where: 'terminal', headless: false };
+      expect(await find()).toMatchObject([open]);
+      expect(await find()).toMatchObject([open]);
+      expect(await find('agy -r held-1 -p go')).toEqual([]);
+      expect(await find('agy server')).toEqual([]);
+      const [found] = await find();
+      expect(await adapter.describeSession!(acc, { ...found!, sessionId: 'held-1' })).toMatchObject({ sessionId: 'held-1', title: 'held-1', openElsewhere: true });
+
       // Orchestrator's own agy PID is never reported as open elsewhere.
       ownGeminiPids.add(holder.pid!);
       try {
+        expect(await find()).toEqual([]);
         expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1']))]).toEqual([]);
       } finally {
         ownGeminiPids.delete(holder.pid!);

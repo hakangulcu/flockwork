@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 31;
+export const PROTOCOL_VERSION = 32;
 
 /* ---------- basics ---------- */
 
@@ -166,6 +166,9 @@ export interface Project {
   setupCommand: string | null; // run in a new worktree
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
   removedAt?: IsoTime | null; // set: the user took it out of the app, with its tasks and chats; the window never gets one
+  // The app made it for found chats: the folder of their repository, or the one they run in. It can have no tasks, and it
+  // leaves with its last chat. create_project on its folder makes it the user's own.
+  found?: boolean;
 }
 
 // A git repository on this Mac that a project can be made from.
@@ -359,6 +362,13 @@ export interface Chat {
   lastTurnAt: IsoTime | null;
   warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
   openElsewhere: boolean; // the same session runs outside the app right now: read only
+  // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
+  // message goes in, other chats do not see it. import_chats makes it a chat of the app. Missing or null: it is one.
+  found?: 'terminal' | 'claude_app' | 'other_app' | null;
+  closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
+  // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
+  // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy.
+  leftAt?: IsoTime | null;
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
@@ -615,7 +625,7 @@ export interface AppState {
   projects: Project[];
   tasks: Task[];
   chats: Chat[];
-  removedChats: Chat[]; // taken out of the app by the user, alone or with their project: only so that old messages can still name them
+  removedChats: Chat[]; // taken out of the app by the user, alone or with their project, or found chats that left the map: only so that old messages can still name them
   messages: Message[]; // oldest first; the newest ones only
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
@@ -623,6 +633,7 @@ export interface AppState {
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
+  showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
 }
@@ -639,7 +650,7 @@ export type EngineEvent =
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: Chat } // with removedAt set: it left the app
+  | { type: 'chat'; chat: Chat } // with removedAt or leftAt set: it left the app
   | { type: 'message'; message: Message }
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }
@@ -647,6 +658,7 @@ export type EngineEvent =
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
+  | { type: 'show_open_chats'; on: boolean }
   | { type: 'setup'; setup: SetupState }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
@@ -719,6 +731,7 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
+  | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
   | { type: 'run_shell'; chatId: Id; command: string }

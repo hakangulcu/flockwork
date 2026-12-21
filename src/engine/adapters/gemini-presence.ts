@@ -10,9 +10,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, isPidAlive, realPath } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, realPath, runsPrint, type Process } from './common.js';
 import { geminiBrainDir, geminiCliDir, geminiConversationsDir } from './gemini-common.js';
-import { logOf } from './gemini-log.js';
+import { geminiSubagentIds, logOf } from './gemini-log.js';
+import type { OpenSession } from './types.js';
 
 export const GEMINI_RECENT_WRITE_MS = 60_000;
 const LSOF_MAX_EXPLICIT = 64;
@@ -143,4 +144,67 @@ export async function geminiOpenElsewhereIds(
   }
 
   return open;
+}
+
+const ASK_AGAIN_MS = 30_000; // a process that had no session open is asked again after this
+const STARTS_MS = 10_000; // and at every look while it is this new
+// agy's commands that open no conversation.
+const NO_CHAT = /^\S*\bagy\s+(acp|agents?|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugins?|remote-control|server|update|usage)\b/;
+
+interface Asked {
+  at: number;
+  cwd: string | null;
+  lock: { file: string; sessionId: string; accountId: string } | null;
+}
+// What each agy process outside the app has open, by pid and start time: lsof is asked about a process once, and again only
+// when it may have gone on with another conversation.
+const asked = new Map<string, Asked>();
+let presenceSign = '';
+
+// The conversations that `agy` processes in terminal windows have open now. A process holds the presence file of its
+// conversation in the folder of its account.
+export async function geminiOpenSessions(accounts: readonly Account[], realHome: string, processes: readonly Process[], opts: GeminiPresenceOptions = {}): Promise<OpenSession[]> {
+  const own = opts.ownPids ?? ownGeminiPids;
+  const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
+  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && p.tty && !own.has(p.pid) && !NO_CHAT.test(p.command) && !runsPrint(p.command));
+  const keys = new Set(running.map(keyOf));
+  for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
+  if (!running.length) return [];
+
+  const dirs = new Map(accounts.map((a) => [realPath(geminiPresenceDir(a, realHome)), a]));
+  const sign = await signOf([...dirs.keys()]);
+  const now = Date.now();
+  const unsure = running.filter((p) => {
+    const known = asked.get(keyOf(p));
+    if (!known || sign !== presenceSign) return true; // a new conversation has a new presence file
+    if (known.lock) return leftSince(known.lock.file, p.pid, known.at);
+    return now - Date.parse(`${p.startedAt} UTC`) < STARTS_MS || now - known.at > ASK_AGAIN_MS;
+  });
+  if (unsure.length) {
+    const held = await openFilesOf(unsure.map((p) => p.pid), opts);
+    if (!held) throw new Error('lsof did not say which conversations agy has open');
+    presenceSign = sign;
+    for (const p of unsure) asked.set(keyOf(p), { at: now, cwd: held.get(p.pid)?.cwd ?? null, lock: await conversationOf(held.get(p.pid)?.files ?? [], dirs, realHome) });
+  }
+  return running.map((p) => {
+    const a = asked.get(keyOf(p));
+    return { pid: p.pid, sessionId: a?.lock?.sessionId ?? null, accountId: a?.lock?.accountId ?? null, cwd: a?.cwd ?? realHome, name: null, where: 'terminal', headless: false };
+  });
+}
+
+// Did a look at the followed chats find that this process no longer holds the file?
+function leftSince(lock: string, pid: number, at: number): boolean {
+  const k = known.get(lock);
+  return !!k && k.at > at && k.pid !== pid;
+}
+
+async function conversationOf(files: string[], dirs: ReadonlyMap<string, Account>, realHome: string): Promise<Asked['lock']> {
+  const locks = files.flatMap((file) => {
+    const account = file.endsWith('.lock') && dirs.get(path.dirname(realPath(file)));
+    return account ? [{ file: realPath(file), sessionId: path.basename(file, '.lock'), accountId: account.id, brain: geminiBrainDir(account, realHome) }] : [];
+  });
+  if (locks.length < 2) return locks[0] ?? null;
+  // It holds the files of its subagents too.
+  for (const lock of locks) if (!(await geminiSubagentIds(lock.brain)).has(lock.sessionId)) return lock;
+  return null;
 }

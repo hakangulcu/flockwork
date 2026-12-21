@@ -306,6 +306,22 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
   }
 }
 
+const HEAD_BYTES = 64 * 1024;
+
+// What a session is called when agy is not asked: its first message, which is what agy's own list starts from. Null: it has none yet.
+export async function firstGeminiPrompt(brain: string, sessionId: string): Promise<string | null> {
+  const handle = await fs.promises.open(logOf(brain, sessionId), 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+    const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
+    const { userPrompts } = parseGeminiLines(lines, sessionId, { lastAt: new Date(0).toISOString(), inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] }, 'replace');
+    return userPrompts[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null;
+  } finally {
+    await handle.close();
+  }
+}
+
 function parseJson(line: string): Json | null {
   if (!line.startsWith('{')) return null;
   try {

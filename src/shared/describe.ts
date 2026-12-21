@@ -49,5 +49,8 @@ export const span = (ms: number): string => {
   return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
 };
 
+// The step of a chat outside the app that asks the user something there.
+export const WAITS_FOR_USER = 'Waiting for your answer in its terminal window';
+
 // What a chat does whose own turn is over while its agents go on.
 export const agentsAtWork = (n: number): string => `${n} agent${n === 1 ? '' : 's'} at work`;

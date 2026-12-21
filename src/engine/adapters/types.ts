@@ -1,10 +1,13 @@
 // The contract between the engine core and the provider adapters (Claude, Gemini).
 // The core only talks to chats through these types; the adapters only talk to the CLIs.
 
+import type { Process } from './common.js';
 import type {
   Account,
+  Chat,
   Effort,
   ExistingChat,
+  Id,
   ImageRef,
   IsoTime,
   LimitWindow,
@@ -245,12 +248,24 @@ export interface OutsideStatus {
   at: number; // since when, in ms
 }
 
+// A CLI process outside the app, and the session it has open.
+export interface OpenSession {
+  pid: number;
+  sessionId: string | null; // null: none now, e.g. right after /clear
+  accountId: Id | null; // null: the CLI has written nothing of the session yet, so nothing says whose it is
+  cwd: string;
+  name: string | null; // what the CLI calls it before the session has a title
+  where: NonNullable<Chat['found']>;
+  headless: boolean; // nobody sits at it: it runs one prompt, or a program drives it
+}
+
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped
   truncated: boolean; // earlier part of the session was left out
   userPrompts: string[]; // real user prompts in order, for the default card
   model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
+  contextTokens?: number | null; // Claude: what its last turn read
   cursor?: FollowCursor | null; // offset and parser state at end of read, for live following
 }
 
@@ -278,6 +293,13 @@ export interface Adapter {
   // regular looks, which may answer from what it knows as long as nothing changed on disk; else it is asked anew.
   // ownUntil: when the app itself last wrote a session (ms).
   openElsewhereIds?(account: Account, sessionIds: readonly string[], opts?: { look?: boolean; ownUntil?: ReadonlyMap<string, number> }): Promise<ReadonlySet<string>>;
+  // What this provider's CLIs outside the app have open now, on any of these accounts. Asked at every look: read only, and
+  // cheap while nothing changes. Throws when it cannot tell.
+  openSessions?(accounts: readonly Account[], processes: readonly Process[]): Promise<OpenSession[]>;
+  // One of them, as listExisting gives it. Null: there is nothing to show yet.
+  describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<ExistingChat | null>;
+  // Claude: what a session wrote to other Claude chats, and got from them, since this time (ms).
+  peerLines?(account: Account, sessionId: string, since: number): Promise<ImportedTranscriptEntry[]>;
   // Of a session that is open outside. Null: the CLI does not say.
   outsideStatus?(sessionId: string): Promise<OutsideStatus | null>;
   // Resolves the session transcript file path on disk (read only), if available.

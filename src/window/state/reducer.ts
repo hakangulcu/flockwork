@@ -92,6 +92,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, ownScreen: { ...app.ownScreen, [action.provider]: action.on } } };
     case 'loop_brake':
       return { ...state, app: { ...app, loopBrake: action.on } };
+    case 'show_open_chats':
+      return { ...state, app: { ...app, showOpenChats: action.on } };
     case 'setup':
       return { ...state, app: { ...app, setup: action.setup } };
     case 'limits':
@@ -104,7 +106,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       // A chat that starts goes starting, idle, working: the idle in between is not shown.
       const was = app.chats.find((c) => c.id === action.chat.id)?.state;
       const others = (list: Chat[]) => list.filter((c) => c.id !== action.chat.id);
-      if (action.chat.removedAt) {
+      if (action.chat.removedAt || action.chat.leftAt) {
         const held = { ...state.held };
         delete held[action.chat.id];
         return { ...state, app: { ...app, chats: others(app.chats), removedChats: [...others(app.removedChats), action.chat] }, held };
@@ -145,7 +147,9 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
         messages = messages.slice(drop);
         messagesHidden += drop;
       }
-      return { ...state, app: { ...app, messages, messagesHidden }, liveMessageId: m.id };
+      // One from the past of two found chats is no news.
+      const past = app.messages.some((x) => Date.parse(x.at) - Date.parse(m.at) > 60_000);
+      return { ...state, app: { ...app, messages, messagesHidden }, liveMessageId: past ? state.liveMessageId : m.id };
     }
     case 'older_messages': {
       const have = new Set(app.messages.map((m) => m.id));

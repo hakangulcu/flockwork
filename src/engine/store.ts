@@ -231,6 +231,10 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)').run(project.id, JSON.stringify(project));
   }
 
+  deleteProject(id: Id): void {
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  }
+
   listTasks(): Task[] {
     return (this.db.prepare('SELECT data FROM tasks').all() as Row[]).map((r) => parse<Task>(r)!);
   }
@@ -248,6 +252,16 @@ export class Store {
   putChat(chat: Chat): void {
     const { agents: _, ...kept } = chat; // they end with the engine
     this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
+  }
+
+  // The app's copy of a chat, with all that it wrote and got.
+  deleteChat(id: Id): void {
+    this.atomic(() => {
+      this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
+      this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
+      this.db.prepare('DELETE FROM settings WHERE key = ?').run(`follow:${id}`);
+      this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
+    });
   }
 
   toldRules(chatId: Id): string | undefined {

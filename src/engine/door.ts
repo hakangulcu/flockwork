@@ -93,7 +93,7 @@ async function placeOf(engine: Engine, cwd: string, home: string): Promise<{ pro
     return { project, taskId: task.id };
   }
   const [project] = projects
-    .filter((p) => inside(dir, realPath(p.repoPath)) && inside(realPath(p.repoPath), git.repoPath))
+    .filter((p) => !p.found && inside(dir, realPath(p.repoPath)) && inside(realPath(p.repoPath), git.repoPath))
     .sort((a, b) => b.repoPath.length - a.repoPath.length);
   return project ? { project, taskId: null } : { add: git.repoPath };
 }

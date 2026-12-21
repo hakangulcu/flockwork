@@ -12,6 +12,8 @@ import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, Window
 import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, ChatProcessEvent, ChatScreen, PromptImage, SignInMethod, StartOptions, TurnUsage, ImportedTranscript } from '../../src/engine/adapters/types.js';
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import type { Process } from '../../src/engine/adapters/common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
@@ -420,6 +422,7 @@ export async function startHarness(
     now?: () => number;
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
+    processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     home?: string;
     authTimeoutMs?: number;
     rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
@@ -443,6 +446,10 @@ export async function startHarness(
   claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   const local = new FakeAdapter('local', scripts, turns);
+  if (opts.processes) {
+    const { openSessions, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting } = createClaudeAdapter({ home, command: 'false' });
+    Object.assign(claude, { openSessions, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
+  }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
     store,
@@ -464,6 +471,7 @@ export async function startHarness(
     mergeLook: opts.mergeLook,
     log: opts.log,
     now: opts.now,
+    processes: async () => opts.processes?.() ?? [],
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,

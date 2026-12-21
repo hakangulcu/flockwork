@@ -468,6 +468,7 @@ export function makeDemo(now = Date.now()): DemoData {
     accountsFile: `${HOME}/Library/Application Support/Orchestrator/accounts.json`,
     ownScreen: { claude: false, gemini: false, local: false },
     loopBrake: true,
+    showOpenChats: true,
     apiKeySet: false,
     setup: {
       completedAt: null,

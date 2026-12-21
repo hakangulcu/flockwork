@@ -8,12 +8,9 @@
 
 import { execFile } from 'node:child_process';
 import type { Socket } from 'node:net';
+import { listProcesses, type Process } from './adapters/common.js';
 
-export interface Proc {
-  pid: number;
-  ppid: number;
-  tty: string | null;
-}
+export type Proc = Pick<Process, 'pid' | 'ppid' | 'tty'>;
 
 const run = (command: string, args: string[]): Promise<string> =>
   new Promise((resolve) => {
@@ -37,14 +34,6 @@ async function peersOf(socket: Socket): Promise<number[]> {
     else if (address && line === `n->${address}`) peers.add(pid);
   }
   return [...peers];
-}
-
-async function processes(): Promise<Proc[]> {
-  const listing = await run('/bin/ps', ['-A', '-o', 'pid=,ppid=,tty=']);
-  return listing.split('\n').flatMap((line) => {
-    const [pid, ppid, tty] = line.trim().split(/\s+/);
-    return pid && ppid ? [{ pid: Number(pid), ppid: Number(ppid), tty: tty && !tty.startsWith('?') ? tty : null }] : [];
-  });
 }
 
 export const FROM_A_CHAT = 'orch does not run inside a chat of the app. Open a terminal window of your own.';
@@ -73,6 +62,6 @@ export function refusalFor(caller: number, all: Proc[], engine: number): string 
 export async function callerRefusal(socket: Socket): Promise<string | null> {
   const callers = await peersOf(socket);
   if (!callers.length) return UNKNOWN;
-  const all = await processes();
+  const all = await listProcesses();
   return callers.map((pid) => refusalFor(pid, all, process.pid)).find((why) => why) ?? null;
 }
