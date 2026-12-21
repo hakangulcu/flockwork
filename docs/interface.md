@@ -73,4 +73,4 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 - **Stop** ends a chat's turn, its CLI and any commands it runs, while keeping the chat on the map. It resumes only when you write to it, or when you write to another chat that then uses it.
 - **Remove** also takes the chat off the map and out of the app; its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back.
 - **Remove project** does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
-- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats are running, stops them cleanly, and lets you continue them when you open the app again.
+- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats are running, stops them cleanly, and lets you continue them when you open the app again. If the app ended without closing (a crash, a power cut), the next start says so once, with the time.

@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { openLog } from '../main/log.js';
 import { appError, oneLine } from '../shared/clean.js';
 import { IN_CHAT, dataDirOf } from '../shared/orch.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
@@ -17,9 +18,14 @@ import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { parseOrigins, startServer } from './server.js';
 import { Store } from './store.js';
 
+let writeLog: ((line: string) => void) | null = null; // the log file itself, once the app that wrote it is gone
 const log = (line: string): void => {
-  process.stderr.write(`[engine] ${oneLine(line)}\n`);
+  const text = `[engine] ${oneLine(line)}`;
+  if (writeLog) writeLog(text);
+  else process.stderr.write(`${text}\n`);
 };
+// The app went away with its end of the pipe: an error for each line would be a line again, without end.
+process.stderr.on('error', () => {});
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
@@ -82,7 +88,7 @@ async function main(): Promise<void> {
 
   // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
   let closing = false;
-  const close = async (): Promise<void> => {
+  const close = async (why: string): Promise<void> => {
     if (closing) {
       log('second signal: exiting now');
       process.exit(1);
@@ -100,14 +106,16 @@ async function main(): Promise<void> {
     } catch (err) {
       log(`shutdown failed: ${appError(err)}`);
     }
+    log(`ended: ${why}`);
     process.exit(0);
   };
-  process.on('SIGTERM', () => void close());
-  process.on('SIGINT', () => void close());
+  process.on('SIGTERM', () => void close('SIGTERM'));
+  process.on('SIGINT', () => void close('SIGINT'));
   // Started by the app with stdin as a pipe: when the app goes away (even kill -9), stdin ends and the engine follows.
   if (watchParent(process.stdin, () => {
+    writeLog = openLog(path.join(dataDir, 'logs'), { print: () => {} });
     log('the app closed its pipe: shutting down');
-    void close();
+    void close('the app closed its pipe');
   })) {
     log('watching the app through stdin');
   }
