@@ -4,7 +4,9 @@
 // ...] }, { agents: [{ name, prompt, agents? }, ...] } (side by side; `agents`: what it starts itself), { run: a command }
 // or { write: { file, text } }.
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const why = { reason: 'the order says so', summary: 'Does a step of its order' };
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,6 +48,47 @@ export const shell = (line) =>
 
 // Has the user trusted this folder for this account? Kept in a file, as the CLIs do.
 export function trustedIn(file, folder) {
-  const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
-  return { yes: all.includes(folder), keep: () => fs.writeFileSync(file, JSON.stringify([...all, folder])) };
+  const all = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []);
+  return { yes: all().includes(folder), keep: () => fs.writeFileSync(file, JSON.stringify([...all(), folder])) };
+}
+
+export const PRINT_MS = 3_000; // so long a run with -p takes, at the least
+
+/* ---------- agy's subagents, as 1.6.1 writes them ---------- */
+
+export const spent = { input_tokens: 900, cache_read_tokens: 15_000, output_tokens: 80 }; // by one reply
+
+// Side by side: each has a session of its own and a file beside the session `by` that started it, and tells that one what it
+// found. log(entry, session): writes a line into the log of a session.
+export async function agyAgents(jobs, by, cliDir, log) {
+  const lines = (of) => ({
+    calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, tool_calls: [{ name, args }] }, of),
+    gets: (content) => log({ source: 'MODEL', type: 'GENERIC', content }, of),
+    says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, content }, of),
+    told: (content) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content }, of),
+  });
+  const parent = lines(by);
+  const works = async (id, job) => {
+    const me = lines(id);
+    me.told(job.prompt);
+    me.calls('view_file', { AbsolutePath: path.join(process.cwd(), 'README.md') });
+    await sleep(300 + Math.random() * 700);
+    me.gets('read');
+    if (job.agents) await agyAgents(job.agents, id, cliDir, log);
+    me.calls('send_message', { Message: `${job.name}: 12`, Recipient: by });
+    me.gets('Message sent');
+    me.says('told it');
+    parent.told(`<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${job.name}: 12\n</SYSTEM_MESSAGE>`);
+  };
+  await Promise.all(
+    jobs.map((job, i) => {
+      const id = randomUUID();
+      parent.calls('invoke_subagent', { Prompt: job.prompt, Role: job.name, TypeName: 'self' });
+      const dir = path.join(cliDir, 'brain', by, '.system_generated/subagents');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ conversationId: id, subagentDescriptor: { typeName: 'self', role: job.name }, state: 'SUBAGENT_STATE_ALIVE', spawnStepIndex: i }));
+      parent.gets(`Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}`);
+      return works(id, job);
+    }),
+  );
 }

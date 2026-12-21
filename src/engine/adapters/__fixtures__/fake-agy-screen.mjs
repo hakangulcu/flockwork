@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { follow, ordersOf, shell, trustedIn } from './fake-orders.mjs';
+import { agyAgents, follow, ordersOf, PRINT_MS, shell, spent, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.parse(fs.readFileSync(scenarioPath, 'utf8')).orders) {
@@ -124,7 +124,7 @@ async function run(text) {
   if (scenario.sayLag) await sleep(scenario.sayLag); // its log is ahead of its state
   say('working');
   const order = orderIn(text);
-  const answer = await Promise.race([stopped, order ? follow(order, obeys, orderIn) : work(text.trim().split(/\s/)[0], text, more)]);
+  const answer = await Promise.race([stopped, order ? sleep(prints ? PRINT_MS : 0).then(() => follow(order, obeys, orderIn)) : work(text.trim().split(/\s/)[0], text, more)]);
   turn = dialog = null;
   if (answer === null) {
     // Esc: what the model has not read stands in the line again.
@@ -154,7 +154,6 @@ function holds() {
   fs.mkdirSync(path.join(cliDir(), 'presence'), { recursive: true });
   fs.openSync(path.join(cliDir(), 'presence', `${session}.lock`), 'a');
 }
-const spent = { input_tokens: 900, cache_read_tokens: 15_000, output_tokens: 80 };
 const uses = async (name, callArgs, run) => {
   model({ ...spent, tool_calls: [{ name, args: callArgs }] });
   const { text, ...more } = await run();
@@ -169,41 +168,14 @@ const obeys = {
     }),
   command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
   write: (file, text) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: text }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
-  agents: (jobs) => startAgents(jobs, session),
+  agents: (jobs) => agyAgents(jobs, session, cliDir(), log),
 };
-// Subagents side by side: each has a session of its own, and tells the one that started it.
-async function startAgents(jobs, by) {
-  const its = by === session ? { calls: (name, callArgs) => model({ ...spent, tool_calls: [{ name, args: callArgs }] }), gets: (content) => result({ content }), told: (content) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content }) } : child(by);
-  const ends = jobs.map((job, i) => {
-    const id = randomUUID();
-    its.calls('invoke_subagent', { Prompt: job.prompt, Role: job.name, TypeName: 'self' });
-    const dir = path.join(cliDir(), 'brain', by, '.system_generated/subagents');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ conversationId: id, subagentDescriptor: { typeName: 'self', role: job.name }, state: 'SUBAGENT_STATE_RUNNING', spawnStepIndex: i }));
-    its.gets(created(id));
-    return works(id, job, by, its);
-  });
-  await Promise.all(ends);
-}
-async function works(id, job, by, its) {
-  const me = child(id);
-  me.told(job.prompt);
-  me.calls('view_file', { AbsolutePath: path.join(process.cwd(), 'README.md') });
-  await sleep(300 + Math.random() * 700);
-  me.gets('read');
-  if (job.agents) await startAgents(job.agents, id);
-  me.calls('send_message', { Message: `${job.name}: 12`, Recipient: by });
-  me.gets('Message sent');
-  me.says('told it');
-  its.told(from(id, `${job.name}: 12`));
-}
-
 // One subagent in the log of its own session, as agy 1.6.1 writes it.
 const child = (id) => ({
   told: (text) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: text }, id),
-  calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...(scenario.orders && spent), tool_calls: [{ name, args }] }, id),
+  calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name, args }] }, id),
   gets: (content) => log({ source: 'MODEL', type: 'GENERIC', content }, id),
-  says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...(scenario.orders && spent), content }, id),
+  says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', content }, id),
 });
 const created = (id) => `Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}`;
 const from = (id, text) => `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${text}\n</SYSTEM_MESSAGE>`;

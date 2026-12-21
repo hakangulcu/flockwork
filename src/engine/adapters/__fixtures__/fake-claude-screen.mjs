@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { follow, ordersOf, shell, sleep, trustedIn } from './fake-orders.mjs';
+import { follow, ordersOf, PRINT_MS, shell, sleep, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '');
@@ -37,7 +37,7 @@ async function screen() {
   const prints = args.includes('-p');
   if (scenario.orders) process.title = ['claude', ...args].join(' '); // ps shows it as it shows the real one
   const settings = scenario.orders && !arg('--settings') ? {} : JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
-  const root = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.FAKE_HOME, '.claude');
+  const root = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.FAKE_HOME ?? process.env.HOME, '.claude');
   const entry = path.join(root, 'sessions', `${process.pid}.json`);
   let session = arg('--resume') ?? arg('--session-id') ?? randomUUID();
   let mode = { manual: 'default' }[arg('--permission-mode')] ?? arg('--permission-mode');
@@ -282,6 +282,7 @@ async function screen() {
       write({ type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', message: { id: randomUUID(), model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0 } } });
       return 'limit';
     }
+    if (prints) await sleep(PRINT_MS);
     return follow(order, obeys, orderIn);
   }
 
