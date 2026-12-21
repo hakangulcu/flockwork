@@ -28,6 +28,7 @@ const TITLE_CHARS = 80;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
+export const INTERRUPTED = 'Interrupted in its terminal.';
 const CLI_TAG = /^<(?:command-|local-command-|bash-|task-notification|system-reminder)/; // what the CLI itself writes as the user
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
 
@@ -56,7 +57,7 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
     // Alive: one of the app that ended since the list was read is not in ownPids any more.
     if (!p || ownPids.has(r.pid) || !isPidAlive(r.pid) || (typeof r.procStart === 'string' && squash(r.procStart) !== squash(p.startedAt))) continue;
     checked.set(checkedKey(r), Date.now()); // the look at the chats that the app follows needs no ps of its own
-    recordOf.set(r.sessionId, r.file);
+    keepRecord(r);
     const cwd = typeof r.cwd === 'string' ? r.cwd : home;
     const entry = typeof r.entrypoint === 'string' ? r.entrypoint : 'cli';
     open.push({
@@ -119,12 +120,20 @@ export async function describeClaudeSession(account: Account, home: string, s: {
   return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}) };
 }
 
-const recordOf = new Map<string, string>(); // session -> the record of the process that has it open
+const recordOf = new Map<string, { file: string; since: number }>(); // session -> the record of the process that has it open, and when that began
+
+function keepRecord(r: Json): void {
+  const began = Date.parse(`${r.procStart} UTC`);
+  recordOf.set(r.sessionId, { file: r.file, since: Number.isFinite(began) ? began : (num(r.startedAt) ?? 0) });
+}
+
+// When the process that has this session open began (ms). Null: not looked at yet.
+export const claudeOpenSince = (sessionId: string): number | null => recordOf.get(sessionId)?.since ?? null;
 
 // The CLI keeps in its record what it does: busy, idle, or shell when its turn is over and a command of it runs on. It
 // changes without a line in the session file. Older versions do not write it.
 export async function claudeOutsideStatus(sessionId: string): Promise<OutsideStatus | null> {
-  const file = recordOf.get(sessionId);
+  const file = recordOf.get(sessionId)?.file;
   if (!file) return null;
   try {
     const [text, { mtimeMs }] = await Promise.all([fs.promises.readFile(file, 'utf8'), fs.promises.stat(file)]);
@@ -242,7 +251,7 @@ async function runningSessions(dirs: string[], ownPids: ReadonlySet<number>, onl
       checked.set(key(entry), Date.now());
     }
     running.add(entry.sessionId);
-    recordOf.set(entry.sessionId, entry.file);
+    keepRecord(entry);
   }
   return running;
 }
@@ -564,7 +573,7 @@ export function parseClaudeLines(
           inTurn = false;
           calls.length = 0;
           step = null;
-          if (emit) entries.push({ at, key, item: { type: 'note', text: 'Interrupted in its terminal.' } });
+          if (emit) entries.push({ at, key, item: { type: 'note', text: INTERRUPTED } });
           continue;
         }
         const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
@@ -685,7 +694,59 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
   }
 }
 
-const PEER_CHUNK = 4 * 1024 * 1024;
+const CHUNK = 4 * 1024 * 1024;
+
+// The lines of a file from its end back, a chunk at a time.
+async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): AsyncGenerator<string[]> {
+  let tail: Buffer = Buffer.alloc(0); // the end of a line that begins in an earlier chunk
+  for (let end = size; end > 0; ) {
+    const start = Math.max(0, end - CHUNK);
+    const chunk = Buffer.alloc(end - start);
+    await handle.read(chunk, 0, chunk.length, start);
+    const buf = Buffer.concat([chunk, tail]);
+    const cut = start === 0 ? 0 : buf.indexOf(0x0a) + 1;
+    end = start;
+    if (start > 0 && cut === 0) {
+      tail = buf;
+      continue;
+    }
+    tail = buf.subarray(0, cut);
+    yield buf.subarray(cut).toString('utf8').split('\n');
+  }
+}
+
+// What starts a turn: a prompt of the user's or a message of another chat.
+export const isOrder = ({ item, peer }: ImportedTranscriptEntry): boolean => item.type === 'user_text' || peer?.side === 'received';
+
+const ORDER_WITHIN = 64 * 1024 * 1024;
+const SAYS_HOW_IT_ENDED = /"type":"(?:user|attachment|queue-operation)"/;
+
+// The last order in a session file, and the lines after it that can say how one of the chat's agents ended. A turn that
+// works through agents can go on for hours, far beyond what a chat keeps of its file. Read only.
+export async function claudeSinceOrder(file: string): Promise<string[]> {
+  const handle = await fs.promises.open(file, 'r').catch(() => null);
+  if (!handle) return [];
+  try {
+    const lines: string[] = [];
+    const { size } = await handle.stat();
+    let read = 0;
+    for await (const here of linesFromEnd(handle, size)) {
+      for (const line of here.reverse()) {
+        read += line.length;
+        if (!SAYS_HOW_IT_ENDED.test(line)) continue;
+        lines.push(line);
+        if (!line.includes('"type":"queue-operation"') && !line.includes('"type":"tool_result"') && parseClaudeLines([line], BLANK, 'replace').entries.some(isOrder)) return lines.reverse();
+      }
+      if (read > ORDER_WITHIN) break;
+    }
+    return lines.reverse();
+  } finally {
+    await handle.close();
+  }
+}
+
+export const BLANK: ClaudeParseState = { lastAt: new Date(0).toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
+
 const PEER_LINE = /"SendMessage"|"msg_id"/;
 
 // The messages between this session and other Claude chats since a time, from the end of its file back, a chunk at a time:
@@ -698,20 +759,7 @@ export async function readClaudePeers(account: Account, home: string, sessionId:
     const { size, mtimeMs } = await handle.stat();
     if (mtimeMs < sinceMs) return [];
     let lines: string[] = [];
-    let tail: Buffer = Buffer.alloc(0); // the end of a line that begins in an earlier chunk
-    for (let end = size; end > 0; ) {
-      const start = Math.max(0, end - PEER_CHUNK);
-      const chunk = Buffer.alloc(end - start);
-      await handle.read(chunk, 0, chunk.length, start);
-      const buf = Buffer.concat([chunk, tail]);
-      const cut = start === 0 ? 0 : buf.indexOf(0x0a) + 1;
-      end = start;
-      if (start > 0 && cut === 0) {
-        tail = buf;
-        continue;
-      }
-      tail = buf.subarray(0, cut);
-      const here = buf.subarray(cut).toString('utf8').split('\n');
+    for await (const here of linesFromEnd(handle, size)) {
       lines = [...here.filter((l) => PEER_LINE.test(l)), ...lines];
       const first = here.map((l) => /"timestamp":"([^"]+)"/.exec(l)?.[1]).find(Boolean);
       if (first && Date.parse(first) < sinceMs) break;
