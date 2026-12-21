@@ -10,10 +10,9 @@ import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/prot
 import { runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
 import { loadFollowCursor } from './outside.js';
-import type { Store } from './store.js';
+import { RUN_ID, type Store } from './store.js';
 
 const KEPT = 'startedRuns';
-const RUN_ASK = 'run-';
 const RUNS_CLI = /(?:^|\/)(?:claude|agy)(?:\s|$)/;
 const FIRST_LOOK = 600; // of the lines a chat has when its first run is seen: more than an import keeps
 const READ_MS = 10_000; // what a run wrote is read by then, also when its last line was cut
@@ -69,7 +68,7 @@ interface Above {
 }
 
 // The app keeps what it needs of its asks itself: they are never on their way.
-export const isRunAsk = (id: Id): boolean => id.startsWith(RUN_ASK);
+export const isRunAsk = (id: Id): boolean => id.startsWith(RUN_ID);
 
 const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
 // ps escapes what is no plain letter, and a shell its quotes.
@@ -222,7 +221,7 @@ export class StartedChats {
       const ms = Date.parse(at);
       // The run that began last: the app may see late that the one before it is over.
       const run = k.runs.filter((r) => ms >= r.from && ms <= (r.to ?? Infinity) && !(r.one && r.asked)).sort((a, b) => b.from - a.from)[0];
-      const id = `${RUN_ASK}${k.chatId}-${seq}`;
+      const id = `${RUN_ID}${k.chatId}-${seq}`;
       if (!run || this.deps.store.getMessage(id)) return;
       run.asked = true;
       this.deps.saveMessage({ id, from: run.by, to: k.chatId, kind: 'ask', text: item.text, replyTo: null, reason: this.reason(run), status: 'delivered', at });

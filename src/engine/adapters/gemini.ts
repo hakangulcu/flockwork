@@ -357,7 +357,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     async describeSession(account, { sessionId, cwd }) {
       const brain = geminiBrainDir(account, home);
       const [title, st] = await Promise.all([firstGeminiPrompt(brain, sessionId), fs.promises.stat(logOf(brain, sessionId)).catch(() => null)]);
-      return st && { accountId: account.id, sessionId, cwd, title: title ?? 'Untitled chat', model: null, lastUsedAt: st.mtime.toISOString(), openElsewhere: true };
+      return st && { accountId: account.id, sessionId, cwd, title: title ?? 'Untitled chat', model: null, lastUsedAt: st.mtime.toISOString(), openElsewhere: true, ...(title ? {} : { untitled: true }) };
     },
 
     sessionFile(account, sessionId) {

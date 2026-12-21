@@ -5,14 +5,14 @@
 //   (started.ts): then it stands under that chat, in its project and task, wherever it runs.
 // - A chat found once is followed like any outside chat (outside.ts), which also says when it is closed there. It leaves the
 //   map 30 minutes later, or at once when its terminal went on with another session (/clear, /resume). Opened again, it is
-//   the same chat. 14 days after it was closed the app drops its copy.
+//   the same chat. 14 days after it was closed the app drops its copy, unless it holds more than the CLI's file does.
 // - What the user took out of the app, a chat or a project, is not found again.
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
-import type { Account, Chat, ExistingChat, Id, Project } from '../shared/protocol.js';
+import type { Account, Chat, Id, Project } from '../shared/protocol.js';
 import { realPath, type Process } from './adapters/common.js';
-import type { Adapter, OpenSession } from './adapters/types.js';
+import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
 import { gitPlace, inTempFolder } from './repos.js';
 import type { StartedChats } from './started.js';
 
@@ -38,13 +38,15 @@ export interface FinderDeps {
   leftChats(): Chat[]; // found ones that are not
   chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
   holds(accountId: Id, sessionId: string): boolean; // a chat of the app, or one the user took out of it
+  goneWorktree(cwd: string): string | null | undefined; // the repository of a task whose worktree held this folder; null: not known; undefined: it held none
   removedProjectAt(folder: string): Project | undefined;
   // Puts it on the map, or back on it: where the chat that started it is, else in the user's project that holds it, else in
   // a found one for the folder.
-  show(session: Known, chat: ExistingChat, place: string | Chat): Promise<Chat | null>;
-  shown(chat: Chat, session: Known): void; // it is on the map and open now
+  show(session: Known, chat: DescribedSession, place: string | Chat): Promise<Chat | null>;
+  shown(chat: Chat, session: Known): Promise<void>; // it is on the map and open now
   leave(chats: Chat[]): void;
-  drop(chat: Chat): void; // the app's copy
+  closed(chat: Chat): void; // one off the map is not open now
+  drop(chat: Chat): boolean; // the app's copy; false: it stays, for what only the app has of it
   pastMessages(chat: Chat): Promise<void>;
   log(line: string): void;
 }
@@ -55,6 +57,7 @@ export class ChatFinder {
   private running: Promise<void> | null = null;
   private readonly openIn = new Map<string, string>(); // process -> the session it had open at the last look
   private readonly noPlace = new Map<string, number>(); // session -> when to look at it again
+  private readonly kept = new Set<Id>(); // off the map, and never dropped
   private readonly failed = new Set<string>(); // what was logged already
   // Runs whose session is not on the map yet, by process: some are over before their file is there.
   private readonly late = new Map<string, { s: OpenSession & { sessionId: string }; process: Process; adapter: Adapter; until: number }>();
@@ -81,6 +84,7 @@ export class ChatFinder {
   // The user turned the switch.
   switched(): void {
     this.noPlace.clear();
+    for (const c of this.deps.leftChats()) c.closedAt = null; // it did not look meanwhile: the 14 days begin now
     if (this.deps.on()) void this.look();
     else {
       this.late.clear();
@@ -121,6 +125,8 @@ export class ChatFinder {
       if (!this.goesOn()) return;
       this.leaveReplaced(accounts, open.filter((s) => !s.headless));
       all.push(...open.map((s) => ({ adapter, s })));
+      const now = new Set(open.map((s) => s.sessionId));
+      this.dropOld(this.deps.leftChats().filter((c) => accounts.some((a) => a.id === c.accountId) && !now.has(c.sessionId)));
     }
     started.look(processes, all.map(({ s }) => s));
     const depth = (s: OpenSession) => (byPid.has(s.pid) ? started.depth(byPid.get(s.pid)!) : 0);
@@ -176,7 +182,7 @@ export class ChatFinder {
   private async found(adapter: Adapter, s: Known, caller: Chat | null): Promise<Chat | null> {
     const here = this.deps.foundChats().find((c) => c.accountId === s.accountId && c.sessionId === s.sessionId);
     if (here) {
-      this.deps.shown(here, s);
+      await this.deps.shown(here, s);
       return null;
     }
     const key = `${s.accountId} ${s.sessionId}`;
@@ -196,6 +202,8 @@ export class ChatFinder {
   // there. Null: no place for a project.
   private async folderOf(cwd: string): Promise<string | null> {
     const home = realPath(this.deps.home);
+    const repo = this.deps.goneWorktree(cwd);
+    if (repo !== undefined) return repo && !this.deps.removedProjectAt(repo) ? repo : null;
     let dir = path.resolve(cwd);
     let real: string | null;
     while (!(real = await fs.realpath(dir).catch(() => null))) dir = path.dirname(dir);
@@ -218,7 +226,15 @@ export class ChatFinder {
     const accounts = new Set(this.deps.accounts().map((a) => a.id));
     const gone = this.deps.foundChats().filter((c) => !accounts.has(c.accountId) || this.deps.holds(c.accountId, c.sessionId!) || (c.closedAt && now - Date.parse(c.closedAt) >= CLOSED_STAYS_MS));
     if (gone.length) this.deps.leave(gone);
-    for (const c of this.deps.leftChats()) if (now - Date.parse(c.closedAt ?? c.leftAt!) >= COPY_KEPT_MS) this.deps.drop(c);
+    if (this.deps.on()) this.dropOld(this.deps.leftChats().filter((c) => !accounts.has(c.accountId)));
+  }
+
+  // Chats off the map that are not open now.
+  private dropOld(chats: Chat[]): void {
+    for (const c of chats) {
+      if (!c.closedAt) this.deps.closed(c);
+      else if (!this.kept.has(c.id) && this.deps.now() - Date.parse(c.closedAt) >= COPY_KEPT_MS && !this.deps.drop(c)) this.kept.add(c.id);
+    }
   }
 
   private logOnce(line: string): null {

@@ -367,7 +367,8 @@ export interface Chat {
   found?: 'terminal' | 'claude_app' | 'other_app' | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
-  // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy.
+  // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message
+  // to or from the app, the user or a chat of the app.
   leftAt?: IsoTime | null;
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account

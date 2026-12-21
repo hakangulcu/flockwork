@@ -168,7 +168,7 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   const own = opts.ownPids ?? ownGeminiPids;
   const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
   const headless = (p: Process) => !p.tty || runsPrint(p.command);
-  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && !own.has(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
+  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
   const keys = new Set(running.map(keyOf));
   for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
   if (!running.length) return [];

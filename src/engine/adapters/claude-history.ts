@@ -14,8 +14,8 @@ import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
-import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, runsPrint, sanitizeValue, type Process } from './common.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
+import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
+import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 const HEAD_BYTES = 64 * 1024;
@@ -42,17 +42,19 @@ export function claudeRunningSessions(account: Account, home: string, ownPids: R
 const recordDirs = (accounts: readonly Account[], home: string): string[] => [path.join(home, '.claude', 'sessions'), ...accounts.map((a) => path.join(claudeConfigRoot(a, home), 'sessions'))];
 
 const SEARCH_MS = 30_000; // a session whose file is not in its folder's place is looked for in all folders after this
-const owners = new Map<string, { accountId: string; file: string }>(); // session -> the account whose folder holds its file
+const owners = new Map<string, { accountId: string; file: string }>(); // process and session -> the account whose folder holds its file
 const searched = new Map<string, number>(); // sessions without a file: when all folders were looked through
 
 // The sessions that Claude Code processes outside the app have open now. A record does not say whose the session is (the
-// accounts may share the folder of records): the account whose projects folder holds the session file does.
+// accounts may share the folder of records): the account whose projects folder holds the session file does. Null while that
+// is not certain, see ownerOf.
 export async function claudeOpenSessions(accounts: readonly Account[], home: string, ownPids: ReadonlySet<number>, processes: readonly Process[]): Promise<OpenSession[]> {
   const byPid = new Map(processes.map((p) => [p.pid, p]));
   const open: OpenSession[] = [];
   for (const r of await sessionRecords(recordDirs(accounts, home), true)) {
     const p = byPid.get(r.pid);
-    if (!p || ownPids.has(r.pid) || (typeof r.procStart === 'string' && squash(r.procStart) !== squash(p.startedAt))) continue;
+    // Alive: one of the app that ended since the list was read is not in ownPids any more.
+    if (!p || ownPids.has(r.pid) || !isPidAlive(r.pid) || (typeof r.procStart === 'string' && squash(r.procStart) !== squash(p.startedAt))) continue;
     checked.set(checkedKey(r), Date.now()); // the look at the chats that the app follows needs no ps of its own
     recordOf.set(r.sessionId, r.file);
     const cwd = typeof r.cwd === 'string' ? r.cwd : home;
@@ -60,7 +62,7 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
     open.push({
       pid: r.pid,
       sessionId: r.sessionId,
-      accountId: ownerOf(accounts, home, r.sessionId, cwd)?.accountId ?? null,
+      accountId: ownerOf(accounts, home, r.sessionId, cwd, p),
       cwd,
       name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
       where: p.tty || entry === 'cli' ? 'terminal' : entry === 'claude-desktop' ? 'claude_app' : 'other_app',
@@ -71,28 +73,50 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
   return open;
 }
 
-function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string): { accountId: string; file: string } | null {
-  const known = owners.get(sessionId);
-  if (known && accounts.some((a) => a.id === known.accountId) && fs.existsSync(known.file)) return known;
+// Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
+// file. The process writes to its own, so the last line says it, once it has written one.
+function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {
+  const key = `${p.pid} ${p.startedAt} ${sessionId}`;
+  const known = owners.get(key);
+  if (known && accounts.some((a) => a.id === known.accountId) && fs.existsSync(known.file)) return known.accountId;
   const everywhere = !(Date.now() - (searched.get(sessionId) ?? 0) < SEARCH_MS);
-  if (everywhere) searched.set(sessionId, Date.now());
-  let best: { accountId: string; file: string; mtimeMs: number } | null = null;
+  const files = new Map<string, { accountId: string; file: string }>(); // accounts may share the folder too
   for (const a of accounts) {
     const root = claudeConfigRoot(a, home);
     const file = everywhere ? findTranscript(root, sessionId, cwd)?.file : path.join(root, 'projects', encodeClaudeFolder(cwd), `${sessionId}.jsonl`);
-    const st = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
-    if (file && st && (!best || st.mtimeMs > best.mtimeMs)) best = { accountId: a.id, file, mtimeMs: st.mtimeMs };
+    if (file && fs.existsSync(file) && !files.has(realPath(file))) files.set(realPath(file), { accountId: a.id, file });
   }
-  if (!best) return null;
+  let [owner] = files.values();
+  if (files.size > 1) {
+    const [last, next] = [...files.values()].map((f) => ({ ...f, at: lastLineAt(f.file) })).sort((a, b) => b.at - a.at);
+    owner = last!.at > next!.at && last!.at >= Date.parse(`${squash(p.startedAt)} UTC`) ? last : undefined;
+  } else if (everywhere) searched.set(sessionId, Date.now());
+  if (!owner) return null;
   searched.delete(sessionId);
-  owners.set(sessionId, best);
-  return best;
+  owners.set(key, { accountId: owner.accountId, file: owner.file });
+  return owner.accountId;
 }
 
-export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null; headless?: boolean }): Promise<ExistingChat | null> {
-  const owner = ownerOf([account], home, s.sessionId, s.cwd);
-  const chat = owner && (await readChat(owner.file, s.cwd, s.headless).catch(() => null));
-  return chat && { accountId: account.id, ...chat, title: chat.title === UNTITLED && s.name ? s.name : chat.title, openElsewhere: true };
+// The time in the last line that has one; 0: none has.
+function lastLineAt(file: string): number {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const { size } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, TAIL_BYTES));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    const at = [...buf.toString('utf8').matchAll(/"timestamp":"([^"]{1,40})"/g)].at(-1)?.[1];
+    return Date.parse(at ?? '') || 0;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null; headless?: boolean }): Promise<DescribedSession | null> {
+  const file = findTranscript(claudeConfigRoot(account, home), s.sessionId, s.cwd)?.file;
+  const chat = file && (await readChat(file, s.cwd, s.headless).catch(() => null));
+  if (!chat) return null;
+  const untitled = chat.title === UNTITLED;
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}) };
 }
 
 const recordOf = new Map<string, string>(); // session -> the record of the process that has it open
@@ -348,7 +372,7 @@ export interface ClaudeParseState {
 
 export interface ClaudeParseResult {
   entries: ImportedTranscriptEntry[];
-  unreadable: { at: string; line: UnreadableLine }[]; // at: the time of the lines around it
+  unreadable: { at: string; n: number; line: UnreadableLine }[]; // at: the time of the lines around it; n: which of the lines
   userPrompts: string[];
   model: string | null;
   costUsd: number | null;
@@ -365,13 +389,13 @@ export function parseClaudeLines(
   mode: 'append' | 'replace',
   agentOf: string | null = null, // the lines are of the subagent that this call started
 ): ClaudeParseResult {
-  const parsed: { m: Json | null; key: string }[] = []; // null: not JSON
-  for (const raw of lines) {
+  const parsed: { m: Json | null; key: string; n: number }[] = []; // null: not JSON
+  for (const [n, raw] of lines.entries()) {
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const m = parse(trimmed);
     if (!m && !trimmed.trim()) continue;
     const key = typeof m?.uuid === 'string' && m.uuid ? `u:${m.uuid}` : `h:${lineHash(trimmed)}`;
-    parsed.push({ m, key });
+    parsed.push({ m, key, n });
   }
 
   const seenSet = new Set(initial.seenKeys);
@@ -401,7 +425,7 @@ export function parseClaudeLines(
   let lastTurnAt: string | null = null;
 
   for (let i = 0; i < parsed.length; i++) {
-    const { m, key } = parsed[i]!;
+    const { m, key, n } = parsed[i]!;
     let fresh = false;
     try {
       if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
@@ -412,7 +436,7 @@ export function parseClaudeLines(
         addedKeys.push(key);
       }
       if (!m) {
-        if (emit) unreadable.push({ at: lastAt, line: NOT_JSON });
+        if (emit) unreadable.push({ at: lastAt, n, line: NOT_JSON });
         continue;
       }
 
@@ -435,7 +459,7 @@ export function parseClaudeLines(
           calls.length = 0;
           step = null;
           lastTurnAt = at;
-          for (const line of turn.ends()) if (emit) unreadable.push({ at, line });
+          for (const line of turn.ends()) if (emit) unreadable.push({ at, n, line });
         }
         continue;
       }
@@ -575,7 +599,7 @@ export function parseClaudeLines(
       }
     } catch (error) {
       // The lines after it still count.
-      if (fresh) unreadable.push({ at: lastAt, line: failedOn(m?.type, error) });
+      if (fresh) unreadable.push({ at: lastAt, n, line: failedOn(m?.type, error) });
     }
   }
 
