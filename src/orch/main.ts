@@ -1,7 +1,9 @@
 // The `orch` command: opens a chat in the running app and shows its CLI's screen in this terminal. It runs no CLI itself.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { StringDecoder } from 'node:string_decoder';
 import { IN_CHAT, ORCH_VERSION, SCREEN_LINE_MAX, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
@@ -11,12 +13,19 @@ import { Picture, type Size } from './picture.js';
 
 const DRAIN_MS = 100; // answers and mouse reports still on their way must not land in the user's shell
 const { stdin, stdout } = process;
+// In place of a plain `claude` or `agy`: the installed command puts this word first, once it has seen nothing against it.
+// As long as no chat is open, every way out is silent for the user, and the shell starts the CLI itself.
+const CHECKED = 'checked';
+const OPENED_FD = 3; // there it hears that the chat is open
+const COULD_MS = 1_000; // an app that hangs does not hold the user up
+const OPEN_MS = 10_000; // a chat that opens takes a moment, and must not open twice
+const CLIS = new Set(['claude', 'agy', 'codex']);
 
 const stty = (...args: string[]): string => execFileSync('/bin/stty', args, { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
 const ownSize = (): Size => ({ cols: stdout.columns || 80, rows: stdout.rows || 24 });
 
 // At once, also while the process ends. A terminal that is gone takes nothing.
-function put(fd: 1 | 2, text: string): void {
+function put(fd: 1 | 2 | 3, text: string): void {
   let rest = Buffer.from(text);
   for (const until = Date.now() + 1_000; rest.length && Date.now() < until; ) {
     try {
@@ -31,7 +40,26 @@ const say = (text: string, ok = true): void => put(ok ? 1 : 2, `${text}\n`);
 // What the app sends may name folders and models: nothing in it steers the terminal.
 const plain = (text: string): string => text.replace(/\p{C}+/gu, ' ');
 
-function run(args: Args): void {
+// Does a CLI's own shell tool run this? Then the model typed it, not the user.
+const inCli = (): Promise<boolean> =>
+  new Promise((resolve) => {
+    execFile('ps', ['-A', '-o', 'pid=,ppid=,comm='], { maxBuffer: 16 * 1024 * 1024 }, (_err, out) => {
+      const all = new Map(out.split('\n').flatMap((l) => {
+        const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l);
+        return m ? [[m[1]!, { parent: m[2]!, name: path.basename(m[3]!) }] as const] : [];
+      }));
+      let above = all.get(String(process.ppid));
+      for (let i = 0; above && i < all.size; i++, above = all.get(above.parent)) if (CLIS.has(above.name)) return resolve(true);
+      resolve(!all.size);
+    });
+  });
+
+// The folder that names the account, as the CLI itself takes it here. The installed command looks at the same one.
+const configDir = (cli: Args['cli']): string => (cli === 'agy' ? os.homedir() : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
+
+function run(args: Args, instead: boolean): void {
+  let opened = false;
+
   let picture: Picture | null = null;
   let line = ''; // the terminal's own settings, as stty names them
   let keys: Keys | null = null;
@@ -59,7 +87,7 @@ function run(args: Args): void {
   for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
     process.on(event, () => {
       giveBack();
-      say('orch stopped because of an error of its own. The chat goes on in the app.', false);
+      say('orch stopped because of an error of its own. The chat goes on in the app.', opened && instead);
       process.exit(1);
     });
   }
@@ -72,7 +100,7 @@ function run(args: Args): void {
     socket.destroy();
     const finish = (): void => {
       giveBack();
-      say(text, ok);
+      say(text, ok || (opened && instead)); // the shell drops what goes to stderr then
       process.exit(ok ? 0 : 1);
     };
     if (!picture) return finish();
@@ -90,10 +118,14 @@ function run(args: Args): void {
   const socket = net.connect(pathFits(socketPath) ? socketPath : '/nonexistent');
   let connected = false;
   const send = (m: ToDoor): void => void (socket.writable && socket.write(`${JSON.stringify(m)}\n`));
+  const start = (type: 'start' | 'could') => send({ type, version: ORCH_VERSION, ...args, cwd: process.cwd(), configDir: configDir(args.cli), ...ownSize() });
+  const inside = instead ? inCli() : null;
   socket.on('connect', () => {
     connected = true;
-    send({ type: 'start', version: ORCH_VERSION, ...args, cwd: process.cwd(), configDir: process.env.CLAUDE_CONFIG_DIR || null, ...ownSize() });
+    start(instead ? 'could' : 'start');
   });
+  const within = (ms: number) => setTimeout(() => opened || process.exit(1), ms);
+  let patience = instead ? within(COULD_MS) : undefined;
   socket.on('error', () => {}); // 'close' follows
   socket.on('close', () =>
     end(connected ? 'Lost the connection to Orchestrator. If the chat was open, it is in the app.' : `Orchestrator is not open. Start it, or run \`${args.cli}\` as usual.`, false),
@@ -132,7 +164,17 @@ function run(args: Args): void {
     if (ended) return;
     const m = JSON.parse(text) as FromDoor;
     if (m.type === 'end') end(plain(m.text), m.ok);
-    else if (m.type === 'opened') open(plain(m.text));
+    else if (m.type === 'could') {
+      clearTimeout(patience);
+      patience = within(OPEN_MS);
+      void inside?.then((no) => (no ? process.exit(1) : start('start')));
+    }
+    else if (m.type === 'opened') {
+      opened = true;
+      clearTimeout(patience);
+      if (instead) put(OPENED_FD, 'opened');
+      open(plain(m.text) + (instead ? ` For the plain CLI: command ${args.cli}` : ''));
+    }
     else if (m.type === 'screen') {
       if (m.start) picture?.start(m.data, m.start);
       else {
@@ -140,6 +182,7 @@ function run(args: Args): void {
         if (m.data) picture?.draw(m.data);
       }
     } else if (m.type === 'ask_project') {
+      if (instead) process.exit(1);
       let answered = false;
       const no = (): void => end('Nothing was opened.', false);
       asking = createInterface({ input: stdin, output: stdout });
@@ -163,11 +206,13 @@ function run(args: Args): void {
 }
 
 try {
-  const args = readArgs(process.argv.slice(2));
-  if (!args) say(USAGE);
+  const words = process.argv.slice(2);
+  const instead = words[0] === CHECKED;
+  const args = readArgs(instead ? words.slice(1) : words);
+  if (!args) say(USAGE, !instead);
   else if (process.env[IN_CHAT]) throw new Error('orch does not run inside a chat of the app. Open a terminal window of your own.');
   else if (!stdin.isTTY || !stdout.isTTY) throw new Error('orch needs a terminal window.');
-  else run(args);
+  else run(args, instead);
 } catch (err) {
   say(err instanceof Error ? err.message : String(err), false);
   process.exitCode = 1;

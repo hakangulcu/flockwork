@@ -49,7 +49,7 @@ export const useShort = (): boolean =>
     () => false,
   );
 
-const read = (key: string): unknown => {
+export const read = (key: string): unknown => {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null');
   } catch {
@@ -57,7 +57,7 @@ const read = (key: string): unknown => {
   }
 };
 
-const write = (key: string, value: unknown): void => {
+export const write = (key: string, value: unknown): void => {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
