@@ -789,11 +789,11 @@ export type WindowCommandBody =
   // Takes a chat off `called` for good. Adding it: import_chats.
   | { type: 'ignore_called'; chatId: Id; sessionId: string }
   | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
-  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
-  // Reply data: ImportChatsResult.
   // A found chat, on the map or gone from it, goes on as a chat of the app in the same session. Starts no turn and no CLI.
   // copy: when it is still open where it was found, which is refused otherwise (Claude only). Reply data: TakenOver.
   | { type: 'take_over_chat'; chatId: Id; copy?: boolean }
+  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
+  // Reply data: ImportChatsResult.
   | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] }
   // Guided setup and per-account sharing: dry-run planner, exact writer, consent and cross-account chat switch.
   | { type: 'plan_sharing'; targets: SharingPlanTarget[]; chatsCrossAccount?: boolean }

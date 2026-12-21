@@ -327,14 +327,15 @@ describe('the window', () => {
       closed('old', 1, { projectId: p.id }),
       closed('new', 3, { projectId: p.id }),
       closed('still open', 3, { projectId: p.id, closedAt: null }),
-      closed('in a project added since', 2, { ...left, cwd: `${p.repoPath}/docs` }),
+      closed('off the map', 2, { ...left, projectId: p.id }),
+      closed('in a repository below', 0, { ...left, projectId: 'found-lib', cwd: `${p.repoPath}/vendor/lib` }),
       closed('elsewhere', 4, { ...left, cwd: '/Users/demo/notes' }),
       closed('removed', 4, { ...left, removedAt: at }),
       closed('on its way out', 4, { projectId: p.id }),
       closed('of the other', 5, { projectId: q.id }),
     ].reduce(reduce, s).app!;
     const shown = (app: AppState) => new Model(app, {}, new Set(['on its way out']), NOW).history(p.id).map((g) => [g.name, ...g.chats.map((c) => c.name)]);
-    expect(shown(after)).toEqual([[p.name, 'new', 'in a project added since', 'old'], [q.name, 'of the other'], ['notes', 'elsewhere']]);
+    expect(shown(after)).toEqual([[p.name, 'new', 'off the map', 'old'], [q.name, 'of the other'], ['notes', 'elsewhere'], ['lib', 'in a repository below']]);
     expect(shown(withoutProject(after, q.id)).flat()).not.toContain('of the other');
   });
 

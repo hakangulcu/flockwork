@@ -1023,7 +1023,7 @@ function ProjCard({
           </span>
         )}
       </h3>
-      <code>{shortPath(p.repoPath)}</code>
+      <code title={shortPath(p.repoPath)}>{shortPath(p.repoPath)}</code>
       {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
       <ul>
         {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id), () => onGoTask(projectId, t.id)))}

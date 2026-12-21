@@ -349,8 +349,11 @@ it('goes on in a copy of a chat that is still open, in the task it stands in and
   session('s-1', below, 'Beta');
   await open('s-1', below);
   await h.waitFor(() => h.chat('Beta'), 'the chat');
+  write(fileOf('s-1', below), said(below, 'n1', 'And the tests'), { type: 'assistant', uuid: 'n2', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } }] } });
+  await h.waitFor(() => h.chat('Beta').step?.text === 'Editing a.ts', 'its work there');
   await h.cmd({ type: 'take_over_chat', chatId: h.chat('Beta').id, copy: true });
   await looks();
+  expect(h.chat('Beta')).toMatchObject({ state: 'idle', step: null, quietSince: null }); // what the open one does is not its own
   expect(chats().map((c) => c.name).sort()).toEqual(['Alpha', 'Beta']); // the one in the terminal does not come in again
   expect(h.chat('Beta')).toMatchObject({ found: null, taskId, cwd: below, openElsewhere: false, isCoder: false });
   // Another chat may give it work now.
@@ -388,4 +391,78 @@ it('goes on here with a chat that left the map, in the repository it was in, and
   expect(chats().map((c) => c.id)).toEqual([login]);
   expect(projectOf('Fix the login')).toMatchObject({ found: false, repoPath: dir, baseBranch: 'trunk' });
   expect((await lines('Fix the login')).slice(0, 2)).toEqual(['Fix the login', 'Done.']);
+});
+
+it('keeps a repository below a project without git apart from it, on the map and from the history, and brings that project back', async () => {
+  const other = repo('code/other');
+  const third = repo('code/third');
+  const plain = folder('code/plain');
+  session('s-home', home, 'Look around');
+  session('s-other', other, 'Fix the login');
+  session('s-third', third, 'Write the docs');
+  session('s-plain', plain, 'Plan the week');
+  const clis = [await open('s-home', home), await open('s-third', third)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'both');
+  for (const c of clis) c.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt), 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Look around').id });
+  const { id: docs } = h.chat('Write the docs');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => chats().length === 1, 'the other one off the map');
+
+  const cli = await open('s-other', other);
+  await open('s-plain', plain);
+  await h.waitFor(() => chats().length === 3, 'two more');
+  expect(projectOf('Plan the week')).toMatchObject({ name: 'Home', found: false });
+  expect(projectOf('Fix the login')).toMatchObject({ name: 'other', found: true });
+  cli.close();
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Fix the login').id });
+  await h.cmd({ type: 'take_over_chat', chatId: docs });
+  expect(['Fix the login', 'Write the docs'].map((n) => projectOf(n))).toMatchObject([other, third].map((repoPath) => ({ repoPath, found: false })));
+
+  const { id: homeId } = projectOf('Look around')!;
+  await h.cmd({ type: 'remove_project', projectId: homeId });
+  const entry = (await h.cmd<RepoEntry[]>({ type: 'list_repos' })).find((r) => r.path === home);
+  expect(entry?.before).toEqual({ name: 'Home', baseBranch: 'main' });
+  await h.cmd({ type: 'create_project', repoPath: home, ...entry!.before! });
+  expect(h.chat('Look around').projectId).toBe(homeId);
+});
+
+it('goes on with a chat of the history also when another one leaves the map meanwhile, and lists it in a project added since', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-a', a, 'First');
+  session('s-b', b, 'Second');
+  const first = await open('s-a', a);
+  await start();
+  await h.waitFor(() => h.chat('First'), 'the chat');
+  const { id } = h.chat('First');
+  first.close();
+  await h.waitFor(() => h.chat('First').closedAt, 'closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  const second = await open('s-b', b);
+  await h.waitFor(() => h.chat('Second'), 'the other one');
+
+  const read = h.claude.readTranscript.bind(h.claude);
+  let reads = false;
+  let letGo = () => {};
+  const gate = new Promise<void>((r) => (letGo = r));
+  h.claude.readTranscript = async (...args) => {
+    reads = true;
+    await gate;
+    return read(...args);
+  };
+  const going = h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
+  await h.waitFor(() => reads, 'the read');
+  second.goTo('s-none');
+  await h.waitFor(() => !chats().length, 'gone');
+  letGo();
+  expect((await going).said).toBe('a is a project of yours now.');
+  expect(projectOf('First')).toMatchObject({ repoPath: a, found: false });
+
+  // The window lists a chat of the history by its project.
+  const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'B', repoPath: b, baseBranch: 'main' });
+  expect(h.engine.snapshot().removedChats).toMatchObject([{ name: 'Second', projectId }]);
 });

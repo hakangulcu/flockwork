@@ -508,8 +508,8 @@ export class Model {
     const at = (c: Chat) => c.closedAt ?? c.leftAt!;
     const groups = new Map<string, { key: string; name: string; folder: string; chats: Chat[] }>();
     for (const c of closed.sort((a, b) => at(b).localeCompare(at(a)))) {
-      const p = this.project(c.projectId) ?? this.projects.find((x) => c.cwd === x.repoPath || c.cwd.startsWith(`${x.repoPath}/`));
-      const key = p?.id ?? c.projectId;
+      const p = this.project(c.projectId);
+      const key = c.projectId;
       const group = groups.get(key) ?? { key, name: p?.name ?? c.cwd.split('/').at(-1)!, folder: p?.repoPath ?? c.cwd, chats: [] };
       group.chats.push(c);
       groups.set(key, group);
