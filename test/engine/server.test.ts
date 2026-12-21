@@ -1268,6 +1268,7 @@ describe('accounts', () => {
     // Work hits its limit while Personal is signed out -> Stuck stands at "No allowed account has limit left".
     h.claude.silent = true;
     h.scripts.set('Stuck', (_p, ctx) => {
+      if (h.chat('Stuck').accountId !== work.id) return 'went on';
       ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
       return '';
     });
@@ -1275,7 +1276,7 @@ describe('accounts', () => {
     await h.waitFor(() => h.chat('Stuck').state === 'account_limit', 'Stuck at limit');
     expect(h.chat('Stuck').accountId).toBe(work.id);
 
-    // Now sign in to Personal: its limits are read and Stuck automatically moves off Work onto Personal without needing a new message.
+    // Now sign in to Personal: its limits are read and Stuck automatically moves off Work onto Personal and goes on without needing a new message.
     let readPersonalLimits = 0;
     h.claude.readLimits = async (acc) => {
       if (acc.id === personal.id) readPersonalLimits++;
@@ -1290,7 +1291,8 @@ describe('accounts', () => {
     await h.cmd({ type: 'sign_in_account', accountId: personal.id });
     await h.waitFor(() => h.chat('Stuck').accountId === personal.id, 'Stuck moved to Personal after sign-in');
     expect(readPersonalLimits).toBeGreaterThanOrEqual(1);
-    expect(h.chat('Stuck').state).not.toBe('account_limit');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Stuck' && t.result === 'went on'), 'Stuck goes on');
+    expect(h.turns.map((t) => t.prompt)).toEqual(['blocked', expect.stringMatching(/blocked$/)]);
   });
 
   it('preserves removed accounts in saved handover rules so Add back restores them cleanly', async () => {
