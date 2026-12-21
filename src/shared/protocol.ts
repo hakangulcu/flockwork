@@ -364,10 +364,12 @@ export interface Chat {
   openElsewhere: boolean; // the same session runs outside the app right now: read only
   // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
-  found?: 'terminal' | 'claude_app' | 'other_app' | null;
+  // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
+  found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
-  // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy.
+  // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message
+  // to or from the app, the user or a chat of the app.
   leftAt?: IsoTime | null;
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
@@ -789,11 +791,11 @@ export type WindowCommandBody =
   // Takes a chat off `called` for good. Adding it: import_chats.
   | { type: 'ignore_called'; chatId: Id; sessionId: string }
   | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
-  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
-  // Reply data: ImportChatsResult.
   // A found chat, on the map or gone from it, goes on as a chat of the app in the same session. Starts no turn and no CLI.
   // copy: when it is still open where it was found, which is refused otherwise (Claude only). Reply data: TakenOver.
   | { type: 'take_over_chat'; chatId: Id; copy?: boolean }
+  // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
+  // Reply data: ImportChatsResult.
   | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] }
   // Guided setup and per-account sharing: dry-run planner, exact writer, consent and cross-account chat switch.
   | { type: 'plan_sharing'; targets: SharingPlanTarget[]; chatsCrossAccount?: boolean }

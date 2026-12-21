@@ -352,12 +352,12 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return geminiOpenElsewhereIds(account, home, sessionIds, { ...options.presence, ...opts });
     },
 
-    openSessions: (accounts, processes) => geminiOpenSessions(accounts, home, processes, options.presence),
+    openSessions: (accounts, processes, asked) => geminiOpenSessions(accounts, home, processes, options.presence, asked),
 
     async describeSession(account, { sessionId, cwd }) {
       const brain = geminiBrainDir(account, home);
       const [title, st] = await Promise.all([firstGeminiPrompt(brain, sessionId), fs.promises.stat(logOf(brain, sessionId)).catch(() => null)]);
-      return st && { accountId: account.id, sessionId, cwd, title: title ?? 'Untitled chat', model: null, lastUsedAt: st.mtime.toISOString(), openElsewhere: true };
+      return st && { accountId: account.id, sessionId, cwd, title: title ?? 'Untitled chat', model: null, lastUsedAt: st.mtime.toISOString(), openElsewhere: true, ...(title ? {} : { untitled: true }) };
     },
 
     sessionFile(account, sessionId) {

@@ -16,13 +16,14 @@ export interface GoOn {
 // Above a found chat, in its panel and full size.
 export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
   const copies = model.account(c.accountId).provider === 'claude';
+  const runs = c.found === 'command'; // no window to close: it ends by itself
   const reads = ' Here it reads only: code is written by the coder of a task.';
   if (c.closedAt) {
     return (
       <div className="goon" role="status">
         <p>
           <b>
-            Closed in {foundPlace(c)} at {clock(c.closedAt)}.
+            {model.whereFound(c)}.
           </b>{' '}
           Go on with it here, on its real screen and with all that was said.{reads}
         </p>
@@ -42,7 +43,7 @@ export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: 
       {goOn.waits ? (
         <>
           <p>
-            <b>Close it in {foundPlace(c, 'its')} now.</b> It goes on here by itself a few seconds later, while this stays open.
+            <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
           </p>
           <button className="btn" onClick={() => goOn.onWait(false)}>
             Do not wait
@@ -52,10 +53,19 @@ export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: 
       ) : (
         <>
           <p>
-            <b>Still open in {foundPlace(c)}</b>, with its real screen. To go on here, close it there first{copies ? ', or go on in a copy' : ''}.{reads}
+            {runs ? (
+              <>
+                <b>{model.whereFound(c)}.</b> To go on here, wait until that run ends
+              </>
+            ) : (
+              <>
+                <b>Still open in {foundPlace(c)}</b>, with its real screen. To go on here, close it there first
+              </>
+            )}
+            {copies ? ', or go on in a copy' : ''}.{reads}
           </p>
           <button className="btn main" disabled={goOn.busy} onClick={() => goOn.onWait(true)}>
-            Continue here once closed
+            Continue here once {runs ? 'it ends' : 'closed'}
           </button>
           {copy}
         </>
@@ -77,9 +87,27 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
   const [filter, setFilter] = useState('');
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const all = model.history(view);
+  const fits = (name: string) => (c: Chat) => words.every((w) => `${c.name} ${name} ${c.cwd} ${model.account(c.accountId).name}`.toLowerCase().includes(w));
   const groups = all
-    .map((g) => ({ ...g, chats: g.chats.filter((c) => words.every((w) => `${c.name} ${g.name} ${c.cwd} ${model.account(c.accountId).name}`.toLowerCase().includes(w))) }))
-    .filter((g) => g.chats.length);
+    .map((g) => ({ ...g, chats: g.chats.filter(fits(g.name)), started: g.started.map((x) => ({ ...x, chats: x.chats.filter(fits(`${g.name} ${x.by}`)) })).filter((x) => x.chats.length) }))
+    .filter((g) => g.chats.length || g.started.length);
+  const row = (c: Chat) => (
+    <div key={c.id} className="hrow">
+      <div>
+        <strong title={c.name}>{c.name}</strong>
+        <span>
+          <Own account={model.account(c.accountId)} all={model.accounts} />
+          <i title={shortPath(c.cwd)}>closed {agoText(c.closedAt ?? c.leftAt!, model.now)}</i>
+        </span>
+      </div>
+      <button className="mini" disabled={busy} title="Opens it in the app on its real screen, with all that was said" onClick={() => onContinue(c.id)}>
+        Continue here
+      </button>
+      <button className="mini" aria-label={`Remove ${c.name}`} title="It does not come back by itself. Its session stays on this Mac." onClick={() => onRemove(c.id)}>
+        Remove
+      </button>
+    </div>
+  );
   return (
     <>
       <header>
@@ -94,22 +122,14 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
         {groups.map((g) => (
           <section key={g.key} aria-label={g.name}>
             <h3 title={shortPath(g.folder)}>{g.name}</h3>
-            {g.chats.map((c) => (
-              <div key={c.id} className="hrow">
-                <div>
-                  <strong title={c.name}>{c.name}</strong>
-                  <span>
-                    <Own account={model.account(c.accountId)} all={model.accounts} />
-                    <i title={shortPath(c.cwd)}>closed {agoText(c.closedAt ?? c.leftAt!, model.now)}</i>
-                  </span>
-                </div>
-                <button className="mini" disabled={busy} title="Opens it in the app on its real screen, with all that was said" onClick={() => onContinue(c.id)}>
-                  Continue here
-                </button>
-                <button className="mini" aria-label={`Remove ${c.name}`} title="It does not come back by itself. Its session stays on this Mac." onClick={() => onRemove(c.id)}>
-                  Remove
-                </button>
-              </div>
+            {g.chats.map(row)}
+            {g.started.map((x) => (
+              <details key={x.key} open={words.length > 0 || undefined}>
+                <summary>
+                  {chatsText(x.chats.length)} started by {x.by}
+                </summary>
+                {x.chats.map(row)}
+              </details>
             ))}
           </section>
         ))}

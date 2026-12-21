@@ -84,8 +84,13 @@ export async function findRepos(from: {
     ...[...lastUsed].map(async ([cwd, usedAt]) => add(await mainFolder(cwd, home), usedAt)),
     ...from.projects.map(async (p) => {
       const folder = await fs.realpath(p.repoPath).catch(() => null);
-      // One without git (take_over_chat) can only come back, not be added anew.
-      const repo = add((await mainFolder(p.repoPath, home)) ?? (p.removedAt ? folder : null), null);
+      const main = await mainFolder(p.repoPath, home);
+      // One without git (take_over_chat), also the home folder, can only come back, not be added anew.
+      if (!main && p.removedAt && folder) {
+        found.set(folder, { path: folder, name: path.basename(folder), lastUsedAt: null, projectId: null, before: { name: p.name, baseBranch: p.baseBranch } });
+        return;
+      }
+      const repo = add(main, null);
       // A project in a folder below the repository's own does not take the repository.
       if (!repo || repo.path !== folder) return;
       if (p.removedAt) repo.before = { name: p.name, baseBranch: p.baseBranch };

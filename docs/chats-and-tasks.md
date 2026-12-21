@@ -4,7 +4,7 @@ Reference for read/write boundaries, delegation between chats and subagents, rul
 
 ## Shared chats read; tasks write
 
-A chat outside a task, and every chat in a task except its one coder, has its edit tools turned off, including inside subagents it starts: it reads, researches and reports. Each of those subagents is told not to change files, including through the shell, whatever your `CLAUDE.md` says. Code is written only inside a task, by the one chat that answers for its code, inside the task's worktree.
+A chat outside a task, and every chat in a task except its one coder, has its edit tools turned off, including inside subagents it starts: it reads, researches and reports. Each of those subagents is told not to change files, including through the shell, whatever your `CLAUDE.md` says. Code is written only inside a task, by the one chat that answers for its code, inside the task's worktree. A chat that shows only because it is open on this Mac keeps the tools it has there; once you press **Continue here**, this holds for it too.
 
 - **For Gemini**, the app refuses every tool that `agy` does not report as read, search, fetch, think or execute, whenever `agy` asks before using it; a harmless tool of an unknown kind is refused too. On a screen, `agy` itself refuses its edit tools and the tools of your MCP servers; tools from another plugin ask on the screen.
 - **Not a sandbox**: shell commands can still change files, and for Claude the tools of your own MCP servers stay available.
@@ -20,7 +20,7 @@ Chats are instructed to take the cheapest way that works (`src/engine/instructio
 
 How the app supports this:
 
-- **`list_chats`** shows each chat's card, its context size, cache state (warm/cold) and the last three things it was asked to do (one short line each), across projects as your rules allow.
+- **`list_chats`** shows each chat's card, its context size, cache state (warm/cold) and the last three things it was asked to do (one short line each), across projects as your rules allow. A chat that shows only because it is, or was, open on this Mac is not in it and takes no work until you press **Continue here**.
 - **Subagent nudge (Claude on a screen)**: when a Claude chat on its own screen starts a subagent that an existing chat may spare it, the app refuses the call once and names up to four open chats it could ask (matching its job, or else the latest ones), noting what a cold one would have to re-read. Repeating the same call then goes through. This fires at most once per turn, only when there is something new to name, and never names a chat that you stopped, that is at its limit, open elsewhere or waiting for you.
 - **Waiting for subagents**: a chat that was asked something may spread work across its own subagents; its turn, and therefore its answer, waits for them. On a Claude screen the app runs them in the foreground for this, so Claude's agent type `"fork"` is not available in those chats. A Claude chat without a screen is instructed to wait for its subagents.
 
@@ -42,6 +42,17 @@ Rules can be set for the **whole app**, a **project** or a **task** (a lower lev
 - **A chat that gives no sign.** A card shows what a chat is doing and for how long once a step passes a minute. After 5 minutes without any sign from its CLI, the card turns amber and waiting chats are told (or you, if none wait). A manager chat can end that turn with `interrupt` and ask again; the chat keeps what it knows. Claude's CLI reports every 30 seconds while a command runs and ends commands itself, so this mostly affects Gemini.
 - **Two chats that go in circles.** When two chats have written to each other 20 times without a word from you, the next message waits and asks whether they may go on (in **Auto** too). **Allow** sends it and gives them another 20; after **Deny**, they finish with what they have. Writing to either chat also resets the count and lets them go on. Answers do not count. **Setup > Chats that write to each other > Never ask** turns this brake off; two chats can then loop. Not covered: one chat's own long turn, its subagents, and three or more chats taking turns so that no pair reaches 20.
 - **No built-in spend limits.** Chats can keep asking each other until you stop them. Watch the map, use **Stop**, and keep an eye on account limits in the status bar.
+
+## Chats that a chat starts with a command
+
+When a chat on the map runs `agy -p` or `claude -p` in a command, also through scripts, the chat this starts shows under it by itself: in the same project and task, wherever the command runs. This holds for the chats of the app and for the ones that are only open on this Mac.
+
+- **What was asked and answered**: each run is one ask from the chat that made it, with the last reply as its answer, on the map and in Messages. A run that failed or was killed shows as failed, with the reason if the CLI wrote one. When a subagent ran the command, the message names it.
+- **The same conversation again**: it stays under the first chat that called it. A call from another chat is a message from that chat.
+- **How the app knows**: from the processes above the CLI. When it did not see the process, the session id in the command or in its output says it. Where the command may only have named that chat, the chat and its messages say **Probably started by**. A run that ended before the app saw it, and whose id stands nowhere, does not show.
+- **Only a view**, like every [chat that is open on this Mac](interface.md#chats-that-are-open-on-this-mac): the same switch, the same 30 minutes, and what you remove does not come back. Other chats do not see it. With **Keep separate** between the two accounts it does not show.
+- **Continue here** works for it as for [any such chat](interface.md#chats-that-are-open-on-this-mac). There is no window to close: while it runs, the app waits until that run ends, or makes a copy (Claude only). It goes on in the project of the chat that started it, also when it ran in a temporary folder, which it keeps as its folder and which never becomes a project. It stays under that chat while that one is on the map. A chat that is only shown manages nothing, so it hears nothing of what you write.
+- **When a command runs it again after that**, the app ends its own idle CLI, shows the run read only, and goes on with what waits once the run is over. A turn of the app that already runs goes on, and the app cannot stop the command from writing meanwhile. This is the same for every chat of the app.
 
 ## Permissions
 

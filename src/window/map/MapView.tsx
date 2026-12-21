@@ -646,7 +646,7 @@ export function MapView(props: MapProps) {
           tray={trays.get(k)}
           x={n.x}
           y={n.y}
-          manages={model.kids(k).filter((x) => model.live(x)).length}
+          manages={model.managed(k).length}
           sel={sel === k}
           fade={!!only && c.accountId !== only}
           act={act}
@@ -855,9 +855,9 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
         </div>
         <div className="d">
           <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>
-          <span title={info.doing}>{c.found && !asksThere(c) ? [c.closedAt ? `Closed at ${clock(c.closedAt)}` : `In ${foundPlace(c)}`, model.does(c)].filter(Boolean).join(' · ') : model.does(c)}</span>
+          <span title={info.doing}>{c.found && !asksThere(c) ? [c.found === 'command' ? model.whereFound(c) : c.closedAt ? `Closed at ${clock(c.closedAt)}` : `In ${foundPlace(c)}`, model.does(c)].filter(Boolean).join(' · ') : model.does(c)}</span>
           {c.found && (
-            <button className="mini" title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `Still open in ${foundPlace(c)}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
+            <button className="mini" title={c.closedAt ? 'Goes on with it in the app, on its real screen' : `${c.found === 'command' ? model.whereFound(c) : `Still open in ${foundPlace(c)}`}: shows the ways to go on here`} onClick={own(() => act.goOn(c))}>
               Continue here{c.closedAt ? '' : '…'}
             </button>
           )}
@@ -1023,7 +1023,7 @@ function ProjCard({
           </span>
         )}
       </h3>
-      <code>{shortPath(p.repoPath)}</code>
+      <code title={shortPath(p.repoPath)}>{shortPath(p.repoPath)}</code>
       {agents > 0 && <small className="ags">{agents === 1 ? '1 agent works' : `${agents} agents work`}</small>}
       <ul>
         {model.openTasks(projectId).map((t) => row(t.id, t.name, cs.filter((c) => c.taskId === t.id), () => onGoTask(projectId, t.id)))}

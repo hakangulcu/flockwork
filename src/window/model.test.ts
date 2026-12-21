@@ -327,15 +327,28 @@ describe('the window', () => {
       closed('old', 1, { projectId: p.id }),
       closed('new', 3, { projectId: p.id }),
       closed('still open', 3, { projectId: p.id, closedAt: null }),
-      closed('in a project added since', 2, { ...left, cwd: `${p.repoPath}/docs` }),
+      closed('off the map', 2, { ...left, projectId: p.id }),
+      closed('in a repository below', 0, { ...left, projectId: 'found-lib', cwd: `${p.repoPath}/vendor/lib` }),
       closed('elsewhere', 4, { ...left, cwd: '/Users/demo/notes' }),
       closed('removed', 4, { ...left, removedAt: at }),
       closed('on its way out', 4, { projectId: p.id }),
       closed('of the other', 5, { projectId: q.id }),
+      closed('a run', 1, { projectId: p.id, found: 'command', parentId: 'still open' }),
+      closed('a later run', 2, { ...left, projectId: p.id, found: 'command', parentId: 'still open' }),
     ].reduce(reduce, s).app!;
-    const shown = (app: AppState) => new Model(app, {}, new Set(['on its way out']), NOW).history(p.id).map((g) => [g.name, ...g.chats.map((c) => c.name)]);
-    expect(shown(after)).toEqual([[p.name, 'new', 'in a project added since', 'old'], [q.name, 'of the other'], ['notes', 'elsewhere']]);
+    const shown = (app: AppState) => new Model(app, {}, new Set(['on its way out']), NOW).history(p.id).map((g) => [g.name, ...g.chats.map((c) => c.name), ...g.started.map((x) => [x.by, ...x.chats.map((c) => c.name)])]);
+    expect(shown(after)).toEqual([[p.name, 'new', 'off the map', 'old', ['still open', 'a later run', 'a run']], [q.name, 'of the other'], ['notes', 'elsewhere'], ['lib', 'in a repository below']]);
     expect(shown(withoutProject(after, q.id)).flat()).not.toContain('of the other');
+  });
+
+  it('a chat that a command runs names the chat it runs for, and no chat manages or is managed that the app only shows', () => {
+    const [caller, second, run] = ['caller', 'second', 'run'].map((id) => ({ ...chats[0]!, id, name: id, parentId: null as string | null, taskId: null, found: 'terminal' as Chat['found'], closedAt: null as string | null })) as [Chat, Chat, Chat];
+    Object.assign(run, { found: 'command', parentId: 'caller' });
+    const ask = { id: 'run-1', from: 'second', to: 'run', kind: 'ask' as const, text: 'x', replyTo: null, reason: null, status: 'delivered' as const, at };
+    const model = (more: Partial<Chat>, messages = [ask]) => new Model({ ...s.app!, chats: [caller, second, { ...run, ...more }], messages }, {}, new Set(), NOW);
+    expect(model({}).whereFound(run)).toBe('It runs now for second');
+    expect(model({}, []).whereFound({ ...run, closedAt: at })).toMatch(/^Its run for caller ended at /);
+    expect([model({}).managed('caller'), model({ found: null }).managed('caller')]).toEqual([[], []]);
   });
 
   it('a found chat gets no screen of its own, waits for its end there, and any other chat without one says why', () => {
