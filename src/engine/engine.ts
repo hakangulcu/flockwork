@@ -7415,6 +7415,12 @@ export class Engine {
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) {
       if (own.some((a) => a.messageId === n.replyTo) || fr.given?.includes(n.id)) continue;
+      // A note about what the user wrote to the heir itself: it already got that message.
+      const about = n.replyTo ? this.store.getMessage(n.replyTo) : undefined;
+      if (about?.kind === 'user' && about.to === to.id) {
+        this.setMessageStatus(n.id, 'dropped');
+        continue;
+      }
       if (!this.visibleMessage(to.accountId, n)) continue;
       this.saveMessage({ ...n, to: to.id });
     }

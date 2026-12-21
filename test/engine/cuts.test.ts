@@ -153,10 +153,26 @@ async function run(seed: number): Promise<string[]> {
   for (const n of NAMES) h.chat(n).parentId = null; // a master gets a note on each message
   const nameOf = (id: string) => NAMES.find((n) => h.chat(n).id === id);
   const waits = () => h.engine.snapshot().messages.filter((m) => m.status === 'queued' && nameOf(m.to));
-  for (let round = 0; round < 8 && (round === 0 || waits().length); round++) {
+  const stuck = () =>
+    NAMES.filter((n) => {
+      const c = h.chat(n);
+      const r = (h.engine as unknown as { runtimes: Map<string, { stopping?: boolean }> }).runtimes.get(c.id);
+      return ['working', 'starting', 'waiting_for_chat'].includes(c.state) || !!r?.stopping;
+    });
+  for (let round = 0; round < 8 && (round === 0 || waits().length || NAMES.some((n) => h.chat(n).waitingFor) || stuck().length); round++) {
     for (const n of NAMES) await send(n, `<${++mark}>`);
-    const busy = () => NAMES.some((n) => ['working', 'starting', 'waiting_for_chat'].includes(h.chat(n).state));
-    for (const until = Date.now() + 3_000; Date.now() < until && busy(); ) await sleep(5);
+    try {
+      await h.waitFor(() => !stuck().length, 'all chats to settle');
+    } catch {
+      const errs = stuck()
+        .map((n) => {
+          const last = h.turns.filter((t) => t.chat === n).at(-1);
+          return last?.error && last.result === null ? `${n}: ${last.error}` : null;
+        })
+        .filter((x): x is string => !!x);
+      bad.push(`chats did not settle in round ${round}: ${stuck().map((n) => `${n} (${h.chat(n).state})`).join(', ')}${errs.length ? `; turn errors: ${errs.join('; ')}` : ''}`);
+      break;
+    }
     await sleep(20);
   }
   const all = h.engine.snapshot().messages;

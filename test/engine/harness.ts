@@ -43,6 +43,7 @@ export class FakeProcess implements ChatProcess {
   readonly listeners = new Set<(e: ChatProcessEvent) => void>();
   readonly sentNow: string[] = [];
   private client: Client | null = null;
+  private connecting: Promise<Client> | null = null;
   private sessionSent = false;
   private sessionId: string | null = null;
   // Like a real CLI: a prompt during a turn is a bug in the core. The flag clears only after turn_end was emitted.
@@ -75,14 +76,21 @@ export class FakeProcess implements ChatProcess {
   }
 
   private async mcp(): Promise<Client> {
-    if (!this.client) {
-      const client = new Client({ name: 'fake-cli', version: '0' });
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(this.options.mcp.url), { requestInit: { headers: this.options.mcp.headers } }),
-      );
-      this.client = client;
+    if (!this.connecting) {
+      this.connecting = (async () => {
+        const client = new Client({ name: 'fake-cli', version: '0' });
+        await client.connect(
+          // Avoid stale undici keep-alive sockets across server restarts on reused ports.
+          new StreamableHTTPClientTransport(new URL(this.options.mcp.url), { requestInit: { headers: { ...this.options.mcp.headers, connection: 'close' } } }),
+        );
+        this.client = client;
+        return client;
+      })().catch((err: unknown) => {
+        this.connecting = null;
+        throw err;
+      });
     }
-    return this.client;
+    return this.connecting;
   }
 
   prompt(text: string, images?: PromptImage[]): void {
@@ -133,7 +141,8 @@ export class FakeProcess implements ChatProcess {
       })
       .catch((err: unknown) => {
         // A failed expectation or a closed engine: the turn never ends, and the test waiting on it fails.
-        turn.error = String(err);
+        const cause = (err as { cause?: unknown })?.cause;
+        turn.error = cause ? `${String(err)} (cause: ${String(cause)})` : String(err);
       });
   }
 

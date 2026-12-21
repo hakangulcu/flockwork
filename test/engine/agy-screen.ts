@@ -29,7 +29,7 @@ export async function begin(chats: string[] = ['A'], cli: Record<string, unknown
   const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'chats') });
   h.gemini.start = (o) => real.start({ ...o, model: 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Gemini'])));
-  if (!cli.trust && !cli.asksAfter) await ready(chats.length);
+  if (!cli.trust && !cli.asksAfter && !cli.asksOn) await ready(chats.length);
 }
 // The app has opened /mcp and closed it again.
 export const ready = (n: number) => h.waitFor(() => records().filter((r) => r.kind === 'keys' && r.data === '\x1b').length >= n, 'the screens');
