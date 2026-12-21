@@ -1309,6 +1309,87 @@ describe('existing chats', () => {
     expect(offered()).toEqual([]);
   });
 
+  it('fills in the summary when the sender side of a peer message is read after the receiver side, without duplicating or re-emitting after restart', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const root = claudeConfigRoot({ configDir: null }, h.dataDir);
+    const fileOf = (sid: string) => path.join(root, 'projects', encodeClaudeFolder(h.repo), `${sid}.jsonl`);
+    fs.mkdirSync(path.dirname(fileOf('x')), { recursive: true });
+    fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
+    const write = (sid: string, ...lines: Record<string, unknown>[]) =>
+      fs.appendFileSync(fileOf(sid), lines.map((l) => JSON.stringify({ cwd: h.repo, timestamp: new Date().toISOString(), ...l })).join('\n') + '\n');
+    const sendUse = (id: string, to: string, summary: string, message: string) => ({
+      type: 'assistant',
+      message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'SendMessage', input: { to, summary, message, type: 'message', recipient: to.replace(/ \[.*\]$/, ''), recipient_kind: 'name', content: message } }] },
+    });
+    const sent = (uuid: string, id: string, msgId: string) => ({
+      type: 'user',
+      uuid,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Message sent' }] },
+      toolUseResult: { success: true, message: 'Message sent', display: 'sent', msg_id: msgId },
+    });
+    const got = (uuid: string, msgId: string, body: string) => ({
+      type: 'user',
+      uuid,
+      isMeta: true,
+      origin: { kind: 'peer', from: 'uds:/tmp/cc-socks/999991.sock', verifiedPeerPid: 999991, msg_id: msgId, name: 'planner', fromMode: 'prompting', body, verifiedLocal: true },
+      message: { role: 'user', content: `<cross-session-message from="uds:/tmp/cc-socks/999991.sock" from-name="planner" from-mode="prompting">${body}</cross-session-message>` },
+    });
+
+    write('talk-a', { type: 'user', uuid: 'a0', message: { role: 'user', content: 'coordinate the build' } });
+    write('talk-b', { type: 'user', uuid: 'b0', message: { role: 'user', content: 'wait for instructions' } });
+    fs.writeFileSync(
+      path.join(root, 'sessions', 'a.json'),
+      JSON.stringify({ status: 'idle', procStart: 'Thu Jan  1 00:00:00 2026', pid: 999991, sessionId: 'talk-a', name: 'planner', messagingSocketPath: '/tmp/cc-socks/999991.sock' }),
+    );
+
+    const existing = [
+      { accountId: work, sessionId: 'talk-a', cwd: h.repo, title: 'Planner', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true },
+      { accountId: work, sessionId: 'talk-b', cwd: h.repo, title: 'Builder', model: 'sonnet', lastUsedAt: '2026-12-20T12:00:00Z', openElsewhere: true },
+    ];
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    h.claude.existing = existing;
+    const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell');
+    const ids = (sessionId: string) => [{ accountId: work, sessionId }];
+
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('talk-a') });
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('talk-b') });
+    const planner = h.chat('Planner').id;
+    const builder = h.chat('Builder').id;
+
+    // Receiver half is written and read first: the message starts without a summary.
+    write('talk-b', got('b1', 'm-summary', 'Tests are failing'));
+    await h.waitFor(() => tells().length === 1, 'receiver side message');
+    expect(tells()[0]).toMatchObject({ from: planner, to: builder, kind: 'tell', summary: null, text: 'Tests are failing', status: 'delivered' });
+    const before = { ...tells()[0]! };
+    const eventsBefore = h.events.length;
+
+    // Sender half arrives second: only the summary is filled in, and the window receives one updated message event.
+    write('talk-a', { uuid: 'a1', ...sendUse('sm1', 'builder [abc123]', 'Tests', 'Tests are failing') }, sent('a2', 'sm1', 'm-summary'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.chatId === planner && e.event.item.type === 'tool_result' && e.event.item.callId === 'sm1'), 'sender side read');
+    await h.waitFor(() => tells()[0]?.summary === 'Tests', 'summary filled from sender side');
+    expect(tells()).toHaveLength(1);
+    expect(tells()[0]).toEqual({ ...before, summary: 'Tests' });
+    expect(h.events.slice(eventsBefore).filter((e) => e.type === 'message')).toEqual([{ type: 'message', message: { ...before, summary: 'Tests' } }]);
+
+    // After restart, re-reading the sender's full transcript changes nothing and emits no message event.
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir, followPollMs: 25, openElsewhereCheckMs: 30 });
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    h.claude.existing = existing;
+    expect(tells()).toEqual([{ ...before, summary: 'Tests' }]);
+
+    await h.cmd({ type: 'remove_chat', chatId: planner });
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('talk-a') });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tells()).toEqual([{ ...before, summary: 'Tests' }]);
+    expect(h.events.filter((e) => e.type === 'message')).toEqual([]);
+  });
+
   it('follows a live Gemini outside chat from transcript_full.jsonl, matching pending calls across ticks', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});

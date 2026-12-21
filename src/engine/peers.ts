@@ -2,7 +2,9 @@
 // message between their chats in the app: in the Messages panel and on the map. Read only: the app never sends them
 // anything and never writes to the CLI's session records.
 // - Each side of a message carries the same id. The first side the app reads is kept; the other side, read later or after
-//   a restart, adds nothing more. A message the app made is marked done by its id.
+//   a restart, adds nothing more — except that when the receiver's side was read first without a summary, reading the
+//   sender's side later adds its summary to that saved message without adding a second message or changing anything else.
+//   A message the app made is marked done by its id.
 // - The other chat of one side is found in the CLI's session records (<config>/sessions/<pid>.json): the sender by its
 //   process, the recipient by its name when exactly one running chat has that name. Records are only trusted for a
 //   process that started before the message. A chat found that way and not in the app is offered with one click.
@@ -76,7 +78,15 @@ export class PeerMessages {
     if (!inApp.some((c) => c.id === chat.id) || !chat.sessionId) return;
     const key = keyOf(peer.msgId);
     const kept = parseKept(this.deps.store.setting(key));
-    if (kept === 'done') return;
+    if (kept && 'done' in kept) {
+      if (kept.done && peer.side === 'sent' && peer.summary) {
+        const saved = this.deps.store.getMessage(kept.done);
+        if (saved && saved.from === chat.id && !saved.summary) {
+          this.deps.saveMessage({ ...saved, summary: peer.summary });
+        }
+      }
+      return;
+    }
     const mine: Half = { chatId: chat.id, side: peer.side, summary: peer.summary, text: peer.text, at };
     if (kept && kept.chatId !== chat.id && kept.side !== peer.side) {
       const other = inApp.find((c) => c.id === kept.chatId);
@@ -157,11 +167,11 @@ export class PeerMessages {
   }
 }
 
-function parseKept(raw: string | undefined): Half | 'done' | null {
+function parseKept(raw: string | undefined): Half | { done: Id | null } | null {
   if (!raw) return null;
   try {
     const v = JSON.parse(raw) as Partial<Half> & { done?: unknown };
-    if (v.done) return 'done';
+    if (v.done) return { done: typeof v.done === 'string' && v.done ? v.done : null };
     return typeof v.chatId === 'string' && (v.side === 'sent' || v.side === 'received') && typeof v.text === 'string' && typeof v.at === 'string'
       ? { chatId: v.chatId, side: v.side, summary: typeof v.summary === 'string' ? v.summary : null, text: v.text, at: v.at }
       : null;
