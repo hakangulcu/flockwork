@@ -195,8 +195,28 @@ it('keeps a word that came in the middle of a turn in its order, whoever sent it
   lines('Beta', { ...letter('Lead', 'The name is x'), messageId: 'fyi' } as TranscriptItem, ...write, end);
   lines('Out', user('Fix the login'), { type: 'assistant_text', text: 'I write the file now.', goesOn: true }, user('Keep the old name'), ...write, says('Done'), user('Next one'));
   expect(drawn(await read({ chatId: 'Lead' }))).toEqual(['order Lead: Fix the login [working]', '  said Lead: Keep the old name [done decision]', '  file Lead: /r/a.ts [done change]', '  tell Beta: The name is x [done]']);
-  expect(drawn(await read({ chatId: 'Beta' }))).toEqual(['order Beta: Fix the login [done]', '  file Beta: /r/a.ts [done change]']);
+  expect(drawn(await read({ chatId: 'Beta' }))).toEqual(['order Beta: Fix the login [done]', '  said Beta: The name is x [done]', '  file Beta: /r/a.ts [done change]']);
   expect(drawn(await read({ chatId: 'Out', seq: 1 }))).toEqual(['order Out: Fix the login [done]', '  said Out: Keep the old name [done decision]', '  file Out: /r/a.ts [done change]']);
+});
+
+it('shows what another chat told or asked in the middle of an order at its place, by whom, and leads to the trail of that', async () => {
+  for (const id of ['Beta', 'Gamma', 'Term']) chat(id);
+  lines('Gamma', user('Name things'));
+  lines('Beta', user('Fix the login'), says('I write the file now.'));
+  message('fyi', 'Gamma', 'Beta', 'tell', 'The name is x');
+  const told = lines('Beta', { ...letter('Gamma', 'The name is x'), messageId: 'fyi' } as TranscriptItem);
+  message('ask', 'Gamma', 'Beta', 'ask', 'Is it done?', { status: 'delivered' });
+  lines('Beta', letter('Gamma', 'Is it done?'), call('1', 'Write', { file_path: '/r/a.ts' }), back('1', '', true, '/r/a.ts'), says('Fixed'), end);
+  lines('Gamma', says('ok'), end);
+  const t = await read({ chatId: 'Beta' });
+  expect(drawn(t)).toEqual(['order Beta: Fix the login [done]', '  said Beta: The name is x [done]', '  said Beta: Is it done? [stopped problem]', '  file Beta: /r/a.ts [done change]']);
+  expect(t.steps[1]).toMatchObject({ by: 'Gamma', rows: { ranges: [[told, told]], messageId: 'fyi' } });
+  expect(t.steps[2]!.notes).toEqual(['Not answered.']);
+  expect((await detail(t.steps[1]!.rows)).order).toEqual({ text: 'The name is x' });
+  expect(drawn(await read({ messageId: 'fyi' }))).toEqual(['order Gamma: Name things [done]', '  tell Beta: The name is x [done]', '  ask Beta: Is it done? [stopped problem]']);
+  // Between two terminals it is a note, which has only the name.
+  lines('Term', user('Go'), { type: 'note', text: 'Message from "Planner": use port 80' }, end);
+  expect(drawn(await read({ chatId: 'Term' }))).toEqual(['order Term: Go [done]', '  note Term: Message from "Planner": use port 80 [done]']);
 });
 
 it('gives what an agent sent behind the next order to the order that started the agent, from the message too', async () => {

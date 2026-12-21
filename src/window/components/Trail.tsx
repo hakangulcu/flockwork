@@ -22,7 +22,7 @@ const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had a
 const AGAIN_MS = 1_000; // the least time between two looks while the order goes on
 const FULL_MS = 3_000; // and between two looks at the chosen step in full
 
-export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(messageId: Id, at: string): void }) {
+export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(of: TrailOf, at: string): void }) {
   const { model, conn, of, onBack } = props;
   const [trail, setTrail] = useState<Trail | null>(null);
   const [error, setError] = useState('');
@@ -239,6 +239,7 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
         {l.kids ? (l.open ? '▾' : '▸') : ''}
       </span>
       {part || !['done', 'stopped'].includes(s.state) ? <i className={'st ' + dot} title={STATE_WORDS[s.state]} /> : <i className="trail-dot" />}
+      {s.kind === 'said' && s.by !== 'user' && <Who model={model} id={s.by} />}
       {verb && <span className="verb">{verb}</span>}
       {s.kind === 'agent' ? <b className="whom">{s.name}</b> : (part || s.kind === 'opened' || s.kind === 'interrupt') && <Who model={model} id={s.chatId} />}
       {s.agentKind && s.agentKind !== s.name && <span className="tag">{s.agentKind}</span>}
@@ -259,7 +260,7 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
 
 /* ---------- the chosen step ---------- */
 
-function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat, onFrom }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(messageId: Id, at: string): void }) {
+function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat, onFrom }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(of: TrailOf, at: string): void }) {
   const [got, setGot] = useState<TrailDetail | null>(null);
   const [error, setError] = useState('');
   const [whole, setWhole] = useState(false); // the user wants its long texts too
@@ -284,6 +285,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
   }, [conn, of, rows, growing, whole]);
 
   const part = isPart(step);
+  const letter = step.kind === 'said' && step.by !== 'user'; // words of another chat
   const up = trail.steps.find((s) => s.id === step.parentId);
   const seq = step.rows?.ranges[0]?.[0];
   // Steps without lines of their own (a chat that was opened) stand in the lines of the one above.
@@ -340,8 +342,13 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
           </button>
         )}
         {step.more && step.parentId && step.id.startsWith('m:') && (
-          <button className="mini" title="A trail of its own that begins at this step" onClick={() => onFrom(step.id.slice(2), step.id)}>
+          <button className="mini" title="A trail of its own that begins at this step" onClick={() => onFrom({ messageId: step.id.slice(2), only: true }, step.id)}>
             Show what it did
+          </button>
+        )}
+        {letter && step.rows?.messageId && (
+          <button className="mini" title="What the chat that wrote this was doing" onClick={() => onFrom({ messageId: step.rows!.messageId! }, step.id)}>
+            Show its own trail
           </button>
         )}
         <p>{facts.join(' · ')}</p>
@@ -355,9 +362,9 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
       </header>
       {error && <p className="err">{error}</p>}
       {!got && !error && rows && <p className="note">Reading…</p>}
-      {!part && <Words step={step} />}
-      {part && got?.order && (
-        <Section title="Order">
+      {!part && !letter && <Words step={step} />}
+      {(part || letter) && got?.order && (
+        <Section title={letter ? 'Message' : 'Order'}>
           <Letter id={`${step.id}/order`} model={model} step={step} text={got.order.text} height={260} />
           {got.order.images?.map((i) => <Img key={i.id} image={i} run={run} />)}
         </Section>

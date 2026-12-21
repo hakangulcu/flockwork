@@ -1036,7 +1036,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNewChatIn={newChatIn}
           onOpenGuide={() => setGuideOpen(true)}
         />
-        {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(messageId, at) => setTrail({ of: { messageId, only: true }, here, from: { ...trail!, at } })} />}
+        {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo === null && lastRun && (

@@ -59,6 +59,7 @@ const VERB: Partial<Record<TrailKind, string>> = { ask: 'asked', tell: 'told', s
 export function verbOf(s: TrailStep): string {
   if (s.kind === 'file') return s.state === 'failed' ? 'could not change' : 'changed';
   if (s.kind === 'command' && s.by === 'user') return 'you ran';
+  if (s.kind === 'said' && s.by !== 'user') return 'wrote';
   if (s.kind === 'question') return s.state === 'waiting' ? 'asks you' : 'asked you';
   if (s.kind === 'permission') return { done: 'you allowed', failed: 'you refused', waiting: 'asks to allow' }[s.state as string] ?? 'asked to allow';
   return VERB[s.kind] ?? '';

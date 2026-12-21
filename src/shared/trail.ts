@@ -221,6 +221,7 @@ class Builder {
   private left = MAX_ROWS;
   private looks = MAX_LOOKS;
   private parts = 0;
+  private came: { e: TranscriptEvent; owner: string; live: boolean }[] = []; // words of other chats in the middle of an order
   private readonly seen: { chatId: Id; ranges: [number, number][] }[] = [];
 
   constructor(private readonly src: TrailSource) {}
@@ -411,15 +412,40 @@ class Builder {
       const cutShort = [...this.steps.values()].some((s) => s.more);
       this.steps.clear();
       this.seen.length = 0;
+      this.came = [];
       this.left = MAX_ROWS;
       this.looks = MAX_LOOKS;
       this.parts = 0;
       if (cutShort) this.notes.add('The order this was for is too large to show with this part in it, so the part stands alone.');
       yield* this.root({ chatId: asked.to, row: null, message: asked, far: cutShort });
     }
+    yield* this.words();
     const steps = this.sorted();
     const first = steps[0]!;
     return { steps, at: on && this.steps.has(on) ? on : first.id, live: steps.some((s) => ['queued', 'working', 'waiting'].includes(s.state)), notes: [...this.notes] };
+  }
+
+  // What other chats told or asked in the middle of an order, unless it stands in this trail as a part.
+  private *words(): Work<void> {
+    const parts = [...this.steps.values()].filter((s) => s.kind === 'tell');
+    for (const { e, owner, live } of this.came) {
+      yield;
+      const { item, chatId, seq, at } = e;
+      const c = { seq, at, owner, callId: '' };
+      if (item.type === 'note') {
+        if (!parts.some((s) => s.chatId === chatId && holds(item.text, this.src.message(s.id.slice(2))?.text ?? s.text))) this.leaf(c, 'note', item.text, { by: 'app' });
+      } else if (item.type === 'user_text') {
+        const m = this.messageOf(e);
+        if (m ? this.steps.has(`m:${m.id}`) : item.messageId || TICKET.test(item.text) || ABOUT_ASK.test(item.text)) continue;
+        const open = m?.kind === 'ask' && m.status !== 'answered' && !this.src.answerTo(m.id);
+        this.leaf(c, 'said', m ? gist(m) : item.text.replace(/^\[[^\]]*\]\n/, ''), {
+          by: item.from,
+          state: !open ? 'done' : live ? 'working' : 'stopped',
+          rows: { chatId, ranges: [[seq, seq]], ...(m ? { messageId: m.id } : {}) },
+          ...(open && !live ? { tags: ['problem'], notes: ['Not answered.'] } : {}),
+        });
+      }
+    }
   }
 
   private *root({ chatId, row, message, far }: Root): Work<void> {
@@ -941,6 +967,7 @@ class Builder {
     for (const e of rows) {
       const { item } = e;
       if (item.type === 'user_text' && item.from === 'user' && e !== start) this.leaf(at(e), 'said', item.text, { by: 'user', tags: ['decision'] });
+      else if (e !== start && ((item.type === 'user_text' && item.from !== 'app') || (item.type === 'note' && item.text.startsWith('Message from')))) this.came.push({ e, owner: step.id, live });
       else if (item.type === 'question') {
         const a = answers.get(item.requestId);
         this.leaf(at(e), 'question', item.questions.map((q) => q.question).join(' ') || 'A question the app could not show', {
@@ -968,7 +995,7 @@ class Builder {
       else if (item.type === 'note' && LEFT_OUT.test(item.text)) {
         if (start?.item.type === 'user_text') note(step, 'Some of its steps are not in the app: they are older than what was read from its session file.');
       }
-      else if (item.type === 'note' && !item.text.startsWith('Message from') && (DECIDED.test(item.text) || TROUBLE.test(item.text))) {
+      else if (item.type === 'note' && (DECIDED.test(item.text) || TROUBLE.test(item.text))) {
         const tags: TrailTag[] = [...(DECIDED.test(item.text) ? (['decision'] as const) : []), ...(TROUBLE.test(item.text) ? (['problem'] as const) : [])];
         this.leaf(at(e), 'note', item.text, { by: 'app', tags });
       } else if (item.type === 'shell') {

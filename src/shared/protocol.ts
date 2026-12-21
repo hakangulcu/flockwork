@@ -591,7 +591,7 @@ export type TrailKind =
   | 'commit' // the same, of a command that commits, merges or pushes
   | 'tool'
   | 'reads' // all that only read, counted
-  | 'said' // the user added words while it worked
+  | 'said' // the user, or a chat with work of its own, added words while it worked
   | 'question'
   | 'permission'
   | 'refused'
