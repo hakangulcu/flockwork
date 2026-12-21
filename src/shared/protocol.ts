@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 30;
+export const PROTOCOL_VERSION = 31;
 
 /* ---------- basics ---------- */
 
@@ -806,7 +806,7 @@ export type ChatTool = (typeof CHAT_TOOLS)[number];
 
 /* ---------- guided setup and account sharing ---------- */
 
-export type SharingCapability = 'settings' | 'tools' | 'sessions' | 'chatsCrossAccount' | 'handover';
+export type SharingCapability = 'settings' | 'tools' | 'sessions' | 'chatsCrossAccount' | 'handover' | 'otherChats';
 
 export interface AccountSharingChoices {
   settings: boolean; // Settings and rules
@@ -814,11 +814,22 @@ export interface AccountSharingChoices {
   sessions: boolean; // Terminal Claude sessions seeing each other (secondary Claude only)
   separate: boolean; // Keep separate (per-account isolation wall)
   handover?: boolean; // Move chats at a limit (applied to app handover rule)
+  otherChats?: boolean; // Terminal Claude chats work for each other: the marked rule in the account's own CLAUDE.md (Claude only; absent = leave as is)
 }
 
 export interface CapabilityDiskState {
   on: boolean;
   linkedAlready: boolean; // symlink to primary folder not created by Orchestrator
+}
+
+// The "My other chats" rule in a Claude account's CLAUDE.md.
+export interface OtherChatsRuleState {
+  on: boolean; // the app's marked block is in the file
+  // own: the account's own file; from_primary: CLAUDE.md is linked to the main folder's and gets the rule from there;
+  // user_rule: the file has the user's own "## My other chats" heading; unreadable: left as it is (see message)
+  status: 'own' | 'from_primary' | 'user_rule' | 'unreadable';
+  file: string; // the file that is written, symlinks followed (with ~ where under home)
+  message?: string;
 }
 
 export interface AccountSharingState {
@@ -829,6 +840,7 @@ export interface AccountSharingState {
   settings: CapabilityDiskState;
   tools: CapabilityDiskState;
   sessions: CapabilityDiskState; // secondary Claude only
+  otherChats?: OtherChatsRuleState; // Claude accounts only
   separate: boolean;
   group: string; // 'default' or 'separate:<accountId>'
   decidedAt: IsoTime | null;
@@ -861,12 +873,13 @@ export type SharingPlanOp =
   | { kind: 'write'; path: string; key: string; capability: 'settings' | 'tools' | 'always'; label: string }
   | { kind: 'remove'; path: string; key: string; capability: 'settings' | 'tools'; label: string }
   | { kind: 'restore'; from: string; to: string; item: string; capability: 'settings' | 'tools' | 'sessions'; label: string }
-  | { kind: 'sync_settings'; path: string; capability: 'settings' | 'always'; label: string };
+  | { kind: 'sync_settings'; path: string; capability: 'settings' | 'always'; label: string }
+  | { kind: 'rule_block'; path: string; on: boolean; capability: 'otherChats'; text: string; label: string };
 
 export interface SharingPlanWarning {
   item: string;
   path: string;
-  reason: 'running_sessions' | 'edited_outside' | 'unreadable_manifest' | 'missing_folder' | 'circular_link';
+  reason: 'running_sessions' | 'edited_outside' | 'unreadable_manifest' | 'missing_folder' | 'circular_link' | 'own_rule' | 'unreadable_file';
   message: string;
 }
 
