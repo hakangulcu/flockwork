@@ -7,6 +7,9 @@
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
 // to this account, in two questions as 2.1.353 drew them; again: both of them twice) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
+// orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
+// terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
+// account. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -18,19 +21,25 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { follow, ordersOf, shell, sleep, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
-if (args.includes('-p')) await import('./fake-claude.mjs');
+const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '');
+if ((args.includes('-p') && !isOrder) || args[0] === 'auth' || args[0] === '--version') await import('./fake-claude.mjs');
 else await screen();
 
 async function screen() {
   const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
   const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
   const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-  const settings = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
+  const prints = args.includes('-p');
+  if (scenario.orders) process.title = ['claude', ...args].join(' '); // ps shows it as it shows the real one
+  const settings = scenario.orders && !arg('--settings') ? {} : JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
   const root = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.FAKE_HOME, '.claude');
   const entry = path.join(root, 'sessions', `${process.pid}.json`);
-  let session = arg('--resume') ?? arg('--session-id');
+  let session = arg('--resume') ?? arg('--session-id') ?? randomUUID();
   let mode = { manual: 'default' }[arg('--permission-mode')] ?? arg('--permission-mode');
   let model = arg('--model');
   let line = '';
@@ -81,13 +90,15 @@ async function screen() {
   };
   const user = (content, extra = {}) => write({ type: 'user', message: { role: 'user', content }, ...extra });
   const says = (block) => write({ type: 'assistant', message: { id: `msg_${randomUUID()}`, model, content: [block], usage: { input_tokens: 10, output_tokens: 5 } } });
+  const procStart = scenario.orders && execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim();
   const status = (s) => {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
-    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s }));
+    const more = scenario.orders ? { cwd: process.cwd(), procStart, kind: 'interactive', entrypoint: prints ? 'sdk-cli' : 'cli', updatedAt: Date.now() } : {};
+    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s, ...more }));
   };
-  const draw = () => process.stdout.write(`\r\x1b[K> ${line}`);
+  const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
   const hook = async (event, body = {}) => {
-    if (scenario.noHooks) return '';
+    if (scenario.noHooks || !settings.hooks) return '';
     const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
     const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
     if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(execFileSync('/bin/sh', ['-c', also.command], { input: payload, encoding: 'utf8' })).hookSpecificOutput });
@@ -97,6 +108,7 @@ async function screen() {
     return answer.text();
   };
   const statusLine = (rates) =>
+    settings.statusLine &&
     execFileSync('/bin/sh', ['-c', settings.statusLine.command], {
       input: JSON.stringify({
         session_id: session,
@@ -122,7 +134,8 @@ async function screen() {
     status('busy');
     const word = prompt.trim().split(/\s/)[0];
     if (word !== 'MUTE') user(prompt);
-    const how = await Promise.race([stopped, work(word, prompt)]);
+    const order = orderIn(prompt) ?? (scenario.orders && prompt.includes('[From the app]') ? lastOrder() : null);
+    const how = await Promise.race([stopped, order ? obey(order) : work(word, prompt)]);
     const { spoke } = turn;
     turn = null;
     dialog = null;
@@ -140,6 +153,7 @@ async function screen() {
       else line = prompt;
     } else {
       if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
+      else if (order) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
       else says({ type: 'text', text: how });
       await hook('Stop', { last_assistant_message: how, background_tasks: running });
       await afterStop?.();
@@ -163,6 +177,113 @@ async function screen() {
     dialog = null;
     status('idle');
   };
+
+  /* ---------- orders (fake-orders.mjs) ---------- */
+
+  const orderIn = ordersOf(scenario);
+  // A moved chat is told to go on: with the last thing it was asked, which stands in the lines it took along.
+  const lastOrder = () =>
+    [...fs.readFileSync(transcript(), 'utf8').split('\n').filter(Boolean)]
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.type === 'user' && typeof l.message.content === 'string')
+      .map((l) => orderIn(l.message.content))
+      .findLast(Boolean);
+  const agentFile = (id, end) => path.join(transcript().replace('.jsonl', ''), 'subagents', `agent-${id}.${end}`);
+  // One reply of the model: each block is a line, and all have the reply's id and usage. by: the agent that speaks.
+  const speaks = (blocks, by) => {
+    const id = `msg_${randomUUID()}`;
+    const usage = { input_tokens: 10, cache_creation_input_tokens: 900, cache_read_input_tokens: 15_000, output_tokens: 80 };
+    const stop_reason = blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn';
+    for (const block of blocks) writeFor(by, { type: 'assistant', cwd: process.cwd(), message: { id, model, role: 'assistant', content: [block], stop_reason, usage } });
+  };
+  const hears = (content, by) => writeFor(by, { type: 'user', cwd: process.cwd(), message: { role: 'user', content } });
+  const writeFor = (by, l) => {
+    if (!by) return write(l);
+    const line = { isSidechain: true, agentId: by.agent_id, uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: session, ...l };
+    fs.mkdirSync(path.dirname(agentFile(by.agent_id, 'jsonl')), { recursive: true });
+    fs.appendFileSync(agentFile(by.agent_id, 'jsonl'), JSON.stringify(line) + '\n');
+  };
+  // A tool from its call to its result. run: { text, response?, isError? }
+  const uses = async (name, input, run, by) => {
+    const id = `toolu_${randomUUID()}`;
+    speaks([{ type: 'tool_use', id, name, input }], by);
+    await hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id, ...by });
+    const { text, response = text, isError = false } = await run();
+    await hook(isError ? 'PostToolUseFailure' : 'PostToolUse', { tool_name: name, tool_input: input, tool_use_id: id, tool_response: response, ...by });
+    hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error: isError }], by);
+    return text;
+  };
+  let app = null; // the app's tools, as --mcp-config names them
+  const appTools = async () => {
+    if (app) return app;
+    const [server] = Object.values(JSON.parse(fs.readFileSync(arg('--mcp-config'), 'utf8')).mcpServers);
+    app = new Client({ name: 'fake-claude', version: '0' });
+    await app.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } }));
+    return app;
+  };
+  const obeys = {
+    tool: (name, input) =>
+      uses(`mcp__orchestrator__${name}`, input, async () => {
+        const r = await (await appTools()).callTool({ name, arguments: input }, undefined, { timeout: 3_600_000 });
+        return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+      }),
+    command: (line) => uses('Bash', { command: line }, async () => shell(line).then(({ code, out }) => ({ text: out, isError: code !== 0 }))),
+    write: (file, text) =>
+      uses('Write', { file_path: path.join(process.cwd(), file), content: text }, async () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        return { text: 'File created successfully' };
+      }),
+    agents: (jobs) => startAgents(jobs, null),
+  };
+  // Agents that work side by side, and what they start; by: the agent whose they are.
+  async function startAgents(jobs, by) {
+    let calls = jobs.map((job) => ({ job, id: `toolu_${randomUUID()}`, input: { description: job.name, prompt: job.prompt, subagent_type: job.agents ? 'general-purpose' : 'Explore', model: 'haiku' } }));
+    // The app may name chats that know it, and refuse once: the same call again goes through.
+    while (calls.length) {
+      speaks(calls.map(({ id, input }) => ({ type: 'tool_use', id, name: 'Agent', input })), by);
+      const answers = [];
+      for (const c of calls) answers.push(await hook('PreToolUse', { tool_name: 'Agent', tool_input: c.input, tool_use_id: c.id, ...by }));
+      const refused = answers.map((a) => (a && JSON.parse(a).hookSpecificOutput?.permissionDecision === 'deny' ? JSON.parse(a).hookSpecificOutput.permissionDecisionReason : null));
+      await Promise.all(calls.map((c, i) => (refused[i] ? hears([{ type: 'tool_result', tool_use_id: c.id, content: refused[i], is_error: true }], by) : oneAgent(c, by))));
+      calls = calls.filter((_, i) => refused[i]).map((c) => ({ ...c, id: `toolu_${randomUUID()}` }));
+    }
+  }
+  async function oneAgent({ job, id, input }, by) {
+    const me = { agent_id: `a${randomUUID().replaceAll('-', '').slice(0, 16)}`, agent_type: input.subagent_type };
+    const meta = { agentType: me.agent_type, description: job.name, toolUseId: id, spawnDepth: by ? by.depth + 1 : 1, ...(by ? { parentAgentId: by.agent_id } : {}) };
+    const keep = (m) => {
+      fs.writeFileSync(`${agentFile(me.agent_id, 'meta.json')}.tmp`, JSON.stringify(m));
+      fs.renameSync(`${agentFile(me.agent_id, 'meta.json')}.tmp`, agentFile(me.agent_id, 'meta.json'));
+    };
+    await hook('SubagentStart', me);
+    hears(job.prompt, me);
+    await sleep(30);
+    keep(meta);
+    await uses('Read', { file_path: path.join(process.cwd(), 'README.md') }, async () => (await sleep(300 + Math.random() * 700), { text: 'read' }), me);
+    if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });
+    const text = `${job.name}: 12`;
+    speaks([{ type: 'text', text }], me);
+    await hook('SubagentStop', { ...me, last_assistant_message: text });
+    keep({ ...meta, finished: true });
+    await hook('PostToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, tool_response: { status: 'completed', agentId: me.agent_id }, ...by });
+    hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }], by);
+  }
+  // The account's own settings can name another place for the model: is it at its limit there?
+  async function atLimit() {
+    const file = path.join(root, 'settings.json');
+    const url = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).env?.ANTHROPIC_BASE_URL;
+    return !!url && (await fetch(`${url}/v1/messages`, { method: 'POST', body: '{}' })).status === 429;
+  }
+  async function obey(order) {
+    turn.spoke = true;
+    if (await atLimit()) {
+      const text = "You've hit your limit · resets 11pm (Europe/Brussels)";
+      write({ type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', message: { id: randomUUID(), model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', usage: { input_tokens: 0, output_tokens: 0 } } });
+      return 'limit';
+    }
+    return follow(order, obeys, orderIn);
+  }
 
   async function work(word, prompt) {
     if (word === 'MUTE') return new Promise(() => {});
@@ -467,16 +588,25 @@ async function screen() {
     flushFork();
     process.exit(0);
   });
+  if (prints) {
+    status('busy');
+    await run(args.at(-1));
+    process.stdout.write('\n');
+    fs.rmSync(entry, { force: true });
+    process.exit(0);
+  }
   process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
   let begin;
   const trusted = new Promise((resolve) => (begin = resolve));
-  if (scenario.trust) {
+  const trust = scenario.orders && scenario.trust ? trustedIn(path.join(root, 'fake-trusted.json'), process.cwd()) : null;
+  if (trust ? !trust.yes : scenario.trust) {
     process.stdout.write(`\x1b[1mAccessing\x1b[1Cworkspace:\x1b[0m\r\n\r\n${process.cwd()}\r\n\r\nIs this a project you created or one you trust?\r\n\r\n❯\x1b[1C1.\x1b[1CYes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder\r\n  2. No, exit\r\n\r\nEnter to confirm · Esc to cancel`);
     dialog = (k) => {
       if (k === '2') process.exit(1);
       if (k !== 'y' && k !== '\r') return;
       process.stdout.write('\x1b[2J\x1b[H');
+      trust?.keep();
       begin();
     };
   } else begin();
@@ -507,4 +637,5 @@ async function screen() {
   statusLine();
   record({ kind: 'ready' });
   draw();
+  if (isOrder) await take(args.at(-1));
 }
