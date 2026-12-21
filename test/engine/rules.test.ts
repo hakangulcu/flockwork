@@ -2597,14 +2597,10 @@ describe('moving a chat to another account', () => {
         // The accounts say they have room, and refuse every turn.
         h.claude.readLimits = async () => ({ fiveHour: { usedPct: 1, resetsAt: FAR }, weekly: { usedPct: 1, resetsAt: FAR } });
         const refresh = () => Promise.all(NAMES.map(read));
-        const times: number[] = [];
-        const seen = turnsOf('Loop').length;
-        const until = Date.now() + 1_100;
-        while (Date.now() < until) {
-          await refresh();
-          while (times.length < turnsOf('Loop').length - seen) times.push(Date.now());
-          await wait(10);
-        }
+        const times: number[] = []; // when each turn begins, not when this test sees it
+        const refuses = h.scripts.get('Loop')!;
+        h.scripts.set('Loop', (p, ctx) => (times.push(Date.now()), refuses(p, ctx)));
+        for (const until = Date.now() + 1_100; Date.now() < until; await wait(10)) await refresh();
         expect(times.length, String(resetsAt)).toBeGreaterThan(1);
         for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!, String(resetsAt)).toBeGreaterThanOrEqual(285);
         // The user knows after the first refused try, and its cut turn is not lost in them.

@@ -57,7 +57,7 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
   afterAll(() => {
     terminal.kill();
     door.close();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // the shell may still write there as it ends
   });
 
   const until = async (test: () => boolean) => {
