@@ -13,6 +13,7 @@ import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Screen, hasScreen, useFollowed } from './Screen';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
+import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
 export function ChatView(props: {
@@ -26,6 +27,7 @@ export function ChatView(props: {
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
   term: boolean; // shows as its terminal
+  place?: number; // the line to show it at, in its messages
   onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   draft: string; // text to put in the composer once
@@ -34,7 +36,8 @@ export function ChatView(props: {
   onUnfoldTask?(): void;
   toast?: React.ReactNode;
 }) {
-  const { model, c, run, onAnswered } = props;
+  const { model, c, run, onAnswered, place } = props;
+  const term = props.term && place === undefined; // a screen cannot go back to a line
   const a = model.account(c.accountId);
   const info = model.infoOf(c);
   const events = model.transcripts[c.id];
@@ -67,6 +70,7 @@ export function ChatView(props: {
           <div className="row you">
             <div className="who">
               <b>You</b>
+              <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
             </div>
             {row.text && <div className="txt">{row.text}</div>}
             {row.images.length > 0 && (
@@ -127,6 +131,7 @@ export function ChatView(props: {
               {row.costUsd != null ? ` · $${row.costUsd.toFixed(3)}` : ''}
               {row.outputTokens != null ? ` · ${row.outputTokens.toLocaleString()} tokens out` : ''}
             </span>
+            <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
           </div>
         );
     }
@@ -142,15 +147,16 @@ export function ChatView(props: {
         <span className="m">{a.plan ?? ''}</span>
       </div>
       <header className="cvh">
-        <button className="mini" title="Back to the map (Esc)" onClick={props.onBack}>
-          ← Map
+        <button className="mini" title={place === undefined ? 'Back to the map (Esc)' : 'Back to what happened (Esc)'} onClick={props.onBack}>
+          {place === undefined ? '← Map' : '← Back'}
         </button>
         <i className={'st ' + model.dot(c)} title={model.label(c)} />
         <div>
           <h2>{c.name}</h2>
           <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
         </div>
-        <ViewSwitch c={c} term={props.term} onTerm={props.onTerm} {...props.agents} />
+        <TrailButton of={{ chatId: c.id }} />
+        <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
         {props.taskFolded && props.onUnfoldTask && (
           <button className="mini" title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
             Unfold task
@@ -169,16 +175,16 @@ export function ChatView(props: {
       <Needs c={c} run={run} />
       {props.agents.agentId !== undefined ? (
         <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />
-      ) : props.term && hasScreen(model, c) ? (
+      ) : term && hasScreen(model, c) ? (
         <Screen model={model} c={c} run={run} rests={rests} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
           {terminal}
         </Screen>
-      ) : props.term ? (
+      ) : term ? (
         terminal
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
-          <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} />
+          <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} />
           <Composer
             big
             model={model}

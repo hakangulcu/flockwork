@@ -12,6 +12,7 @@ import { sayIn, useBeside } from '../state/live';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
 import { accColor } from './icons';
 import { Markdown } from './Markdown';
+import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
 const OUT_LINES = 4;
@@ -91,6 +92,7 @@ export function Terminal(props: {
                 ))}
               </div>
             )}
+            <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
           </Line>
         ) : (
           <From model={model} from={row.from} text={row.text} id={row.key} onOpen={props.onOpenChat} />
@@ -150,6 +152,7 @@ export function Terminal(props: {
         return (
           <p className="dim end">
             {[clock(row.at), row.costUsd != null && `$${row.costUsd.toFixed(3)}`, row.outputTokens != null && `${row.outputTokens.toLocaleString()} tokens out`].filter(Boolean).join(' · ')}
+            <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
           </p>
         );
     }

@@ -3,6 +3,7 @@ import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/lo
 import { workingAgents } from '../agents';
 import type { Chat, Id, Message } from '../../shared/protocol';
 import { AllowButton } from '../components/AllowButton';
+import { TrailButton } from '../components/TrailButton';
 import { Icon, Own, accColor } from '../components/icons';
 import { ToolInput } from '../components/writePreview';
 import { gist } from '../exchanges';
@@ -849,6 +850,9 @@ const ChatNode = memo(function ChatNode(props: CardProps) {
           ) : (
             props.manages > 0 && <span className="note">manages {props.manages}</span>
           )}
+          <TrailButton of={{ chatId: c.id }} className="trail-go">
+            <Icon name="trail" />
+          </TrailButton>
         </div>
         <div className="d">
           <b className={'sw ' + model.dot(c)}>{model.word(c)}</b>

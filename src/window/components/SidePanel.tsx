@@ -21,6 +21,7 @@ import { OrchRow } from './OrchRow';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { Screen, hasScreen, useFollowed } from './Screen';
+import { TrailButton } from './TrailButton';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 
 export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
@@ -169,6 +170,8 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {model.longStep(c) ?? model.label(c)}
           {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
+          {' · '}
+          <TrailButton of={{ chatId: c.id }} className="trail-go" />
         </p>
       </header>
       {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
@@ -194,6 +197,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
                     <div key={seq} className="row you">
                       <div className="who">
                         <b>You</b>
+                        <TrailButton of={{ chatId: c.id, seq }} className="trail-go" />
                       </div>
                       {item.text && <div className="txt">{item.text}</div>}
                       {item.images?.length ? <div className="note">{item.images.length === 1 ? 'With an image' : `With ${item.images.length} images`}</div> : null}

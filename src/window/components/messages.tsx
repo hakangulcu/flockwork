@@ -10,6 +10,7 @@ import { Long } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Splitter } from './Splitter';
+import { TrailButton } from './TrailButton';
 
 type Side = Id | 'user' | 'app';
 
@@ -28,7 +29,7 @@ const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'An
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };
 
 // A chat by its name, in its account's colour and with its icon, as on the map.
-function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
+export function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
   if (!c) return <b className="whom">A closed chat</b>;
@@ -220,15 +221,14 @@ export function ExchangePanel({ model, e, onOpenChat, close }: { model: Model; e
             <b>{e.state === 'failed' && m.statusReason === undefined ? 'Reason' : (WHY[m.kind] ?? 'Reason')}</b> {m.reason}
           </p>
         )}
-        {chats.length > 0 && (
-          <div className="xo">
-            {chats.map((c) => (
-              <button key={c.id} className="btn" onClick={() => onOpenChat(c.id)}>
-                Open {c.name}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="xo">
+          <TrailButton of={{ messageId: m.id }} className="btn" />
+          {chats.map((c) => (
+            <button key={c.id} className="btn" onClick={() => onOpenChat(c.id)}>
+              Open {c.name}
+            </button>
+          ))}
+        </div>
       </div>
     </>
   );

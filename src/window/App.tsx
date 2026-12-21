@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Chat, Id, Message, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, TrailOf, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
@@ -7,6 +7,8 @@ import { ChatView } from './components/ChatView';
 import { Log } from './components/messages';
 import { Palette } from './components/Palette';
 import { SidePanel, type Panel } from './components/SidePanel';
+import { TrailView } from './components/Trail';
+import { OpenTrail } from './components/TrailButton';
 import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
@@ -86,6 +88,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   // Whose agents show in place of the chat, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   openChatRef.current = openChat;
+  // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
+  const here = [view, sel, panel, full].join(' ');
+  const [trail, setTrail] = useState<{ of: TrailOf; here: string; at?: string } | null>(null); // at: the step that was chosen in it
+  const [place, setPlace] = useState<{ chatId: Id; seq: number; back: () => void } | null>(null); // a chat opened from it
+  const trailOf = trail?.here === here ? trail.of : null;
+  const openTrail = useCallback((of: TrailOf) => leaveRules(() => setTrail({ of, here }), 'open what happened'), [here, leaveRules]);
+  useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
 
@@ -278,6 +287,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           setFitKey((k) => k + 1);
         }
         setAgentOf(null);
+        setPlace(null);
         setSel(id);
         setShowKey((k) => k + 1);
         setPanel('chat');
@@ -391,6 +401,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const agents = { agentId: hasAgents ? agentOf!.agentId : undefined, onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }) };
   const showAs = (t: boolean) => {
     setAgentOf(null);
+    setPlace(null);
     setTerm(t);
   };
   const openFull = (id: Id) => {
@@ -399,8 +410,26 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       setFull(true);
     }, 'open that chat');
   };
+  const openFromTrail = (id: Id, seq: number, at: string) => {
+    const of = trailOf!;
+    openFull(id);
+    setPlace({
+      chatId: id,
+      seq,
+      back: () => {
+        setView(view);
+        setSel(sel);
+        setPanel(panel);
+        setFull(full);
+        setPlace(null);
+        setTrail({ of, here, at });
+      },
+    });
+  };
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
+  const placed = place && place.chatId === fullChat?.id ? place : null;
+  const leaveFull = () => (placed ? placed.back() : setFull(false));
   useEffect(() => {
     if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
   }, [full, app, panel, sel]);
@@ -408,7 +437,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (dialog || paletteOpen) return;
-        if (fullChat) setFull(false); // back to the map, the same chat still selected
+        if (trailOf) setTrail(null);
+        else if (fullChat) leaveFull(); // back to the map, the same chat still selected, or to the trail
         else if (sel || panel) shutAll();
         return;
       }
@@ -758,7 +788,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
 
   return (
-    <>
+    <OpenTrail value={openTrail}>
       <TopBar
         model={model}
         view={view}
@@ -802,7 +832,8 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             model={model}
             c={fullChat}
             run={run}
-            onBack={() => setFull(false)}
+            onBack={leaveFull}
+            place={placed?.seq}
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
             onMerge={merge}
@@ -960,6 +991,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNewChatIn={newChatIn}
           onOpenGuide={() => setGuideOpen(true)}
         />
+        {trailOf && <TrailView model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={() => setTrail(null)} onOpenChat={openFromTrail} />}
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo === null && lastRun && (
@@ -1064,7 +1096,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onOpened={openSoon}
         />
       )}
-    </>
+    </OpenTrail>
   );
 }
 
