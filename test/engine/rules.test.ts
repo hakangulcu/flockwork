@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Chat, RuleSet } from '../../src/shared/protocol.js';
+import type { Chat, RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { claudeConfigRoot, encodeClaudeFolder, findTranscript } from '../../src/engine/adapters/claude-common.js';
 import { readClaudeTranscript } from '../../src/engine/adapters/claude-history.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
@@ -1373,6 +1373,30 @@ describe('existing chats', () => {
     await h.waitFor(() => h.chat('Live Gem').step?.text === 'Thinking', 'reads the result');
     write({ type: 'PLANNER_RESPONSE', step_index: 8, created_at: '2026-12-20T12:01:22Z', content: 'All done.' });
     await h.waitFor(() => h.chat('Live Gem').state === 'idle', 'over');
+
+    // A subagent it starts: its file and its own log, as agy 1.6.1 writes them. It shows as an agent with its own calls.
+    const kid = 'kid-7';
+    const kidLog = (l: Record<string, unknown>) => {
+      fs.mkdirSync(path.dirname(logOf(brain, kid)), { recursive: true });
+      fs.appendFileSync(logOf(brain, kid), JSON.stringify({ status: 'DONE', created_at: '2026-12-20T12:02:02Z', ...l }) + '\n');
+    };
+    fs.mkdirSync(path.join(brain, sid, '.system_generated/subagents'), { recursive: true });
+    fs.writeFileSync(path.join(brain, sid, '.system_generated/subagents', `${kid}.json`), JSON.stringify({ conversationId: kid, subagentDescriptor: { typeName: 'self', role: 'Lint checker' }, state: 'SUBAGENT_STATE_ALIVE', spawnStepIndex: 10 }));
+    write({ type: 'USER_INPUT', created_at: '2026-12-20T12:02:00Z', content: '<USER_REQUEST>\ncheck lint\n</USER_REQUEST>' });
+    write({ type: 'PLANNER_RESPONSE', step_index: 10, created_at: '2026-12-20T12:02:01Z', tool_calls: [{ name: 'invoke_subagent', args: { Role: 'Lint checker', TypeName: 'self', Prompt: 'run lint' } }] });
+    write({ type: 'GENERIC', created_at: '2026-12-20T12:02:01Z', content: `Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${kid}"\n}` });
+    kidLog({ type: 'SYSTEM_MESSAGE', content: 'run lint' });
+    kidLog({ type: 'PLANNER_RESPONSE', step_index: 1, tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run lint' } }] });
+    const agents = () => h.chat('Live Gem').agents ?? [];
+    await h.waitFor(() => agents()[0]?.step === 'Running npm run lint', 'the subagent at work');
+    expect(agents()).toMatchObject([{ id: kid, callId: `${sid}-10-0`, name: 'Lint checker', kind: 'self', state: 'working' }]);
+    kidLog({ type: 'GENERIC', content: 'clean' });
+    kidLog({ type: 'PLANNER_RESPONSE', step_index: 3, tool_calls: [{ name: 'send_message', args: { Recipient: sid, Message: 'lint is clean' } }] });
+    kidLog({ type: 'GENERIC', content: 'Message sent' });
+    kidLog({ type: 'PLANNER_RESPONSE', step_index: 5, content: 'told it' });
+    await h.waitFor(() => agents()[0]?.state === 'done', 'its report');
+    const all = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
+    expect(all.flatMap((i) => (i.type === 'tool_call' && i.subagentOf === `${sid}-10-0` ? [i.name] : []))).toEqual(['run_command', 'send_message']);
   });
 
   it('catches up across app restart without doubles, continues cleanly in-app once closed outside, and never watches closed/removed chats', async () => {

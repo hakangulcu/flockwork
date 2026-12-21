@@ -2,8 +2,9 @@
 // goes on while it works. It ends with a message to the session that started it and a last word without a call; a message to
 // it wakes it again. A command that takes long goes to the background: it says that it waits, and the command's end is a
 // message too. <brain>/<parent>/.system_generated/subagents/<id>.json says when it was killed, not when it is done or when
-// the user canceled it: of that its parent gets a message.
-import { readFileSync } from 'node:fs';
+// the user canceled it: of that its parent gets a message. Its descriptor there holds its session (conversationId) and the
+// Role it was given: a chat without a screen learns of a subagent from that file, as its tool result need not name it.
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { Tail } from './cli-screen.js';
@@ -38,6 +39,8 @@ interface Child {
 
 export class GeminiAgents {
   private readonly children = new Map<string, Child>();
+  private readonly pending = new Map<string, { parent: string; call: Call; at: number }>(); // calls whose subagent is not found yet
+  private readonly old = new Set<string>(); // subagents of earlier runs of the session: none of these calls started them
 
   constructor(
     private readonly brain: string,
@@ -45,10 +48,27 @@ export class GeminiAgents {
     private readonly item: (item: TranscriptItem) => void,
   ) {}
 
-  // A session called invoke_subagent: the result names the session of the one it started.
-  started(parent: string, call: Call, result: string): void {
+  // The subagents the session has now are of earlier runs (a continued session).
+  before(parent: string): void {
+    for (const id of this.files(parent)) this.old.add(id);
+  }
+
+  // A session calls invoke_subagent: until a result names the one it started, look() finds it by its file.
+  called(parent: string, call: Call): void {
+    if (call.name === 'invoke_subagent' && ![...this.children.values()].some((c) => c.call.callId === call.callId)) this.pending.set(call.callId, { parent, call, at: Date.now() });
+  }
+
+  // A session called invoke_subagent: the result names the session of the one it started (agy's log does). ok: false, the
+  // call failed and started none.
+  started(parent: string, call: Call, result: string, ok = true): void {
+    if (call.name !== 'invoke_subagent') return;
     const id = /"conversationId"\s*:\s*"([\w-]+)"/.exec(result)?.[1];
-    if (call.name !== 'invoke_subagent' || !id || this.children.has(id)) return;
+    if (id || !ok) this.pending.delete(call.callId);
+    if (id && ok) this.begin(parent, call, id);
+  }
+
+  private begin(parent: string, call: Call, id: string): void {
+    if (this.children.has(id)) return;
     const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child)), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
@@ -57,6 +77,7 @@ export class GeminiAgents {
 
   // A few times a second: what no new line tells.
   look(): void {
+    this.find();
     for (const child of this.children.values()) {
       this.read(child);
       if (child.working) this.settle(child);
@@ -142,6 +163,43 @@ export class GeminiAgents {
     return [...this.children.values()].some((c) => c.working);
   }
 
+  // At work, or about to be found.
+  get busy(): boolean {
+    return this.running || this.pending.size > 0;
+  }
+
+  // The calls without a subagent yet, oldest first, each to the first new file with its Role.
+  private find(): void {
+    for (const [callId, { parent, call, at }] of this.pending) {
+      const role = typeof call.args.Role === 'string' ? call.args.Role : null;
+      const found = this.files(parent)
+        .filter((id) => !this.children.has(id) && !this.old.has(id))
+        .map((id) => ({ id, d: this.descriptor(parent, id) }))
+        .filter(({ d }) => d && (role === null || d.subagentDescriptor?.role === role))
+        .sort((a, b) => Number(a.d!.spawnStepIndex ?? 0) - Number(b.d!.spawnStepIndex ?? 0))[0];
+      if (found) {
+        this.pending.delete(callId);
+        this.begin(parent, call, found.id);
+      } else if (Date.now() - at > NO_LOG_MS) this.pending.delete(callId);
+    }
+  }
+
+  private files(parent: string): string[] {
+    try {
+      return readdirSync(path.join(this.brain, parent, '.system_generated/subagents')).flatMap((f) => (f.endsWith('.json') ? [f.slice(0, -5)] : []));
+    } catch {
+      return []; // none yet
+    }
+  }
+
+  private descriptor(parent: string, id: string): Json | null {
+    try {
+      return JSON.parse(readFileSync(path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`), 'utf8')) as Json;
+    } catch {
+      return null; // not written yet, or half
+    }
+  }
+
   private wakes(child: Child): void {
     if (child.working) return;
     child.working = true;
@@ -172,10 +230,6 @@ export class GeminiAgents {
   }
 
   private killed({ parent, id }: Child): boolean {
-    try {
-      return (JSON.parse(readFileSync(path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`), 'utf8')) as Json).state === 'SUBAGENT_STATE_KILLED';
-    } catch {
-      return false; // not written yet
-    }
+    return this.descriptor(parent, id)?.state === 'SUBAGENT_STATE_KILLED';
   }
 }

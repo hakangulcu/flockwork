@@ -46,7 +46,8 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
-import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
+import { GeminiAgents } from './gemini-agents.js';
+import { geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
 import { geminiOpenElsewhereIds, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
@@ -292,6 +293,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
         home,
         (tier) => lastPlan.set(startOptions.account.id, tier),
+        geminiBrainDir(startOptions.account, home),
       );
       try {
         await withTimeout(chat.open(), timeoutMs, 'agy');
@@ -579,6 +581,10 @@ class GeminiChat implements ChatProcess {
   private stopping = false;
   private exited = false;
   private exitSignal: NodeJS.Signals | null = null;
+  // The subagents it starts, each in a session of its own: agy tells of them only in their logs, also after the turn.
+  private readonly agents: GeminiAgents;
+  private readonly invoked = new Map<string, Call>(); // its invoke_subagent calls without a result
+  private agentsTimer: NodeJS.Timeout | null = null;
 
   get killedBySignal(): boolean {
     return this.exitSignal !== null;
@@ -591,7 +597,9 @@ class GeminiChat implements ChatProcess {
     private readonly gitFolder: string | null, // outside the chat's folder, for agy to let in
     private readonly realHome: string,
     private readonly onTier: (tier: string) => void,
+    brain: string,
   ) {
+    this.agents = new GeminiAgents(brain, options.mcp.name, (item) => this.item(item));
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -643,6 +651,7 @@ class GeminiChat implements ChatProcess {
     const tier = (opened._meta as Json | undefined)?.antigravity?.tier?.name;
     if (typeof tier === 'string') this.onTier(tier);
     this.configOptions = opened.configOptions ?? [];
+    this.agents.before(this.sessionId);
     this.hub.emit({ type: 'session', sessionId: this.sessionId });
     this.hub.emit({ type: 'image_input', supported: this.imageInput });
 
@@ -973,6 +982,26 @@ class GeminiChat implements ChatProcess {
       this.textOpen = false;
     }
     this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });
+    if (toolName(u) !== 'invoke_subagent') return;
+    const call: Call = { callId: u.toolCallId, name: 'invoke_subagent', args: (u.rawInput ?? {}) as Json };
+    this.invoked.set(call.callId, call);
+    this.agents.called(this.sessionId, call);
+    this.lookAtAgents();
+  }
+
+  // While its subagents work, or one is still to be found: a few times a second.
+  private lookAtAgents(): void {
+    if (this.agentsTimer || this.exited) return;
+    this.agentsTimer = setInterval(() => {
+      this.agents.look();
+      if (!this.agents.busy) this.stopLooking();
+    }, 250);
+    this.agentsTimer.unref();
+  }
+
+  private stopLooking(): void {
+    if (this.agentsTimer) clearInterval(this.agentsTimer);
+    this.agentsTimer = null;
   }
 
   private onCommands(list: unknown): void {
@@ -1030,6 +1059,11 @@ class GeminiChat implements ChatProcess {
       ...(extras?.images.length ? { images: extras.images } : {}),
       ...(extras?.diffs.length ? { diffs: extras.diffs } : {}),
     });
+    const invoked = this.invoked.get(u.toolCallId);
+    if (!invoked) return;
+    this.invoked.delete(u.toolCallId);
+    this.agents.started(this.sessionId, invoked, text, ok);
+    this.agents.look();
   }
 
   private item(item: TranscriptItem): void {
@@ -1046,6 +1080,8 @@ class GeminiChat implements ChatProcess {
     if (this.exited) return;
     this.exited = true;
     this.exitSignal = signal;
+    this.stopLooking();
+    this.agents.close();
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissions.clear();
     this.connection.close();
