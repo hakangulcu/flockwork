@@ -2,6 +2,7 @@
 // keeps both alive while the window is closed, and stops the engine (and waits for it) on quit.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
@@ -12,6 +13,7 @@ import { launchEngine, type EngineProcess } from './engine.js';
 import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
+import { addLines, lookAtLines, removeLines } from './shell-lines.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -257,10 +259,18 @@ function main() {
     });
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
+  const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
   ipcMain.handle(CHANNELS.orchCommand, (e, action: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
-    const place = { home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') };
-    return (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(place);
+    return (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(orchPlace());
+  });
+  ipcMain.handle(CHANNELS.shellLines, (e, action: unknown, stamp: unknown) => {
+    if (!fromWindow(e)) throw new Error('Unknown sender');
+    const home = app.getPath('home');
+    const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'orch');
+    const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch };
+    if (action === 'add') return addLines(place, String(stamp));
+    return action === 'remove' ? removeLines(place) : lookAtLines(place, action === 'preview');
   });
   ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? told(false) : null));
   ipcMain.on(CHANNELS.restart, (e) => {

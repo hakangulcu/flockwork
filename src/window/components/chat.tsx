@@ -33,7 +33,7 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
   const a = model.account(c.accountId);
   const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
   const offered = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
-  const manages = model.kids(c.id).some((k) => model.live(k));
+  const manages = model.managed(c.id).length > 0;
   const allowed = offered.filter((x) => !manages || !onlyAnswers(x));
   const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
   const busy = isWorking(c) || c.state === 'asked_you';
@@ -134,7 +134,6 @@ function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run:
 export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
   const short = useShort();
   const [open, setOpen] = useSession('about', false);
-  const pct = model.ctxPct(c);
   if (c.found) return null; // nothing of it can be set here
   return (
     <>
@@ -142,7 +141,7 @@ export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; r
         <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="chev">{open ? '▾' : '▸'}</span>
           <span>
-            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), model.ctxText(c)].filter(Boolean).join(' · ')}
           </span>
           <span>Settings</span>
         </button>
@@ -293,12 +292,11 @@ async function readImage(file: File): Promise<Pasted> {
 
 // In place of the text box of a chat that the app only shows.
 function OnlyShown({ model, c }: { model: Model; c: Chat }) {
-  const pct = model.ctxPct(c);
   return (
     <div className="say">
-      <b>{c.closedAt ? `Closed in ${foundPlace(c)} at ${clock(c.closedAt)}` : `Open in ${foundPlace(c)}`}</b>
+      <b>{model.whereFound(c)}</b>
       <p>
-        {[c.closedAt ? 'Open it there again to go on.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+        {[c.found === 'command' ? (c.closedAt ? 'Continue here to write to it.' : 'This follows it live.') : c.closedAt ? 'Continue here, or open it there again.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(' · ')}
       </p>
     </div>
   );
@@ -863,7 +861,7 @@ function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Ru
 // Under the composer of a managed chat: its master hears about what the user writes here.
 export function ComposerFooter({ model, c }: { model: Model; c: Chat }) {
   const up = model.chat(c.parentId);
-  return up ? <p>{up.name} is told when you change the direction here.</p> : null;
+  return up && !up.found ? <p>{up.name} is told when you change the direction here.</p> : null;
 }
 
 /* ---------- images and diffs ---------- */

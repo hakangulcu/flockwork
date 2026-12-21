@@ -9,7 +9,7 @@ import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
 import { buildHandoverBrief } from './handover.js';
 import { plainName } from './letters.js';
-import { gitPlace, type GitPlace } from './repos.js';
+import { gitPlace, inTempFolder, type GitPlace } from './repos.js';
 import type { ForkHandoff } from './store.js';
 
 const CARD_TOPIC_CHARS = 90;
@@ -21,17 +21,23 @@ const inside = (child: string, parent: string): boolean =>
 const NAME_MAX = 60;
 const BRIEF_CHARS = 48; // a longer title is the start of a brief, not a name
 
+const cut = (title: string): string => (title.length > BRIEF_CHARS ? `${title.slice(0, BRIEF_CHARS).replace(/\s+\S*$/, '')}…` : title);
+
 // What the app calls a chat when the user types no name. Antigravity names a chat after its first message, which is often a
-// long brief: the branch or the folder it works in says more then.
-export function defaultChatName(e: ExistingChat, provider: Provider | undefined, project: Pick<Project, 'repoPath' | 'baseBranch'> | undefined): string {
+// long brief: the branch or the folder it works in says more then. The name of a temporary folder says nothing: there it is
+// the first line of that message.
+export function defaultChatName(e: ExistingChat, provider: Provider | undefined, project: Pick<Project, 'repoPath' | 'baseBranch'> | undefined, home: string): string {
+  const temp = provider === 'gemini' && inTempFolder(e.cwd, home);
   const title = plainName(e.title);
   if (provider === 'gemini' && title.length > BRIEF_CHARS) {
     const branch = e.branch?.split('/').at(-1);
     if (branch && ![project?.baseBranch, 'main', 'master'].includes(e.branch!)) return branch.slice(0, NAME_MAX);
     const folder = path.basename(e.worktreePath ?? e.cwd);
-    if (folder && folder !== path.basename(project?.repoPath ?? '')) return folder.slice(0, NAME_MAX);
-    return `${title.slice(0, BRIEF_CHARS).replace(/\s+\S*$/, '')}…`;
+    if (!temp && folder && folder !== path.basename(project?.repoPath ?? '')) return folder.slice(0, NAME_MAX);
+    if (!temp) return cut(title);
   }
+  const line = temp ? plainName(e.title.trim().replace(/^\/plan\s+/, '').split('\n')[0]!) : '';
+  if (line) return cut(line);
   return title.slice(0, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
 }
 
@@ -61,11 +67,17 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
   ]);
 
   // Resolve each distinct cwd once in parallel.
-  const folderCache = new Map<string, Promise<{ realCwd: string | null; place: GitPlace | null }>>();
+  const folderCache = new Map<string, Promise<{ realCwd: string | null; place: GitPlace | null; tree: string | null }>>();
   const folderOf = (cwd: string) => {
     let pending = folderCache.get(cwd);
     if (!pending) {
-      pending = Promise.all([fs.realpath(cwd).catch(() => null), gitPlace(cwd, ctx.home)]).then(([realCwd, place]) => ({ realCwd, place }));
+      pending = (async () => {
+        const [realCwd, place] = await Promise.all([fs.realpath(cwd).catch(() => null), gitPlace(cwd, ctx.home)]);
+        // The git repository or worktree it is in, or was in when the folder is gone.
+        let near = path.resolve(cwd);
+        while (!realCwd && !(await fs.stat(near).catch(() => null))) near = path.dirname(near);
+        return { realCwd, place, tree: (realCwd ? place : await gitPlace(near, ctx.home))?.worktreePath ?? null };
+      })();
       folderCache.set(cwd, pending);
     }
     return pending;
@@ -74,7 +86,9 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
 
   const annotated = await Promise.all(
     chats.map(async (e): Promise<ExistingChat> => {
-      const { realCwd, place } = await folderOf(e.cwd);
+      const { realCwd, place, tree } = await folderOf(e.cwd);
+      // A repository below a project's folder is not the project's: a project without git can hold many.
+      const mayHold = (p: { realRepo: string }) => !tree || inside(p.realRepo, tree);
       const matchingTask =
         tasks.find(
           (t) =>
@@ -87,16 +101,16 @@ export async function annotateExistingChats(chats: ExistingChat[], ctx: Annotate
         projectId = projects.find((p) => p.realRepo === place.repoPath)?.project.id ?? null;
       }
       if (!projectId && realCwd) {
-        projectId = projects.find((p) => inside(realCwd, p.realRepo))?.project.id ?? null;
+        projectId = projects.find((p) => mayHold(p) && inside(realCwd, p.realRepo))?.project.id ?? null;
       }
       if (!projectId) {
-        projectId = projects.find((p) => inside(e.cwd, p.project.repoPath))?.project.id ?? null;
+        projectId = projects.find((p) => mayHold(p) && inside(e.cwd, p.project.repoPath))?.project.id ?? null;
       }
 
       const placed = { ...e, projectId, worktreePath: place?.worktreePath ?? null, branch: place?.branch ?? null };
       return {
         ...placed,
-        name: defaultChatName(placed, ctx.providerOf(e.accountId), ctx.projects.find((p) => p.id === projectId)),
+        name: defaultChatName(placed, ctx.providerOf(e.accountId), ctx.projects.find((p) => p.id === projectId), ctx.home),
         inAppChat: ctx.inAppChat(e.accountId, e.sessionId),
         removedProject: ctx.removedProject(e.accountId, e.sessionId),
         removedChat: ctx.removedChat(e.accountId, e.sessionId),
@@ -144,18 +158,25 @@ function claudeFamily(id: string): string | null {
   return alias ? alias[1]!.toLowerCase() : null;
 }
 
-// The context window of the model that a session file names. A Claude file has its full name, the account's list may have
-// only a shorter one. Null: not known, also when the list has it in two sizes: the file does not say which.
-export function contextWindowOf(account: Account, rawModel: string): number | null {
-  const exact = account.models.find((m) => m.id === rawModel);
-  if (exact || account.provider !== 'claude') return exact?.contextWindow ?? null;
-  const family = claudeFamily(rawModel);
-  const version = /^claude-[a-z]+-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(rawModel)?.slice(1).filter(Boolean).join('.');
-  const sizes = new Set<number>();
-  for (const { id, label, contextWindow } of account.models) {
-    const listed = /\d+(?:\.\d+)?/.exec(label)?.[0];
-    if (family && contextWindow && `${id} ${label}`.toLowerCase().includes(family) && (!version || !listed || version === listed)) sizes.add(contextWindow);
-  }
+// A model by the name that all of a provider's accounts and files have for it: a chat has it as the account's list does
+// ("opus"), a Claude file in full ("claude-opus-5-5"). Null: the list does not say which version it is.
+export function modelKey(account: Account, model: string): string | null {
+  if (account.provider !== 'claude') return `${account.provider} ${model}`;
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(model) ?? [];
+  if (family) return `claude ${family.toLowerCase()} ${major}${minor ? `.${minor}` : ''}`;
+  const label = account.models.find((m) => m.id === model)?.label ?? '';
+  const [, name, version] = /([a-z]+) (\d+(?:\.\d+)?)/i.exec(label) ?? [];
+  return name ? `claude ${name.toLowerCase()} ${version}` : null;
+}
+
+// The context window of a model: what a chat of the app reported last (known, by modelKey), else what the account's list
+// has. Null: not known, also when the list has it in two sizes.
+export function contextWindowOf(account: Account, model: string, known: Readonly<Record<string, number>>): number | null {
+  const key = modelKey(account, model);
+  if (key && known[key]) return known[key];
+  const exact = account.models.find((m) => m.id === model);
+  if (exact || !key) return exact?.contextWindow ?? null;
+  const sizes = new Set(account.models.flatMap((m) => (m.contextWindow && modelKey(account, m.id) === key ? [m.contextWindow] : [])));
   return sizes.size === 1 ? [...sizes][0]! : null;
 }
 

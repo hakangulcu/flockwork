@@ -1,13 +1,15 @@
 # Screens, subagents, chats open elsewhere, shell and shortcuts
 
-Reference for CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, importing existing chats, triage, folding, keyboard shortcuts and chat lifecycle.
+Reference for CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, folding, keyboard shortcuts and chat lifecycle.
 
 ## Own CLI screens and drawn terminals
 
 - **A Claude chat on its own screen.** Clicking a Claude chat opens Claude Code itself, as in your terminal: type directly there or write from the map. Permissions and questions can be answered in either place. The app sends a message only while the input line is free — not while a menu or question is open or while you type — and tells you what it is waiting for. In a folder Claude Code does not know yet, the card says "Needs you" until you answer its trust prompt on the screen. Changing model, effort or permission mode from the map restarts the CLI in the same session once idle. `/branch` or `/fork` on a Claude screen keeps the chat going on the new session while still knowing everything above. `/exit` stops the chat. **Setup > Claude chats > No screen** runs chats started from then on without a screen.
 - **A Gemini chat on its own screen.** Works the same way with Antigravity (`agy`). Its permissions and questions are answered on the screen, while the card shows what it asks. Because `agy` cannot stash half-typed text, incoming messages wait while anything may be in the input line, and the card tells you what to press. The app sends with `Alt+M` rather than `Enter` (which could accidentally accept a permission prompt that just opened); `Enter` during a turn therefore waits for the turn to end even if your `agy` settings send immediately. Because `agy` asks for folder trust in every new directory, only Gemini chats in the project's own folder get a screen; Gemini chats in a task worktree run without one. Pressing `Esc` on the screen puts an unread message back in the input line, and the app clears its own messages back out. **Setup > Gemini chats > No screen** runs chats started from then on without a screen.
 - **A chat as its terminal (No screen).** Chats without a screen render as a terminal drawn by the app, showing what the chat writes, thinks, runs and changes live. `/model`, `/effort`, `/permissions`, `/agents`, `/new` and `/resume` work with the keyboard, and `Esc` stops the chat. **Chat** in the header switches to messages only.
+- **The real screen comes first.** Every chat opens on its CLI's own screen, in the panel and full size. **Chat** shows that one chat as messages, until you press **Terminal** again or close the window. A chat without a real screen says why in one line.
 
+- **It works like your terminal.** **Setup > Terminal** has the font, the size (10 to 20) and dark or light, for all screens at once. On a screen, `Cmd +`, `Cmd -` and `Cmd 0` change the size. `Option` or `Cmd` with an arrow moves by a word or to the end of the line, `Shift+Enter` makes a new line, and a file you drop on the screen types its path. The CLI chooses its own colours (in Claude Code with `/theme`); on a light screen the app darkens text that would be too light to read. Links on the screen open nothing, and `Ctrl+Z` does nothing, because no shell is there to bring the CLI back.
 - **One screen, several views.** A screen can be open in several windows and in a terminal (see below). The CLI draws at the size of the view you typed in, clicked or turned to last; the others show the same picture smaller or cut, with a line that says so. Only that view's terminal answers what the CLI asks.
 
 ## The `orch` command: a chat in your own terminal
@@ -20,10 +22,25 @@ orch claude --account "Claude Personal" --model opus --effort high "look at the 
 ```
 
 - The chat opens in the app, under the same rules as in **New chat**, and its screen is in your terminal at the same time. In a repository that is no project yet, it asks first whether to add it.
-- Without `--account` it takes the account whose folder `CLAUDE_CONFIG_DIR` names, else the main one. It takes no other flags of `claude` or `agy` and says so.
+- Without `--account` it takes the account whose folder the CLI itself would use there (`CLAUDE_CONFIG_DIR`, else `.claude` in `HOME`; for `agy`, `HOME`), else the main one. It takes no other flags of `claude` or `agy` and says so.
 - The chat asks before it runs commands, and reads only, like every chat that is not a task's coder.
 - `Ctrl+\` or closing the window leaves the chat running in the app. `/exit` ends it. Quitting the app ends `orch` too.
-- The app must be open: `orch` starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
+- The app must be open: `orch` itself starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
+
+### Typing just `claude` or `agy`
+
+**Setup > Typing `claude` or `agy` in a terminal opens the chat here too** makes the plain names do what `orch claude` and `orch agy` do. It is off until you add it. It shows the exact lines and the file they go into (`~/.zshrc`, or the file bash reads at login), and writes them only when you click **Add them**. If the file changed after you looked, it writes nothing and shows you how it is now. **Remove** takes out those lines and nothing else. If you changed the lines yourself, Setup says where they are and leaves them to you. New terminal windows have the change. If your shell has an alias or function with one of these names, or is neither zsh nor bash, the app only offers the lines to copy.
+
+The CLI itself starts, with everything you typed, when:
+
+- the folder is in none of your projects, or in another repository or worktree inside one;
+- there is an argument other than `--account`, `--model`, `--effort` and a first message, or the message is one word, because that may be a command of the CLI (`claude mcp`);
+- input, output or errors do not go to a terminal, or a chat or a CLI's own shell tool runs it;
+- the app is closed, `orch` is missing or old, or the chat cannot open for another reason (`orch claude` says which);
+- the folder the CLI would use (`CLAUDE_CONFIG_DIR`, else `.claude` in `HOME`; for `agy`, `HOME`) is of no account of the app. If it is of one, the chat runs on that account;
+- the shell sets a variable that chooses the account, the bill or the endpoint, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `GEMINI_API_KEY`, `GOOGLE_CLOUD_PROJECT` or `AGY_ACCOUNT`. Only its name is looked at.
+
+A chat that opens this way follows the same rules as with `orch`: it reads only, unless it writes a task's code. A line in the terminal says so. `command claude` always starts the CLI itself.
 
 ## Live subagents
 
@@ -52,11 +69,17 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 Every Claude or Gemini chat that you have open in a terminal, and every Claude Code chat open in the Claude app, shows on the map by itself, read only and live: with its account, model, last messages, what it does now and its subagents. You import nothing for this.
 
 - **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets a tab of its own, in italics after your projects, which leaves with its last chat. It has no tasks until you press **Add project** in its settings.
+- **How full its context is**: Claude Code's files say how much a chat holds, not how much fits. The card shows the percentage once a chat in the app has run on the same model, and until then only the amount (`306k`).
 - **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in **need you**. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
 - **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
 - **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs) that no chat on the map started, chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
-- **Remove** a chat or such a tab and it does not show by itself again. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
-- **To go on with one in the app**, close it where it is open, or copy it, with **Import** below.
+- **Remove** a chat or such a tab and it does not show by itself again. **Undo** shows for a few seconds. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
+- **Continue here**, on its card and in its panel, makes it a chat of the app, on its real screen and with its whole conversation. If it is still open, the panel offers two ways. **Continue here once closed** waits, while that panel is open, until you close it in its terminal, and then goes on by itself, once. **Continue in a copy** (Claude only) goes on at once in a new session and leaves the open one as it is; that one no longer shows on the map. No turn starts until you write.
+- A chat that goes on here is a normal chat: other chats can ask it, and the 14 days no longer count. Outside a task it reads only, as every chat there. Its project becomes yours too. In a folder without git, chats work but tasks do not.
+
+## History
+
+**History** in the sidebar lists the chats of the last 14 days that were open on this Mac and are closed now, by project, the last one first, also those that left the map. The ones that commands of a chat started are folded into one line under that chat's name. Search them, press **Continue here** to go on with one, or **Remove** to take it out of the app. Older chats, and several at once into a task, are in **Import**.
 
 ## Importing outside chats
 

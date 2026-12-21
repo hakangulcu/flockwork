@@ -30,6 +30,7 @@ import {
   type ChatCard,
   type EngineEvent,
   type ExistingChat,
+  type TakenOver,
   type CoderJob,
   type FinishResult,
   type ImportChatFailure,
@@ -132,8 +133,8 @@ import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from
 import { onlyAnswers } from '../shared/ranks.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
-import { defaultBranch, findRepos, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
+import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
+import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
@@ -184,7 +185,17 @@ const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const PAST_MESSAGES_MS = 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
-const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
+const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
+const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
+// The folder of a found project that is gone: one of these, or one above.
+const folderOfFound = (id: Id, cwds: string[]): string | null => {
+  for (const cwd of cwds) for (let dir = realPath(cwd); ; dir = path.dirname(dir)) {
+    if (foundId(dir) === id) return dir;
+    if (path.dirname(dir) === dir) break;
+  }
+  return null;
+};
+const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -551,6 +562,7 @@ export class Engine {
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private showOpenChats: boolean;
+  private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   private readonly loopMessages: number;
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
   private readonly localActive = new Map<Id, Set<Id>>();
@@ -655,6 +667,7 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
+    this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
     this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
     this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
@@ -741,7 +754,8 @@ export class Engine {
         },
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries, model) => {
-          if (chat.found && model && this.setFoundModel(chat, model)) this.saveChat(chat);
+          const other = !!chat.found && !!model && this.setFoundModel(chat, model);
+          if (this.windowFromOthers(chat) || other) this.saveChat(chat);
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
         },
@@ -779,8 +793,9 @@ export class Engine {
         removedProjectAt: (folder) => this.removedProjectAt(folder),
         show: async (session, chat, place) => (typeof place !== 'string' && this.called.ignored(session.sessionId) ? null : this.showFound(session, chat, place)),
         shown: (chat, session) => {
-          if (chat.found !== session.where || chat.closedAt) {
-            chat.found = session.where;
+          const where = foundWhere(session);
+          if (chat.found !== where || chat.closedAt) {
+            chat.found = where;
             if (chat.closedAt) chat.closedAt = this.iso(); // it may be closed again before the follower sees it open
             this.saveChat(chat);
           }
@@ -1112,6 +1127,13 @@ export class Engine {
     const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
     if (!chat) return undefined;
     return this.canChatsTalk(viewerAccountId, chat.accountId) ? chat : undefined;
+  }
+
+  // The chat that manages it, where this account may see that one. One that the app only shows started it, but manages
+  // nothing: it takes no messages.
+  private masterOf(viewerAccountId: Id, chat: Chat): Chat | undefined {
+    const up = this.visiblePeer(viewerAccountId, chat.parentId);
+    return up?.found ? undefined : up;
   }
 
   private visibleParts(viewerAccountId: Id, parts: MessagePart[]): MessagePart[] {
@@ -1687,13 +1709,38 @@ export class Engine {
         changed = true;
       }
     }
-    // The app found these before it knew.
-    for (const c of this.chats.values()) {
-      if (!c.found || c.contextWindow || c.accountId !== account.id) continue;
-      c.contextWindow = contextWindowOf(account, c.model);
-      if (c.contextWindow) this.saveChat(c);
-    }
+    for (const c of this.chats.values()) if (this.windowFromOthers(c)) this.saveChat(c);
     return changed;
+  }
+
+  // A turn or a screen of the app said how large the context of the chat's model is.
+  private reportedWindow(chat: Chat, size: number): void {
+    chat.contextWindow = size;
+    const account = this.accountOf(chat);
+    const key = account.provider === 'local' ? null : modelKey(account, chat.model);
+    if (key && this.contextWindows[key] !== size) {
+      this.contextWindows[key] = size;
+      this.store.putSetting('contextWindows', JSON.stringify(this.contextWindows));
+    }
+    if (this.fillContextWindows(account, chat.model, size)) this.emit({ type: 'account', account });
+  }
+
+  // The files of a chat outside the app do not say it: what the chats of the app reported of its model counts, but not for
+  // one that has held more than that. True: it changed.
+  private windowFromOthers(chat: Chat): boolean {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || !(chat.found || chat.openElsewhere)) return false;
+    let size = contextWindowOf(account, chat.model, this.contextWindows) ?? (chat.found ? null : chat.contextWindow);
+    if (size) {
+      const key = `held:${chat.id}`;
+      const before = Number(this.store.setting(key) ?? 0);
+      const held = Math.max(before, chat.contextTokens ?? 0);
+      if (held > size) size = null;
+      if (!size && held > before) this.store.putSetting(key, String(held));
+    }
+    if (chat.contextWindow === size) return false;
+    chat.contextWindow = size;
+    return true;
   }
 
   snapshot(): AppState {
@@ -1705,7 +1752,8 @@ export class Engine {
       projects: [...this.projects.values()],
       tasks: [...this.tasks.values()],
       chats: [...this.chats.values()],
-      removedChats: [...this.removed.values()],
+      // A found one whose project the user removed only names old messages: the window lists the others as closed.
+      removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
       pairs: this.store.listPairs(),
@@ -2159,7 +2207,7 @@ export class Engine {
   private instructionsFor(chat: Chat): string {
     const ruled = this.ruledFor(chat);
     const coder = this.visiblePeer(chat.accountId, ruled.task?.coderChatId);
-    const parent = this.visiblePeer(chat.accountId, chat.parentId);
+    const parent = this.masterOf(chat.accountId, chat);
     return buildInstructions({
       ...ruled,
       account: this.accountOf(chat),
@@ -2913,11 +2961,7 @@ export class Engine {
       const at = this.now();
       chat.lastTurnAt = new Date(at).toISOString();
       if (contextTokens != null) chat.contextTokens = contextTokens;
-      if (contextWindow != null) {
-        chat.contextWindow = contextWindow;
-        const account = this.accountOf(chat);
-        if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
-      }
+      if (contextWindow != null) this.reportedWindow(chat, contextWindow);
       if (!(!hit.resetsAt && this.limitReads.has(chat.accountId))) this.scheduleLimitsRefresh(chat.accountId);
       const activeJobs = r.jobs.filter((j) => j.active);
       for (const j of activeJobs) j.active = false;
@@ -2962,11 +3006,7 @@ export class Engine {
     chat.lastTurnAt = new Date(at).toISOString();
     chat.warmUntil = this.accountOf(chat).provider === 'claude' ? new Date(at + WARM_MS).toISOString() : null;
     if (contextTokens != null) chat.contextTokens = contextTokens;
-    if (contextWindow != null) {
-      chat.contextWindow = contextWindow;
-      const account = this.accountOf(chat);
-      if (this.fillContextWindows(account, chat.model, contextWindow)) this.emit({ type: 'account', account });
-    }
+    if (contextWindow != null) this.reportedWindow(chat, contextWindow);
     const localCtx = this.localContextState(chat);
     if (localCtx && localCtx.pct >= LOCAL_CONTEXT_WARN_PCT) {
       if (!r.contextWarned75) {
@@ -2981,8 +3021,8 @@ export class Engine {
     } else if (localCtx && localCtx.pct < LOCAL_CONTEXT_WARN_PCT) {
       r.contextWarned75 = false;
     }
-    // Only a turn for the user (or a top-level chat going on with its own job) is news for the user.
-    const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && !chat.parentId);
+    // Only a turn for the user (or a chat that no other one manages, going on with its own job) is news for the user.
+    const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && (!chat.parentId || !!(this.chats.get(chat.parentId) ?? this.removed.get(chat.parentId))?.found));
     const limited = this.limitText(chat) !== null;
     if (!limited) r.limitTold = false;
     if (!error && !limited) {
@@ -3447,7 +3487,7 @@ export class Engine {
       r.quietTold.add(asker);
       const mine = asks.filter((a) => a.from === asker);
       const ref = this.refFor(who, chat);
-      const master = this.visiblePeer(who.accountId, chat.parentId);
+      const master = this.masterOf(who.accountId, chat);
       const can = this.manages(who, chat)
         ? `You can wait, if this may take that long, or end its turn and that command with interrupt(chat: "${ref}", reason: ...): it keeps what it knows, and you can ask it again.`
         : this.onlyAnswers(who)
@@ -3492,7 +3532,7 @@ export class Engine {
     if (wall) throw new ToolError(`Refused: cannot interrupt that chat because ${wall}.`);
     const name = target.name;
     if (!this.manages(caller, target)) {
-      const master = this.visiblePeer(caller.accountId, target.parentId);
+      const master = this.masterOf(caller.accountId, target);
       throw new ToolError(`Refused: you do not manage "${name}"${master ? `, "${master.name}" does` : ''}. Only a chat's master can interrupt it.`);
     }
     this.assertNotStopped(caller, target);
@@ -5012,7 +5052,7 @@ export class Engine {
         toAccount,
         project: this.projects.get(chat.projectId),
         task: chat.taskId ? this.tasks.get(chat.taskId) : undefined,
-        parent: this.visiblePeer(viewerAccountId, chat.parentId),
+        parent: this.masterOf(viewerAccountId, chat),
         children: [...this.chats.values()].filter((c) => c.parentId === chat.id && !c.found && !!this.visiblePeer(viewerAccountId, c)),
         openAsks,
         recentMessages,
@@ -5948,10 +5988,17 @@ export class Engine {
 
   // Why a found chat takes nothing: the one answer to the user's commands and to the other chats' tools.
   private foundText(chat: Chat): string {
-    const place = chat.found === 'claude_app' ? 'the Claude app' : chat.found === 'other_app' ? 'another app' : 'a terminal window';
+    if (chat.found === 'command') {
+      return `"${chat.name}" ${chat.openElsewhere ? 'is run' : 'was run'} by a command of another chat. This app only shows it: it takes no messages and no work here${chat.openElsewhere ? '' : ' before the user goes on with it (Continue here)'}.`;
+    }
+    const place = this.foundIn(chat);
     return chat.openElsewhere
       ? `"${chat.name}" is open in ${place}. This app only shows it: it takes messages and work only there.`
-      : `"${chat.name}" is closed; it was open in ${place}. This app only shows it: the user can open it there again, or import it to go on with it here.`;
+      : `"${chat.name}" is closed; it was open in ${place}. This app only shows it: the user can open it there again, or go on with it here (Continue here).`;
+  }
+
+  private foundIn(chat: Chat): string {
+    return chat.found === 'claude_app' ? 'the Claude app' : chat.found === 'other_app' ? 'another app' : 'a terminal window';
   }
 
   // The checks every ask and tell pass: the target is visible to the caller, can be written to and is not the caller.
@@ -6126,7 +6173,7 @@ export class Engine {
       .filter((c) => c.id === caller.id || (!c.found && !!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)))
       .map((c) => {
         const account = this.accounts.get(c.accountId);
-        const master = this.visiblePeer(caller.accountId, c.parentId);
+        const master = this.masterOf(caller.accountId, c);
         return {
           id: c.id,
           name: c.name,
@@ -7375,7 +7422,7 @@ export class Engine {
     const waited = this.closeMergeNeeds(task);
     for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
-    const coderParent = coder ? this.visiblePeer(coder.accountId, coder.parentId) : undefined;
+    const coderParent = coder ? this.masterOf(coder.accountId, coder) : undefined;
     for (const id of [coder?.id, coderParent?.id]) {
       if (id && this.chats.has(id) && !waited.some((w) => w.chat.id === id)) this.newMessage({ from: 'app', to: id, kind: 'note', text: said, status: 'queued' });
     }
@@ -7729,7 +7776,7 @@ export class Engine {
   private fromUser(chat: Chat, text: string, images?: Delivery['images']): Delivery {
     const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}) });
     const parent = chat.parentId ? this.chats.get(chat.parentId) : undefined;
-    if (parent && this.visiblePeer(parent.accountId, chat)) {
+    if (parent && !parent.found && this.visiblePeer(parent.accountId, chat)) {
       // Its master reads this on its next turn, without being woken.
       this.newMessage({ from: 'app', to: parent.id, kind: 'note', replyTo: message.id, text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
     }
@@ -7855,30 +7902,22 @@ export class Engine {
   private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat): Promise<Chat | null> {
     const account = this.accounts.get(listed.accountId)!;
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
-    const [e] = await annotateExistingChats([listed], {
-      projects: [...this.projects.values()].filter((p) => !p.found),
-      openTasks: [...this.tasks.values()].filter((t) => t.status === 'open'),
-      home: this.home,
-      providerOf: () => account.provider,
-      inAppChat: () => null,
-      removedProject: () => null,
-      removedChat: () => null,
-    });
+    const e = await this.placed(listed);
     const transcript = (await this.adapters[account.provider]!.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
-    const branch = by || e!.projectId ? null : await defaultBranch(folder);
+    const branch = by || e.projectId ? null : await defaultBranch(folder);
     // Again after the waits.
     if (this.closing || !this.showOpenChats || this.accounts.get(account.id) !== account) return null;
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
     if (this.sessionTaken(s.sessionId)) return null;
 
-    const project = this.projects.get((by ?? e!).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? this.foundProject(folder, branch);
-    const inTask = by ? by.taskId : e!.matchingTaskId;
+    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? this.foundProject(folder, branch);
+    const inTask = by ? by.taskId : e.matchingTaskId;
     const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const before = this.foundChat(account.id, s.sessionId);
-    const name = this.freeName(project.id, before?.name ?? e!.name ?? e!.title, before);
+    const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
-    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: s.where, openElsewhere: true };
+    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), openElsewhere: true };
     if (before) {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
@@ -7888,18 +7927,86 @@ export class Engine {
       return before;
     }
     return this.store.atomic(() => {
-      const card = defaultImportedCard(e!, transcript);
+      const card = defaultImportedCard(e, transcript);
       const chat = this.createChat({ ...there, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
       this.keepLines(chat, s.sessionId, transcript, (at, item) => this.store.appendTranscript(chat.id, at, item));
       if (listed.untitled) this.store.putSetting(`untitled:${chat.id}`, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
+      this.windowFromOthers(chat);
       chat.lastTurnAt = transcript?.entries.at(-1)?.at ?? null;
       this.saveChat(chat);
       this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
       this.called.added(chat, transcript?.entries ?? []);
       return chat;
     });
+  }
+
+  // The project and the task of the user's that its folder belongs to, if any.
+  private async placed(listed: ExistingChat): Promise<ExistingChat> {
+    const [e] = await annotateExistingChats([listed], {
+      projects: [...this.projects.values()].filter((p) => !p.found),
+      openTasks: [...this.tasks.values()].filter((t) => t.status === 'open'),
+      home: this.home,
+      providerOf: (id) => this.accounts.get(id)?.provider,
+      inAppChat: () => null,
+      removedProject: () => null,
+      removedChat: () => null,
+    });
+    return e!;
+  }
+
+  // "Continue here": a found chat goes on as a chat of the app, in the place where it showed. The window then opens its
+  // screen, which starts the CLI; no turn starts.
+  private async takeOver(chatId: Id, copy: boolean): Promise<TakenOver> {
+    const chat = this.leftChats().find((c) => c.id === chatId) ?? this.chat(chatId);
+    if (!chat.found) throw new Error(`"${chat.name}" is a chat of the app already.`);
+    if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot go on here: its folder ${chat.cwd} is gone.`);
+    const account = this.accountOf(chat);
+    const sessionId = chat.sessionId!;
+    const open = await this.outside.isOpen(chat);
+    if (open && !(copy && account.provider === 'claude')) {
+      const by = this.chats.get(this.started.runsFor(chat.id) ?? chat.parentId ?? '');
+      const runs = chat.found === 'command' ? `runs now${by ? ` for "${by.name}"` : ''}: wait until that run ends` : `is still open in ${this.foundIn(chat)}: close it there first`;
+      throw new Error(`"${chat.name}" ${runs}${account.provider === 'claude' ? ', or go on in a copy' : ''}.`);
+    }
+    const listed: ExistingChat = {
+      accountId: account.id,
+      sessionId,
+      cwd: chat.cwd,
+      title: chat.name,
+      model: chat.model && chat.effort ? `${chat.model}-${chat.effort}` : chat.model || null,
+      lastUsedAt: chat.lastTurnAt ?? chat.createdAt,
+      openElsewhere: open,
+    };
+    // One that left the map may have lost its found project, or have become part of the user's own since.
+    const atCaller = await this.callersFolder(chat);
+    const folder = atCaller ?? (await gitPlace(chat.cwd, this.home))?.repoPath ?? real(chat.cwd);
+    if (!atCaller && inTempFolder(folder, realPath(this.home))) {
+      throw new Error(`"${chat.name}" ran in a temporary folder, and the project of the chat that started it is not in the app any more. Add that project first, then go on with this chat.`);
+    }
+    const [branch, noRepo] = await Promise.all([defaultBranch(folder), repoProblem(folder)]);
+    const { projectId } = await this.placed(listed);
+    const shownIn = this.projects.get(chat.projectId);
+    const own = shownIn && !shownIn.found ? shownIn : atCaller ? undefined : this.projects.get(projectId ?? '');
+    const removed = own ? undefined : this.removedProjectAt(folder);
+    if (removed) this.project(removed.id); // throws
+    const project = own ?? shownIn ?? this.foundProject(folder, branch);
+    const inTask = this.tasks.get(chat.taskId ?? '');
+    const task = inTask?.status === 'open' && inTask.projectId === project.id ? this.openTaskForImport(inTask.id) : null;
+    this.goingOnIn.push(project.id);
+    try {
+      const taken = await this.importOneChat(project, task, { accountId: account.id, sessionId, forkOpen: open }, [listed], true);
+      if (open) this.started.left(taken.id); // what still runs answers in the session it was copied from
+      if (!project.found) return { chat: taken, said: null };
+      Object.assign(project, { found: false, baseBranch: branch ?? project.baseBranch });
+      this.store.putProject(project);
+      this.emit({ type: 'project', project: { ...project } });
+      return { chat: taken, said: `${project.name} is a project of yours now.${noRepo ? ' Its folder is no git repository: chats work there, but tasks need one.' : ''}` };
+    } finally {
+      this.goingOnIn.splice(this.goingOnIn.indexOf(project.id), 1);
+      this.tidyFound(); // it did not work: a project made for it leaves
+    }
   }
 
   // One that a command of an outside chat names, whose process the app did not see.
@@ -7913,6 +8020,24 @@ export class Engine {
     return chat;
   }
 
+  // The folder of the project that a chat started by a command shows in: its caller's, wherever the command ran. Null: no
+  // command started it, or that is not known any more.
+  private async callersFolder(chat: Chat): Promise<string | null> {
+    if (!chat.parentId && chat.found !== 'command') return null;
+    const shownIn = this.projects.get(chat.projectId);
+    if (shownIn) return shownIn.repoPath;
+    const cwds = this.withCallers(chat).map((c) => c.cwd);
+    const repos = await Promise.all(cwds.map((cwd) => gitPlace(cwd, this.home).catch(() => null)));
+    return folderOfFound(chat.projectId, [...cwds, ...repos.flatMap((r) => (r ? [r.repoPath] : []))]);
+  }
+
+  // It, the chat that started it, the one that started that, and so on, on the map or not.
+  private withCallers(chat: Chat): Chat[] {
+    const line: Chat[] = [];
+    for (let c: Chat | undefined = chat; c && !line.includes(c); c = this.chats.get(c.parentId ?? '') ?? this.removed.get(c.parentId ?? '')) line.push(c);
+    return line;
+  }
+
   // A session whose file had nothing to name it by takes its title once it has one, unless the chat has another name by then.
   private async nameFound(chat: Chat, s: OpenSession & { sessionId: string }): Promise<void> {
     const key = `untitled:${chat.id}`;
@@ -7923,7 +8048,7 @@ export class Engine {
     if (!listed || listed.untitled || !chat.found || !this.chats.has(chat.id)) return;
     this.store.putSetting(key, '');
     if (chat.name !== given) return;
-    chat.name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId)), chat);
+    chat.name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
     chat.card = defaultImportedCard(listed, null);
     this.saveChat(chat);
   }
@@ -7939,9 +8064,7 @@ export class Engine {
     const project = this.projects.get(chat.projectId) ?? this.removedProjects.get(chat.projectId);
     if (!project && !chat.removedAt) {
       // Its found project left the map with it.
-      let folder = realPath(chat.cwd);
-      while (this.foundId(folder) !== chat.projectId && path.dirname(folder) !== folder) folder = path.dirname(folder);
-      if (this.foundId(folder) !== chat.projectId) folder = chat.cwd;
+      const folder = folderOfFound(chat.projectId, this.withCallers(chat).map((c) => c.cwd)) ?? chat.cwd;
       const again: Project = { id: chat.projectId, name: plainName(path.basename(folder)) || folder, repoPath: folder, baseBranch: 'main', setupCommand: null, copyFiles: [], found: false };
       this.projects.set(again.id, again);
       this.store.putProject(again);
@@ -7958,17 +8081,13 @@ export class Engine {
     const listed = account?.provider === 'gemini' ? resolveImportedModel(account, raw) : null; // agy's names hold the level
     const { model, effort } = listed && !listed.note ? listed : { model: raw, effort: null };
     if (chat.model === model && chat.effort === effort) return false;
-    Object.assign(chat, { model, effort, contextWindow: account ? contextWindowOf(account, model) : null });
+    Object.assign(chat, { model, effort });
     return true;
-  }
-
-  private foundId(folder: string): Id {
-    return `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`;
   }
 
   // One per folder, with the same id whenever it is there.
   private foundProject(folder: string, branch: string | null): Project {
-    const id = this.foundId(folder);
+    const id = foundId(folder);
     const known = this.projects.get(id);
     if (known) return known;
     const name = folder === realPath(this.home) ? 'Home' : plainName(path.basename(folder)) || folder;
@@ -7994,6 +8113,8 @@ export class Engine {
     this.tidyFound();
   }
 
+  private readonly goingOnIn: Id[] = []; // projects a chat is about to go on in (takeOver): it may be their only one
+
   // A found project leaves with its last chat.
   private tidyFound(): void {
     const empty = this.emptyFound();
@@ -8002,7 +8123,7 @@ export class Engine {
   }
 
   private emptyFound(): Project[] {
-    const used = new Set([...this.chats.values()].map((c) => c.projectId));
+    const used = new Set([...[...this.chats.values()].map((c) => c.projectId), ...this.goingOnIn]);
     return [...this.projects.values()].filter((p) => p.found && !used.has(p.id));
   }
 
@@ -8150,10 +8271,12 @@ export class Engine {
   }
 
   // A removed chat returns with its transcript and settings, in the place the user picked now: on its own there, like
-  // any continued chat, and not as a task's coder.
-  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'>): Chat {
+  // any continued chat, unless the place names its parent, and not as a task's coder.
+  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'> & Partial<Pick<Chat, 'parentId'>>): Chat {
     this.outside.stopWatching(chat.id);
-    Object.assign(chat, { ...place, parentId: null, isCoder: false, openReason: null, state: 'idle', removedAt: null, found: null, closedAt: null, leftAt: null });
+    // Nor what it did where it was open.
+    delete chat.agents;
+    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
     this.saveChat(chat);
@@ -8633,6 +8756,8 @@ export class Engine {
         this.projects.set(project.id, project);
         this.store.putProject(project);
         this.emit({ type: 'project', project });
+        // Its chats that left the map before are listed in it.
+        for (const c of this.leftChats()) if (c.projectId === foundId(folder)) this.saveChat(Object.assign(c, { projectId: project.id }));
         return project;
       }
       case 'update_project': {
@@ -8658,7 +8783,7 @@ export class Engine {
           home: this.home,
           worktrees: this.worktreesDir,
           chats: [...this.accounts.values()].map((a) => async () => (await this.adapters[a.provider]?.listExisting(a)) ?? []),
-          projects: [...this.projects.values(), ...this.removedProjects.values()].filter((p) => !p.found),
+          projects: [...this.projects.values(), ...this.removedProjects.values()].filter((p) => !p.found || p.removedAt),
         });
       case 'remove_project':
         await this.removeProject(this.project(cmd.projectId));
@@ -8901,9 +9026,14 @@ export class Engine {
       case 'stop_shell':
         await this.endShells((id) => id === cmd.chatId, 'You ended it');
         return null;
-      case 'remove_chat':
-        await this.removeChat(this.chat(cmd.chatId));
+      case 'remove_chat': {
+        const left = this.leftChats().find((c) => c.id === cmd.chatId);
+        if (left) {
+          left.removedAt = this.iso();
+          this.saveChat(left);
+        } else await this.removeChat(this.chat(cmd.chatId));
         return null;
+      }
       case 'stop_task': {
         this.task(cmd.taskId); // throws when it is not in the app
         await Promise.all([...this.chats.values()].filter((c) => c.taskId === cmd.taskId && !c.openElsewhere && !c.found).map((c) => this.stopChat(c)));
@@ -9083,6 +9213,8 @@ export class Engine {
         const listed = await this.listExistingChats(cmd.accountId);
         return this.importOneChat(project, task, { accountId: cmd.accountId, sessionId: cmd.sessionId }, listed);
       }
+      case 'take_over_chat':
+        return this.takeOver(cmd.chatId, !!cmd.copy);
       case 'ignore_called':
         this.called.ignore(this.chat(cmd.chatId), cmd.sessionId);
         return null;
@@ -9210,7 +9342,8 @@ export class Engine {
     });
   }
 
-  private async importOneChat(project: Project, task: Task | null, item: ImportChatItem, listed: ExistingChat[]): Promise<Chat> {
+  // stays: it keeps its folder, also in a task; else one from another folder goes on in the task's worktree as a copy.
+  private async importOneChat(project: Project, task: Task | null, item: ImportChatItem, listed: ExistingChat[], stays = false): Promise<Chat> {
     const account = this.accounts.get(item.accountId);
     if (!account) throw new Error(`No account ${item.accountId}`);
     const adapter = this.adapters[account.provider];
@@ -9229,7 +9362,7 @@ export class Engine {
     const existing = listed.find((e) => e.accountId === account.id && e.sessionId === item.sessionId);
     if (!existing) throw new Error(`No chat ${item.sessionId} on ${account.name}`);
 
-    const targetCwd = task?.worktreePath ?? existing.cwd;
+    const targetCwd = (stays ? null : task?.worktreePath) ?? existing.cwd;
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
@@ -9244,7 +9377,7 @@ export class Engine {
     if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
     if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
 
-    const target = prepareImportTarget(account, existing, task, !!item.forkOpen, this.home);
+    const target = prepareImportTarget(account, existing, stays ? null : task, !!item.forkOpen, this.home);
     const resolved = resolveImportedModel(account, existing.model ?? transcript?.model ?? null);
 
     let created: Chat | null = null;
@@ -9284,7 +9417,9 @@ export class Engine {
           : null;
 
         const prev = { ...back, card: { ...back.card } };
-        const chat = this.bringBack(back, { name, projectId: project.id, taskId, cwd: target.cwd, openElsewhere: target.openElsewhere });
+        // One that goes on where it showed stays under the chat that started it.
+        const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
+        const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
         restoredBack = { chat, prev };
         if (target.isCopy) {
           chat.sessionId = null;
@@ -9390,6 +9525,7 @@ export class Engine {
       }
       if (!brief) {
         chat.contextTokens = transcript?.contextTokens ?? null;
+        this.windowFromOthers(chat);
         this.saveChat(chat);
       }
       this.store.atomic(() => {

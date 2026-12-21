@@ -1,5 +1,5 @@
 // Puts the `orch` command into a folder of the user's that their shell looks in, and takes it away again: one small file,
-// which starts the app's own Electron as Node. Never edits a shell's files, never touches an `orch` that is not ours.
+// which starts the app's own Electron as Node. Never touches an `orch` that is not ours.
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { OrchCommand } from './bridge.js';
@@ -15,7 +15,57 @@ export interface OrchPlace {
   dataDir: string;
 }
 
-const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
+// Variables that choose the account, the bill or the endpoint: a chat of the app would run on something else than they say.
+const CHOICES = {
+  claude: [
+    ...['API_KEY', 'AUTH_TOKEN', 'BASE_URL', 'CUSTOM_HEADERS', 'IDENTITY_TOKEN', 'ORGANIZATION_ID', 'PROFILE', 'UNIX_SOCKET'].map((name) => `ANTHROPIC_${name}`),
+    ...['USE_BEDROCK', 'USE_VERTEX', 'USE_FOUNDRY', 'USE_ANTHROPIC_AWS', 'USE_GATEWAY', 'OAUTH_TOKEN', 'OAUTH_REFRESH_TOKEN', 'CUSTOM_OAUTH_URL', 'OAUTH_TOKEN_FILE_DESCRIPTOR', 'API_KEY_FILE_DESCRIPTOR'].map((name) => `CLAUDE_CODE_${name}`),
+  ],
+  agy: ['AGY_ACCOUNT', 'AGY_ADC_AUTH', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT'],
+};
+
+// `orch instead claude …` comes from the lines in the shell's own file (shell-lines.ts). What cannot open in the app ends here
+// within a few milliseconds, and the shell starts the CLI itself. The app writes the list it reads (placesPath in orch.ts).
+const INSTEAD = `if [ "$1" = instead ]; then
+  shift
+  case $1 in
+    claude) account=\${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+      choices='${CHOICES.claude.join(' ')}' ;;
+    agy) account=$HOME
+      choices='${CHOICES.agy.join(' ')}' ;;
+    *) exit 1 ;;
+  esac
+  for name in $choices; do eval "[ -z \\"\\\${$name+set}\\" ]" || exit 1; done # the app would not follow it
+  value=yes # the next word belongs to the one before
+  for word; do
+    if [ "$value" ]; then value=; continue; fi
+    case $word in
+      --account|--model|--effort) value=yes ;;
+      --account=*|--model=*|--effort=*) ;;
+      -*) exit 1 ;;
+      *[[:space:]]*) ;; # a first message
+      *) exit 1 ;; # one word may be a command of the CLI
+    esac
+  done
+  orch=$ORCHESTRATOR_DATA_DIR/orch
+  [ -S "$orch/door" ] && [ -r "$orch/places" ] || exit 1
+  here=$(/bin/pwd -P) && account=$(unset CDPATH; cd -- "$account" 2>/dev/null && /bin/pwd -P) || exit 1
+  known= mine=
+  while IFS= read -r line; do
+    [ "$line" = "$1 $account" ] && known=yes
+    folder=\${line#folder }
+    [ "$folder" != "$line" ] || continue
+    case $here/ in "$folder"/*) ;; *) continue ;; esac
+    at=$here # a repository of its own inside the folder is not the project
+    while [ "$at" != "$folder" ] && [ ! -e "$at/.git" ]; do at=\${at%/*}; done
+    [ "$at" = "$folder" ] && mine=yes
+  done < "$orch/places"
+  [ "$known" ] && [ "$mine" ] || exit 1
+  set -- checked "$@"
+fi
+`;
+
+export const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
 
 function fileText({ binary, folder, dataDir }: OrchPlace): string {
   return `#!/bin/sh
@@ -28,7 +78,7 @@ if [ ! -x "$app" ] || [ ! -f "$cli" ]; then
 fi
 [ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
 export ORCHESTRATOR_DATA_DIR
-ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
+${INSTEAD}ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
 `;
 }
 

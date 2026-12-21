@@ -1,10 +1,11 @@
 // The door of the `orch` command: what a terminal may ask for, and that it gets its own chat and nothing else.
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { openDoor, type Door } from '../../src/engine/door.js';
-import { lineReader, ORCH_VERSION, doorDir, doorPath, type FromDoor, type OrchStart, type ToDoor } from '../../src/shared/orch.js';
+import { lineReader, ORCH_VERSION, doorDir, doorPath, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../../src/shared/orch.js';
 import type { ChatScreen } from '../../src/engine/adapters/types.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { git, makeRepo, startHarness, type FakeProcess, type Harness } from './harness.js';
@@ -163,8 +164,8 @@ it('takes the account by name, by CLAUDE_CONFIG_DIR, else the main one, and keep
   const opened = async (start: Partial<OrchStart>) => (await (await terminal(start)).until('opened')).text;
   expect(await opened({ account: 'claude personal' })).toContain('on Claude Personal,');
   expect(await opened({ configDir: '/fake/.claude-personal' })).toContain('on Claude Personal,');
-  expect(await opened({ configDir: '/fake/elsewhere' })).toContain('on Claude Work (CLAUDE_CONFIG_DIR is the folder of no account of the app)');
-  expect(await opened({ cli: 'agy', configDir: '/fake/.claude-personal' })).toContain('on Gemini,');
+  expect(await opened({ configDir: '/fake/elsewhere' })).toContain('on Claude Work (the folder claude would use here is of no account of the app),');
+  expect(await opened({ cli: 'agy', configDir: realpathSync(h.dataDir) })).toContain('on Gemini,');
   const before = chats().length;
   await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'project', projectId }), allowedAccounts: [h.account('Claude Work').id] } });
   const refused = await ended({ account: 'Claude Personal' });
@@ -172,6 +173,58 @@ it('takes the account by name, by CLAUDE_CONFIG_DIR, else the main one, and keep
     h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'X', accountId: h.account('Claude Personal').id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage: null }),
   ).rejects.toThrow(refused);
   expect(chats()).toHaveLength(before);
+});
+
+it('says at once whether a plain claude could open here, and says no more', async () => {
+  await begin();
+  const { taskId } = await h.setup({}, { task: true });
+  const task = h.engine.snapshot().tasks[0]!;
+  refusal = 'not from a chat';
+  const could = async (start: Partial<OrchStart>) => {
+    const t = await terminal({ ...start, type: 'could' });
+    return h.waitFor(() => t.got[0], 'the answer');
+  };
+  const [yes, no] = [{ type: 'could' }, { type: 'end', ok: false, text: 'No chat can open here.' }];
+  expect(await could({ message: 'hi there' })).toEqual(yes);
+  expect(await could({ cwd: task.worktreePath! })).toEqual(yes);
+  expect(await could({ configDir: '/fake/.claude-personal' })).toEqual(yes);
+  for (const start of [{ cwd: '/usr' }, { model: 'gpt' }, { effort: 'max' }, { configDir: '/fake/elsewhere' }, { cwd: task.worktreePath!, cli: 'agy' as const }, { version: 1 }]) expect(await could(start)).toEqual(no);
+  await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId: taskId! }), allowedAccounts: [h.account('Claude Personal').id] } });
+  expect(await could({ cwd: task.worktreePath! })).toEqual(no);
+  expect(chats()).toEqual([]);
+  // The start is checked as ever, also on the connection that heard a yes.
+  const t = await terminal({ type: 'could' });
+  await t.until('could');
+  t.send({ type: 'start', version: ORCH_VERSION, cli: 'claude', cwd: h.repo, configDir: null, account: null, model: null, effort: null, message: null, cols: 90, rows: 30 });
+  expect((await t.until('end')).text).toBe('not from a chat');
+});
+
+it('lists the folders and accounts for the command while it is open', async () => {
+  await begin();
+  await h.setup({}, { task: true });
+  const repo = realpathSync(h.repo);
+  const worktree = realpathSync(h.engine.snapshot().tasks[0]!.worktreePath!);
+  const text = () => readFileSync(placesPath(h.dataDir), 'utf8').split('\n').sort().join('\n').trim();
+  await h.waitFor(() => text().includes(worktree), 'the task');
+  expect(text()).toBe([`agy ${realpathSync(h.dataDir)}`, 'claude /fake/.claude-personal', `claude ${realpathSync(h.dataDir)}/.claude`, `folder ${repo}`, `folder ${worktree}`].sort().join('\n'));
+  await h.cmd({ type: 'remove_project', projectId: h.engine.snapshot().projects[0]!.id });
+  await h.waitFor(() => !/^folder/m.test(text()), 'the removal');
+  await door!.close();
+  expect(existsSync(placesPath(h.dataDir))).toBe(false);
+});
+
+it('takes the account whose folder or home the terminal has', async () => {
+  terminals = [];
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'door-home-')));
+  const second = path.join(home, '.gemini-two');
+  mkdirSync(second);
+  h = await startHarness({ home, accounts: [null, second].map((configDir, i) => ({ name: `Gemini ${i + 1}`, provider: 'gemini' as const, configDir, look: { color: 'green' as const, icon: 'star' as const } })) });
+  door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home, refusal: async () => null });
+  await h.setup({});
+  for (const [configDir, name] of [[second, 'Gemini 2'], [home, 'Gemini 1']]) {
+    const t = await terminal({ cli: 'agy', configDir });
+    expect((await t.until('opened')).text).toContain(`on ${name},`);
+  }
 });
 
 it.each<[string, Partial<OrchStart>, string]>([

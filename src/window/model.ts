@@ -69,7 +69,9 @@ export const needOf = (c: Chat): string | null => {
   return n ? `Needs you: ${c.needs![n - 1]!.what}${n > 1 ? ` · and ${n - 1} more` : ''}` : null;
 };
 // Where a found chat is open, which the app only shows.
-export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : `${its} terminal`);
+export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : `${its} terminal`);
+// The user waits in its panel to go on with it here: now, not yet, or it is no found chat of the map any more.
+export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!c.closedAt : null);
 // A found chat that asks the user something there.
 export const asksThere = (c: Chat) => !!c.found && c.step?.text === WAITS_FOR_USER;
 // The engine's words for that name a terminal window, also when it is open in an app.
@@ -442,7 +444,8 @@ export function withoutProject(app: AppState, projectId: Id): AppState {
     projects: app.projects.filter((p) => p.id !== projectId),
     tasks: app.tasks.filter((t) => t.projectId !== projectId),
     chats: app.chats.filter((c) => !gone.has(c.id)).map((c) => (c.parentId && gone.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c)),
-    removedChats: [...app.removedChats, ...gone.values()],
+    // As the engine has them then: its found chats only name old messages, and are not in the history.
+    removedChats: [...app.removedChats, ...gone.values()].map((c) => (c.found && c.projectId === projectId ? { ...c, found: null } : c)),
   };
 }
 
@@ -458,7 +461,7 @@ export class Model {
   constructor(
     readonly app: AppState,
     readonly transcripts: Record<Id, TranscriptEvent[]>,
-    hidden: ReadonlySet<Id> = new Set(),
+    private readonly hidden: ReadonlySet<Id> = new Set(),
     readonly now = Date.now(),
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
@@ -497,6 +500,39 @@ export class Model {
   }
   get tasks() {
     return this.app.tasks;
+  }
+  // The found chats that are closed, on the map or gone from it, the last one first, by project. The project shown is on
+  // top. One that left the app with its last chat is named after its folder.
+  // started: the ones that commands of a chat started, by that chat.
+  history(view: string): { key: string; name: string; folder: string; chats: Chat[]; started: { key: string; by: string; chats: Chat[] }[] }[] {
+    const closed = [...this.app.chats, ...this.app.removedChats].filter((c) => c.found && !c.removedAt && (c.closedAt || c.leftAt) && !this.hidden.has(c.id));
+    const at = (c: Chat) => c.closedAt ?? c.leftAt!;
+    const groups = new Map<string, ReturnType<Model['history']>[number]>();
+    for (const c of closed.sort((a, b) => at(b).localeCompare(at(a)))) {
+      const p = this.project(c.projectId);
+      const key = c.projectId;
+      const group = groups.get(key) ?? { key, name: p?.name ?? c.cwd.split('/').at(-1)!, folder: p?.repoPath ?? c.cwd, chats: [], started: [] };
+      if (c.found === 'command') {
+        const by = c.parentId ?? '';
+        let runs = group.started.find((x) => x.key === by);
+        if (!runs) group.started.push((runs = { key: by, by: this.named(by)?.name ?? 'another chat', chats: [] }));
+        runs.chats.push(c);
+      } else group.chats.push(c);
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => Number(b.key === view) - Number(a.key === view));
+  }
+  // Where a found chat is open, or was. A command has no window: the chat it ran for says more.
+  whereFound(c: Chat): string {
+    if (c.found === 'command') {
+      const by = this.named(this.messages.findLast((m) => m.kind === 'ask' && m.to === c.id)?.from ?? c.parentId ?? '')?.name ?? 'another chat';
+      return c.closedAt ? `Its run for ${by} ended at ${clock(c.closedAt)}` : `It runs now for ${by}`;
+    }
+    return c.closedAt ? `Closed in ${foundPlace(c)} at ${clock(c.closedAt)}` : `Open in ${foundPlace(c)}`;
+  }
+  // The chats it manages. One that the app only shows manages none, and nobody manages one: it started them, or was started.
+  managed(id: Id): Chat[] {
+    return this.chat(id)?.found ? [] : this.kids(id).filter((x) => this.live(x) && !x.found);
   }
   // By their time: what two found chats wrote each other before the app knew them comes in late.
   get messages() {
@@ -671,6 +707,11 @@ export class Model {
   }
   ctxPct(c: Chat): number | null {
     return c.contextTokens != null && c.contextWindow ? Math.min(100, Math.round((c.contextTokens / c.contextWindow) * 100)) : null;
+  }
+  // How full its context is, or how much it holds while nobody knows how large that is.
+  ctxText(c: Chat): string | null {
+    const pct = this.ctxPct(c);
+    return pct !== null ? `${pct}% context` : c.contextTokens ? `${tok(c.contextTokens)} in context` : null;
   }
   // warm: the prompt cache still holds, so the next message is cheap.
   heat(c: Chat): 'warm' | 'cold' | null {

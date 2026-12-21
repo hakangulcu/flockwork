@@ -159,7 +159,6 @@ export function Terminal(props: {
   };
 
   const up = model.chat(c.parentId);
-  const pct = model.ctxPct(c);
   return (
     <div
       className="term"
@@ -190,7 +189,7 @@ export function Terminal(props: {
         placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info.asks.length) : 'Message, / for commands, ! to run one in the shell'}
         footer={
           <p>
-            {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), pct !== null && `${pct}% context`, up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
+            {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), model.ctxText(c), up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
           </p>
         }
       />

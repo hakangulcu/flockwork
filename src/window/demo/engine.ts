@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { startsOnScreen } from '../../shared/screen';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
@@ -292,11 +292,11 @@ export class DemoEngine implements Connection {
         this.updateChat(body.chatId, { needs: this.chat(body.chatId)?.needs?.filter((n) => n.id !== body.needId) });
         return null;
       case 'remove_chat': {
-        const c = this.chat(body.chatId);
+        const c = this.chat(body.chatId) ?? this.app.removedChats.find((x) => x.id === body.chatId);
         if (!c) throw new Error('No such chat.');
         for (const k of this.app.chats.filter((x) => x.parentId === c.id)) this.updateChat(k.id, { parentId: c.parentId });
         for (const t of this.app.tasks.filter((x) => x.coderChatId === c.id)) this.emit({ type: 'task', task: { ...t, coderChatId: null } });
-        this.updateChat(c.id, { state: 'stopped', waitingFor: null, unread: false, needs: [], removedAt: now });
+        this.emit({ type: 'chat', chat: { ...c, state: 'stopped', waitingFor: null, unread: false, needs: [], removedAt: now } });
         return null;
       }
       case 'restart_chat': {
@@ -522,6 +522,16 @@ export class DemoEngine implements Connection {
       }
       case 'continue_chat': {
         return this.demoImportOne(body.projectId, body.taskId, { accountId: body.accountId, sessionId: body.sessionId }, now);
+      }
+      case 'take_over_chat': {
+        const c = this.chat(body.chatId) ?? this.app.removedChats.find((x) => x.id === body.chatId);
+        if (!c?.found) throw new Error('No such chat, or it is one of the app already.');
+        if (c.openElsewhere && !body.copy) throw new Error(`"${c.name}" is still open in a terminal window: close it there first, or go on in a copy.`);
+        const own = this.app.projects.find((p) => p.id === c.projectId) ?? { ...this.app.projects[0]!, id: c.projectId, name: c.cwd.split('/').at(-1)!, repoPath: c.cwd, found: true };
+        const chat: Chat = { ...c, found: null, closedAt: null, leftAt: null, openElsewhere: false, state: 'idle', step: null };
+        if (own.found) this.emit({ type: 'project', project: { ...own, found: false } });
+        this.emit({ type: 'chat', chat });
+        return { chat, said: own.found ? `${own.name} is a project of yours now.` : null } satisfies TakenOver;
       }
       case 'import_chats': {
         const imported: Chat[] = [];

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, GO_ON, type Chat, type ChatAgent, type ChatState, type Message, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
+import { hasScreen, whyNoScreen } from './components/Screen';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -316,6 +317,51 @@ describe('the window', () => {
     expect([...m.projects.map((p) => p.id), ...m.tasks.map((t) => t.projectId), ...m.chats.map((c) => c.projectId)]).not.toContain(coder.projectId);
     expect(m.chat(elsewhere.id)!.parentId).toBeNull();
     expect(m.named('c-tcode')?.name).toBe('Coder');
+  });
+
+  it('the history lists the closed found chats by project, the one shown on top, and none the user removed or is removing', () => {
+    const [p, q] = s.app!.projects as [Project, Project];
+    const closed = (id: string, hour: number, x: Partial<Chat>) => ({ type: 'chat' as const, chat: { ...chats[0]!, id, name: id, parentId: null, taskId: null, found: 'terminal' as const, closedAt: `2026-12-17T0${hour}:00:00Z`, ...x } });
+    const left = { leftAt: at, projectId: 'found-gone' };
+    const after = [
+      closed('old', 1, { projectId: p.id }),
+      closed('new', 3, { projectId: p.id }),
+      closed('still open', 3, { projectId: p.id, closedAt: null }),
+      closed('off the map', 2, { ...left, projectId: p.id }),
+      closed('in a repository below', 0, { ...left, projectId: 'found-lib', cwd: `${p.repoPath}/vendor/lib` }),
+      closed('elsewhere', 4, { ...left, cwd: '/Users/demo/notes' }),
+      closed('removed', 4, { ...left, removedAt: at }),
+      closed('on its way out', 4, { projectId: p.id }),
+      closed('of the other', 5, { projectId: q.id }),
+      closed('a run', 1, { projectId: p.id, found: 'command', parentId: 'still open' }),
+      closed('a later run', 2, { ...left, projectId: p.id, found: 'command', parentId: 'still open' }),
+    ].reduce(reduce, s).app!;
+    const shown = (app: AppState) => new Model(app, {}, new Set(['on its way out']), NOW).history(p.id).map((g) => [g.name, ...g.chats.map((c) => c.name), ...g.started.map((x) => [x.by, ...x.chats.map((c) => c.name)])]);
+    expect(shown(after)).toEqual([[p.name, 'new', 'off the map', 'old', ['still open', 'a later run', 'a run']], [q.name, 'of the other'], ['notes', 'elsewhere'], ['lib', 'in a repository below']]);
+    expect(shown(withoutProject(after, q.id)).flat()).not.toContain('of the other');
+  });
+
+  it('a chat that a command runs names the chat it runs for, and no chat manages or is managed that the app only shows', () => {
+    const [caller, second, run] = ['caller', 'second', 'run'].map((id) => ({ ...chats[0]!, id, name: id, parentId: null as string | null, taskId: null, found: 'terminal' as Chat['found'], closedAt: null as string | null })) as [Chat, Chat, Chat];
+    Object.assign(run, { found: 'command', parentId: 'caller' });
+    const ask = { id: 'run-1', from: 'second', to: 'run', kind: 'ask' as const, text: 'x', replyTo: null, reason: null, status: 'delivered' as const, at };
+    const model = (more: Partial<Chat>, messages = [ask]) => new Model({ ...s.app!, chats: [caller, second, { ...run, ...more }], messages }, {}, new Set(), NOW);
+    expect(model({}).whereFound(run)).toBe('It runs now for second');
+    expect(model({}, []).whereFound({ ...run, closedAt: at })).toMatch(/^Its run for caller ended at /);
+    expect([model({}).managed('caller'), model({ found: null }).managed('caller')]).toEqual([[], []]);
+  });
+
+  it('a found chat gets no screen of its own, waits for its end there, and any other chat without one says why', () => {
+    const c: Chat = { ...chats.find((x) => x.accountId === 'acc-work')!, openElsewhere: false, runs: null };
+    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false } };
+    const m = new Model(on, {}, new Set(), NOW);
+    const found: Chat = { ...c, found: 'terminal', closedAt: at };
+    expect([hasScreen(m, found), hasScreen(m, c), whyNoScreen(m, c)]).toEqual([false, true, null]); // opening one starts no CLI
+    expect([goesOnNow({ ...found, closedAt: null }), goesOnNow(found), goesOnNow(c), goesOnNow(undefined)]).toEqual([false, true, null, null]);
+    const gemini: Chat = { ...c, accountId: 'acc-gemini', cwd: '/Users/demo/.orchestrator/worktrees/x' };
+    expect(whyNoScreen(m, gemini)).toContain('trust');
+    expect(whyNoScreen(m, { ...c, runs: 'plain' })).toContain('started without a screen');
+    expect(whyNoScreen(new Model({ ...on, ownScreen: { ...on.ownScreen, claude: false } }, {}, new Set(), NOW), c)).toContain('Setup > Claude chats');
   });
 
   it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {

@@ -11,7 +11,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { TranscriptEvent } from '../../src/shared/protocol.js';
+import type { RepoEntry, TakenOver, TranscriptEvent } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -472,6 +472,168 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   await h.waitFor(() => h.turns.find((t) => t.result === 'on it'), 'it goes on in the app');
 });
 
+it('goes on here with a closed chat: the same session, now a chat of the app in a project of the user, and no turn starts by itself', async () => {
+  const notes = folder('notes');
+  session('s-1', notes, 'Plan the week');
+  const cli = await open('s-1', notes);
+  await start();
+  await h.waitFor(() => h.chat('Plan the week'), 'the chat');
+  const { id, projectId } = h.chat('Plan the week');
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('still open in a terminal window: close it there first, or go on in a copy');
+  expect(projectOf('Plan the week')!.found).toBe(true);
+  cli.close();
+  await h.waitFor(() => h.chat('Plan the week').closedAt, 'closed');
+
+  const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
+  expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('a chat of the app already');
+  await expect(h.cmd({ type: 'create_task', projectId, name: 'x' })).rejects.toThrow('not a git repository');
+  clock += 15 * DAY;
+  await looks();
+  expect(h.chat('Plan the week')).toMatchObject({ id, sessionId: 's-1', openElsewhere: false });
+  expect(projectOf('Plan the week')!.found).toBe(false);
+  expect(h.claude.started).toEqual([]);
+
+  // What its screen does when it opens.
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+  await looks();
+  expect(h.claude.started).toMatchObject([{ options: { resumeSessionId: 's-1', cwd: notes } }]);
+  expect(h.turns).toEqual([]);
+
+  // Removed with its project, a folder without git is offered again, and brings the chat back.
+  await h.cmd({ type: 'remove_project', projectId });
+  expect((await h.cmd<RepoEntry[]>({ type: 'list_repos' })).find((r) => r.path === notes)?.before).toMatchObject({ name: 'notes' });
+  await h.cmd({ type: 'create_project', name: 'notes', repoPath: notes, baseBranch: 'main' });
+  expect(h.chat('Plan the week')).toMatchObject({ id, projectId });
+});
+
+it('goes on in a copy of a chat that is still open, in the task it stands in and in its own folder', async () => {
+  await start();
+  const { taskId } = await h.setup({ Alpha: 'Claude Work' }, { task: true });
+  const below = path.join(h.engine.snapshot().tasks[0]!.worktreePath!, 'docs');
+  fs.mkdirSync(below);
+  session('s-1', below, 'Beta');
+  await open('s-1', below);
+  await h.waitFor(() => h.chat('Beta'), 'the chat');
+  write(fileOf('s-1', below), said(below, 'n1', 'And the tests'), { type: 'assistant', uuid: 'n2', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' } }] } });
+  await h.waitFor(() => h.chat('Beta').step?.text === 'Editing a.ts', 'its work there');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Beta').id, copy: true });
+  await looks();
+  expect(h.chat('Beta')).toMatchObject({ state: 'idle', step: null, quietSince: null }); // what the open one does is not its own
+  expect(chats().map((c) => c.name).sort()).toEqual(['Alpha', 'Beta']); // the one in the terminal does not come in again
+  expect(h.chat('Beta')).toMatchObject({ found: null, taskId, cwd: below, openElsewhere: false, isCoder: false });
+  // Another chat may give it work now.
+  const replies: ToolReply[] = [];
+  h.scripts.set('Beta', () => 'the answer');
+  h.scripts.set('Alpha', async (_p, ctx) => {
+    replies.push(await ctx.call('ask', { chat: 'Beta', message: 'what is it?' }));
+    return 'done';
+  });
+  await h.cmd({ type: 'send', chatId: h.chat('Alpha').id, text: 'go' });
+  await h.waitFor(() => replies.length, 'the answer');
+  expect(replies[0]).toMatchObject({ isError: false, text: expect.stringContaining('the answer') });
+  expect(h.claude.started.find((s) => s.name === 'Beta')!.options).toMatchObject({ resumeSessionId: 's-1', forkSession: true, cwd: below });
+});
+
+it('goes on here with a chat that left the map, in the repository it was in, and removes one for good', async () => {
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  session('s-2', dir, 'Write the docs');
+  const clis = [await open('s-1', dir), await open('s-2', dir)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'both');
+  const [login, docs] = ['Fix the login', 'Write the docs'].map((n) => h.chat(n).id) as [string, string];
+  for (const c of clis) c.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt), 'closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  expect(h.engine.snapshot().projects).toEqual([]);
+  git(dir, 'checkout', '--quiet', '-b', 'trunk');
+
+  await h.cmd({ type: 'remove_chat', chatId: docs });
+  await open('s-2', dir);
+  expect(await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: login })).toMatchObject({ chat: { id: login }, said: 'app is a project of yours now.' });
+  await looks();
+  expect(chats().map((c) => c.id)).toEqual([login]);
+  expect(projectOf('Fix the login')).toMatchObject({ found: false, repoPath: dir, baseBranch: 'trunk' });
+  expect((await lines('Fix the login')).slice(0, 2)).toEqual(['Fix the login', 'Done.']);
+});
+
+it('keeps a repository below a project without git apart from it, on the map and from the history, and brings that project back', async () => {
+  const other = repo('code/other');
+  const third = repo('code/third');
+  const plain = folder('code/plain');
+  session('s-home', home, 'Look around');
+  session('s-other', other, 'Fix the login');
+  session('s-third', third, 'Write the docs');
+  session('s-plain', plain, 'Plan the week');
+  const clis = [await open('s-home', home), await open('s-third', third)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'both');
+  for (const c of clis) c.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt), 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Look around').id });
+  const { id: docs } = h.chat('Write the docs');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => chats().length === 1, 'the other one off the map');
+
+  const cli = await open('s-other', other);
+  await open('s-plain', plain);
+  await h.waitFor(() => chats().length === 3, 'two more');
+  expect(projectOf('Plan the week')).toMatchObject({ name: 'Home', found: false });
+  expect(projectOf('Fix the login')).toMatchObject({ name: 'other', found: true });
+  cli.close();
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Fix the login').id });
+  await h.cmd({ type: 'take_over_chat', chatId: docs });
+  expect(['Fix the login', 'Write the docs'].map((n) => projectOf(n))).toMatchObject([other, third].map((repoPath) => ({ repoPath, found: false })));
+
+  const { id: homeId } = projectOf('Look around')!;
+  await h.cmd({ type: 'remove_project', projectId: homeId });
+  const entry = (await h.cmd<RepoEntry[]>({ type: 'list_repos' })).find((r) => r.path === home);
+  expect(entry?.before).toEqual({ name: 'Home', baseBranch: 'main' });
+  await h.cmd({ type: 'create_project', repoPath: home, ...entry!.before! });
+  expect(h.chat('Look around').projectId).toBe(homeId);
+});
+
+it('goes on with a chat of the history also when another one leaves the map meanwhile, and lists it in a project added since', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-a', a, 'First');
+  session('s-b', b, 'Second');
+  const first = await open('s-a', a);
+  await start();
+  await h.waitFor(() => h.chat('First'), 'the chat');
+  const { id } = h.chat('First');
+  first.close();
+  await h.waitFor(() => h.chat('First').closedAt, 'closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  const second = await open('s-b', b);
+  await h.waitFor(() => h.chat('Second'), 'the other one');
+
+  const read = h.claude.readTranscript.bind(h.claude);
+  let reads = false;
+  let letGo = () => {};
+  const gate = new Promise<void>((r) => (letGo = r));
+  h.claude.readTranscript = async (...args) => {
+    reads = true;
+    await gate;
+    return read(...args);
+  };
+  const going = h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
+  await h.waitFor(() => reads, 'the read');
+  second.goTo('s-none');
+  await h.waitFor(() => !chats().length, 'gone');
+  letGo();
+  expect((await going).said).toBe('a is a project of yours now.');
+  expect(projectOf('First')).toMatchObject({ repoPath: a, found: false });
+
+  // The window lists a chat of the history by its project.
+  const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'B', repoPath: b, baseBranch: 'main' });
+  expect(h.engine.snapshot().removedChats).toMatchObject([{ name: 'Second', projectId }]);
+});
+
 it('does not find the session of a chat of the app that is a copy of it, nor after the user removed that', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
@@ -718,6 +880,63 @@ it('keeps a Gemini chat under the first chat that called it, also one of the app
   expect(chats()).toHaveLength(2);
 });
 
+it('names a Gemini chat that a script runs in a temporary folder by the first line of its prompt, and one in a real folder by that', async () => {
+  const dir = repo('code/app');
+  session('s-c', dir, 'Caller');
+  const caller = await open('s-c', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => h.chat('Caller'), 'the caller');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const prompt = (line: string) => ({ type: 'USER_INPUT', content: `<USER_REQUEST>\n${line}\n\nRead all of it first, then say in ten lines or fewer what is wrong with it.\n</USER_REQUEST>` });
+  const nameOf = async (id: string, cwd: string, line: string) => {
+    agyLogOf(id, prompt(line), { type: 'PLANNER_RESPONSE', content: 'ok' });
+    const over = agy(caller.pid, { sessionId: id, cwd });
+    await h.waitFor(() => chats().some((c) => c.sessionId === id), 'the chat');
+    over();
+    return chats().find((c) => c.sessionId === id)!.name;
+  };
+  expect(await nameOf(GEMINI, temp, '/plan Check the login')).toBe('Check the login');
+  expect(await nameOf(GEMINI.replace(/a/g, 'b'), temp, 'Check the layout of the settings page against the new design')).toBe('Check the layout of the settings page against…');
+  expect(await nameOf(GEMINI.replace(/a/g, 'c'), folder('code/side'), 'Check the login')).toBe('side');
+  fs.rmSync(temp, { recursive: true });
+});
+
+it('knows how large the context of a chat is from what chats of the app said of its model, also after a restart, and not when it holds more', async () => {
+  const dir = repo('code/app');
+  const used = (sid: string, uuid: string, tokens: number) => write(fileOf(sid, dir, '.claude-personal'), { type: 'assistant', uuid, message: { model: 'claude-sonnet-5-5', stop_reason: 'end_turn', usage: { input_tokens: tokens }, content: [{ type: 'text', text: 'ok' }] } });
+  for (const [sid, title, tokens] of [['s-1', 'Small', 50_000], ['s-2', 'Large', 306_221]] as const) {
+    write(fileOf(sid, dir, '.claude-personal'), said(dir, `${sid}-u`, title));
+    used(sid, `${sid}-a`, tokens);
+    await open(sid, dir);
+  }
+  await start();
+  await h.waitFor(() => chats().length === 2, 'the chats');
+  await h.setup({ Alpha: 'Claude Work' });
+  const says = async (contextWindow: number) => {
+    h.claude.turnUsage = { contextWindow };
+    await h.cmd({ type: 'send', chatId: h.chat('Alpha').id, text: 'go' });
+    await h.waitFor(() => h.chat('Alpha').contextWindow === contextWindow && h.chat('Alpha').state !== 'working', 'its turn');
+  };
+  const sizes = () => ['Small', 'Large'].map((n) => h.chat(n).contextWindow);
+  await says(200_000);
+  expect(sizes()).toEqual([200_000, null]);
+  // It holds less now, but its context is as large as before.
+  used('s-2', 'less', 4_000);
+  await h.waitFor(() => h.chat('Large').contextTokens === 4_000, 'the next usage');
+  expect(sizes()).toEqual([200_000, null]);
+
+  await h.close(true);
+  await start();
+  write(fileOf('s-3', dir, '.claude-personal'), said(dir, 's-3-u', 'New'));
+  used('s-3', 's-3-a', 10_000);
+  await open('s-3', dir);
+  await h.waitFor(() => h.chat('New'), 'the new chat');
+  expect([...sizes(), h.chat('New').contextWindow]).toEqual([200_000, null, 200_000]);
+  await says(1_000_000);
+  expect(sizes()).toEqual([1_000_000, 1_000_000]);
+});
+
 it('adds a chat that only a command names under its caller, and says so when it is not sure', async () => {
   const dir = repo('code/app');
   session('s-c', dir, 'Caller');
@@ -761,4 +980,81 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await looks();
   expect(chats()).toHaveLength(2);
   expect(messages()).toHaveLength(4);
+}, 20_000);
+
+it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
+  const dir = repo('code/app');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  session('s-a', dir, 'Alpha');
+  const alpha = await open('s-a', dir);
+  await start();
+  await h.waitFor(() => h.chat('Alpha'), 'the caller');
+  const b = fileOf('s-b', temp);
+  const first = await startedBy(alpha.pid, 'python3 ask.py "review"', 's-b', temp);
+  write(b, said(temp, 'q1', 'Review the plan'));
+  await h.waitFor(() => messages().length === 1, 'the ask');
+  const beta = h.engine.snapshot().chats.find((c) => c.sessionId === 's-b')!;
+  expect(beta.found).toBe('command');
+  await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.id === beta.id)!.openElsewhere, 'it runs');
+  await expect(h.cmd({ type: 'take_over_chat', chatId: beta.id })).rejects.toThrow(`runs now for "Alpha": wait until that run ends, or go on in a copy`);
+  write(b, answered('a1', 'It is fine'));
+  first.close();
+  await h.waitFor(() => messages().length === 2 && h.chat(beta.name).closedAt, 'the end of the run');
+
+  const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: beta.id });
+  expect(taken).toMatchObject({ chat: { found: null, parentId: h.chat('Alpha').id, projectId: h.chat('Alpha').projectId, cwd: temp, sessionId: 's-b' }, said: 'app is a project of yours now.' });
+  expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
+  await h.cmd({ type: 'restart_chat', chatId: beta.id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+
+  // The caller runs it again: the app's own CLI lets go of the session, and what the user writes waits for the end of the run.
+  const second = await startedBy(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
+  await h.waitFor(() => h.chat(beta.name).openElsewhere, 'the second run');
+  write(b, said(temp, 'q2', 'And the risks?'), answered('a2', 'None'));
+  await expect(h.cmd({ type: 'send', chatId: beta.id, text: 'mine' })).rejects.toThrow('read only until it is closed there');
+  second.close();
+  await h.waitFor(() => messages().length === 4 && !h.chat(beta.name).openElsewhere, 'its end');
+  expect(exchanged()).toEqual([['ask', 'Review the plan', 'answered'], ['answer', 'It is fine', ''], ['ask', 'And the risks?', 'answered'], ['answer', 'None', '']]);
+
+  // Its caller is only shown: it manages nothing and is told nothing.
+  h.scripts.set(beta.name, () => 'ok');
+  await h.cmd({ type: 'send', chatId: beta.id, text: 'mine' });
+  await h.waitFor(() => h.turns.some((t) => t.result === 'ok'), 'the turn');
+  expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Alpha').id && m.kind === 'note')).toEqual([]);
+  expect(h.chat(beta.name)).toMatchObject({ found: null, parentId: h.chat('Alpha').id });
+  expect(h.claude.started).toHaveLength(2); // the one that let go, and one for this turn
+
+  // In a copy while it runs: what the run answers is not said to the copy.
+  const third = await startedBy(alpha.pid, 'python3 ask.py "count"', 's-c', temp);
+  write(fileOf('s-c', temp), said(temp, 'q3', 'Count the tests'));
+  await h.waitFor(() => messages().length === 5 && h.chat('Count the tests').openElsewhere, 'the third run');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Count the tests').id, copy: true });
+  expect(h.chat('Count the tests')).toMatchObject({ found: null, parentId: h.chat('Alpha').id, openElsewhere: false });
+  await h.waitFor(() => messages()[4]!.status === 'failed', 'its ask');
+  expect(messages()[4]!.statusReason).toBe('The app stopped showing that chat before it answered.');
+  third.close();
+  fs.rmSync(temp, { recursive: true });
+}, 20_000);
+
+it('goes on from the history with a chat that a command started, in the project of its caller, which is gone from the map too', async () => {
+  const dir = repo('code/app');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  session('s-a', dir, 'Alpha');
+  const alpha = await open('s-a', dir);
+  await start();
+  await h.waitFor(() => h.chat('Alpha'), 'the caller');
+  const run = await startedBy(alpha.pid, 'python3 ask.py', 's-b', temp);
+  write(fileOf('s-b', temp), said(temp, 'q1', 'Review the plan'), answered('a1', 'Fine'));
+  await h.waitFor(() => h.chat('Review the plan')?.openElsewhere, 'the run');
+  const { id } = h.chat('Review the plan');
+  run.close();
+  alpha.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt) && messages().length === 2, 'all closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !h.engine.snapshot().projects.length, 'off the map');
+
+  expect(await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id })).toMatchObject({ chat: { id, found: null, parentId: null, cwd: temp }, said: 'app is a project of yours now.' });
+  expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
+  expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
+  fs.rmSync(temp, { recursive: true });
 }, 20_000);

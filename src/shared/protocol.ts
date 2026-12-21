@@ -167,7 +167,7 @@ export interface Project {
   copyFiles: string[]; // copied from repoPath into a new worktree, e.g. ".env"
   removedAt?: IsoTime | null; // set: the user took it out of the app, with its tasks and chats; the window never gets one
   // The app made it for found chats: the folder of their repository, or the one they run in. It can have no tasks, and it
-  // leaves with its last chat. create_project on its folder makes it the user's own.
+  // leaves with its last chat. create_project on its folder, or take_over_chat in it, makes it the user's own.
   found?: boolean;
 }
 
@@ -362,9 +362,12 @@ export interface Chat {
   lastTurnAt: IsoTime | null;
   warmUntil: IsoTime | null; // null = unknown (Gemini) or never ran
   openElsewhere: boolean; // the same session runs outside the app right now: read only
+  // Until when it last ran outside the app, for one that goes on in the app since. Missing: the app did not see it.
+  outsideUntil?: IsoTime;
   // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
-  // message goes in, other chats do not see it. import_chats makes it a chat of the app. Missing or null: it is one.
-  found?: 'terminal' | 'claude_app' | 'other_app' | null;
+  // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
+  // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
+  found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
   // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message
@@ -686,6 +689,11 @@ export interface ImportChatItem {
   forkOpen?: boolean; // for a Claude chat open elsewhere: copy into a writable session instead of linking read-only
 }
 
+export interface TakenOver {
+  chat: Chat; // the same id as before
+  said: string | null; // what else changed, for the user: a folder became a project
+}
+
 export interface ImportChatFailure {
   accountId: Id;
   sessionId: string;
@@ -870,6 +878,9 @@ export type WindowCommandBody =
   // Takes a chat off `called` for good. Adding it: import_chats.
   | { type: 'ignore_called'; chatId: Id; sessionId: string }
   | { type: 'continue_chat'; accountId: Id; sessionId: string; projectId: Id; taskId: Id | null }
+  // A found chat, on the map or gone from it, goes on as a chat of the app in the same session. Starts no turn and no CLI.
+  // copy: when it is still open where it was found, which is refused otherwise (Claude only). Reply data: TakenOver.
+  | { type: 'take_over_chat'; chatId: Id; copy?: boolean }
   // Imports one or several outside chats into a project (shared or open task). A failure on one does not stop the others.
   // Reply data: ImportChatsResult.
   | { type: 'import_chats'; projectId: Id; taskId: Id | null; items: ImportChatItem[] }

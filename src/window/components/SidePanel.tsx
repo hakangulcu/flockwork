@@ -18,13 +18,15 @@ import { Agents } from './Agents';
 import { SetupAccounts } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { OrchRow } from './OrchRow';
+import { TerminalRow } from './TerminalRow';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
-import { Screen, hasScreen, useFollowed } from './Screen';
+import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
+import { ContinueHere, History, type GoOn } from './Found';
 import { TrailButton } from './TrailButton';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 
-export type Panel = '' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
+export type Panel = '' | 'history' | 'chat' | 'message' | 'task' | 'setup' | 'rules' | 'project';
 
 export interface PanelProps {
   model: Model;
@@ -43,6 +45,8 @@ export interface PanelProps {
   onRemoveProject(projectId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   agents: AgentsView;
+  goOn: GoOn;
+  onImport(): void;
   term: boolean; // a chat shows as its terminal
   onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
@@ -65,6 +69,8 @@ export function SidePanel(props: PanelProps) {
     body = <TaskPanel key={sel} {...props} t={model.task(sel.slice(2))!} />;
   else if (panel === 'message' && sel?.startsWith('m#') && model.exchange(sel.slice(2)))
     body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
+  else if (panel === 'history')
+    body = <History model={model} view={props.view} busy={props.goOn.busy} onContinue={props.goOn.onContinue} onRemove={props.onRemove} onImport={props.onImport} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'setup') body = <SetupPanel {...props} />;
   else if (panel === 'rules') body = <RulesPanel {...props} />;
   else if (panel === 'project' && model.project(props.view)) body = <ProjectPanel key={props.view} {...props} p={model.project(props.view)!} />;
@@ -96,7 +102,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const { agentId } = props.agents;
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
-  const k = model.kids(c.id).filter((x) => model.live(x));
+  const k = model.managed(c.id);
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
@@ -168,13 +174,17 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         </div>
         <p>
           {model.longStep(c) ?? model.label(c)}
-          {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
+          {k.length ? `, manages ${k.length}` : up ? `, ${c.found || up.found ? 'started' : 'managed'} by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
           {' · '}
           <TrailButton of={{ chatId: c.id }} className="trail-go" />
         </p>
       </header>
-      {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      {c.found ? (
+        <ContinueHere model={model} c={c} goOn={props.goOn} />
+      ) : (
+        c.openElsewhere && <div className="ro live">Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</div>
+      )}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
@@ -185,7 +195,10 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
           {terminal}
         </Screen>
       ) : term ? (
-        terminal
+        <>
+          <NoScreen model={model} c={c} />
+          {terminal}
+        </>
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={onMerge} />
@@ -675,6 +688,7 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
+        <TerminalRow />
         <OrchRow />
         {PROVIDERS.filter((p) => p.id !== 'local' && model.accounts.some((a) => a.provider === p.id)).map((p) => {
           const on = model.app.ownScreen[p.id];
