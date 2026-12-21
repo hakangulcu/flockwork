@@ -9,7 +9,8 @@
 // - Stop or StopFailure ends a turn. Esc fires no hook: the transcript gets "[Request interrupted by user…]"; before the
 //   model's first word it gets nothing, and the prompt goes back into the line. Messages that wait then run at once, as
 //   they do after an API error or the account's limit.
-// - A question before its start (trust this folder? use this MCP server?) comes before any hook.
+// - A question before its start (trust this folder? use this MCP server?) comes before any hook. The one about a session of
+//   another account (claude-account.ts) comes after SessionStart, and the CLI says "waiting" (2.1.353).
 // - <config>/sessions/<pid>.json says idle, busy or waiting (a question or a menu is open).
 // - A paste of four lines or more, or of some 800 signs, reaches the model in a <pasted_content> tag; line by line it
 //   does not. A line that ends in "\" makes Enter a new line. Control signs, zero-width signs and the like are dropped.
@@ -29,6 +30,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import { permissionRank } from '../../shared/local.js';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
+import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
@@ -69,6 +71,7 @@ export interface ScreenChatOptions {
   sessionId: string;
   resumed: boolean;
   forkSession?: boolean; // --fork-session: wait for the CLI's new session_id and start Tail at end of copied transcript
+  moved?: { login: string | null } | null; // the app moved the chat here with a copy of its session: whose login the CLI has
   configRoot: string; // the account's ~/.claude
   cwd?: string; // used to locate the source transcript before a fork starts
   startedAt?: number; // timestamp captured before spawning the CLI, for filtering late-written copied lines
@@ -135,6 +138,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
   private readonly lookTimer: NodeJS.Timeout;
+  private mountTimer: NodeJS.Timeout | undefined;
+  private readonly account: AccountQuestion | null = null;
 
   constructor(private readonly options: ScreenChatOptions) {
     super(options.pty, options.stopGraceMs);
@@ -157,6 +162,18 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.after(START_MS, () => this.notStarted());
     this.lookTimer = setInterval(() => this.look(), 500);
     this.lookTimer.unref();
+    if (!options.moved) return;
+    const account = new AccountQuestion(options.moved.login, {
+      size: () => this.screen.size,
+      waits: () => this.status() === 'waiting',
+      press: (key) => this.pty.write(key),
+      answered: () => {
+        this.takesKeys = false; // its line comes back first
+        if (this.ready) this.mountSoon();
+      },
+    });
+    this.account = account;
+    this.screen.onData((data) => account.draw(data));
   }
 
   /* ---------- what the engine asks for ---------- */
@@ -241,6 +258,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   /* ---------- the line: the user's keys, and the app's messages ---------- */
 
   protected onKeys(keys: string): void {
+    if (this.line.lastKey) this.account?.end(); // not for what the terminal sends by itself
     if (!this.asks()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
@@ -253,7 +271,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.limitMenu = null;
       return ['command', 'unknown'].includes(this.line.state) ? HALF_TYPED : null;
     }
-    if (this.limitMenu === null) return MENU_OPEN;
+    if (this.limitMenu === null) return this.account?.mine ? '' : MENU_OPEN;
     if (Date.now() >= this.limitMenu) {
       this.pty.write('\x1b'); // "Stop and wait": the map has told the user of the limit
       this.limitMenu = Date.now() + MENU_MS;
@@ -285,6 +303,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // From here until the CLI has the message no permission may open: the Enter would allow it. So a tool that has just been
   // let go gets the time to ask, and the next ones are held (onHook).
   protected async type(out: Out): Promise<void> {
+    this.account?.end();
     out.typed = true;
     this.held = '';
     this.touched = false;
@@ -380,6 +399,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // The CLI is at work on a new prompt.
   private works(): void {
+    this.account?.end();
     this.busy = true;
     this.escaped = false;
     this.idleSeen = 0;
@@ -505,7 +525,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       (commands) => this.emit({ type: 'commands', commands }),
       () => {},
     );
-    this.after(MOUNT_MS, () => this.mounted()); // whatever kept its status line away
+    this.mountSoon();
+  }
+
+  // Whatever keeps its status line away.
+  private mountSoon(): void {
+    clearTimeout(this.mountTimer);
+    this.mountTimer = this.after(MOUNT_MS, () => this.mounted());
   }
 
   private mounted(): void {
@@ -517,7 +543,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private notStarted(): void {
     if (this.ready) return;
-    this.setWaits(this.status() === 'idle' ? NO_HOOKS : ASKS_FIRST); // it has a status once it is past its questions
+    const status = this.status(); // it has one once it is past its questions
+    if (status !== 'waiting' || !this.account?.mine) this.setWaits(status === 'idle' ? NO_HOOKS : ASKS_FIRST);
     this.after(2_000, () => this.notStarted());
   }
 
@@ -900,6 +927,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected onEnd(): void {
     this.readTranscript();
     clearInterval(this.lookTimer);
+    this.account?.end();
     this.agents.close();
     this.tail?.close();
     ownPids.delete(this.pty.pid);

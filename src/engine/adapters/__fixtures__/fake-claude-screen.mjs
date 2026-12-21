@@ -3,7 +3,8 @@
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
 // Scenario: { record, trust?: true (asks first; "y" or Enter is yes, arrows move), noHooks?: true, slowHook?: ms before a prompt's hook,
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
-// answer to the question on the screen; the app hears of it as much later }. It records each start, the keys it got, each
+// answer to the question on the screen; the app hears of it as much later, asksAccount?: { email, option?: other words for
+// "continue", again?: true } (a fork asks whether to copy the session to this account, as 2.1.353 drew it) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -344,6 +345,32 @@ async function screen() {
     return `${allowed ? 'allowed' : 'refused'}: ${JSON.stringify(decision.updatedInput?.answers ?? null)}`;
   }
 
+  // The recorded screen (120x36, with a made-up address). What the real one draws after the choice is not known.
+  async function account({ email, option = 'continue' }) {
+    const recorded = 'aaaaaaaaaa@example.com';
+    const column = (n) => `\x1b[${n + email.length - recorded.length}G`;
+    const picture = fs.readFileSync(path.join(import.meta.dirname, 'claude-account-question.raw'), 'utf8');
+    process.stdout.write(picture.replaceAll(recorded, email).replace('\x1b[36Gand\x1b[40Gcontinue', `${column(36)}and${column(40)}${option}`));
+    status('waiting');
+    let at = 0;
+    const choice = await new Promise((resolve) => {
+      let arrow = '';
+      dialog = (k) => {
+        arrow = k === '\x1b' ? k : arrow + k;
+        if (k === '\r') return resolve(at);
+        if (arrow !== '\x1b[A' && arrow !== '\x1b[B') return;
+        process.stdout.write(`\x1b[${31 + at};3H `);
+        at = (at + (arrow === '\x1b[B' ? 1 : 2)) % 3;
+        process.stdout.write(`\x1b[${31 + at};3H❯`);
+      };
+    });
+    dialog = null;
+    record({ kind: 'account', choice: ['exit', 'login', 'copy'][choice] });
+    if (choice !== 2) process.exit(0);
+    process.stdout.write('\x1b[2J\x1b[H');
+    status('idle');
+  }
+
   const go = async (id, source) => {
     await hook('SessionEnd', { reason: source });
     session = id;
@@ -447,6 +474,10 @@ async function screen() {
   process.stdout.on('resize', () => process.stdout.write(`\r\nnow ${process.stdout.columns}x${process.stdout.rows}\r\n`));
   status('idle');
   await hook('SessionStart', { source: arg('--resume') ? 'resume' : 'startup' });
+  if (scenario.asksAccount && args.includes('--fork-session')) {
+    await account(scenario.asksAccount);
+    if (scenario.asksAccount.again) await account(scenario.asksAccount);
+  }
   await new Promise((resolve) => setTimeout(resolve, 150));
   mounted = true;
   statusLine();
