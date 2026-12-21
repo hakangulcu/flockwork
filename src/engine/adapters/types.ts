@@ -197,6 +197,21 @@ export interface ImportedTranscriptEntry {
   at: IsoTime;
   item: TranscriptItem;
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
+  peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+}
+
+// One side of a message between two Claude chats outside the app (Claude Code's SendMessage). msgId is the same on both
+// sides. sent: `to` is the recipient's name as the sender gave it. received: `fromPid` and `fromSocket` name the sender's
+// process, `fromName` its name.
+export interface PeerLine {
+  msgId: string;
+  side: 'sent' | 'received';
+  to?: string;
+  fromPid?: number;
+  fromSocket?: string;
+  fromName?: string;
+  summary: string | null;
+  text: string;
 }
 
 // Persisted file cursor for live-following an outside chat without duplicating lines across ticks or restarts.

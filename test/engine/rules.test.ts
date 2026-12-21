@@ -1217,6 +1217,98 @@ describe('existing chats', () => {
     expect(offered()).toEqual([]);
   });
 
+  it('shows messages between outside Claude chats once, whichever side it reads first, and offers a chat that only one side has', async () => {
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
+    const { projectId } = await h.setup({});
+    const work = h.account('Claude Work').id;
+    const root = claudeConfigRoot({ configDir: null }, h.dataDir);
+    const fileOf = (sid: string) => path.join(root, 'projects', encodeClaudeFolder(h.repo), `${sid}.jsonl`);
+    fs.mkdirSync(path.dirname(fileOf('x')), { recursive: true });
+    fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
+    const record = (file: string, r: Record<string, unknown>) => fs.writeFileSync(path.join(root, 'sessions', file), JSON.stringify({ status: 'idle', procStart: 'Thu Jan  1 00:00:00 2026', ...r }));
+    const write = (sid: string, ...lines: (Record<string, unknown> | string)[]) =>
+      fs.appendFileSync(fileOf(sid), lines.map((l) => (typeof l === 'string' ? l : JSON.stringify({ cwd: h.repo, timestamp: new Date().toISOString(), ...l }))).join('\n') + '\n');
+    const sendUse = (id: string, to: string, summary: string, message: string) => ({
+      type: 'assistant',
+      message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'SendMessage', input: { to, summary, message, type: 'message', recipient: to.replace(/ \[.*\]$/, ''), recipient_kind: 'name', content: message } }] },
+    });
+    const sent = (uuid: string, id: string, msgId: string) => ({
+      type: 'user',
+      uuid,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Message sent' }] },
+      toolUseResult: { success: true, message: 'Message sent', display: 'sent', msg_id: msgId },
+    });
+    const origin = (msgId: string, body: string) => ({ kind: 'peer', from: 'uds:/tmp/cc-socks/999991.sock', verifiedPeerPid: 999991, msg_id: msgId, name: 'planner', fromMode: 'prompting', body, verifiedLocal: true });
+    const wrapped = (body: string) => `<cross-session-message from="uds:/tmp/cc-socks/999991.sock" from-name="planner" from-mode="prompting">${body}</cross-session-message>`;
+    const got = (uuid: string, msgId: string, body: string) => ({ type: 'user', uuid, isMeta: true, origin: origin(msgId, body), message: { role: 'user', content: wrapped(body) } });
+    const queued = (uuid: string, msgId: string, body: string) => ({ type: 'attachment', uuid, attachment: { type: 'queued_command', prompt: wrapped(body), origin: origin(msgId, body) } });
+
+    // The planner wrote to the builder (twice the same call in the file) and to a helper that is not in the app.
+    write('talk-a', { type: 'user', uuid: 'a0', message: { role: 'user', content: 'plan it with the others' } });
+    write('talk-a', { uuid: 'a1', ...sendUse('sm1', 'builder [abc123]', 'Plan ready', 'The plan is in PLAN.md') });
+    fs.appendFileSync(fileOf('talk-a'), JSON.stringify({ cwd: h.repo, uuid: 'a1b', ...sendUse('sm1', 'builder [abc123]', 'Plan ready', 'The plan is in PLAN.md') }) + '\n');
+    write('talk-a', sent('a2', 'sm1', 'm-1'), { uuid: 'a3', ...sendUse('sm3', 'helper [def456]', 'Check the docs', 'Read docs/setup.md') }, sent('a4', 'sm3', 'm-3'));
+    // The builder got it while busy (queued first), next to a subagent handback, a broken line and a peer line without an id.
+    write(
+      'talk-b',
+      { type: 'user', uuid: 'b0', message: { role: 'user', content: 'build what the planner says' } },
+      queued('b1', 'm-1', 'The plan is in PLAN.md'),
+      got('b2', 'm-1', 'The plan is in PLAN.md'),
+      { type: 'user', uuid: 'b3', isMeta: true, origin: { kind: 'peer', from: 'task-1', name: 'worker', senderTaskId: 't1', handback: true, body: 'done' }, message: { role: 'user', content: 'done' } },
+      'not json',
+      { type: 'user', uuid: 'b4', isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/cc-socks/1.sock', verifiedPeerPid: 1 }, message: { role: 'user', content: 'x' } },
+    );
+    write('helper', { type: 'user', uuid: 'h0', message: { role: 'user', content: 'help out' } }, got('h1', 'm-3', 'Read docs/setup.md'));
+    // The records name the helper and the builder, but not yet the planner's process.
+    record('h.json', { pid: process.pid, sessionId: 'helper', name: 'helper', messagingSocketPath: `/tmp/cc-socks/${process.pid}.sock` });
+    record('b.json', { pid: process.pid, sessionId: 'talk-b', name: 'builder', messagingSocketPath: `/tmp/cc-socks/${process.pid}.sock` });
+
+    h.claude.onReadTranscript = (acc, id) => readClaudeTranscript(acc, h.dataDir, id);
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    h.claude.existing = (['Planner', 'Builder', 'Helper'] as const).map((title, i) => ({
+      accountId: work,
+      sessionId: ['talk-a', 'talk-b', 'helper'][i]!,
+      cwd: h.repo,
+      title,
+      model: 'sonnet',
+      lastUsedAt: '2026-12-20T12:00:00Z',
+      openElsewhere: true,
+    }));
+    const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell');
+    const ids = (sessionId: string) => [{ accountId: work, sessionId }];
+
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('talk-a') });
+    const offered = () => (h.chat('Planner').called ?? []).map((x) => x.title).sort();
+    await h.waitFor(() => offered().length === 2, 'both offered');
+    expect(offered()).toEqual(['Builder', 'Helper']);
+    expect(tells()).toEqual([]);
+
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('talk-b') });
+    const planner = h.chat('Planner').id;
+    const builder = h.chat('Builder').id;
+    await h.waitFor(() => tells().length === 1, 'the earlier message');
+    expect(tells()[0]).toMatchObject({ from: planner, to: builder, kind: 'tell', summary: 'Plan ready', text: 'The plan is in PLAN.md', status: 'delivered' });
+    const notes = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: builder, afterSeq: 0 })).filter((e) => e.item.type === 'note');
+    expect(notes.map((e) => e.item.text)).toEqual(['Message from "planner": The plan is in PLAN.md']);
+    expect(offered()).toEqual(['Helper']);
+
+    // Live, the builder's side first: the records name the planner's process; its own side adds nothing more.
+    record('a.json', { pid: 999991, sessionId: 'talk-a', name: 'planner', messagingSocketPath: '/tmp/cc-socks/999991.sock' });
+    write('talk-b', got('b5', 'm-2', 'Tests are failing'));
+    await h.waitFor(() => tells().length === 2, 'the live message');
+    expect(tells()[1]).toMatchObject({ from: planner, to: builder, text: 'Tests are failing', status: 'delivered' });
+    write('talk-a', { uuid: 'a5', ...sendUse('sm2', 'builder [abc123]', 'Tests', 'Tests are failing') }, sent('a6', 'sm2', 'm-2'));
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.chatId === planner && e.event.item.type === 'tool_result' && e.event.item.callId === 'sm2'), 'the sender side read');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(tells()).toHaveLength(2);
+
+    // The helper comes into the app: it is offered no more, and what the planner wrote it before shows.
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: ids('helper') });
+    await h.waitFor(() => tells().length === 3, 'the message to the helper');
+    expect(tells()[2]).toMatchObject({ from: planner, to: h.chat('Helper').id, summary: 'Check the docs', text: 'Read docs/setup.md' });
+    expect(offered()).toEqual([]);
+  });
+
   it('follows a live Gemini outside chat from transcript_full.jsonl, matching pending calls across ticks', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});
