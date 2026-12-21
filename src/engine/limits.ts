@@ -11,7 +11,7 @@ import type { Adapter } from './adapters/types.js';
 import type { AskRec, Delivery, Runtime, TurnFor } from './engine.js';
 import { claudeModelKey, earliestReset, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import type { LimitReadings } from './limit-readings.js';
-import { Brake, changed, errandOf, inWords, NONE, partsOf, type HeldTurn, type Hit, type LimitState, type Look, type MoveBy, type Wait } from './limit-state.js';
+import { Brake, changed, errandOf, inWords, NONE, partsOf, type HeldTurn, type Hit, type LimitState, type Look, type Move, type Wait } from './limit-state.js';
 import { noManager } from './ranks.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 import type { Store } from './store.js';
@@ -266,8 +266,8 @@ export class AtLimit {
     this.change(chatId, { errand: errandOf(errand?.cut ?? null, null), wait: wait?.afterMerge ? { ...wait, afterMerge: false } : wait });
   }
 
-  moveBegins(chatId: Id, by: MoveBy): void {
-    this.change(chatId, { by });
+  moveBegins(chatId: Id, why: Move['why'], to: Account): void {
+    this.change(chatId, { move: { why, to: to.name } });
   }
 
   // It is on another account now, and at no limit there. Part of the store's transaction that moves it.
@@ -282,7 +282,7 @@ export class AtLimit {
 
   // The move is over, on whatever account.
   moveEnds(chatId: Id): void {
-    this.change(chatId, { by: null });
+    this.change(chatId, { move: null });
     this.moveOver(chatId);
   }
 
@@ -1079,7 +1079,8 @@ export class AtLimit {
   // The rules have changed. A chat that is held at its limit with work waiting, and may move now, goes on elsewhere as if
   // they had been so when the limit hit; one that may not stays as it is, and one without work moves with its next message.
   moveIfHeld(chat: Chat): void {
-    if (chat.state !== 'account_limit' || !this.handoverEnabled(chat) || !this.hasWork(this.wait(chat.id), this.host.runtime(chat.id))) return;
+    const r = this.host.runtime(chat.id);
+    if (chat.state !== 'account_limit' || !this.handoverEnabled(chat) || !this.hasWork(this.wait(chat.id), r)) return;
     if (this.host.heldByMerge(chat)) this.moveAfterMerge(chat);
     else void this.lazyHandoverAndRun(chat, true);
   }

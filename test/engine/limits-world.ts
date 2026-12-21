@@ -373,7 +373,8 @@ class World {
   readonly full = new Map<string, Full>();
   readonly dirs: string[] = [];
   readonly traps: { at: 'limit' | 'end'; run: (name: string) => void }[] = [];
-  lies = false; // every account refuses each turn, and its readings say it has room
+  lies = false;
+  private quits = false; // every account refuses each turn, and its readings say it has room
   sessions = 0;
   life!: Life;
   store!: Store;
@@ -404,10 +405,11 @@ class World {
     this.seen.push(`${((Date.now() - this.began) / 1000).toFixed(3)} ${this.plain(line)}`);
   }
 
-  // What a step left for the next time a turn hits a limit, or a CLI is told to end (as at each move).
+  // What a step left for the next time a turn hits a limit, or a CLI is told to end (as at each move). Not at a quit: all
+  // CLIs end side by side then, and which one is told first counts for nobody.
   spring(at: 'limit' | 'end', name: string): void {
     const i = this.traps.findIndex((t) => t.at === at);
-    if (i >= 0 && !this.lies) this.traps.splice(i, 1)[0]!.run(name);
+    if (i >= 0 && !this.lies && !this.quits) this.traps.splice(i, 1)[0]!.run(name);
   }
 
   prompted(name: string): void {
@@ -480,7 +482,9 @@ class World {
       this.store.close();
       return this.boot(copy);
     }
+    this.quits = true;
     await outcome(this.life.engine.shutdown());
+    this.quits = false;
     this.life.over = true;
     this.store.close();
     return this.boot(this.dirs.at(-1)!);

@@ -57,10 +57,13 @@ export type LimitState =
   | { kind: 'none' }
   | { kind: 'waits'; wait: Wait } // at its limit, until there is room or someone writes
   | { kind: 'choosing'; errand: Errand; wait: Wait | null } // the app looks for an account for it; `wait` until it has moved
-  | { kind: 'moving'; by: MoveBy; errand: Errand | null; wait: Wait | null }; // no CLI runs
+  | { kind: 'moving'; move: Move; errand: Errand | null; wait: Wait | null }; // no CLI runs
 
-// 'fresh': on its own account, with a new session. A move for a limit whose errand is gone was stopped: its CLI still ends.
-export type MoveBy = 'user' | 'limit' | 'fresh';
+// 'fresh': a new session on its own account. A move for a limit whose errand is gone was stopped: its CLI still ends.
+export interface Move {
+  why: 'user' | 'limit' | 'fresh';
+  to: string; // the account's name, for the log
+}
 
 // What a chat looks for an account for: a turn that a limit cut, or (look) what waits in it or is about to come. Both only
 // when the user wrote on the chat's own screen during a look, and that turn was cut too.
@@ -98,24 +101,33 @@ export type Hit = Pick<HeldTurn, 'resetsAt' | 'model' | 'cut' | 'given'>;
 
 export const NONE: LimitState = { kind: 'none' };
 export const errandOf = (cut: HeldTurn | null, look: Look | null): Errand | null => (cut ? { cut, look } : look ? { cut, look } : null);
-export const partsOf = (s: LimitState): { by: MoveBy | null; errand: Errand | null; wait: Wait | null } => ({
-  by: s.kind === 'moving' ? s.by : null,
+export const partsOf = (s: LimitState): { move: Move | null; errand: Errand | null; wait: Wait | null } => ({
+  move: s.kind === 'moving' ? s.move : null,
   errand: 'errand' in s ? s.errand : null,
   wait: 'wait' in s ? s.wait : null,
 });
+
 // The state after one part of it changed: what the others say stays true.
 export function changed(state: LimitState, part: Partial<ReturnType<typeof partsOf>>): LimitState {
-  const { by, errand, wait } = { ...partsOf(state), ...part };
-  if (by) return { kind: 'moving', by, errand, wait };
+  const { move, errand, wait } = { ...partsOf(state), ...part };
+  if (move) return { kind: 'moving', move, errand, wait };
   if (errand) return { kind: 'choosing', errand, wait };
   return wait ? { kind: 'waits', wait } : NONE;
 }
+
+// For the log.
 export function inWords(s: LimitState): string {
-  const { by, errand, wait } = partsOf(s);
-  const at = wait && `at its limit${wait.model ? ` (${modelLimitLabel(wait.model)})` : ''}${wait.cut ? ', cut in its turn' : ''}${wait.resetsAt ? `, until ${wait.resetsAt}` : ', reset not known'}${wait.missed ? ', passed while the app was closed' : ''}${wait.afterMerge ? ', moves after the merge' : ''}`;
-  const looks = errand && (errand.cut ? 'for its cut turn' : 'for what waits or comes');
-  if (by) return `moves (${by === 'limit' ? (looks ?? 'stopped') : by === 'user' ? 'by the user' : 'to a new session'})`;
-  return looks ? `the app looks for an account ${looks}` : (at ?? 'no limit');
+  const { move, errand, wait } = partsOf(s);
+  const what = errand?.cut ? 'its cut turn' : errand ? 'what waits or comes' : null;
+  if (move) return `moves to ${move.to} (${{ user: 'by the user', fresh: 'a new session', limit: what ? `for ${what}` : 'stopped' }[move.why]})`;
+  if (what) return `looks for an account for ${what}`;
+  if (!wait) return 'at no limit';
+  return [
+    `at its limit${wait.model ? ` for ${modelLimitLabel(wait.model)}` : ''}, ${wait.resetsAt ? `until ${wait.resetsAt}` : 'reset not known'}`,
+    ...(wait.cut ? ['cut in its turn'] : []),
+    ...(wait.missed ? ['its time passed while the app was closed'] : []),
+    ...(wait.afterMerge ? ['moves after the merge'] : []),
+  ].join(', ');
 }
 
 // The app starts a chat by itself at most once in limitRetryMs, or a loop of refused or short paid turns could follow. Once

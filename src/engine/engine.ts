@@ -3512,7 +3512,7 @@ export class Engine {
     this.assertMayMove(chat, toAccount);
 
     const wasStopped = chat.state === 'stopped';
-    this.atLimit.moveBegins(chat.id, opts.why);
+    this.atLimit.moveBegins(chat.id, opts.why, toAccount);
     try {
       // Detach any running or starting CLI before awaiting its exit, so two CLIs never overlap and the session file flushes.
       const proc = r.proc;
@@ -3893,7 +3893,7 @@ export class Engine {
     if (r.inTurn || r.starting || r.interrupting || this.atLimit.cutTurn(chat.id)) throw new Error(`"${chat.name}" is busy: wait for its turn to finish first.`);
     const account = this.accountOf(chat);
     const wasStopped = chat.state === 'stopped';
-    this.atLimit.moveBegins(chat.id, 'fresh');
+    this.atLimit.moveBegins(chat.id, 'fresh', account);
     try {
       this.releaseLocalSlot(chat.id, account.id);
       const proc = r.proc;
