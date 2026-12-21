@@ -500,6 +500,13 @@ class World {
 const accountId = (w: World, name: string): Id => w.life.engine.snapshot().accounts.find((a) => a.name === name)?.id ?? 'gone';
 const chatNamed = (w: World, name: string): Chat | undefined => w.life.engine.snapshot().chats.find((c) => c.name === name);
 
+// The app asks this account's CLI for its limits, as it does on its timer. (In older checkouts the engine itself did.)
+function readNow(w: World, account: Account): void {
+  type Readings = { refreshLimits(a: Account): Promise<void> };
+  const engine = w.life.engine as unknown as Readings & { readings?: Readings };
+  void (engine.readings ?? engine).refreshLimits(account);
+}
+
 const rules = (scope: RuleSet['scope'], handover: LimitHandoverRule | null, allowedAccounts: Id[] | null = null): RuleSet => ({
   scope,
   allowedAccounts,
@@ -548,7 +555,7 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   [9, 'rules', (w, luck) => void w.cmd({ type: 'set_rules', rules: someRule(w, luck) })],
   [5, 'read', (w, luck) => {
     const account = w.life.engine.snapshot().accounts.find((a) => a.name === luck.pick(ACCOUNTS).name);
-    if (account) void (w.life.engine as unknown as { refreshLimits(a: Account): Promise<void> }).refreshLimits(account);
+    if (account) readNow(w, account);
   }],
   [3, 'interrupt', (w, _l, name) => {
     const [from, target] = [chatNamed(w, name === 'A' ? 'B' : 'A'), chatNamed(w, name)];
@@ -651,7 +658,7 @@ export async function play(code: Code, seed: number, steps = 30): Promise<Played
     await pass(3 * w.retryMs); // what is on its way comes to its end
     w.starts.clear();
     for (let i = 0; i < 30; i++) {
-      for (const a of w.life.engine.snapshot().accounts) void (w.life.engine as unknown as { refreshLimits(a: Account): Promise<void> }).refreshLimits(a);
+      for (const a of w.life.engine.snapshot().accounts) readNow(w, a);
       await pass(w.retryMs / 5);
     }
     const { chats, messages, limits } = w.life.engine.snapshot();

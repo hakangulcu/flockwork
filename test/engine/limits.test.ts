@@ -25,7 +25,7 @@ const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const send = (name: string, text: string) => h.cmd({ type: 'send', chatId: id(name), text });
 const tell = (from: string, chat: string, message: string) => h.engine.toolTell(id(from), { chat, message, reason: 'test' }).then((r) => r.text, (e: Error) => e.message);
 const failure = (what: Promise<unknown>) => what.then(() => 'it worked', (e: Error) => e.message);
-const read = (name: string) => (h.engine as unknown as { refreshLimits(a: unknown): Promise<void> }).refreshLimits(h.account(name));
+const read = (name: string) => (h.engine as unknown as { readings: { refreshLimits(a: unknown): Promise<void> } }).readings.refreshLimits(h.account(name));
 const transcript = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id(name), afterSeq: 0 })).map((e) => e.item);
 
 function rule(mode: 'order' | 'off'): Promise<unknown> {

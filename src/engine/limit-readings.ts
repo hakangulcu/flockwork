@@ -51,11 +51,6 @@ export class LimitReadings {
     return isModelFull(this.limits.get(accountId), model, this.host.now());
   }
 
-  // Does this account's CLI answer now: what it says of a limit that was just hit is on its way?
-  reading(accountId: Id): boolean {
-    return this.reads.has(accountId);
-  }
-
   // The readings in flight.
   running(): Promise<void>[] {
     return [...this.reads.values()].map((l) => l.run);
@@ -74,6 +69,11 @@ export class LimitReadings {
   turnRead(account: Account, fiveHour: LimitWindow | null, weekly: LimitWindow | null): void {
     this.recordLimits(account.id, fiveHour, weekly, this.host.now());
     if (this.host.adapterOf(account)?.readLimits && !this.unsupported.has(account.id)) this.armLimitsTimer(account.id, 'poll', this.poll.intervalMs);
+  }
+
+  // A turn has ended. asked: it hit a limit without a reset time, so a reading that is on its way was asked for that.
+  turnOver(accountId: Id, asked: boolean): void {
+    if (!(asked && this.reads.has(accountId))) this.scheduleLimitsRefresh(accountId);
   }
 
   // The account is signed out or gone: nothing is known of its limits, and no reading that is on its way counts.
@@ -245,7 +245,7 @@ export class LimitReadings {
 
   // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
   // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
-  scheduleLimitsRefresh(accountId: Id): void {
+  private scheduleLimitsRefresh(accountId: Id): void {
     if (this.host.closing() || this.unsupported.has(accountId)) return;
     const account = this.host.account(accountId);
     if (!account || account.provider === 'claude' || !this.host.adapterOf(account)?.readLimits) return;
