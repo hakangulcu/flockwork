@@ -13,7 +13,7 @@ import {
 } from '../../shared/local';
 import { accountProblem, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
-import { COLORS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
+import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
 import type { Run } from './chat';
@@ -527,7 +527,7 @@ export function AccountSetup({
               <select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
                 {COLOR_NAMES.map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {COLOR_WORDS[c]}
                   </option>
                 ))}
               </select>

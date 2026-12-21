@@ -1,0 +1,45 @@
+/* The look, in named values: colours, type, space, corners, motion. Everything else in the window uses only these.
+   Each colour is light first, dark second. Text on any surface here has a contrast of 4.5:1 or more. */
+:root{color-scheme:light dark;
+  /* surfaces: one step from the one below. --float: what lies over the others (menus, dialogs, tips) */
+  --back:light-dark(#e9ecf1,#16181d);--area:light-dark(#ffffff,#1f2229);--card:light-dark(#f1f3f7,#2a2e37);--float:light-dark(#ffffff,#2a2e37);--screen:light-dark(#ffffff,#111318);
+  --well:var(--card); /* a field, or a block of code: a card on an area, an area on a card */
+  /* text and lines */
+  --text:light-dark(#1a1d24,#f1f2f5);--second:light-dark(#545b69,#a8adba);--faint:light-dark(#5e6573,#949aaa);--line:light-dark(#c5cbd6,#454b59);
+  /* what one can click, and what is chosen */
+  --fill:light-dark(#2f66e0,#3a6be0);--on-fill:#ffffff;--link:light-dark(#2257cc,#8fb2ff);
+  --hover:color-mix(in srgb,var(--text) 6%,transparent);--pick:color-mix(in srgb,var(--fill) 16%,transparent);
+  /* state, always with a shape and a word. What waits and what is done is faint. */
+  --working:light-dark(#1f8a50,#5cc98a);--needs:light-dark(#865a00,#f0bd4a);--stuck:light-dark(#bd2737,#ff7d86);--on-stuck:light-dark(#ffffff,#16181d);
+  --working-text:light-dark(#19723f,#5cc98a); /* its word: the sign's green is too light for small text */
+  --needs-tint:color-mix(in srgb,var(--needs) 12%,transparent);--stuck-tint:color-mix(in srgb,var(--stuck) 12%,transparent);--working-tint:color-mix(in srgb,var(--working) 14%,transparent);
+  /* accounts */
+  --acc-violet:light-dark(#6448cf,#b7a5fa);--acc-pink:light-dark(#a5387b,#f0a6d0);--acc-teal:light-dark(#0c7482,#67d0dc);
+  --acc-blue:light-dark(#1f659c,#7fb8f0);--acc-copper:light-dark(#8f4f27,#dfa987);--acc-gray:light-dark(#555c65,#c9ced8);
+  /* a command for the shell, and the lines a change adds and removes */
+  --shell:light-dark(#a5387b,#f0a6d0);--added:light-dark(#dff1e6,#1c3529);--removed:light-dark(#f8e1e3,#3b2329);
+  --veil:rgb(0 0 0/.45);--shadow:0 8px 24px rgb(0 0 0/.24); /* the one shadow: under what floats */
+
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:"SF Mono",Menlo,Consolas,monospace;
+  /* five sizes. Weights: 400, 500 for what one clicks, 600 for names and titles. */
+  --rare:12px;--small:13px;--normal:14px;--title:17px;--page:24px;
+  /* space, in steps of 8; 4 and its odd steps for the inside of small things */
+  --s4:4px;--s8:8px;--s12:12px;--s16:16px;--s20:20px;--s24:24px;--s32:32px;--s40:40px;
+  /* corners: areas, cards and controls, dots and chips */
+  --r-area:12px;--r-card:10px;--r-round:999px;
+  /* motion: small things, and the map */
+  --fast:120ms ease-out;--slow:200ms ease-out}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@media (prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
+
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--back);color:var(--text);font:var(--normal)/20px var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,select,input,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer;border:0;background:none;padding:0;text-align:left}button:disabled{cursor:default}
+h1,h2,h3,p{margin:0}h1{font-size:var(--page);line-height:32px;font-weight:600}h2{font-size:var(--title);line-height:24px;font-weight:600}h3{font-size:var(--normal);font-weight:600}
+b,strong{font-weight:600}small{font-size:var(--small)}
+code,pre{font-family:var(--mono);font-size:var(--small)}kbd{font:var(--rare) var(--font)}
+::placeholder{color:var(--faint);opacity:1}
+:focus-visible{outline:2px solid var(--link);outline-offset:-2px}
+[hidden]{display:none!important}

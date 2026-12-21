@@ -19,6 +19,7 @@ import { SetupAccounts } from './accounts';
 import { BranchPicker } from './BranchPicker';
 import { OrchRow } from './OrchRow';
 import { TerminalRow } from './TerminalRow';
+import { ThemeSwitch } from './ThemeSwitch';
 import { Icon, Own, accColor } from './icons';
 import { Splitter } from './Splitter';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
@@ -684,6 +685,8 @@ function SetupPanel({ model, run, onClose, onOpenGuide }: PanelProps) {
         <button className="btn" disabled={scanning} onClick={() => void rescan()}>
           {scanning ? 'Checking…' : 'Rescan'}
         </button>
+        <h3 style={{ marginTop: 18 }}>Look</h3>
+        <ThemeSwitch />
         <TerminalRow />
         <OrchRow />
         {PROVIDERS.filter((p) => p.id !== 'local' && model.accounts.some((a) => a.provider === p.id)).map((p) => {

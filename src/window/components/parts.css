@@ -1,0 +1,102 @@
+/* The parts the screens are put together from: see parts.tsx, and all of them at once at ?parts in the demo. */
+
+/* buttons */
+.ui-button{display:inline-flex;align-items:center;justify-content:center;gap:var(--s8);flex:none;height:32px;padding:0 var(--s8);border-radius:var(--r-card);color:var(--link);font-weight:500;white-space:nowrap;text-align:center;transition:background var(--fast)}
+.ui-button:hover:not(:disabled){background:var(--hover)}
+.ui-button.filled,.ui-button.danger{padding:0 var(--s16);background:var(--fill);color:var(--on-fill)}.ui-button.danger{background:var(--stuck);color:var(--on-stuck)}
+.ui-button.filled:hover:not(:disabled){background:var(--fill);filter:brightness(1.1)}.ui-button.danger:hover:not(:disabled){background:var(--stuck);filter:brightness(1.1)}
+.ui-button.small{height:24px;font-size:var(--small)}.ui-button.small:is(.filled,.danger){padding:0 var(--s12)}
+.ui-button[aria-pressed=true]{background:var(--pick);color:var(--text)}
+.ui-button:disabled,.ui-button.cooling{opacity:.5;cursor:default}
+.ui-button:is(.filled,.danger):focus-visible{outline-offset:2px}
+.ui-button svg.ic{width:12px;height:12px}
+.ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s8)}.ui-actions.end{justify-content:flex-end}
+.ui-actions:not(.end)>.ui-button.text:first-child{margin-left:calc(-1*var(--s8))} /* its words stand in line with the text above */
+.ui-icon-button{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:var(--r-card);color:var(--second);transition:background var(--fast)}
+.ui-icon-button:hover:not(:disabled){background:var(--hover);color:var(--text)}.ui-icon-button:disabled{opacity:.5}
+.ui-icon-button.small{width:24px;height:24px}
+.ui-icon-button svg.ic{width:16px;height:16px;transition:transform var(--fast)}.ui-icon-button[aria-expanded=true] svg.ic-chevron{transform:rotate(90deg)}
+svg.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round;stroke-linecap:round}
+
+/* fields */
+.ui-field{display:flex;flex-direction:column;gap:var(--s4);font-size:var(--small);color:var(--second)}.ui-field>small{font-size:var(--small)}
+.ui-input{display:block;width:100%;height:32px;padding:0 var(--s12);border:1px solid var(--line);border-radius:var(--r-card);background:var(--well);color:var(--text);font-size:var(--normal);line-height:20px}
+textarea.ui-input{height:auto;min-height:72px;padding:var(--s4) var(--s12);resize:vertical}
+.ui-input:focus-visible{outline-offset:-1px}.ui-input:disabled,.ui-select:has(:disabled){opacity:.5}.ui-select .ui-input:disabled{opacity:1}
+.ui-select{position:relative;display:block}.ui-select select{appearance:none;padding-right:var(--s32);text-overflow:ellipsis}
+.ui-select svg.ic{position:absolute;right:var(--s12);top:10px;width:12px;height:12px;color:var(--second);pointer-events:none}
+.ui-check{display:flex;align-items:flex-start;gap:var(--s8);color:var(--text)}.ui-check input{width:16px;height:16px;margin:2px 0;flex:none;accent-color:var(--fill)}
+.ui-check small{display:block;color:var(--second)}.ui-check:has(:disabled){color:var(--faint)}
+
+/* a choice of a few, side by side */
+.ui-segments{display:inline-flex;gap:var(--s4);padding:var(--s4);border-radius:var(--r-area);background:var(--well);max-width:100%;overflow-x:auto;scrollbar-width:none}
+.ui-segments button{flex:none;height:24px;padding:0 var(--s12);border-radius:var(--r-card);font-size:var(--small);font-weight:500;color:var(--second);white-space:nowrap;transition:background var(--fast)}
+.ui-segments button:hover:not(:disabled){color:var(--text)}.ui-segments button:disabled{opacity:.5}
+.ui-segments button[aria-pressed=true]{background:var(--area);color:var(--text)}
+.ui-card .ui-segments button[aria-pressed=true],.ui-segments.on-back button[aria-pressed=true]{background:var(--card)}
+.ui-segments.on-back{background:var(--area)}
+
+/* what opens under a button */
+.ui-drop{position:relative;display:inline-flex}
+.ui-menu,.ui-pop{position:absolute;right:0;top:calc(100% + var(--s4));z-index:25;background:var(--float);border-radius:var(--r-area);box-shadow:var(--shadow);--well:var(--back)}
+.ui-drop.start>:is(.ui-menu,.ui-pop){right:auto;left:0}
+.ui-menu{display:flex;flex-direction:column;min-width:216px;padding:var(--s4)}
+.ui-menu button{display:flex;align-items:center;justify-content:space-between;gap:var(--s24);height:32px;padding:0 var(--s12);border-radius:var(--r-card);white-space:nowrap}
+.ui-menu button:is(:hover,:focus-visible):not(:disabled){background:var(--hover)}.ui-menu button:disabled{color:var(--faint);opacity:.7}
+.ui-menu hr{width:calc(100% - var(--s24));margin:var(--s4) auto;border:0;border-top:1px solid var(--line)}.ui-menu kbd{color:var(--faint)}
+
+/* A state's sign: each has a colour and a shape of its own (SIGNS in model.ts). Working: a full circle. Needs you: a triangle.
+   Waits for a chat: two bars. Done: a tick. New: an empty circle. Crashed: an octagon with a cross. At its limit: an empty square. */
+.ui-sign{display:inline-block;width:12px;height:12px;flex:none;position:relative;color:var(--faint)}
+.ui-sign::before{content:"";position:absolute;inset:0;background:currentColor}
+.ui-sign:is(.working,.starting,.offline,.new)::before{inset:2px;border-radius:var(--r-round)}
+.ui-sign:is(.working,.starting){color:var(--working)}.ui-sign.waiting{color:var(--needs)}.ui-sign:is(.crashed,.limit){color:var(--stuck)}.ui-sign.unread{color:var(--link)}
+.ui-sign:is(.starting,.offline,.new,.limit,.paused)::before{background:none;border:1.5px solid currentColor}.ui-sign.offline::before{border-style:dashed}.ui-sign:is(.limit,.paused)::before{inset:2px}
+.ui-sign.waiting::before{clip-path:polygon(50% 6%,56% 9%,99% 88%,96% 94%,4% 94%,1% 88%,44% 9%)}
+.ui-sign.blocked::before{clip-path:polygon(20% 16%,40% 16%,40% 84%,20% 84%,20% 16%,60% 16%,80% 16%,80% 84%,60% 84%,60% 16%,20% 16%)}
+.ui-sign:is(.done,.unread)::before{clip-path:polygon(12% 55%,22% 44%,40% 62%,79% 21%,90% 32%,40% 84%)}
+.ui-sign.crashed::before{clip-path:polygon(evenodd,30% 4%,70% 4%,96% 30%,96% 70%,70% 96%,30% 96%,4% 70%,4% 30%,30% 4%,34% 27%,27% 34%,43% 50%,27% 66%,34% 73%,50% 57%,66% 73%,73% 66%,57% 50%,73% 34%,66% 27%,50% 43%,34% 27%,30% 4%)}
+/* and the word for it */
+.ui-word{flex:none;font-weight:500;color:var(--second)}.ui-word:is(.working,.starting){color:var(--working-text)}.ui-word.waiting{color:var(--needs)}.ui-word.unread{color:var(--link)}.ui-word:is(.crashed,.limit){color:var(--stuck)}
+
+/* chips: a state, a number, or a plain fact */
+.ui-chip{display:inline-flex;align-items:center;gap:var(--s8);flex:none;height:24px;padding:0 var(--s12);border-radius:var(--r-round);background:var(--well);color:var(--second);font-size:var(--small);font-weight:500;white-space:nowrap}
+.ui-chip:has(>.ui-sign){padding-left:var(--s8)}.ui-chip.small{height:20px;padding:0 var(--s8);gap:var(--s4);font-size:var(--rare)}
+.ui-chip.working{background:var(--working-tint);color:var(--working-text)}.ui-chip.needs{background:var(--needs-tint);color:var(--needs)}.ui-chip.stuck{background:var(--stuck-tint);color:var(--stuck)}
+
+/* an account: its icon in its colour, on a tile of it where there is room, and at the tile's corner a state */
+.ui-account{display:inline-flex;flex:none;position:relative;color:var(--c)}
+.ui-account.tile{width:32px;height:32px;align-items:center;justify-content:center;border-radius:var(--r-card);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.ui-account .ui-sign{position:absolute;right:-4px;bottom:-4px;border:2px solid var(--area);box-sizing:content-box;border-radius:var(--r-round);background:var(--area)}
+
+/* surfaces */
+.ui-area{padding:var(--s20);border-radius:var(--r-area);background:var(--area)}
+.ui-area>header{display:flex;align-items:center;gap:var(--s12);min-height:24px;margin-bottom:var(--s16)}.ui-area>header h2{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-card{padding:var(--s16);border-radius:var(--r-card);background:var(--card);--well:var(--area)}
+.ui-card.quiet{background:none;box-shadow:inset 0 0 0 1px var(--card);--well:var(--card)}.ui-card.picked{box-shadow:0 0 0 2px var(--fill)}
+/* one of a list: a picture, a name, what it does, and at the end what one can do with it */
+.ui-row{display:flex;align-items:center;gap:var(--s16);min-height:48px;padding:0 var(--s8);margin:0 calc(-1*var(--s8));border-radius:var(--r-card)}
+.ui-row.act{transition:background var(--fast)}.ui-row.act:hover{background:var(--hover)}.ui-row.picked{background:var(--pick)}
+.ui-row-main{display:flex;align-items:center;gap:var(--s16);flex:1;align-self:stretch;white-space:nowrap}.ui-row-main b{flex:0 0 auto;width:184px;overflow:hidden;text-overflow:ellipsis}
+.ui-row-main>span:last-child{flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--second)}
+
+dialog.ui-dialog{width:min(480px,calc(100vw - var(--s32)));max-height:min(86vh,800px);padding:var(--s24);border:0;border-radius:var(--r-area);background:var(--area);color:var(--text);box-shadow:var(--shadow);overflow-y:auto}
+dialog.ui-dialog.wide{width:min(640px,calc(100vw - var(--s32)))}dialog.ui-dialog::backdrop{background:var(--veil)}
+.ui-dialog>header{display:flex;align-items:center;gap:var(--s8);margin-bottom:var(--s20)}.ui-dialog>header h2{flex:1}.ui-dialog>header .ui-icon-button{margin:0 calc(-1*var(--s8)) 0 0}
+
+.ui-empty{display:flex;flex-direction:column;align-items:center;gap:var(--s8);max-width:440px;margin:auto;padding:var(--s24);text-align:center}
+.ui-empty p{color:var(--second)}.ui-empty .ui-actions{justify-content:center;margin-top:var(--s8)}
+
+/* a line that tells the user something, over what it is about */
+.ui-bar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s4) var(--s16);flex:none;padding:var(--s8) var(--s16);border-radius:var(--r-card);background:var(--well);color:var(--second)}
+.ui-bar>div:first-of-type{flex:1 1 200px;overflow-wrap:anywhere}.ui-bar b{color:var(--text)}
+.ui-bar.needs{background:var(--needs-tint);color:var(--text)}.ui-bar.needs b,.ui-bar.needs>.ui-sign{color:var(--needs)}
+.ui-bar.stuck{background:var(--stuck-tint);color:var(--text)}.ui-bar.stuck b{color:var(--stuck)}
+
+/* agents: a dot each. Working full, done empty, failed a cross. */
+.ui-dots{display:grid;grid-template-columns:repeat(var(--cols),var(--p));justify-content:start}
+.ui-dots>*{display:grid;place-items:center;height:var(--p);border-radius:var(--r-round)}
+.ui-dots>*::before{content:"";width:calc(var(--p) - 4px);height:calc(var(--p) - 4px);border-radius:var(--r-round);background:var(--working)}
+.ui-dots>.done::before{background:none;border:1px solid var(--faint)}
+.ui-dots>.failed::before{border-radius:0;background:var(--stuck);clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
+.ui-dots>button:is(:hover,:focus-visible){outline:1.5px solid var(--text);outline-offset:-1px}

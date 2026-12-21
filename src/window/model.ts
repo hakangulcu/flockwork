@@ -30,20 +30,23 @@ import { preview } from './markdown';
 
 const MIN = 60_000;
 
+// The names that the accounts file keeps for an account's colour, and what each shows as (COLOR_WORDS says it).
 export const COLORS: Record<Account['look']['color'], string> = {
-  blue: 'var(--work)',
-  orange: 'var(--personal)',
-  green: 'var(--gemini)',
-  teal: 'var(--teal)',
-  purple: 'var(--purple)',
-  gray: 'var(--gray)',
+  blue: 'var(--acc-violet)',
+  orange: 'var(--acc-pink)',
+  green: 'var(--acc-teal)',
+  teal: 'var(--acc-blue)',
+  purple: 'var(--acc-copper)',
+  gray: 'var(--acc-gray)',
 };
+export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Violet', orange: 'Pink', green: 'Teal', teal: 'Blue', purple: 'Copper', gray: 'Gray' };
 
-// How a chat shows, everywhere: its dot (a colour and a shape of its own, see .st in styles.css), one word on cards and in
+// How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
 // or was stopped.
 export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
-export const SIGNS: Record<Sign, { dot: string; word: string; label: string }> = {
+export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'paused';
+export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
   working: { dot: 'working', word: 'Working', label: 'Working' },
@@ -52,7 +55,7 @@ export const SIGNS: Record<Sign, { dot: string; word: string; label: string }> =
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
-  new: { dot: '', word: 'New', label: 'New: no message yet' },
+  new: { dot: 'new', word: 'New', label: 'New: no message yet' },
   limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
   crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
   stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
@@ -606,7 +609,7 @@ export class Model {
         return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
     }
   }
-  dot(c: Chat): string {
+  dot(c: Chat): Shape {
     return SIGNS[this.sign(c)].dot;
   }
   word(c: Chat): string {

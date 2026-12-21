@@ -1,18 +1,8 @@
-:root{color-scheme:light dark;
-  --bg:light-dark(#ffffff,#1f1f1f);--side:light-dark(#f8f8f8,#181818);--card:light-dark(#ffffff,#252526);--line:light-dark(#e1e1e1,#333333);--line2:light-dark(#c4c4c4,#4a4a4a);
-  --ink:light-dark(#1f1f1f,#e0e0e0);--soft:light-dark(#616161,#9d9d9d);--hover:light-dark(#eeeeee,#2a2d2e);--pick:light-dark(#e4eefa,#04395e);
-  --accent:light-dark(#005fb8,#3794ff);--btn:light-dark(#005fb8,#0078d4);--dots:light-dark(#e3e3e3,#2b2b2b);
-  --work:light-dark(#0b5cad,#6cb6ff);--personal:light-dark(#b04a00,#f2995a);--gemini:light-dark(#0b7a57,#56c99a);--teal:light-dark(#0e7490,#4fd1c5);
-  --need:light-dark(#8a6100,#e7c14b);--bad:light-dark(#c4314b,#f1707b);--purple:light-dark(#7a3fb8,#b98cf2);--gray:light-dark(#5f6368,#a0a4a8);--needbg:light-dark(#fff6d8,#39321b);--ok:light-dark(#1a7f37,#4ac26b);--shell:light-dark(#b02a6b,#ee82b0);--term:light-dark(#fcfcfc,#121212);--code:light-dark(#f6f7f8,#141414);
-  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:"SF Mono",Menlo,Consolas,monospace}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:13px/1.45 var(--font);overflow:hidden;-webkit-font-smoothing:antialiased}
-button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0;text-align:left}
-:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}h2,h3,p{margin:0}
-svg.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
-[hidden]{display:none!important}
+/* The old names, until the screens use the named values of look.css. */
+:root{--bg:var(--back);--side:var(--area);--line2:var(--line);--ink:var(--text);--soft:var(--second);--accent:var(--link);--btn:var(--fill);--dots:transparent;
+  --work:var(--acc-violet);--personal:var(--acc-pink);--gemini:var(--acc-teal);--teal:var(--acc-blue);--purple:var(--acc-copper);--gray:var(--acc-gray);
+  --need:var(--needs);--bad:var(--stuck);--needbg:var(--needs-tint);--ok:var(--working);--term:var(--screen);--code:var(--card)}
+body{display:flex;flex-direction:column;font:13px/1.45 var(--font);overflow:hidden}
 
 .bar{display:flex;height:36px;flex:none;background:var(--side);border-bottom:1px solid var(--line)}
 .lights{display:flex;gap:8px;align-items:center;padding:0 14px;flex:none}.lights i{width:11px;height:11px;border-radius:50%;background:var(--line2)}

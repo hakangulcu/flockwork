@@ -4,7 +4,10 @@ import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
+import './look.css';
+import './components/parts.css';
 import './styles.css';
+import './state/theme';
 
 declare global {
   interface Window {
@@ -42,6 +45,10 @@ async function start() {
     return;
   }
   const params = new URLSearchParams(location.search);
+  if (info.mode === 'demo' && params.has('parts')) {
+    const { PartsPage } = await import('./demo/PartsPage');
+    return render(<PartsPage />);
+  }
   const conn: Connection =
     info.mode === 'engine'
       ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}`)

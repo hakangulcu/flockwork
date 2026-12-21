@@ -3,6 +3,7 @@ import type { Chat, Id, Message, TakenOver, WindowCommandBody } from '../shared/
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, NewTaskDialog, RemoveProjectDialog } from './components/dialogs';
 import { StatusBar, Tree, TopBar, runningCount } from './components/chrome';
+import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
 import { FirstStart, type GoOn } from './components/Found';
 import { Log } from './components/messages';
@@ -58,7 +59,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [fitKey, setFitKey] = useState(0);
   const [showKey, setShowKey] = useState(0);
   const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
-  const [theme, setTheme] = useState<'' | 'light' | 'dark'>('');
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
@@ -162,11 +162,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  useEffect(() => {
-    if (theme) document.documentElement.dataset.theme = theme;
-    else delete document.documentElement.dataset.theme;
-  }, [theme]);
 
   // A project on its way out is not there any more for anything below.
   const app = useMemo(
@@ -1016,13 +1011,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             <button type="button" className="mini" onClick={() => setGuideOpen(true)}>
               Guided setup
             </button>
-            <div className="seg" role="group" aria-label="Theme">
-              {(['light', 'dark'] as const).map((t) => (
-                <button key={t} aria-pressed={theme === t} onClick={() => setTheme(theme === t ? '' : t)}>
-                  {t === 'light' ? 'Light' : 'Dark'}
-                </button>
-              ))}
-            </div>
+            <ThemeSwitch />
           </div>
         </div>
       )}

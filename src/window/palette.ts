@@ -1,7 +1,7 @@
 // Pure item list, filtering, and ranking for the Cmd+K command palette.
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id } from '../shared/protocol';
-import { Model, isWorking } from './model';
+import { Model, isWorking, type Shape } from './model';
 import { chatsText, taskSummary } from './taskFold';
 
 export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
@@ -30,7 +30,7 @@ export interface PaletteItem {
   sub: string;
   keywords: string;
   shortcut?: string;
-  dot?: string;
+  dot?: Shape;
   account?: Account;
   needs?: boolean;
   inView: boolean;
@@ -119,7 +119,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
       shortcut: i + 1 < 9 ? `⌘${i + 2}` : undefined,
-      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : '',
+      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },

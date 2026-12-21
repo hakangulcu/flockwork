@@ -1,10 +1,10 @@
 // Rollup status and attention summary for a task, shared by folded map cards, the chat tree, and TaskPanel.
 import type { Chat } from '../shared/protocol';
 import { workingAgents } from './agents';
-import { Model, isQuiet, isWorking } from './model';
+import { Model, isQuiet, isWorking, type Shape } from './model';
 
 export interface TaskSummary {
-  dot: string; // 'waiting' | 'crashed' | 'limit' | 'working' | 'done' | '' (no chats)
+  dot: Shape; // 'new': no chats
   border: 'waiting' | 'bad' | '';
   needCount: number; // chats counted as needing you
   badCount: number; // chats crashed or at account limit
@@ -35,7 +35,7 @@ export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
 
   const hasWait = waiting.length > 0;
   const hasBad = crashed.length > 0 || limited.length > 0;
-  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : working > 0 ? 'working' : chats.length ? 'done' : '';
+  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : working > 0 ? 'working' : chats.length ? 'done' : 'new';
   const border = hasWait ? 'waiting' : hasBad ? 'bad' : '';
   return { dot, border, needCount: needs.length, badCount: crashed.length + limited.length, working, agents, alerts };
 }
