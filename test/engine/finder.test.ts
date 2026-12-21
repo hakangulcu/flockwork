@@ -204,6 +204,130 @@ it('lets the chat of a terminal go at once when that goes on with another sessio
   expect(chats()).toHaveLength(1);
 });
 
+// What Claude Code keeps of an agent: a file about it, which it replaces as a whole, and the agent's own transcript.
+const agentOf = (sid: string, cwd: string, id: string, about: Record<string, unknown>, folder = '') => {
+  const base = path.join(fileOf(sid, cwd).replace(/\.jsonl$/, ''), 'subagents', folder, `agent-${id}`);
+  const is = (more: Record<string, unknown> = {}) => {
+    fs.mkdirSync(path.dirname(base), { recursive: true });
+    fs.writeFileSync(`${base}.tmp`, JSON.stringify({ agentType: 'Explore', description: `job of ${id}`, spawnDepth: 1, ...about, ...more }));
+    fs.renameSync(`${base}.tmp`, `${base}.meta.json`);
+  };
+  const does = (...lines: Record<string, unknown>[]) => write(`${base}.jsonl`, ...lines);
+  does({ type: 'user', uuid: `${id}-0`, isSidechain: true, message: { role: 'user', content: `Do the job of ${id}` } });
+  is();
+  return { is, does, wrote: (at: number) => [`${base}.jsonl`, `${base}.meta.json`].forEach((f) => fs.utimesSync(f, at / 1000, at / 1000)) };
+};
+const calls = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', uuid: `call-${id}`, message: { model: 'claude-opus-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input }] } });
+const runs = (id: string, command: string) => calls(id, 'Bash', { command });
+const gave = (id: string, content: string, ok = true) => ({ type: 'user', uuid: `gave-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: !ok }] } });
+const launched = (id: string) => gave(id, 'Async agent launched successfully.');
+const over = (id: string, status: string, result: string) => ({ type: 'queue-operation', operation: 'enqueue', content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<result>${result}</result>\n</task-notification>` });
+const agents = (name: string) => (h.chat(name).agents ?? []).map((a) => `${a.parentId ?? '-'} > ${a.id}: ${a.state}${a.step ? `, ${a.step}` : ''}`);
+const saw = (name: string, want: string[]) => h.waitFor(() => JSON.stringify(agents(name)) === JSON.stringify(want), `${want.join(' | ')}; got ${agents(name).join(' | ')}`).catch(() => expect(agents(name)).toEqual(want));
+const steps = async (name: string) =>
+  (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).flatMap(({ item: i }) =>
+    i.type === 'tool_call' ? [`${i.subagentOf ?? '-'} calls ${i.callId}`] : i.type === 'tool_result' ? [`${i.callId} gave`] : i.type === 'subagent' ? [`${i.callId} ${i.status}${i.text ? `: ${i.text}` : ''}`] : [],
+  );
+const twoHoursAgo = () => Date.now() - 120 * MINUTE;
+// The terminal was opened two hours ago.
+async function openLong(sid: string, cwd: string) {
+  const procStart = `${new Date(twoHoursAgo()).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (.*) GMT$/, '$1 $3 $2 $5 $4')}`;
+  const cli = await open(sid, cwd, '', { procStart });
+  processes.at(-1)!.startedAt = procStart;
+  return cli;
+}
+
+it('shows the agents of a chat in a terminal, those that ran before it was found too, and what each does now', async () => {
+  const dir = repo('code/app');
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  const ago = (min: number) => new Date(Date.now() - min * MINUTE);
+  const at = (min: number, l: Record<string, unknown>) => ({ ...l, timestamp: ago(min).toISOString() });
+  // Of the order before the last one: one has ended, one works on and has written nothing for an hour.
+  chat(at(90, said(dir, 'u1', 'Fix the login')), at(90, calls('c-old', 'Agent', { description: 'x' })), at(90, launched('c-old')), at(80, over('old', 'completed', 'Found it')));
+  const old = agentOf('s-1', dir, 'old', { toolUseId: 'c-old', finished: true });
+  old.wrote(+ago(80));
+  const slow = agentOf('s-1', dir, 'slow', { toolUseId: 'c-slow' });
+  slow.does(at(60, runs('slow-1', 'npm test')));
+  slow.wrote(+ago(60));
+  chat(at(50, said(dir, 'u2', 'And the logout')), at(49, calls('c-a', 'Agent', { description: 'x' })), at(49, launched('c-a')), at(49, calls('c-bad', 'Agent', { description: 'x' })), at(49, launched('c-bad')));
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  a.does(runs('a-1', 'npm run lint'), gave('a-1', 'ok'), calls('c-b', 'Agent', { description: 'x' }), launched('c-b'));
+  const b = agentOf('s-1', dir, 'b', { toolUseId: 'c-b', parentAgentId: 'a', spawnDepth: 2 });
+  b.does(calls('b-1', 'Read', { file_path: 'src/auth.ts' }));
+  agentOf('s-1', dir, 'bad', { toolUseId: 'c-bad', finished: true });
+  chat(over('bad', 'failed', 'no network'), answered('u3', 'They work on it.'), { type: 'system', uuid: 'u4', subtype: 'turn_duration', durationMs: 5 });
+  await openLong('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  const name = 'Fix the login';
+  await saw(name, ['- > slow: working, Running npm test', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Reading auth.ts']);
+  expect(h.chat(name).agents![1]).toMatchObject({ name: 'job of a', kind: 'Explore', callId: 'c-a' });
+  // Its own turn is over: it works as long as they do. The CLI says that it is busy since the turn began.
+  h.claude.status = { state: 'busy', at: +ago(50) };
+  clock += 10_000;
+  await looks();
+  expect(h.chat(name).step?.text).toBe('3 agents at work');
+  expect(h.chat(name).state).toBe('working');
+
+  b.does(gave('b-1', 'text'), runs('b-2', 'npm run build'));
+  await saw(name, ['- > slow: working, Running npm test', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Running npm run build']);
+  b.does(gave('b-2', 'ok'));
+  b.is({ finished: true });
+  chat(over('b', 'completed', 'All of <b> is fine'));
+  slow.does({ type: 'user', uuid: 'cut', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
+  chat(over('slow', 'killed', ''));
+  // One of a workflow: only the journal of its run says that it has ended.
+  const w = agentOf('s-1', dir, 'w', { workflowPhase: 'Test' }, 'workflows/wf_1');
+  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: working, Thinking']);
+  w.does(runs('w-1', 'ls'));
+  write(path.join(fileOf('s-1', dir).replace('.jsonl', ''), 'subagents/workflows/wf_1/journal.jsonl'), { type: 'started', agentId: 'w' }, { type: 'result', agentId: 'w', result: 'fine' });
+  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: done']);
+  b.is(); // written to again
+  b.does(runs('b-3', 'git diff'));
+  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done']);
+
+  // The next order: what has ended leaves, but for the one that another still works under.
+  a.is({ finished: true });
+  chat(over('a', 'completed', 'Lint is clean'));
+  await h.waitFor(() => agents(name).includes('- > a: done'), 'the end of a');
+  chat(said(dir, 'u5', 'Now the docs'), answered('u6', 'Fine.'));
+  await saw(name, ['- > a: done', 'a > b: working, Running git diff']);
+
+  const all = await steps(name);
+  expect([...all].sort()).toEqual([...new Set(all), 'c-b started'].sort()); // the one that was woken
+  expect(all).toEqual(expect.arrayContaining(['- calls c-a', 'c-a started', 'c-a calls a-1', 'a-1 gave', 'c-a calls c-b', 'c-b calls b-1', 'c-b calls b-3', 'c-b done: All of <b> is fine', 'c-a done: Lint is clean', 'c-bad failed: no network', 'c-slow calls slow-1', 'w calls w-1', 'w done: fine']));
+  expect(all.join()).not.toContain('c-old started');
+
+  // The same after the app was closed for a while, with what they did meanwhile, once.
+  await h.close(true);
+  b.does(gave('b-3', 'ok'), runs('b-4', 'npm run docs'));
+  await start();
+  await saw(name, ['- > a: done', 'a > b: working, Running npm run docs']);
+  await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
+  await looks();
+  expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
+});
+
+it('ends the agents of a chat with its terminal, and takes none of them for alive when it is opened again', async () => {
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Again'), calls('c-a', 'Agent', { description: 'x' }));
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  a.does(runs('a-1', 'npm test'));
+  const cli = await open('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  await saw('Fix the login', ['- > a: working, Running npm test']);
+  cli.close();
+  await saw('Fix the login', ['- > a: failed']);
+  expect(h.chat('Fix the login').state).toBe('idle');
+  a.wrote(Date.now() - MINUTE);
+  await open('s-1', dir);
+  await h.waitFor(() => h.chat('Fix the login').openElsewhere, 'open again');
+  await looks();
+  expect(agents('Fix the login')).toEqual(['- > a: failed']);
+});
+
 it('never finds again what the user removed, and the switch takes all found chats off the map and back', async () => {
   const [a, b] = [repo('code/a'), repo('code/b')];
   session('s-a1', a, 'First');

@@ -10,9 +10,10 @@
 import fs, { type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
-import { WAITS_FOR_USER } from '../shared/describe.js';
+import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
@@ -25,6 +26,8 @@ const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
+const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
+const TOLD_LINES = 2_000; // the app's own lines of agents that the CLI's files still have are among so many last ones
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
 export const RUNS_BEHIND = 'A background command runs';
@@ -232,6 +235,9 @@ interface WatchEntry {
   inFlight: Promise<void> | null;
   rerun: boolean;
   rerunForce: boolean;
+  followedAt: number;
+  claude: ClaudeOutsideAgents | null;
+  agentsSince: IsoTime | null; // the chat's own turn is over since then, and its agents go on
   // Gemini: the subagents it started while followed, each in a session of its own, and the chat's `agents` they make.
   agy: { agents: GeminiAgents; tree: AgentTree; calls: Map<string, Call> } | null;
 }
@@ -307,11 +313,11 @@ export class OutsideFollower {
     entry.debounceTimer = null;
     this.watched.delete(chatId);
     if (this.watched.size === 0) this.clearTimer();
-    if (!entry.agy) return;
     // Its CLI ended or the app follows it no more: nothing tells of its agents any more.
-    entry.agy.agents.close();
+    entry.agy?.agents.close();
+    const tree = (entry.agy ?? entry.claude)?.tree;
     const chat = this.deps.getChat(chatId);
-    if (entry.agy.tree.stop() && chat) this.showAgents(chat, entry.agy.tree);
+    if (tree?.stop() && chat) this.showAgents(chat, tree);
   }
 
   // A turn of the app begins: what the session file gets from here on is the app's. The session may have no id yet: a new
@@ -549,6 +555,9 @@ export class OutsideFollower {
       inFlight: null,
       rerun: false,
       rerunForce: false,
+      followedAt: Date.now(),
+      claude: null,
+      agentsSince: null,
       agy: null,
     };
   }
@@ -767,6 +776,7 @@ export class OutsideFollower {
       this.deps.saveChat(chat);
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
+    if (followed) entry.claude?.heard(read.lines, parsed.entries);
     if (followed && provider === 'gemini' && fresh.length) this.agyStarts(chat, entry, file, fresh);
     return true;
   }
@@ -805,47 +815,38 @@ export class OutsideFollower {
     this.deps.emitChat(chat);
   }
 
-  // Claude writes what each subagent does into a file of its own, beside the session file. Those that were there when the
-  // chat came into the app are history.
+  // Claude keeps files of its own about each subagent, beside the session file.
   private async readAgents(chat: Chat, entry: WatchEntry): Promise<void> {
-    const cursor = entry.cursor;
+    const { cursor } = entry;
     if (!cursor?.file) return;
-    const dir = path.join(cursor.file.replace(/\.jsonl$/, ''), 'subagents');
-    const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((n) => /^agent-.+\.jsonl$/.test(n));
-    if (cursor.agents && !names.length) return;
-    const agents = { ...cursor.agents };
-    const fresh: ImportedTranscriptEntry[] = [];
-    const unreadable: UnreadableLine[] = [];
-    let changed = !cursor.agents;
-    for (const name of names) {
-      const file = path.join(dir, name);
-      const st = await fs.promises.stat(file).catch(() => null);
-      if (!st) continue;
-      if (!cursor.agents) {
-        agents[name] = st.size;
-        continue;
-      }
-      const offset = agents[name] ?? 0;
-      if (st.size <= offset) continue;
-      const callId = await fs.promises.readFile(file.replace(/\.jsonl$/, '.meta.json'), 'utf8').then((t) => (JSON.parse(t) as { toolUseId?: unknown }).toolUseId).catch(() => null);
-      if (typeof callId !== 'string') continue; // not written yet
-      const read = await readNewLines(file, { ...this.blankCursor(), file, dev: st.dev, ino: st.ino, offset });
-      if (read.status !== 'appended') continue;
-      const { entries, unreadable: lost } = parseClaudeLines(read.lines, { lastAt: st.mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'append', callId);
-      unreadable.push(...lost.map((u) => u.line));
-      fresh.push(...entries.filter((e) => e.item.type === 'tool_call' || e.item.type === 'tool_result'));
-      agents[name] = read.offset;
-      changed = true;
+    const adapter = this.deps.getAdapter('claude');
+    const since = adapter?.openSince ? adapter.openSince(chat.sessionId!) : 0;
+    if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
+    if (entry.claude?.file !== cursor.file) entry.claude = new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
+    const { claude } = entry;
+    const { entries, unreadable, offsets, changed } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
+    if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
+    const known = cursor.agents;
+    if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
+      const next = { ...cursor, agents: offsets };
+      this.deps.store.atomic(() => {
+        for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+        this.deps.unreadable(chat, unreadable);
+        saveFollowCursor(this.deps.store, chat.id, next);
+      });
+      entry.cursor = next;
     }
-    if (!changed || this.deps.closing() || this.watched.get(chat.id) !== entry || entry.cursor !== cursor) return;
-    const next = { ...cursor, agents };
-    this.deps.store.atomic(() => {
-      for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
-      this.deps.unreadable(chat, unreadable);
-      saveFollowCursor(this.deps.store, chat.id, next);
-    });
-    entry.cursor = next;
-    if (fresh.length) entry.lastSign = this.deps.now();
+    if (entries.length) entry.lastSign = this.deps.now();
+    if (changed) this.showAgents(chat, claude.tree);
+  }
+
+  private toldAgents(chatId: Id): ToldAgents {
+    const told: ToldAgents = { calls: new Set(), agents: new Map() };
+    for (const { item } of this.deps.store.lastTranscriptEvents(chatId, TOLD_LINES)) {
+      if (item.type === 'tool_call') told.calls.add(item.callId);
+      if (item.type === 'subagent') told.agents.set(item.callId, item.status);
+    }
+    return told;
   }
 
   /* ---------- the card ---------- */
@@ -874,6 +875,13 @@ export class OutsideFollower {
     } else if (says !== 'idle' && behind) {
       entry.waits = true;
       step = { text: behind.text, since: behind.since };
+    }
+    // Its own turn is over, and it works as long as its agents do. The CLI calls that busy.
+    const agents = entry.claude?.tree.working ?? 0;
+    entry.agentsSince = agents && says !== 'waiting' && (!cursor.inTurn || !step) ? (entry.agentsSince ?? cursor.lastAt) : null;
+    if (entry.agentsSince) {
+      entry.waits = false;
+      step = { text: agentsAtWork(agents), since: entry.agentsSince };
     }
     const state: Chat['state'] = step ? 'working' : 'idle';
     const quiet: IsoTime | null = step && !entry.waits && now - entry.lastSign >= this.quietMs ? new Date(entry.lastSign).toISOString() : null;
