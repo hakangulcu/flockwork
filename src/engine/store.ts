@@ -81,6 +81,12 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE chat_handoff (chat_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
+  // For the trail of an order (trail.ts): where the turns of a chat begin and end, what a chat sent when, and the answers.
+  `
+  CREATE INDEX IF NOT EXISTS transcript_turns ON transcript (chat_id, seq) WHERE json_extract(item, '$.type') IN ('user_text', 'turn_end');
+  CREATE INDEX IF NOT EXISTS messages_from ON messages (json_extract(data, '$.from'), json_extract(data, '$.at'));
+  CREATE INDEX IF NOT EXISTS messages_reply ON messages (json_extract(data, '$.replyTo')) WHERE json_extract(data, '$.replyTo') IS NOT NULL;
+  `,
 ];
 
 export interface ForkHandoff {

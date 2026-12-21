@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 35;
 
 /* ---------- basics ---------- */
 
@@ -543,6 +543,88 @@ export interface LiveText {
   text: string;
 }
 
+/* ---------- the trail: one order of the user and all that came of it ---------- */
+
+// Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
+// message was sent for.
+export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id };
+
+// stopped: it did not go on to its end, or the app did not see one.
+export type TrailState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
+
+// What the filters show.
+export type TrailTag = 'decision' | 'change' | 'problem';
+
+// The lines of a chat's transcript that a step stands for.
+export interface TrailRows {
+  chatId: Id;
+  ranges: [from: number, to: number][];
+  agent?: string[]; // only what this agent did: the calls that started or woke it
+  calls?: string[]; // only these calls
+  messageId?: Id; // the ask or tell that brought the order
+}
+
+export type TrailKind =
+  // Who worked on it: the chat that got the order, an agent, and chats that were asked, told, or run with a command.
+  | 'order'
+  | 'agent'
+  | 'ask'
+  | 'tell'
+  | 'started'
+  // What one of them did.
+  | 'opened' // a chat
+  | 'task' // suggested or started one
+  | 'interrupt'
+  | 'file' // all its edits of one file
+  | 'command' // all its runs of one command
+  | 'commit' // the same, of a command that commits, merges or pushes
+  | 'tool'
+  | 'reads' // all that only read, counted
+  | 'said' // the user added words while it worked
+  | 'question'
+  | 'permission'
+  | 'refused'
+  | 'note'
+  | 'error';
+
+export interface TrailStep {
+  id: string; // the same each time this trail is read
+  parentId: string | null; // null: the first step, the order itself
+  kind: TrailKind;
+  chatId: Id; // who did it, or whose agent; of 'opened' and 'interrupt' the other chat
+  by: Id | 'user' | 'app'; // who gave the order or did the step
+  name?: string; // of an agent: its job in a few words
+  agentKind?: string;
+  text: string; // the order or the step in one line; of 'file' its path
+  state: TrailState;
+  at: IsoTime;
+  ms: number | null; // how long it took; null: it goes on, or the app does not know
+  now?: string; // what it does now
+  tags?: TrailTag[];
+  count?: number; // how many edits or runs, when more than one
+  lines?: { added: number; removed: number }; // of 'file'
+  tokens?: { input: number; output: number }; // of its turns, when the CLI says
+  fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  why?: string; // why this chat was asked, told or opened, in the words of the one that did it
+  notes?: string[]; // what the app does not know or is not sure of, and why a step failed
+  rows?: TrailRows; // missing: the app has no lines of it
+}
+
+export interface Trail {
+  steps: TrailStep[]; // each behind the one it belongs to, in the order they began
+  at: string; // the step that was asked for
+  live: boolean; // something of it still goes on
+  notes: string[]; // what is left out, and why
+}
+
+// One step in full.
+export interface TrailDetail {
+  order: { text: string; images?: ImageRef[] } | null;
+  events: TranscriptEvent[]; // its calls with their results, and what it noted, asked or failed at; long outputs are cut
+  answer: string | null;
+  hidden: number; // later lines that were left out
+}
+
 /* ---------- rules for the app's chats ---------- */
 
 export type RuleScope = { level: 'app' } | { level: 'project'; projectId: Id } | { level: 'task'; taskId: Id };
@@ -778,6 +860,9 @@ export type WindowCommandBody =
   // Reply data: Account[], once every check is done.
   | { type: 'rescan_accounts' }
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
+  // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
+  // Trail; with rows: the TrailDetail of that step.
+  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

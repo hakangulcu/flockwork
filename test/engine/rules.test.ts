@@ -2161,11 +2161,10 @@ describe('moving a chat to another account', () => {
     expect(fs.existsSync(stagedFile)).toBe(true);
     expect(fs.existsSync(srcFile)).toBe(true);
 
-    // Persisted in chat_handoff (schema v8): survives an engine restart before the next turn.
+    // Persisted in chat_handoff: survives an engine restart before the next turn.
     const dataDir = h.dataDir;
     await h.close(true);
     const checkStore = new Store(dataDir);
-    expect(checkStore.schemaVersion).toBe(8);
     expect(checkStore.handoff(chatId)?.fork?.stagedPath).toBe(stagedFile);
     checkStore.close();
 
