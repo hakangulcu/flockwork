@@ -298,7 +298,7 @@ function OnlyShown({ model, c }: { model: Model; c: Chat }) {
     <div className="say">
       <b>{c.closedAt ? `Closed in ${foundPlace(c)} at ${clock(c.closedAt)}` : `Open in ${foundPlace(c)}`}</b>
       <p>
-        {[c.closedAt ? 'Open it there again to go on.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
+        {[c.closedAt ? 'Continue here, or open it there again.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), pct !== null && `${pct}% context`].filter(Boolean).join(' · ')}
       </p>
     </div>
   );

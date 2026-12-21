@@ -126,6 +126,15 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
   chat('found-1', 'Why is the build slow', projects[0]!, null, null, 'working', { found: 'terminal', openElsewhere: true, card: undefined });
   chat('found-2', 'Plan the week', found, null, null, 'working', { found: 'claude_app', openElsewhere: true, card: undefined, accountId: 'acc-personal', model: 'sonnet-5.5', step: { text: WAITS_FOR_USER, since: ago(4) } });
 
+  const closed = { found: 'terminal', card: undefined } as const;
+  chat('found-3', 'Rename the env vars', projects[0]!, null, null, 'idle', { ...closed, closedAt: ago(6) });
+  // Off the map: only in the history.
+  const left = [
+    chat('found-4', 'Compare the two queues', projects[0]!, null, null, 'idle', { ...closed, closedAt: ago(180), leftAt: ago(150) }),
+    chat('found-5', 'Try the new linter', { ...found, id: 'found-tools', repoPath: '/Users/demo/code/tools' }, null, null, 'idle', { ...closed, closedAt: ago(2_900), leftAt: ago(2_870) }),
+  ];
+  chats.splice(-left.length);
+
   for (const [id, n] of most) {
     const c = chats.find((x) => x.id === id)!;
     c.agents = Array.from({ length: n }, (_, k) => {
@@ -134,7 +143,7 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
     });
   }
 
-  const state = { ...snap.state, projects, tasks, chats, messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, projects, tasks, chats, messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: left, rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...transcripts], live: [[]], older: [], tick: (all, n) => turnOn(all, n, most) };
 }
 

@@ -312,6 +312,8 @@ export function Tree(props: {
   onToggleFold(taskId: Id, all?: boolean): void;
   onOnly(id: Id | null): void;
   onNeedsOnly(on: boolean): void;
+  history: boolean; // shows in the side panel
+  onHistory(): void;
 }) {
   const { model, view, sel, only, needsOnly, folded } = props;
   const navRef = useRef<HTMLElement>(null);
@@ -634,6 +636,11 @@ export function Tree(props: {
           )}
         </>
       )}
+      <h3>Closed</h3>
+      <button className={'tr' + (props.history ? ' on' : '')} data-tree-row="" data-tree-id="history" title="Chats that were open on this Mac and are closed now" onClick={props.onHistory}>
+        <span className="n">History</span>
+        <span className="q">{chatsText(model.history(view).reduce((n, g) => n + g.chats.length, 0))}</span>
+      </button>
       <h3>
         Accounts{only && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>

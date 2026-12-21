@@ -14,6 +14,7 @@ export type PaletteAction =
   | { type: 'new_task' }
   | { type: 'new_project' }
   | { type: 'existing' }
+  | { type: 'history' }
   | { type: 'rules' }
   | { type: 'setup' }
   | { type: 'project_settings' }
@@ -137,7 +138,8 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     act('new-task', 'New task', 'Start a task with its own worktree', 'branch create', { type: 'new_task' });
   }
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
-  act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume history', { type: 'existing' });
+  act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
+  act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
   act('rules', 'Rules', 'Account, provider and model rules', 'defaults', { type: 'rules' });
   act('setup', 'Setup', 'Accounts, CLIs and screen mode', 'settings preferences', { type: 'setup' });
   if (view !== 'all' && model.project(view)) {

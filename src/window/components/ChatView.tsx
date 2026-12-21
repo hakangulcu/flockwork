@@ -11,7 +11,8 @@ import { Called, ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Fo
 import { Agents } from './Agents';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
-import { Screen, hasScreen, useFollowed } from './Screen';
+import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
+import { ContinueHere, type GoOn } from './Found';
 import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
 import { Transcript } from './Transcript';
 
@@ -25,6 +26,7 @@ export function ChatView(props: {
   onAnswered(chatId: Id, requestId: string): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
+  goOn: GoOn;
   term: boolean; // shows as its terminal
   onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
@@ -163,7 +165,11 @@ export function ChatView(props: {
         )}
         <RemoveButton c={c} onRemove={props.onRemove} />
       </header>
-      {c.openElsewhere && !c.found && <div className="ro live">Live from its own terminal. Read only here.</div>}
+      {c.found ? (
+        <ContinueHere model={model} c={c} goOn={props.goOn} />
+      ) : (
+        c.openElsewhere && <div className="ro live">Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</div>
+      )}
       <Called model={model} c={c} run={run} />
       <LimitBanner model={model} c={c} run={run} />
       <Needs c={c} run={run} />
@@ -174,7 +180,10 @@ export function ChatView(props: {
           {terminal}
         </Screen>
       ) : props.term ? (
-        terminal
+        <>
+          <NoScreen model={model} c={c} />
+          {terminal}
+        </>
       ) : (
         <>
           <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
