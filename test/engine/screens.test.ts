@@ -178,6 +178,18 @@ it('a CLI that is closed at its question before the start is stopped, and what w
   await until('both', async () => prompts().join().includes('hello') && prompts().join().includes('again'));
 });
 
+it('a CLI that the app ends at the question before the start does not leave its chat starting', async () => {
+  await begin(['A'], { trust: true });
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question');
+  // Its account signed in again.
+  (h.engine as unknown as { dropStaleIdleProcesses(id: string): void }).dropStaleIdleProcesses(h.chat('A').accountId);
+  expect(h.chat('A')).toMatchObject({ state: 'idle', runs: null, screenWaits: null });
+  await send('hello');
+  await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
+  await keys('\r');
+  await answered('done: hello');
+});
+
 it('a CLI that cannot start says why, without what only a terminal understands', async () => {
   await begin(['A'], { fails: true });
   await h.waitFor(() => h.chat('A').state === 'crashed', 'the end');

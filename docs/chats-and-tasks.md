@@ -43,6 +43,15 @@ Rules can be set for the **whole app**, a **project** or a **task** (a lower lev
 - **Two chats that go in circles.** When two chats have written to each other 20 times without a word from you, the next message waits and asks whether they may go on (in **Auto** too). **Allow** sends it and gives them another 20; after **Deny**, they finish with what they have. Writing to either chat also resets the count and lets them go on. Answers do not count. **Setup > Chats that write to each other > Never ask** turns this brake off; two chats can then loop. Not covered: one chat's own long turn, its subagents, and three or more chats taking turns so that no pair reaches 20.
 - **No built-in spend limits.** Chats can keep asking each other until you stop them. Watch the map, use **Stop**, and keep an eye on account limits in the status bar.
 
+## Chats that a chat starts with a command
+
+When a chat on the map runs `agy -p` or `claude -p` in a command, also through scripts, the chat this starts shows under it by itself: in the same project and task, wherever the command runs. This holds for the chats of the app and for the ones that are only open on this Mac.
+
+- **What was asked and answered**: each run is one ask from the chat that made it, with the last reply as its answer, on the map and in Messages. A run that failed or was killed shows as failed, with the reason if the CLI wrote one. When a subagent ran the command, the message names it.
+- **The same conversation again**: it stays under the first chat that called it. A call from another chat is a message from that chat.
+- **How the app knows**: from the processes above the CLI. When it did not see the process, the session id in the command or in its output says it. Where the command may only have named that chat, the chat and its messages say **Probably started by**. A run that ended before the app saw it, and whose id stands nowhere, does not show.
+- **Only a view**, like every [chat that is open on this Mac](interface.md#chats-that-are-open-on-this-mac): the same switch, the same 30 minutes, and what you remove does not come back. Other chats do not see it. With **Keep separate** between the two accounts it does not show.
+
 ## Permissions
 
 - **Auto, Accept edits and Ask first.** In **Auto**, Claude runs in its own auto mode and the app approves `agy`'s requests: no permission prompts between your message and the result. **Accept edits** lets Claude Code edit files and run simple file commands inside the folder without asking; other shell commands still ask. **Ask first** shows each request in the app. For Gemini, `agy`'s strictest mode (`default`) asks before file edits and commands not allowed by your `agy` settings; shell commands your `agy` settings allow still run without asking. A Gemini chat on its own screen runs in `agy`'s own auto mode, which still asks before an irreversible command; its requests are answered on its screen only, while the card shows what it asks.

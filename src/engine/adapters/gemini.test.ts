@@ -1369,13 +1369,14 @@ describe('gemini adapter', () => {
       // What the app itself wrote is no sign of somebody else.
       expect([...(await adapter.openElsewhereIds!(acc, ['nolock-recent'], { ownUntil: new Map([['nolock-recent', Date.now()]]) }))]).toEqual([]);
 
-      // A look over all processes finds the conversation of that one, without agy's own list. Not of one that runs a prompt.
+      // A look over all processes finds the conversation of that one, without agy's own list. Of one that runs a prompt only when it is asked for.
       const proc = { pid: holder.pid!, ppid: 1, tty: 'ttys001', startedAt: (await processStart(holder.pid!))!, command: '/opt/bin/agy --model x' };
       const find = (command = proc.command) => adapter.openSessions!([acc], [{ ...proc, command }]);
       const open = { pid: holder.pid, sessionId: 'held-1', accountId: acc.id, cwd: fs.realpathSync(process.cwd()), where: 'terminal', headless: false };
       expect(await find()).toMatchObject([open]);
       expect(await find()).toMatchObject([open]);
       expect(await find('agy -r held-1 -p go')).toEqual([]);
+      expect(await adapter.openSessions!([acc], [{ ...proc, tty: null, command: 'agy -r held-1 -p go' }], () => true)).toMatchObject([{ ...open, where: 'other_app', headless: true }]);
       expect(await find('agy server')).toEqual([]);
       const [found] = await find();
       expect(await adapter.describeSession!(acc, { ...found!, sessionId: 'held-1' })).toMatchObject({ sessionId: 'held-1', title: 'held-1', openElsewhere: true });
