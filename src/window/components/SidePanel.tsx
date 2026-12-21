@@ -100,7 +100,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
   const { agentId } = props.agents;
   const a = model.account(c.accountId);
   const up = model.chat(c.parentId);
-  const k = model.kids(c.id).filter((x) => model.live(x));
+  const k = model.managed(c.id);
   const info = model.infoOf(c);
   const items = model.transcripts[c.id] ?? [];
   const scroll = useRef<HTMLDivElement>(null);
@@ -172,7 +172,7 @@ function ChatPanel(props: PanelProps & { c: Chat }) {
         </div>
         <p>
           {model.longStep(c) ?? model.label(c)}
-          {k.length ? `, manages ${k.length}` : up ? `, managed by ${up.name}` : ', on its own'}
+          {k.length ? `, manages ${k.length}` : up ? `, ${c.found || up.found ? 'started' : 'managed'} by ${up.name}` : ', on its own'}
           {c.isCoder ? ', answers for the code' : c.found ? '' : ', reads only'}
         </p>
       </header>

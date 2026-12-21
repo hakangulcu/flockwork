@@ -126,12 +126,16 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
   chat('found-1', 'Why is the build slow', projects[0]!, null, null, 'working', { found: 'terminal', openElsewhere: true, card: undefined });
   chat('found-2', 'Plan the week', found, null, null, 'working', { found: 'claude_app', openElsewhere: true, card: undefined, accountId: 'acc-personal', model: 'sonnet-5.5', step: { text: WAITS_FOR_USER, since: ago(4) } });
 
+  chat('found-6', 'Review the plan', projects[0]!, null, 'found-1', 'working', { found: 'command', openElsewhere: true, card: undefined });
+  send('found-1', 'found-6', 'ask', 'Review the plan', 2);
+
   const closed = { found: 'terminal', card: undefined } as const;
   chat('found-3', 'Rename the env vars', projects[0]!, null, null, 'idle', { ...closed, closedAt: ago(6) });
   // Off the map: only in the history.
   const left = [
     chat('found-4', 'Compare the two queues', projects[0]!, null, null, 'idle', { ...closed, closedAt: ago(180), leftAt: ago(150) }),
     chat('found-5', 'Try the new linter', { ...found, id: 'found-tools', repoPath: '/Users/demo/code/tools' }, null, null, 'idle', { ...closed, closedAt: ago(2_900), leftAt: ago(2_870) }),
+    ...[1, 2, 3].map((k) => chat(`found-run-${k}`, `Check part ${k}`, projects[0]!, null, 'found-1', 'idle', { found: 'command', card: undefined, closedAt: ago(100 * k), leftAt: ago(100 * k - 30) })),
   ];
   chats.splice(-left.length);
 

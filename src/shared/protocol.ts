@@ -364,7 +364,8 @@ export interface Chat {
   openElsewhere: boolean; // the same session runs outside the app right now: read only
   // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
-  found?: 'terminal' | 'claude_app' | 'other_app' | null;
+  // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
+  found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
   // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message

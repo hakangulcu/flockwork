@@ -785,3 +785,80 @@ it('adds a chat that only a command names under its caller, and says so when it 
   expect(chats()).toHaveLength(2);
   expect(messages()).toHaveLength(4);
 }, 20_000);
+
+it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
+  const dir = repo('code/app');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  session('s-a', dir, 'Alpha');
+  const alpha = await open('s-a', dir);
+  await start();
+  await h.waitFor(() => h.chat('Alpha'), 'the caller');
+  const b = fileOf('s-b', temp);
+  const first = await runs(alpha.pid, 'python3 ask.py "review"', 's-b', temp);
+  write(b, said(temp, 'q1', 'Review the plan'));
+  await h.waitFor(() => messages().length === 1, 'the ask');
+  const beta = h.engine.snapshot().chats.find((c) => c.sessionId === 's-b')!;
+  expect(beta.found).toBe('command');
+  await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.id === beta.id)!.openElsewhere, 'it runs');
+  await expect(h.cmd({ type: 'take_over_chat', chatId: beta.id })).rejects.toThrow(`runs now for "Alpha": wait until that run ends, or go on in a copy`);
+  write(b, answered('a1', 'It is fine'));
+  first.close();
+  await h.waitFor(() => messages().length === 2 && h.chat(beta.name).closedAt, 'the end of the run');
+
+  const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: beta.id });
+  expect(taken).toMatchObject({ chat: { found: null, parentId: h.chat('Alpha').id, projectId: h.chat('Alpha').projectId, cwd: temp, sessionId: 's-b' }, said: 'app is a project of yours now.' });
+  expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
+  await h.cmd({ type: 'restart_chat', chatId: beta.id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+
+  // The caller runs it again: the app's own CLI lets go of the session, and what the user writes waits for the end of the run.
+  const second = await runs(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
+  await h.waitFor(() => h.chat(beta.name).openElsewhere, 'the second run');
+  write(b, said(temp, 'q2', 'And the risks?'), answered('a2', 'None'));
+  await expect(h.cmd({ type: 'send', chatId: beta.id, text: 'mine' })).rejects.toThrow('read only until it is closed there');
+  second.close();
+  await h.waitFor(() => messages().length === 4 && !h.chat(beta.name).openElsewhere, 'its end');
+  expect(exchanged()).toEqual([['ask', 'Review the plan', 'answered'], ['answer', 'It is fine', ''], ['ask', 'And the risks?', 'answered'], ['answer', 'None', '']]);
+
+  // Its caller is only shown: it manages nothing and is told nothing.
+  h.scripts.set(beta.name, () => 'ok');
+  await h.cmd({ type: 'send', chatId: beta.id, text: 'mine' });
+  await h.waitFor(() => h.turns.some((t) => t.result === 'ok'), 'the turn');
+  expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Alpha').id && m.kind === 'note')).toEqual([]);
+  expect(h.chat(beta.name)).toMatchObject({ found: null, parentId: h.chat('Alpha').id });
+  expect(h.claude.started).toHaveLength(2); // the one that let go, and one for this turn
+
+  // In a copy while it runs: what the run answers is not said to the copy.
+  const third = await runs(alpha.pid, 'python3 ask.py "count"', 's-c', temp);
+  write(fileOf('s-c', temp), said(temp, 'q3', 'Count the tests'));
+  await h.waitFor(() => messages().length === 5 && h.chat('Count the tests').openElsewhere, 'the third run');
+  await h.cmd({ type: 'take_over_chat', chatId: h.chat('Count the tests').id, copy: true });
+  expect(h.chat('Count the tests')).toMatchObject({ found: null, parentId: h.chat('Alpha').id, openElsewhere: false });
+  await h.waitFor(() => messages()[4]!.status === 'failed', 'its ask');
+  expect(messages()[4]!.statusReason).toBe('The app stopped showing that chat before it answered.');
+  third.close();
+  fs.rmSync(temp, { recursive: true });
+}, 20_000);
+
+it('goes on from the history with a chat that a command started, in the project of its caller, which is gone from the map too', async () => {
+  const dir = repo('code/app');
+  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  session('s-a', dir, 'Alpha');
+  const alpha = await open('s-a', dir);
+  await start();
+  await h.waitFor(() => h.chat('Alpha'), 'the caller');
+  const run = await runs(alpha.pid, 'python3 ask.py', 's-b', temp);
+  write(fileOf('s-b', temp), said(temp, 'q1', 'Review the plan'), answered('a1', 'Fine'));
+  await h.waitFor(() => h.chat('Review the plan')?.openElsewhere, 'the run');
+  const { id } = h.chat('Review the plan');
+  run.close();
+  alpha.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt) && messages().length === 2, 'all closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !h.engine.snapshot().projects.length, 'off the map');
+
+  expect(await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id })).toMatchObject({ chat: { id, found: null, parentId: null, cwd: temp }, said: 'app is a project of yours now.' });
+  expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
+  expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
+  fs.rmSync(temp, { recursive: true });
+}, 20_000);

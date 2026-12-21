@@ -51,6 +51,8 @@ When a chat on the map runs `agy -p` or `claude -p` in a command, also through s
 - **The same conversation again**: it stays under the first chat that called it. A call from another chat is a message from that chat.
 - **How the app knows**: from the processes above the CLI. When it did not see the process, the session id in the command or in its output says it. Where the command may only have named that chat, the chat and its messages say **Probably started by**. A run that ended before the app saw it, and whose id stands nowhere, does not show.
 - **Only a view**, like every [chat that is open on this Mac](interface.md#chats-that-are-open-on-this-mac): the same switch, the same 30 minutes, and what you remove does not come back. Other chats do not see it. With **Keep separate** between the two accounts it does not show.
+- **Continue here** works for it as for [any such chat](interface.md#chats-that-are-open-on-this-mac). There is no window to close: while it runs, the app waits until that run ends, or makes a copy (Claude only). It goes on in the project of the chat that started it, also when it ran in a temporary folder, which it keeps as its folder and which never becomes a project. It stays under that chat while that one is on the map. A chat that is only shown manages nothing, so it hears nothing of what you write.
+- **When a command runs it again after that**, the app ends its own idle CLI, shows the run read only, and goes on with what waits once the run is over. A turn of the app that already runs goes on, and the app cannot stop the command from writing meanwhile. This is the same for every chat of the app.
 
 ## Permissions
 
