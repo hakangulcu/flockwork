@@ -1667,12 +1667,12 @@ export class Engine {
     await setupsStopped;
   }
 
-  // The promise's value, or undefined when it takes longer than stopTimeoutMs.
-  private within<T>(promise: Promise<T>): Promise<T | undefined> {
+  // The promise's value, or undefined when it takes longer than `ms`.
+  private within<T>(promise: Promise<T>, ms = this.stopTimeoutMs): Promise<T | undefined> {
     let timer: NodeJS.Timeout | undefined;
     return Promise.race([
       promise,
-      new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), this.stopTimeoutMs))),
+      new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms))),
     ]).finally(() => clearTimeout(timer));
   }
 
@@ -2536,7 +2536,7 @@ export class Engine {
           r.heldHandover = held;
           this.saveChat(chat);
           r.turnEnded?.();
-          void this.handoverAfterCut(chat, held);
+          void this.handoverAfterCut(chat, held).catch((err: unknown) => this.handoverBroke(chat, held, err));
           return;
         }
         this.releaseLocalSlot(chat.id, chat.accountId);
@@ -2799,7 +2799,7 @@ export class Engine {
       r.heldHandover = held;
       this.saveChat(chat);
       r.turnEnded?.();
-      void this.handoverAfterCut(chat, held);
+      void this.handoverAfterCut(chat, held).catch((err: unknown) => this.handoverBroke(chat, held, err));
       return;
     }
     r.inTurn = false;
@@ -4056,7 +4056,11 @@ export class Engine {
         const l = this.limits.get(a.id);
         return !l || this.now() - Date.parse(l.updatedAt) > staleMs;
       });
-    if (toRefresh.length) await Promise.all(toRefresh.map((a) => this.refreshLimits(a)));
+    if (toRefresh.length) {
+      // Messages wait for this: a reading that fails or never comes leaves what is known.
+      const read = Promise.all(toRefresh.map((a) => this.refreshLimits(a)));
+      await this.within(read, this.limitsPoll.timeoutMs + this.stopTimeoutMs).catch((err: unknown) => this.log(`reading limits before a move failed: ${appError(err)}`));
+    }
     if (this.closing || this.chats.get(chat.id) !== chat) return null;
     return this.pickAccount(chat, r.triedAccounts, limitModel);
   }
@@ -4089,6 +4093,14 @@ export class Engine {
     limitModel: string | null = null,
   ): string {
     const reset = this.nextReset(chat, limitModel) ?? fallbackReset;
+    const body = this.noRoomText(chat, r, reset, limitModel);
+    r.limitNamed = fallbackReset && Date.parse(fallbackReset) > this.now() ? Date.parse(fallbackReset) : null;
+    this.setLimit(chat, r, reset, cut, body, limitModel, this.nextTry(chat, r, reset, limitModel));
+    if (this.notBefore(r) > this.now() || !r.limitNamed) r.limitTold = true;
+    return body;
+  }
+
+  private noRoomText(chat: Chat, r: Runtime, reset: string | null, limitModel: string | null): string {
     const clock = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     const when = reset ? clock(Date.parse(reset)) : null;
     const account = this.accounts.get(chat.accountId)?.name ?? 'Its account';
@@ -4099,9 +4111,6 @@ export class Engine {
     } else if (limitModel) {
       body = `No allowed account has room for ${modelLimitLabel(limitModel)} (${account} resets${when ? ` ${when}` : ' at an unknown time'}). Switch to another model on ${account} to continue.`;
     }
-    r.limitNamed = fallbackReset && Date.parse(fallbackReset) > this.now() ? Date.parse(fallbackReset) : null;
-    this.setLimit(chat, r, reset, cut, body, limitModel, this.nextTry(chat, r, reset, limitModel));
-    if (this.notBefore(r) > this.now() || !r.limitNamed) r.limitTold = true;
     return body;
   }
 
@@ -4263,6 +4272,19 @@ export class Engine {
     else this.ensureProcess(chat);
   }
 
+  // The handover itself failed: the chat waits at its limit, and all who wait on it, or for the move, hear why.
+  private handoverBroke(chat: Chat, held: HeldTurn, err: unknown): void {
+    this.log(`moving ${this.who(chat.id, chat)} after its limit failed: ${appError(err)}`);
+    const r = this.runtime(chat.id);
+    if (this.closing || r.heldHandover !== held) return;
+    const reason = `"${chat.name}" could not move to another account: ${err instanceof Error ? err.message : String(err)}`;
+    try {
+      this.setLimit(chat, r, held.resetsAt, held.cut, reason, held.model);
+    } finally {
+      this.failPending(chat.id, reason);
+    }
+  }
+
   private whoHitLimit(model: string | null, accountName: string): string {
     return model ? `${modelLimitLabel(model)} on ${accountName}` : `Your previous account (${accountName})`;
   }
@@ -4307,7 +4329,8 @@ export class Engine {
 
   // The one place that says whether a chat can take a message now: null, or why not. A message to a chat that is moving
   // waits here for the outcome, and one to a chat at its limit moves it first where the rules allow. by: the chat that
-  // writes; null is the user, whose word also means: try again.
+  // writes; null is the user, whose word also means: try again. A stopped chat that they may write to moves first too, but
+  // not to go on with what was stopped; if a chat's message is refused, it stays stopped.
   private async whyNot(chat: Chat, by: Chat | null): Promise<string | null> {
     const r = this.runtime(chat.id);
     const { state, stoppedAt } = chat;
@@ -4323,17 +4346,22 @@ export class Engine {
     let why = await this.moveEnds(chat);
     if (!why && !gone()) {
       const wasAtLimit = chat.state === 'account_limit';
+      const wasStopped = chat.state === 'stopped';
       const { cutWaits } = r;
       if (!by) this.freshTry(r);
       if (waits) r.cutWaits = cutWaits; // the cut turn that has just moved still goes on first
       const block = this.chatLimitBlock(chat);
-      const told = () => (by ? chat.state === 'stopped' || !!this.limitText(chat) : wasAtLimit);
+      const told = () => (by ? !!this.limitText(chat) : wasAtLimit);
       if (block.blocked && !this.atWork(r) && !r.interrupting) {
         if (this.handoverEnabled(chat)) {
-          const moved = await (by ? this.moveForMessage(chat) : this.tryLazyHandover(chat));
+          const moved = await (by && !wasStopped ? this.moveForMessage(chat) : this.tryLazyHandover(chat, false, wasStopped));
           const still = moved || gone() ? null : this.chatLimitBlock(chat);
-          if (still?.blocked && !told()) why = this.stopAtNoLimit(chat, r, false, still.resetsAt, still.model);
-        } else if (by && block.model && !told()) {
+          if (still?.blocked && !told()) {
+            why = by && wasStopped
+              ? this.noRoomText(chat, r, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
+              : this.stopAtNoLimit(chat, r, false, still.resetsAt, still.model);
+          }
+        } else if (by && block.model && !wasStopped && !told()) {
           this.setLimit(chat, r, block.resetsAt, false, undefined, block.model);
         }
       }
@@ -4345,13 +4373,13 @@ export class Engine {
   }
 
   // Moves an idle chat off a full/blocked account or model lazily right before starting new work.
-  // One at a time: who comes while one is under way gets its outcome.
-  private tryLazyHandover(chat: Chat, quiet = false): Promise<boolean> {
+  // One at a time: who comes while one is under way gets its outcome. stopped: also a stopped chat, for a message to it.
+  private tryLazyHandover(chat: Chat, quiet = false, stopped = false): Promise<boolean> {
     const r = this.runtime(chat.id);
     if (r.lazyMove) return r.lazyMove;
     this.limitText(chat); // a limit whose time has passed may let it go on by itself first
     if (r.lazyMove) return r.lazyMove;
-    const move = this.moveLazily(chat, quiet).finally(() => {
+    const move = this.moveLazily(chat, quiet, stopped).finally(() => {
       if (r.lazyMove === move) r.lazyMove = null;
     });
     return (r.lazyMove = move);
@@ -4369,8 +4397,10 @@ export class Engine {
     return moved;
   }
 
-  private async moveLazily(chat: Chat, quiet: boolean): Promise<boolean> {
-    if (this.closing || this.chats.get(chat.id) !== chat || this.doneText(chat) || chat.state === 'stopped' || chat.openElsewhere || this.heldByMerge(chat) || this.moving.has(chat.id)) {
+  private async moveLazily(chat: Chat, quiet: boolean, stopped: boolean): Promise<boolean> {
+    const { stoppedAt } = chat;
+    const isStopped = () => (stopped ? chat.stoppedAt !== stoppedAt : chat.state === 'stopped' || this.runtime(chat.id).stopping);
+    if (this.closing || this.chats.get(chat.id) !== chat || this.doneText(chat) || (!stopped && chat.state === 'stopped') || chat.openElsewhere || this.heldByMerge(chat) || this.moving.has(chat.id)) {
       return false;
     }
     if (!this.handoverEnabled(chat)) return false;
@@ -4381,10 +4411,12 @@ export class Engine {
     r.triedAccounts.add(chat.accountId);
     for (;;) {
       const from = chat.accountId;
-      const target = await this.pickNextAccount(chat, r, block.model);
+      const target = await this.pickNextAccount(chat, r, block.model).catch((err: unknown) => {
+        this.log(`looking for an account for ${this.who(chat.id, chat)} failed: ${appError(err)}`);
+        return null;
+      });
       if (!target || chat.accountId !== from) return false; // or it has moved meanwhile
-      const live = this.chats.get(chat.id);
-      if (this.closing || live !== chat || live.state === 'stopped' || r.stopping || this.doneText(chat) || this.heldByMerge(chat)) return false;
+      if (this.closing || this.chats.get(chat.id) !== chat || isStopped() || this.doneText(chat) || this.heldByMerge(chat)) return false;
       try {
         await this.moveChatAccount(chat, target, { why: 'limit', start: false, limitModel: block.model, quiet });
         const current = this.accounts.get(chat.accountId);
@@ -7637,6 +7669,7 @@ export class Engine {
     const r = this.runtime(chat.id);
     r.stopping = true;
     r.hitLimit = null;
+    r.lazyMove = null; // it does not move any more: a later message begins its own
     r.moveAfterMerge = false;
     this.releaseLocalSlot(chat.id, chat.accountId);
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
