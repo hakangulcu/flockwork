@@ -11,7 +11,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { RepoEntry, TakenOver, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -560,6 +560,34 @@ it('goes on here with a chat that left the map, in the repository it was in, and
   expect((await lines('Fix the login')).slice(0, 2)).toEqual(['Fix the login', 'Done.']);
 });
 
+it('keeps the order that was cut in the terminal apart from the one the user gives here, in the trail of each, also while the chat is off the map', async () => {
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  const cli = await open('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  const { id } = h.chat('Fix the login');
+  write(fileOf('s-1', dir), said(dir, 'n1', 'And the tests'), { type: 'assistant', uuid: 'n2', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } }, result('t1', '9 passed'));
+  await until(async () => (await lines('Fix the login')).includes('9 passed'), 'its work there');
+  cli.close(); // in the middle of the turn
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  const trail = (seq?: number) => h.cmd<Trail>({ type: 'get_trail', of: { chatId: id, seq } });
+  const cut = { live: false, steps: [{ text: 'And the tests', state: 'stopped', fromFile: true }, { text: 'npm test' }] };
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  expect(await trail()).toMatchObject(cut);
+
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  h.scripts.set('Fix the login', () => 'Pushed');
+  await h.cmd({ type: 'send', chatId: id, text: 'Now push it' });
+  await h.waitFor(() => h.turns.some((t) => t.result === 'Pushed') && h.chat('Fix the login').state !== 'working', 'the turn here');
+  const { steps } = await trail();
+  expect(steps).toMatchObject([{ kind: 'order', text: 'Now push it', state: 'done' }]);
+  expect(steps[0]!.fromFile).toBeUndefined();
+  const before = steps[0]!.rows!.ranges[0]![0] - 1;
+  expect(await trail(before)).toMatchObject(cut);
+});
+
 it('keeps a repository below a project without git apart from it, on the map and from the history, and brings that project back', async () => {
   const other = repo('code/other');
   const third = repo('code/third');
@@ -1007,6 +1035,7 @@ it('goes on here with a chat that a command started: under its caller, never as 
   await h.cmd({ type: 'restart_chat', chatId: beta.id });
   await h.waitFor(() => h.claude.started.length, 'its CLI');
 
+  clock += MINUTE; // the lines of its file have the real time
   // The caller runs it again: the app's own CLI lets go of the session, and what the user writes waits for the end of the run.
   const second = await startedBy(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
   await h.waitFor(() => h.chat(beta.name).openElsewhere, 'the second run');
@@ -1023,6 +1052,15 @@ it('goes on here with a chat that a command started: under its caller, never as 
   expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Alpha').id && m.kind === 'note')).toEqual([]);
   expect(h.chat(beta.name)).toMatchObject({ found: null, parentId: h.chat('Alpha').id });
   expect(h.claude.started).toHaveLength(2); // the one that let go, and one for this turn
+  // Each run belongs to the trail of its caller, and what the user asks here is an order of its own.
+  const trail = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: beta.id } });
+  expect(trail.steps).toMatchObject([{ kind: 'order', text: 'mine', state: 'done' }]);
+  expect(trail.steps[0]!.fromFile).toBeUndefined();
+  for (const m of messages().filter((x) => x.kind === 'ask')) {
+    const run = await h.cmd<Trail>({ type: 'get_trail', of: { messageId: m.id } });
+    expect(run.steps.filter((s) => s.chatId === beta.id)).toMatchObject([{ kind: 'started', text: 'Review the plan', state: 'done', fromFile: true }, { kind: 'started', text: 'And the risks?', state: 'done', fromFile: true }]);
+    expect(run.at).toBe(`m:${m.id}`);
+  }
 
   // In a copy while it runs: what the run answers is not said to the copy.
   const third = await startedBy(alpha.pid, 'python3 ask.py "count"', 's-c', temp);
@@ -1032,6 +1070,7 @@ it('goes on here with a chat that a command started: under its caller, never as 
   expect(h.chat('Count the tests')).toMatchObject({ found: null, parentId: h.chat('Alpha').id, openElsewhere: false });
   await h.waitFor(() => messages()[4]!.status === 'failed', 'its ask');
   expect(messages()[4]!.statusReason).toBe('The app stopped showing that chat before it answered.');
+  expect((await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Count the tests').id } })).steps.at(-1)).toMatchObject({ kind: 'started', text: 'Count the tests', state: 'failed', fromFile: true, notes: expect.arrayContaining(['The app stopped showing that chat before it answered.']) });
   third.close();
   fs.rmSync(temp, { recursive: true });
 }, 20_000);

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Chat, Effort, RuleSet, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Chat, Effort, RuleSet, Trail, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot, encodeClaudeFolder, findTranscript } from '../../src/engine/adapters/claude-common.js';
 import { readClaudeTranscript } from '../../src/engine/adapters/claude-history.js';
@@ -2994,6 +2994,12 @@ describe('moving a chat to another account', () => {
     const contPrompt = h.turns.at(-1)!.prompt;
     expect(contPrompt).toContain('Continue from where you left off without repeating work you already finished');
     expect(contPrompt).not.toContain('\n\noriginal mid-turn job');
+    // Its trail is one order, with the move in it.
+    await h.waitFor(() => h.chat('B').state !== 'working', 'B done');
+    expect((await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('B').id } })).steps).toMatchObject([
+      { kind: 'order', text: 'original mid-turn job', state: 'done' },
+      { kind: 'note', text: expect.stringContaining('Moved from Gemini to Claude Personal'), tags: expect.arrayContaining(['decision']) },
+    ]);
 
     // Anti-bounce: when Personal ALSO rejects, all 3 accounts are now blocked/tried -> stops cleanly with "No allowed account has limit left." and never loops!
     const turnsBefore = h.turns.length;

@@ -55,8 +55,9 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 **What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on its card (for its last order; point at the card to see the button) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
 
 - **Left, a tree**: who worked on the order, what each was asked, its state, how long it took, and its tokens if known. Agents, chats that were asked, and chats that a command started are branches. What was only read is counted ("12 files read"). Filters show only decisions, changes or problems. The arrow keys move and fold.
-- **Right, the chosen step in full**: the order, the files changed, the commands with their output, what was read, and the answer. **Open the chat here** shows it at that place, and `Esc` returns to the trail.
+- **Right, the chosen step in full**: the order, the files changed, the commands with their output, what was read, and the answer. **Open the chat here** shows it at that place, and `Esc` returns to the trail. A chat that is off the map because it was closed is in History, and the button leads there.
 - While the order runs, the trail grows, and a line at the left marks what works now.
+- A chat keeps one trail per order when it moves to another account, and when you continue it here: what it did in its terminal, also an order that was cut there, stays apart from what you ask here.
 - It says what the app cannot know: a part that was read from a session file, lines that are no longer there, a chat that was "probably started by" another. Files that a command changed are not listed as changes, because only edit tools report them. Gemini chats without a screen do not report their subagents, so those are missing.
 - Only you see it. No chat can ask for a trail.
 

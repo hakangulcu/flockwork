@@ -202,16 +202,19 @@ class Builder {
         continue;
       }
       if (mark.item.type !== 'user_text') continue;
-      if (found && this.over(this.src.rows(chatId, found.seq - BACK, found.seq - 1, BACK))) return found;
+      if (found && this.over(this.src.rows(chatId, found.seq - BACK, found.seq - 1, BACK), found)) return found;
       if (!found || mark.item.from === 'user' || (found.item.type === 'user_text' && found.item.from !== 'user')) found = mark;
     }
     // Of a long turn outside the app only the last lines were read: then the order itself is missing.
     return found ?? this.src.rows(chatId, 1, seq, 1)[0] ?? null;
   }
 
-  // Was the turn over behind these lines? Outside the app no line says it: then its last word does.
-  private over(rows: readonly TranscriptEvent[]): boolean {
+  // Was the turn over behind these lines, before the next one? Outside the app no line says it: then its last word does. A
+  // turn that was cut there ends where the chat goes on in the app.
+  private over(rows: readonly TranscriptEvent[], next?: TranscriptEvent): boolean {
     const last = lastOwn(rows);
+    const until = next && this.src.chat(next.chatId)?.outsideUntil;
+    if (last && until && last.at < until && next.at >= until) return true;
     return !!last && ['assistant_text', 'turn_end', 'note', 'error'].includes(last.item.type);
   }
 
@@ -363,7 +366,7 @@ class Builder {
       const page = this.src.rows(chatId, at, Infinity, PAGE);
       for (const e of page) {
         const { item } = e;
-        if (item.type === 'user_text' && e.seq > start.seq && (!w.open || this.over(w.rows.slice(-BACK))) && !this.goesOn(item, mine(), order)) {
+        if (item.type === 'user_text' && e.seq > start.seq && (!w.open || this.over(w.rows.slice(-BACK), e)) && !this.goesOn(item, mine(), order)) {
           next = e.seq;
           break walk;
         }
@@ -445,11 +448,12 @@ class Builder {
     const chat = this.src.chat(step.chatId);
     const w = this.follow(start, order, answer?.at ?? null);
     this.seen.push({ chatId: step.chatId, ranges: w.ranges });
-    const busy = w.reached && !answer && chat && !chat.removedAt ? BUSY[chat.state] : undefined;
     const turn = lastOwn(w.rows);
+    const inApp = !!turn && !!chat?.outsideUntil && !chat.found && !chat.openElsewhere && turn.at < chat.outsideUntil; // it goes on here, not this order
+    const busy = w.reached && !answer && chat && !chat.removedAt && !inApp ? BUSY[chat.state] : undefined;
     // An error ends a turn, and its end comes behind it.
     const last = turn?.item.type === 'turn_end' && w.rows[w.rows.indexOf(turn) - 1]?.item.type === 'error' ? w.rows[w.rows.indexOf(turn) - 1] : turn;
-    const end = w.times.reduce((max, [, b]) => (b > max ? b : max), start.at);
+    const end = w.rows.reduce((max, e) => (e.at > max && (e.item.type !== 'note' || CUT.test(e.item.text)) ? e.at : max), start.at); // a move or a copy may come days behind it
     step.at = start.at;
     step.rows = { chatId: step.chatId, ranges: w.ranges, ...(order ? { messageId: order.id } : {}) };
     step.state =
@@ -457,11 +461,12 @@ class Builder {
     step.ms = busy ? null : Math.max(0, ms(answer?.at ?? end) - ms(start.at));
     if (busy && chat?.step?.text) step.now = chat.step.text;
     if (w.tokens) step.tokens = w.tokens;
-    if (chat && (chat.found || chat.openElsewhere || start.at < chat.createdAt)) step.fromFile = true;
+    // Only a turn that the app ran has an end of its own.
+    if (chat && !w.rows.some((e) => e.item.type === 'turn_end') && (chat.found || chat.openElsewhere || start.at < (chat.outsideUntil ?? chat.createdAt))) step.fromFile = true;
     if (step.state === 'failed') tag(step, 'problem');
     if (step.state === 'stopped') note(step, 'The app did not see it end.');
     const { calls, agents } = this.digest(step, w, busy !== undefined, chat);
-        const sent = depth >= MAX_DEPTH ? [] : this.src.sentBy(step.chatId, start.at, null, MAX_SENT).filter((m) => w.times.some(([a, b], i) => m.at >= a && (m.at <= b || (w.reached && i === w.times.length - 1))));
+    const sent = depth >= MAX_DEPTH ? [] : this.src.sentBy(step.chatId, start.at, null, MAX_SENT).filter((m) => w.times.some(([a, b], i) => m.at >= a && (m.at <= b || (w.reached && i === w.times.length - 1))));
     for (const m of sent) this.sent(m, step, calls, agents, depth);
     for (const c of calls) if (c.kind === 'message' && !c.told && c.end && !c.end.ok) this.leaf(c, 'refused', describeTool(c.name, c.input), { state: 'failed', tags: ['decision', 'problem'], notes: [line(c.end.text)] });
     this.leaves(calls, busy !== undefined, step.chatId); // the ones that no other step tells of

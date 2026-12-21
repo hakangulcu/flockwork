@@ -21,7 +21,7 @@ const OVER = 400;
 const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had an order has a step without a time
 const AGAIN_MS = 1_000; // the least time between two looks while the order goes on
 
-export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onOpenChat(id: Id, seq: number, at: string): void }) {
+export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void }) {
   const { model, conn, of, onBack } = props;
   const [trail, setTrail] = useState<Trail | null>(null);
   const [error, setError] = useState('');
@@ -258,7 +258,7 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
 
 /* ---------- the chosen step ---------- */
 
-function Detail({ model, conn, run, of, trail, step, now, onOpenChat }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onOpenChat(id: Id, seq: number, at: string): void }) {
+function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void }) {
   const [got, setGot] = useState<TrailDetail | null>(null);
   const [error, setError] = useState('');
   const rows = JSON.stringify(step.rows); // changes when it grows
@@ -278,6 +278,7 @@ function Detail({ model, conn, run, of, trail, step, now, onOpenChat }: { model:
   // Steps without lines of their own (a chat that was opened) stand in the lines of the one above.
   const place = seq !== undefined ? { chatId: step.rows!.chatId, seq } : up?.rows?.ranges[0] && step.rows ? { chatId: up.rows.chatId, seq: up.rows.ranges[0][0] } : null;
   const target = place && model.chat(place.chatId);
+  const left = place && !target ? model.leftChat(place.chatId) : undefined;
   const cwd = model.named(step.rows?.chatId)?.cwd;
   const live = step.state === 'working' || step.state === 'waiting';
   const drawn = useMemo(() => buildRows(got?.events ?? [], live), [got, live]);
@@ -317,7 +318,12 @@ function Detail({ model, conn, run, of, trail, step, now, onOpenChat }: { model:
             </>
           )}
         </h3>
-        {place && (
+        {left && (
+          <button className="mini" title={`${left.name} was closed and is off the map. History can go on with it here.`} onClick={onHistory}>
+            Find it in History
+          </button>
+        )}
+        {place && !left && (
           <button className="mini" disabled={!target} title={target ? `Open ${target.name} at this place` : 'This chat is not in the app any more: Import can bring it back.'} onClick={() => onOpenChat(place.chatId, place.seq, step.id)}>
             {target ? 'Open the chat here' : 'The chat was removed'}
           </button>

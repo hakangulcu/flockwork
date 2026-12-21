@@ -522,6 +522,7 @@ export class OutsideFollower {
     if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
     this.atRest(chat);
     chat.openElsewhere = false;
+    chat.outsideUntil = new Date(this.deps.now()).toISOString();
     chat.step = null;
     chat.quietSince = null;
     this.deps.freed(chat);

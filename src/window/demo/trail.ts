@@ -155,6 +155,6 @@ export function refundStory(lead: Chat, now: number): Story {
     [more(call('c11', 'Edit', { file_path: `${where}/src/jobs/late-returns.ts` }))],
     [more(back('c11', '', true, [diff(`${where}/src/jobs/late-returns.ts`, 19, '-    log(error);', '+    await report(order, error);')]))],
   ];
-  const gem: Chat = { ...lead, id: GEM, name: 'Second opinion', accountId: 'acc-gemini', parentId: LEAD, model: 'gemini-4-neon', effort: null, sessionId: `demo-${GEM}`, state: 'idle', waitingFor: null, step: null, found: 'terminal', closedAt: new Date(now - 30 * MIN).toISOString(), agents: undefined, unread: false };
+  const gem: Chat = { ...lead, id: GEM, name: 'Second opinion', accountId: 'acc-gemini', parentId: LEAD, model: 'gemini-4-neon', effort: null, sessionId: `demo-${GEM}`, state: 'idle', waitingFor: null, step: null, found: 'command', closedAt: new Date(now - 30 * MIN).toISOString(), agents: undefined, unread: false };
   return { chats: [gem], messages, transcripts, live };
 }

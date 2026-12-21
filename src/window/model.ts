@@ -522,6 +522,10 @@ export class Model {
     }
     return [...groups.values()].sort((a, b) => Number(b.key === view) - Number(a.key === view));
   }
+  // A found chat that is off the map, and in the history.
+  leftChat(id: Id): Chat | undefined {
+    return this.app.removedChats.find((c) => c.id === id && !!c.found && !c.removedAt && !this.hidden.has(id));
+  }
   // Where a found chat is open, or was. A command has no window: the chat it ran for says more.
   whereFound(c: Chat): string {
     if (c.found === 'command') {

@@ -755,7 +755,9 @@ export class Engine {
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries, model) => {
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
-          if (this.windowFromOthers(chat) || other) this.saveChat(chat);
+          const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
+          if (between) chat.outsideUntil = this.iso();
+          if (this.windowFromOthers(chat) || other || between) this.saveChat(chat);
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
         },
@@ -9427,6 +9429,7 @@ export class Engine {
         }
         chat.card = card;
         if (prev.found) Object.assign(chat, { model: resolved.model, effort: resolved.effort });
+        if (prev.found || fresh.length) chat.outsideUntil = this.iso();
         if (willCode && task) {
           chat.isCoder = true;
           task.coderChatId = chat.id;

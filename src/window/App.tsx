@@ -1028,7 +1028,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNewChatIn={newChatIn}
           onOpenGuide={() => setGuideOpen(true)}
         />
-        {trailOf && <TrailView model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={() => setTrail(null)} onOpenChat={openFromTrail} />}
+        {trailOf && <TrailView model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={() => setTrail(null)} onHistory={openHistory} onOpenChat={openFromTrail} />}
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo === null && lastRun && (
