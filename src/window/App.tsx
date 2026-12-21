@@ -25,6 +25,13 @@ import { forget, useSession } from './state/session';
 import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 
+interface OpenTrail {
+  of: TrailOf;
+  here: string;
+  at?: string; // the step that was chosen in it
+  from?: OpenTrail; // the one that led to it: closing goes back there
+}
+
 interface Toast {
   id: number;
   text: string;
@@ -95,9 +102,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   openChatRef.current = openChat;
   // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
   const here = [view, sel, panel, full].join(' ');
-  const [trail, setTrail] = useState<{ of: TrailOf; here: string; at?: string } | null>(null); // at: the step that was chosen in it
+  const [trail, setTrail] = useState<OpenTrail | null>(null);
   const [place, setPlace] = useState<{ chatId: Id; seq: number; back: () => void } | null>(null); // a chat opened from it
   const trailOf = trail?.here === here ? trail.of : null;
+  const closeTrail = () => setTrail((t) => t?.from ?? null);
   const openTrail = useCallback((of: TrailOf) => leaveRules(() => setTrail({ of, here }), 'open what happened'), [here, leaveRules]);
   useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
@@ -442,7 +450,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         setPanel(panel);
         setFull(full);
         setPlace(null);
-        setTrail({ of, here, at });
+        setTrail({ ...trail!, at });
       },
     });
   };
@@ -457,7 +465,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (dialog || paletteOpen) return;
-        if (trailOf) setTrail(null);
+        if (trailOf) closeTrail();
         else if (fullChat) leaveFull(); // back to the map, the same chat still selected, or to the trail
         else if (sel || panel) shutAll();
         return;
@@ -1028,7 +1036,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNewChatIn={newChatIn}
           onOpenGuide={() => setGuideOpen(true)}
         />
-        {trailOf && <TrailView model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={() => setTrail(null)} onHistory={openHistory} onOpenChat={openFromTrail} />}
+        {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(messageId, at) => setTrail({ of: { messageId, only: true }, here, from: { ...trail!, at } })} />}
       </div>
       <StatusBar model={model} status={status} engineNote={engineNote} onSetup={openSetup} />
       {demo === null && lastRun && (

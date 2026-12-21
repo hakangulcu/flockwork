@@ -20,8 +20,9 @@ const ROW = 28; // px, as in trail.css
 const OVER = 400;
 const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had an order has a step without a time
 const AGAIN_MS = 1_000; // the least time between two looks while the order goes on
+const FULL_MS = 3_000; // and between two looks at the chosen step in full
 
-export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void }) {
+export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(messageId: Id, at: string): void }) {
   const { model, conn, of, onBack } = props;
   const [trail, setTrail] = useState<Trail | null>(null);
   const [error, setError] = useState('');
@@ -47,7 +48,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
           if (gone) return;
           const next = data as Trail;
           chats.current = new Set(next.steps.map((s) => s.chatId));
-          const opens = opensAt(next);
+          const opens = opensAt(next, props.at);
           // A step keeps the fold it came with, or was given: nothing folds by itself when somebody is done.
           setFolds((was) => new Map(next.steps.map((s) => [s.id, was.get(s.id) ?? opens(s)])));
           setTrail(next);
@@ -78,7 +79,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
       off();
       document.removeEventListener('visibilitychange', seen);
     };
-  }, [conn, of]);
+  }, [conn, of, props.at]);
 
   // What lies beneath takes no key and no click meanwhile, and has the focus again after.
   useEffect(() => {
@@ -258,19 +259,29 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
 
 /* ---------- the chosen step ---------- */
 
-function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void }) {
+function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat, onFrom }: { model: Model; conn: Connection; run: Run; of: TrailOf; trail: Trail; step: TrailStep; now: number; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(messageId: Id, at: string): void }) {
   const [got, setGot] = useState<TrailDetail | null>(null);
   const [error, setError] = useState('');
+  const [whole, setWhole] = useState(false); // the user wants its long texts too
   const rows = JSON.stringify(step.rows); // changes when it grows
+  const last = useRef(0);
+  const growing = step.state === 'working';
   useEffect(() => {
     if (!rows) return;
     let gone = false;
-    conn.send({ type: 'get_trail', of, rows: JSON.parse(rows) }).then(
-      (d) => !gone && setGot(d as TrailDetail),
-      (e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)),
-    );
-    return () => void (gone = true);
-  }, [conn, of, rows, step.state]);
+    const load = () => {
+      last.current = Date.now();
+      conn.send({ type: 'get_trail', of, rows: JSON.parse(rows), ...(whole ? { whole } : {}) }).then(
+        (d) => !gone && setGot(d as TrailDetail),
+        (e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)),
+      );
+    };
+    const timer = setTimeout(load, growing ? Math.max(0, last.current + FULL_MS - Date.now()) : 0);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [conn, of, rows, growing, whole]);
 
   const part = isPart(step);
   const up = trail.steps.find((s) => s.id === step.parentId);
@@ -328,6 +339,11 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat 
             {target ? 'Open the chat here' : 'The chat was removed'}
           </button>
         )}
+        {step.more && step.parentId && step.id.startsWith('m:') && (
+          <button className="mini" title="A trail of its own that begins at this step" onClick={() => onFrom(step.id.slice(2), step.id)}>
+            Show what it did
+          </button>
+        )}
         <p>{facts.join(' · ')}</p>
         {step.fromFile && <p>Read from its session file: this ran outside the app.</p>}
         {step.why && <p>Why this chat: {step.why}</p>}
@@ -367,6 +383,18 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat 
             </Section>
           )}
           {did.reads.length > 0 && <Reads reads={did.reads.map((r) => ({ ...r, text: shortPath(inFolder(r.text, cwd)) }))} all={!part} />}
+          {got.cut && (
+            <p className="note">
+              Long texts are cut here.{' '}
+              {whole ? (
+                'Open the chat to see them whole.'
+              ) : (
+                <button className="more" onClick={() => setWhole(true)}>
+                  Show all
+                </button>
+              )}
+            </p>
+          )}
           {got.hidden > 0 && <p className="note">{got.hidden.toLocaleString()} later lines are left out here. Open the chat to see them.</p>}
           {nobody && !step.notes?.length && <p className="note">It used no tools for this.</p>}
           {part && (

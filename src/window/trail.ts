@@ -24,11 +24,11 @@ export interface TrailLine {
 // Somebody who worked on the order, not a step of theirs.
 export const isPart = (s: TrailStep): boolean => ['order', 'agent', 'ask', 'tell', 'started'].includes(s.kind);
 
-// Which steps show their own at first: down to the one asked for, and whoever is at work.
-export function opensAt(trail: Trail): (s: TrailStep) => boolean {
+// Which steps show their own at first: down to `at`, the one asked for, and whoever is at work.
+export function opensAt(trail: Trail, at: string | null = trail.at): (s: TrailStep) => boolean {
   const path = new Set<string | null>();
   const byId = new Map(trail.steps.map((s) => [s.id, s]));
-  for (let id: string | null = trail.at; id && !path.has(id); id = byId.get(id)?.parentId ?? null) path.add(id);
+  for (let id: string | null = at; id && !path.has(id); id = byId.get(id)?.parentId ?? null) path.add(id);
   return (s) => trail.steps.length <= ALL_OPEN || !s.parentId || path.has(s.id) || s.state === 'working' || s.state === 'waiting';
 }
 
@@ -64,7 +64,7 @@ export function verbOf(s: TrailStep): string {
   return VERB[s.kind] ?? '';
 }
 
-export const STATE_WORDS: Record<TrailStep['state'], string> = { queued: 'Not read yet', working: 'Working', waiting: 'Waiting', done: 'Finished', failed: 'Failed', stopped: 'No end seen' };
+export const STATE_WORDS: Record<TrailStep['state'], string> = { queued: 'Not read yet', working: 'Working', waiting: 'Waiting', done: 'Finished', failed: 'Failed', stopped: 'Not finished' };
 // The dot of a step, as chats have them.
 export const STATE_DOT: Record<TrailStep['state'], string> = { queued: 'starting', working: 'working', waiting: 'waiting', done: 'done', failed: 'crashed', stopped: 'paused' };
 
