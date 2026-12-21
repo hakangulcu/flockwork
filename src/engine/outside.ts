@@ -311,9 +311,10 @@ export class OutsideFollower {
     if (entry.agy.tree.stop() && chat) this.showAgents(chat, entry.agy.tree);
   }
 
-  // A turn of the app begins: what the session file gets from here on is the app's.
+  // A turn of the app begins: what the session file gets from here on is the app's. The session may have no id yet: a new
+  // chat's, or the one that a move to another account starts.
   ownTurn(chat: Chat): void {
-    if (!this.canFollow(chat) || this.ownTurns.has(chat.id)) return;
+    if (!this.mayFollow(chat) || this.ownTurns.has(chat.id)) return;
     this.ownTurns.add(chat.id);
     const cursor = loadFollowCursor(this.deps.store, chat.id) ?? this.blankCursor();
     if (!cursor.own) saveFollowCursor(this.deps.store, chat.id, { ...cursor, own: true });
@@ -437,7 +438,11 @@ export class OutsideFollower {
   /* ---------- open, free, caught up ---------- */
 
   private canFollow(chat: Chat): boolean {
-    return !this.deps.closing() && !chat.removedAt && !!chat.sessionId && !this.deps.isDoneTask(chat.taskId) && this.deps.getAccount(chat.accountId)?.provider !== 'local';
+    return !!chat.sessionId && this.mayFollow(chat);
+  }
+
+  private mayFollow(chat: Chat): boolean {
+    return !this.deps.closing() && !chat.removedAt && !this.deps.isDoneTask(chat.taskId) && this.deps.getAccount(chat.accountId)?.provider !== 'local';
   }
 
   private shouldWatch(chat: Chat): boolean {

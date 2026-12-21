@@ -2131,7 +2131,7 @@ export class Engine {
         ...runs,
         readOnly: !chat.isCoder,
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
-        ...(fork ? { forkSession: true } : {}),
+        ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
         instructions: this.instructionsFor(chat),
         screen: startsOnScreen(this.ownScreen, account.provider, chat, this.projects.get(chat.projectId)) ? this.screens.size : null,
@@ -3999,20 +3999,14 @@ export class Engine {
       // Cut mid-turn after the model already did work: send one continuation prompt without redoing finished work.
       const openWaiters = held.turnWaiters.filter((a) => !a.done);
       const openQuestions = held.questions.filter((a) => !a.done);
-      const who = held.model ? `${modelLimitLabel(held.model)} on ${held.fromAccountName}` : `Your previous account (${held.fromAccountName})`;
+      const who = this.whoHitLimit(held.model, held.fromAccountName);
       // What was sent during the turn goes in front, as the messages they are; not what the move took away (dropWalled).
       for (const d of held.sentNow) {
         if (d.messageId && this.store.getMessage(d.messageId)?.status !== 'queued') continue;
         if (d.messageId) r.shown.add(d.messageId);
         resume.push({ ...d, waiter: null, restored: true });
       }
-      resume.push({
-        text: `[From the app] ${who} hit its limit in the middle of your turn, so the app moved you to ${target.name}. Continue from where you left off without repeating work you already finished, and finish your reply.`,
-        from: held.turnFor === 'user' ? 'user' : 'app',
-        waiter: openWaiters[0] ?? null,
-        messageId: null,
-        byApp: true,
-      });
+      resume.push(this.goOnAfterMove(who, target, held.turnFor, openWaiters[0] ?? null));
       r.questions.push(...openWaiters.slice(1), ...openQuestions);
     }
 
@@ -4034,6 +4028,21 @@ export class Engine {
     else this.ensureProcess(chat);
   }
 
+  private whoHitLimit(model: string | null, accountName: string): string {
+    return model ? `${modelLimitLabel(model)} on ${accountName}` : `Your previous account (${accountName})`;
+  }
+
+  // For a turn that was cut after it had done some work.
+  private goOnAfterMove(who: string, target: Account, turnFor: TurnFor, waiter: AskRec | null = null): Delivery {
+    return {
+      text: `[From the app] ${who} hit its limit in the middle of your turn, so the app moved you to ${target.name}. Continue from where you left off without repeating work you already finished, and finish your reply.`,
+      from: turnFor === 'user' ? 'user' : 'app',
+      waiter,
+      messageId: null,
+      byApp: true,
+    };
+  }
+
   // Moves an idle chat off a full/blocked account or model lazily right before starting new work.
   private async tryLazyHandover(chat: Chat): Promise<boolean> {
     if (this.closing || this.chats.get(chat.id) !== chat || this.doneText(chat) || chat.state === 'stopped' || chat.openElsewhere || this.heldByMerge(chat) || this.moving.has(chat.id)) {
@@ -4046,8 +4055,9 @@ export class Engine {
     if (!block.blocked) return false;
     r.triedAccounts.add(chat.accountId);
     for (;;) {
+      const from = chat.accountId;
       const target = await this.pickNextAccount(chat, r, block.model);
-      if (!target) return false;
+      if (!target || chat.accountId !== from) return false; // or it has moved meanwhile
       const live = this.chats.get(chat.id);
       if (this.closing || live !== chat || live.state === 'stopped' || r.stopping || this.doneText(chat) || this.heldByMerge(chat)) return false;
       try {
@@ -4069,13 +4079,31 @@ export class Engine {
     }
   }
 
-  private async lazyHandoverAndRun(chat: Chat): Promise<void> {
+  // The rules have changed. A chat that is held at its limit with work waiting, and may move now, goes on elsewhere as if
+  // they had been so when the limit hit; one that may not stays as it is, and one without work moves with its next message.
+  private moveIfHeld(chat: Chat): void {
     const r = this.runtime(chat.id);
+    if (chat.state !== 'account_limit' || !this.handoverEnabled(chat) || !(r.limit?.cut || r.queue.some((d) => !d.shell))) return;
+    if (this.heldByMerge(chat)) r.moveAfterMerge = true;
+    else void this.lazyHandoverAndRun(chat, true);
+  }
+
+  // held: what waits in it was kept at its limit and starts no turn by itself.
+  private async lazyHandoverAndRun(chat: Chat, held = false): Promise<void> {
+    const r = this.runtime(chat.id);
+    const { cut = false, model = null } = r.limit ?? {};
+    const from = this.accountOf(chat).name;
     const moved = await this.tryLazyHandover(chat);
     if (this.closing || this.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping || this.doneText(chat)) return;
+    if (!moved && (held || this.moving.has(chat.id))) return; // a move that runs already goes on with all that waits
     if (moved) {
       const current = this.accounts.get(chat.accountId);
       if (!current || this.cannotRun(current)) return;
+      if (held && !r.queue.some((d) => !d.restored)) {
+        const last = r.queue.findLast((d) => !d.shell);
+        if (cut) r.queue.push(this.goOnAfterMove(this.whoHitLimit(model, from), current, r.turnFor));
+        else if (last) last.restored = false;
+      }
       if (r.queue.some((d) => !d.restored)) {
         if (r.proc) this.drain(chat.id);
         else this.ensureProcess(chat);
@@ -4352,11 +4380,11 @@ export class Engine {
         const howText =
           mode === 'fork'
             ? 'Session copied.'
-            : forkFallback
-              ? 'Could not copy the session; started fresh with a summary.'
-              : hasHistory
-                ? 'Started fresh with a summary.'
-                : '';
+            : !hasHistory
+              ? ''
+              : forkFallback
+                ? 'Could not copy the session; started fresh with a summary.'
+                : 'Started fresh with a summary.';
         const modelLabel = freshTo.models.find((m) => m.id === mapped.model)?.label ?? mapped.model;
         const nowOn = `Now on ${modelLabel}${mapped.effort ? `, ${mapped.effort}` : ''}.`;
         const noteText = [`Moved from ${fromAccount.name} to ${freshTo.name}${whyText}.`, byYou, howText, nowOn].filter(Boolean).join(' ');
@@ -4422,15 +4450,16 @@ export class Engine {
       if (item.type === 'tool_result') return ownCalls.has(item.callId);
       return item.type !== 'note' && item.type !== 'error' && !(item.type === 'user_text' && item.from === 'app');
     });
+    const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
+    // A CLI on a screen names its session before any turn; notes and errors of the app are no history either.
     const anyHistory =
-      !!srcSessionId ||
+      !!(srcSessionId && (chat.lastTurnAt || historyPath)) ||
       hasExtraHistory ||
-      transcript.length > 0 ||
+      transcript.some(({ item }) => item.type !== 'note' && item.type !== 'error') ||
       !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
       !!chat.needs?.length;
     if (!anyHistory) return { hasHistory: false, brief: '' };
 
-    const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
     const nameOf = (id: Id) => this.visiblePeer(viewerAccountId, id)?.name ?? 'another chat';
     const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
     for (const a of r.outgoing.filter((x) => !x.done)) {
@@ -8253,6 +8282,7 @@ export class Engine {
         for (const { chat, most: was } of before) {
           const most = effortFor(chat);
           if (most && !(was && isAbove(most, was))) this.lowerEffort(chat, most); // a higher default changes no open chat
+          this.moveIfHeld(chat);
         }
         return rules;
       }

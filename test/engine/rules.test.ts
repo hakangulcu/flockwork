@@ -837,7 +837,7 @@ describe('existing chats', () => {
     await h.cmd({ type: 'send', chatId: cChat!.id, text: 'continue' });
     const forkedSid = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.id === cChat!.id)?.sessionId, 'forked session');
     expect(forkedSid).not.toBe('ext-c1');
-    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: 'ext-c1', forkSession: true, readOnly: false });
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: task.worktreePath, resumeSessionId: 'ext-c1', forkSession: true, movedHere: false, readOnly: false });
     expect(fs.existsSync(stagedPath)).toBe(false);
     expect(fs.existsSync(srcFile)).toBe(true);
     // Still counts original ext-c1 as in the app after turn 1.
@@ -2059,6 +2059,10 @@ describe('account models', () => {
 });
 
 describe('moving a chat to another account', () => {
+  const TWO_CLAUDES = [
+    { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+    { name: 'Claude Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+  ];
   const writeClaudeTranscript = (home: string, configDir: string | null, cwd: string, sessionId: string, content = '{"type":"user","message":{"role":"user","content":"hi"}}\n') => {
     const dir = path.join(claudeConfigRoot({ configDir }, home), 'projects', encodeClaudeFolder(cwd));
     fs.mkdirSync(dir, { recursive: true });
@@ -2341,6 +2345,78 @@ describe('moving a chat to another account', () => {
     expect(h.claude.started.at(-1)!.options.account.id).toBe(h.account('Claude Personal').id);
   });
 
+  it('the first turn after a move, with a copied session or a summary, is in the transcript once, and its idle CLI stays', async () => {
+    h = await startHarness({ openElsewhereCheckMs: 20, accounts: TWO_CLAUDES });
+    await h.setup({ Chat: 'Claude Work' });
+    const [work, personal] = ['Claude Work', 'Claude Personal'].map((n) => h.account(n));
+    h.claude.skipForkFile = true; // the script writes what the CLI would
+    h.claude.onSessionFile = (acc, id, cwd) => findTranscript(claudeConfigRoot(acc, h.dataDir), id, cwd)?.file ?? null;
+    let n = 0;
+    const file = () => path.join(claudeConfigRoot(h.chat('Chat').accountId === work!.id ? work! : personal!, h.dataDir), 'projects', encodeClaudeFolder(h.chat('Chat').cwd), `${h.chat('Chat').sessionId}.jsonl`);
+    h.scripts.set('Chat', (p, ctx) => {
+      const prompt = p.split('\n').at(-1)!;
+      if (prompt === 'p3' && h.chat('Chat').accountId === personal!.id) {
+        fs.rmSync(file()); // nothing to copy: the move makes a summary
+        return (ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' }), '');
+      }
+      const line = (l: object) => `${JSON.stringify({ uuid: `mv-${++n}`, timestamp: new Date().toISOString(), ...l })}\n`;
+      fs.mkdirSync(path.dirname(file()), { recursive: true });
+      fs.appendFileSync(file(), line({ type: 'user', message: { role: 'user', content: prompt } }) + line({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: `re ${prompt}` }] } }));
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text: `re ${prompt}` } });
+      return `re ${prompt}`;
+    });
+    const chatId = h.chat('Chat').id;
+    const turn = async (text: string, mode?: string) => {
+      await h.cmd({ type: 'send', chatId, text });
+      await h.waitFor(() => h.turns.some((t) => t.result === `re ${text}`) && h.chat('Chat').state === 'finished_unread', text);
+      if (mode) expect(h.chat('Chat').moved?.mode).toBe(mode);
+      await new Promise((r) => setTimeout(r, 200)); // some looks at the session file
+      expect(h.proc('Chat').stopCalls).toBe(0);
+    };
+    await turn('p1');
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: personal!.id });
+    await turn('p2', 'fork');
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [work!.id] } }) });
+    await turn('p3', 'brief');
+    const said = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' || item.type === 'assistant_text' ? [item.text] : []));
+    expect(said).toEqual(['p1', 're p1', 'p2', 're p2', 'p3', 're p3']);
+  });
+
+  it('turning the rule on moves the chats whose work waits at the limit, and says no more than happened', async () => {
+    h = await startHarness({ accounts: TWO_CLAUDES });
+    await h.setup({ Cut: 'Claude Work', Early: 'Claude Work', Idle: 'Claude Work', Fresh: 'Claude Work' });
+    const [work, personal] = ['Claude Work', 'Claude Personal'].map((n) => h.account(n).id);
+    const limit = { type: 'account_limit' as const, resetsAt: '2099-01-01T00:00:00Z' };
+    for (const name of ['Cut', 'Early']) {
+      h.scripts.set(name, (_p, ctx) => {
+        if (h.chat(name).accountId !== work) return 'finished';
+        if (name === 'Cut') ctx.emit({ type: 'works' });
+        return (ctx.emit(limit), '');
+      });
+    }
+    h.claude.silent = true;
+    h.proc('Fresh').emit({ type: 'session', sessionId: 'never-used' }); // as a CLI on a screen says before any turn
+    h.proc('Idle').emit(limit);
+    for (const name of ['Cut', 'Early']) await h.cmd({ type: 'send', chatId: h.chat(name).id, text: `the job of ${name}` });
+    await h.waitFor(() => ['Cut', 'Early', 'Idle'].every((n) => h.chat(n).state === 'account_limit') && h.turns.every((t) => t.result !== null), 'all at the limit');
+
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [personal!] } }) });
+    const done = (name: string) => h.turns.filter((t) => t.chat === name && t.result === 'finished').map((t) => t.prompt);
+    await h.waitFor(() => done('Cut').length && done('Early').length, 'both go on');
+    expect(done('Cut')).toEqual([expect.stringContaining('Continue from where you left off without repeating work you already finished')]);
+    expect(done('Early')).toEqual([expect.stringMatching(/the job of Early$/)]);
+    expect(h.turns).toHaveLength(4);
+    expect(h.chat('Idle')).toMatchObject({ state: 'account_limit', accountId: work });
+
+    // Never had a turn: no session to copy, and nothing to sum up.
+    h.scripts.set('Fresh', () => 'finished');
+    await h.cmd({ type: 'send', chatId: h.chat('Fresh').id, text: 'your first job' });
+    await h.waitFor(() => done('Fresh').length, 'the fresh one');
+    const notes = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('Fresh').id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'note' ? [item.text] : []));
+    expect(notes[0]).toMatch(/^Moved from Claude Work to Claude Personal \(Claude Work hit its limit\)\. Now on [^.]*5\.5\.$/);
+    expect(h.events.find((e) => e.type === 'notify' && e.chatId === h.chat('Fresh').id)).toMatchObject({ body: 'Claude Work hit its limit. Continuing there.' });
+  });
+
   it('auto-handover continues a cut turn without user input or duplicate work, bounces once on stale limits without looping, and respects app < project rules', async () => {
     const accounts = [
       { name: 'Claude Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -2356,7 +2432,7 @@ describe('moving a chat to another account', () => {
     // Handover OFF by default: hitting a limit does NOT move the chat.
     h.claude.silent = true;
     h.scripts.set('A', (_p, ctx) => {
-      ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
+      if (h.chat('A').accountId === workId) ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' });
       return '';
     });
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'before handover on' });

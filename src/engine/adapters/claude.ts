@@ -120,6 +120,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         sessionId,
         resumed: !!o.resumeSessionId,
         forkSession: !!o.forkSession,
+        moved: o.forkSession && o.movedHere ? { login: o.account.email } : null,
         configRoot,
         cwd: o.cwd,
         startedAt,

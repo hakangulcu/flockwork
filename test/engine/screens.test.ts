@@ -393,6 +393,46 @@ it('moving a screen chat to another Claude account or running /branch does not r
   expect(afterBranch.filter((i) => i.type === 'assistant_text' && i.text === 'done: third turn')).toHaveLength(1);
 });
 
+const choices = () => records().flatMap((r) => (r.kind === 'account' ? [r.choice] : []));
+const moveWithWork = async (asksAccount: Record<string, unknown>, email = 'aaaaaaaaaa@example.com') => {
+  await begin(['A'], { asksAccount });
+  h.claude.probeAs['Claude Personal'] = { email }; // the one in the recording
+  await h.engine.probeAccounts();
+  await send('first turn');
+  await answered('done: first turn');
+  const from = h.events.length;
+  await h.cmd({ type: 'move_chat_account', chatId: h.chat('A').id, accountId: h.account('Claude Personal').id });
+  await send('second turn');
+  return () => h.events.slice(from);
+};
+
+it('after a move the app answers the CLI\'s two questions about the other account itself, and the chat goes on', async () => {
+  const since = await moveWithWork({});
+  await answered('done: second turn');
+  expect(choices()).toEqual(['copy', 'confirm']);
+  expect(since().some((e) => e.type === 'chat' && e.chat.screenWaits)).toBe(false);
+  expect(since().some((e) => e.type === 'notify' && e.title.includes('needs you'))).toBe(false);
+});
+
+it.each([
+  { how: 'reads otherwise', asks: { option: 'merge' }, byApp: [] },
+  { how: 'names another login than the account\'s', asks: {}, email: 'someone.else@example.com', byApp: [] },
+  { how: 'meets a key of the user', asks: {}, key: '\x1b[A', byApp: [] },
+  { how: 'reads otherwise when it asks once more', asks: { reads: 'saw,' }, byApp: ['copy'] },
+  { how: 'comes again after both answers', asks: { again: true }, byApp: ['copy', 'confirm'] },
+])('a question about the other account that $how is the user\'s', async ({ asks, email, key = '', byApp }) => {
+  await moveWithWork(asks, email);
+  if (key) {
+    await h.waitFor(() => starts().length === 2 && h.chat('A').runs, 'the CLI of the new account');
+    await keys(key);
+  }
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('menu is open'), 'the reason');
+  await new Promise((r) => setTimeout(r, 1_500)); // longer than the app waits before it answers one
+  expect(choices()).toEqual(byApp);
+  expect(prompts()).toEqual(['first turn']);
+  if (!byApp.length) expect(records().filter((r) => r.kind === 'keys').slice(1).map((r) => r.data).join('')).toBe(key); // the app pressed nothing
+});
+
 it('a stop, and a crash, leave no process behind', async () => {
   await begin();
   await send('CHILD');

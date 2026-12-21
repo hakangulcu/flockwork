@@ -89,6 +89,9 @@ export interface StartOptions {
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
   forkSession?: boolean;
+  // Claude: that session is the app's own copy, made when it moved the chat here from another account. On a screen the CLI
+  // asks about that before the first prompt, and the adapter answers (claude-account.ts).
+  movedHere?: boolean;
   // Claude: the session's running cost total as its CLI last reported it, in any process: a resumed CLI reports the
   // session's total, so the first turn costs only what it adds.
   sessionCostUsd?: number;
