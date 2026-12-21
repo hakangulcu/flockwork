@@ -2,20 +2,22 @@
 // New chat dialog does, and then sees, types in and sizes that chat's screen. It gets nothing else: no list, no
 // transcript, no chat that was there before, no request card, no setting, and never the window's token.
 
-import { chmodSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
-import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
-import type { Account, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
+import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
+import type { Account, AppState, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { expandHome, realPath } from './adapters/common.js';
+import { geminiHome } from './adapters/gemini-common.js';
 import { callerRefusal } from './caller.js';
 import type { Engine } from './engine.js';
 import { nameKey, plainName } from './letters.js';
+import { accountRefusal } from './rules.js';
 import { gitPlace, listBranches } from './repos.js';
 import type { Viewer } from './screens.js';
 import { repoProblem } from './worktrees.js';
@@ -25,6 +27,7 @@ const START_MS = 10_000; // a caller says within this what it wants
 const ANSWER_MS = 10 * 60_000; // and answers a question within this
 const NO_CLI_MS = 2_000; // a CLI that is started again is back, or says so, within this
 const ERROR_MS = 50; // the error comes right after the state
+const PLACES_MS = 200; // changes come in groups
 const SIZE_MAX = 10_000; // of a terminal's columns or rows
 const NAME_MAX = 40; // as in the New chat dialog
 
@@ -59,6 +62,7 @@ function readMessage(line: string): ToDoor | null {
   }
   switch (m?.type) {
     case 'start':
+    case 'could':
       return m; // checked once its version is known
     case 'add_project':
     case 'focus':
@@ -111,6 +115,23 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
   })) as Project;
 }
 
+// What names an account in a terminal: CLAUDE_CONFIG_DIR, or the HOME agy runs with.
+const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
+
+// The text of the file at placesPath.
+function placesText(engine: Engine, home: string): string {
+  const { projects, tasks, accounts } = engine.snapshot();
+  const own = projects.filter((p) => !p.found);
+  const folders = [...own.map((p) => p.repoPath), ...tasks.flatMap((t) => (t.worktreePath && own.some((p) => p.id === t.projectId) ? [t.worktreePath] : []))];
+  return [
+    ...folders.map((f) => `folder ${realPath(f)}`),
+    ...accounts.flatMap((a) => (a.provider === 'local' ? [] : [`${a.provider === 'claude' ? 'claude' : 'agy'} ${realPath(folderOf(a, home))}`])),
+  ]
+    .filter((line) => !line.includes('\n'))
+    .map((line) => `${line}\n`)
+    .join('');
+}
+
 // note: what the user may not expect.
 function accountFor(accounts: Account[], start: OrchStart, home: string): { account: Account; note: string } {
   const [provider, cli] = start.cli === 'claude' ? (['claude', 'Claude'] as const) : (['gemini', 'Gemini'] as const);
@@ -120,12 +141,12 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
     if (!account) throw new Error(`No ${cli} account of the app is called "${plainName(start.account)}". Setup shows their names.`);
     return { account, note: '' };
   }
-  const dir = provider === 'claude' && start.configDir ? realPath(path.resolve(start.cwd, expandHome(start.configDir, home))) : null;
-  const named = dir && mine.find((a) => realPath(claudeConfigRoot(a, home)) === dir);
+  const dir = start.configDir ? realPath(path.resolve(start.cwd, expandHome(start.configDir, home))) : null;
+  const named = dir && mine.find((a) => realPath(folderOf(a, home)) === dir);
   if (named) return { account: named, note: '' };
   const main = mine.find((a) => !a.configDir);
   if (!main) throw new Error(`The app has no main ${cli} account. Name one with --account; Setup shows their names.`);
-  return { account: main, note: dir ? ' (CLAUDE_CONFIG_DIR is the folder of no account of the app)' : '' };
+  return { account: main, note: dir && provider === 'claude' ? ' (CLAUDE_CONFIG_DIR is the folder of no account of the app)' : '' };
 }
 
 function modelFor(account: Account, start: OrchStart, defaults: { model: string | null; effort: Effort | null }): { model: string; effort: Effort | null } {
@@ -153,9 +174,9 @@ function nameFor(chats: Chat[], message: string | null): string {
   }
 }
 
-async function openChat(engine: Engine, start: OrchStart, place: { project: Project; taskId: Id | null }, home: string): Promise<{ chat: Chat; text: string }> {
-  const { project, taskId } = place;
-  const { accounts, tasks, chats, ownScreen } = engine.snapshot();
+// What the chat would run as. Throws why there can be none.
+function planChat(engine: Engine, state: AppState, start: OrchStart, { project, taskId }: { project: Project; taskId: Id | null }, home: string) {
+  const { accounts, tasks, ownScreen } = state;
   const { account, note } = accountFor(accounts, start, home);
   const cwd = tasks.find((t) => t.id === taskId)?.worktreePath ?? project.repoPath;
   if (!startsOnScreen(ownScreen, account.provider, { cwd }, project)) {
@@ -165,15 +186,39 @@ async function openChat(engine: Engine, start: OrchStart, place: { project: Proj
         : `Setup has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
     );
   }
+  return { account, note, cwd, ...modelFor(account, start, engine.rulesFor(project.id, taskId).defaults) };
+}
+
+// Without git and without a process: only from what the app holds.
+function couldOpen(engine: Engine, start: OrchStart, home: string): boolean {
+  const state = engine.snapshot();
+  const dir = realPath(start.cwd);
+  const own = state.projects.filter((p) => !p.found);
+  const task = state.tasks.find((t) => t.worktreePath && inside(dir, realPath(t.worktreePath)) && own.some((p) => p.id === t.projectId));
+  const project = task ? own.find((p) => p.id === task.projectId) : own.find((p) => inside(dir, realPath(p.repoPath)));
+  if (!project) return false;
+  try {
+    const { account, note } = planChat(engine, state, start, { project, taskId: task?.id ?? null }, home);
+    return !note && !accountRefusal(engine.rulesFor(project.id, task?.id ?? null), account);
+  } catch {
+    return false;
+  }
+}
+
+async function openChat(engine: Engine, start: OrchStart, place: { project: Project; taskId: Id | null }, home: string): Promise<{ chat: Chat; text: string }> {
+  const { project, taskId } = place;
+  const state = engine.snapshot();
+  const { account, note, cwd, model, effort } = planChat(engine, state, start, place, home);
   const chat = (await engine.handleCommand({
     id: '',
     type: 'open_chat',
     projectId: project.id,
     taskId,
     parentId: null,
-    name: nameFor(chats, start.message),
+    name: nameFor(state.chats, start.message),
     accountId: account.id,
-    ...modelFor(account, start, engine.rulesFor(project.id, taskId).defaults),
+    model,
+    effort,
     permissionMode: 'manual', // it asks first, as both CLIs do by themselves; the user can change it on the screen
     firstMessage: start.message?.trim() || null,
   })) as Chat;
@@ -288,6 +333,16 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
           return; // its CLI does not run just now
         }
       }
+      if (state === 'new' && m?.type === 'could') {
+        // Before it is known who calls: the answer names nothing.
+        let could = false;
+        try {
+          could = couldOpen(engine, checkedStart(m), home);
+        } catch {
+          // no
+        }
+        return could ? send({ type: 'could' }) : refuse('No chat can open here.');
+      }
       let next: () => Promise<void>;
       if (state === 'new' && m?.type === 'start') {
         next = async () => {
@@ -325,9 +380,36 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
   });
   server.on('error', (err) => log(`the orch door failed: ${appError(err)}`));
   chmodSync(socketPath, 0o600);
+
+  const places = placesPath(dataDir);
+  let written: string | null = null;
+  const writePlaces = (): void => {
+    try {
+      const next = placesText(engine, home);
+      if (next === written) return;
+      writeFileSync(`${places}.next`, next, { mode: 0o600 });
+      renameSync(`${places}.next`, places); // whoever reads it now has the old one or the new one, whole
+      written = next;
+    } catch (err) {
+      log(`the folders for the orch command could not be written: ${appError(err)}`);
+    }
+  };
+  let soon: NodeJS.Timeout | null = null;
+  const unsubscribe = engine.onEvent((e) => {
+    if (!['snapshot', 'project', 'task', 'account', 'account_removed'].includes(e.type)) return;
+    soon ??= setTimeout(() => {
+      soon = null;
+      writePlaces();
+    }, PLACES_MS);
+    soon.unref();
+  });
+  writePlaces();
   return {
     close: () =>
       new Promise((resolve) => {
+        unsubscribe();
+        if (soon) clearTimeout(soon);
+        rmSync(places, { force: true });
         server.close(() => resolve());
         for (const finish of [...visits]) finish({ type: 'end', ok: false, text: 'Orchestrator closed, and its chats stopped. You can go on with this one in the app.' });
       }),

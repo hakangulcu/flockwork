@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const ORCH_VERSION = 1; // raise it with every change here: the app may still run an older build than the command
+export const ORCH_VERSION = 2; // raise it with every change here: the app may still run an older build than the command
 // Characters of one line. A start holds at most a first message of MESSAGE_MAX; keys at most a paste of PASTE_MAX, which
 // JSON may make six times as long. What the engine keeps for each of its terminals stays small.
 export const MESSAGE_MAX = 200_000;
@@ -20,11 +20,13 @@ interface Size {
 }
 
 export interface OrchStart extends Size {
-  type: 'start';
+  // 'could': would a start with this open a chat, as far as the app knows without a look at git or at who calls? The answer is
+  // 'could' or an 'end' without a reason. It lets a plain `claude` start the CLI itself at once where nothing could open.
+  type: 'start' | 'could';
   version: number;
   cli: OrchCli;
   cwd: string;
-  configDir: string | null; // CLAUDE_CONFIG_DIR in that terminal
+  configDir: string | null; // CLAUDE_CONFIG_DIR in that terminal; for agy its HOME, when that is not the user's own
   account: string | null;
   model: string | null;
   effort: string | null;
@@ -39,6 +41,7 @@ export type ToDoor =
   | { type: 'focus' };
 
 export type FromDoor =
+  | { type: 'could' }
   | { type: 'ask_project'; folder: string }
   | { type: 'opened'; text: string }
   | { type: 'screen'; data: string; start?: Size; size?: Size } // as the window's 'screen' event
@@ -49,6 +52,10 @@ export const dataDirOf = (env: NodeJS.ProcessEnv): string =>
 
 export const doorDir = (dataDir: string): string => path.join(dataDir, 'orch');
 export const doorPath = (dataDir: string): string => path.join(doorDir(dataDir), 'door');
+// Beside the door while the app is open, one to a line: "folder <path>" for each project and task folder of the user's,
+// "claude <path>" and "agy <path>" for each account (its config folder; for agy the HOME it runs with). By it the installed
+// command decides in a few milliseconds, without the app, whether a plain `claude` or `agy` can open here.
+export const placesPath = (dataDir: string): string => path.join(doorDir(dataDir), 'places');
 export const pathFits = (socket: string): boolean => Buffer.byteLength(socket) < 104; // what macOS takes
 
 // Cuts what arrives into lines. False: one is too long, and nothing more is read.

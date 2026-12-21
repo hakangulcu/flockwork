@@ -1,7 +1,7 @@
 // The real `orch` command in a real pseudo-terminal, with a stand-in for the app behind the door. Whatever ends it, the
 // shell that follows must find its terminal as it was.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -131,6 +131,47 @@ it('asks before it adds a project: Enter is yes, anything else opens nothing', a
   expect(shown).toContain('Nothing was opened.');
   expect(code()).toBe(1);
   expect(got.some((m) => m.type === 'add_project')).toBe(false);
+});
+
+// `checked`: in place of a plain `claude`. What is on fd 3 tells the shell that a chat is open; without it the CLI starts.
+const plain = (ps = '1 0 launchd') => {
+  mkdirSync(path.join(dir, 'bin'));
+  writeFileSync(path.join(dir, 'bin', 'ps'), `#!/bin/sh\necho "${ps}"\n`, { mode: 0o755 }); // the tests may themselves run below a CLI
+  run(`checked claude "a b" 3>'${dir}/fd3' 2>'${dir}/errors'`, { PATH: `${dir}/bin:${process.env.PATH}` });
+};
+const told = () => readFileSync(path.join(dir, 'fd3'), 'utf8');
+
+it('in place of a plain claude: asks first, tells the shell once the chat is open, and names the plain CLI', async () => {
+  await listen();
+  plain();
+  await until('its question', () => got.length);
+  expect(got).toEqual([expect.objectContaining({ type: 'could', cli: 'claude', message: 'a b', cwd: realpathSync(dir) })]);
+  expect(told()).toBe('');
+  tell({ type: 'could' });
+  await until('its start', () => got.some((m) => m.type === 'start'));
+  tell({ type: 'opened', text: 'It reads only.' });
+  await until('the chat', () => shown.includes('It reads only. For the plain CLI: command claude'));
+  expect(told()).toBe('opened');
+  app!.destroy();
+  await until('the shell', () => shown.includes('DONE'));
+  expect(shown).toContain('Lost the connection'); // the shell drops what goes to stderr
+});
+
+it.each<[string, () => unknown, string?]>([
+  ['the app says no', () => tell({ type: 'end', ok: false, text: 'no' })],
+  ['the folder is no project after all', () => (tell({ type: 'could' }), tell({ type: 'ask_project', folder: '/x' }))],
+  ['the app does not answer', () => {}],
+  ['a CLI above it typed it', () => tell({ type: 'could' }), 'PPID 7 /bin/zsh\n7 1 /x/agy'],
+])('in place of a plain claude: is silent and opens nothing when %s', async (_, how, ps) => {
+  await listen();
+  plain(ps?.replace('PPID', '$PPID').replace('$PPID 7', '$(/bin/ps -o ppid= -p $PPID) 7'));
+  await until('its question', () => got.length);
+  how();
+  await until('the shell', () => shown.includes('DONE'));
+  expect(shown.replace(/CODE \d+|DONE|\s/g, '')).toBe('');
+  expect(code()).toBe(1);
+  expect(told()).toBe('');
+  if (ps) expect(got.some((m) => m.type === 'start')).toBe(false);
 });
 
 it.each([
