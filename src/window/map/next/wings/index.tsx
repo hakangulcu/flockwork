@@ -10,7 +10,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
-import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
+import { BUNCH, HEAD, carry, lift, type Arranged, type Held } from '../hands/places';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
@@ -148,7 +148,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       }
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
-    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${named.frame.y * m.k + m.ty - 2}px)`;
+    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + HEAD) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(!m.auto || m.over);
     if (goes || m.moving || m.still < 11) return wake();
@@ -323,7 +323,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   useEffect(() => {
     const el = canvas.current!;
     const m = model.current!;
-    let drag: { x: number; y: number; far: boolean; id: string | null; x0: number; y0: number } | null = null;
+    // x, y: where the pointer is, on the page. gx, gy: what it took hold of, on the map. holds: he took something, and not the map.
+    // over: it began on the buttons of a card.
+    let drag: { x: number; y: number; far: boolean; id: string | null; gx: number; gy: number; holds: boolean; over: boolean } | null = null;
     // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
     const letGo = () => {
       drag = null;
@@ -332,13 +334,22 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       el.style.cursor = '';
       wake();
     };
-    const spot = (e: MouseEvent): [number, number] => {
+    const spot = (e: { clientX: number; clientY: number }): [number, number] => {
       const r = el.getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
     };
-    const pick = (e: MouseEvent): string | null => {
+    const ground = (e: { clientX: number; clientY: number }): [number, number] => {
       const [sx, sy] = spot(e);
-      const [x, y] = [(sx - m.tx) / m.k, (sy - m.ty) / m.k];
+      return [(sx - m.tx) / m.k, (sy - m.ty) / m.k];
+    };
+    // What he holds stays under the pointer, also when the map goes on under it.
+    const hand = () => {
+      if (!drag || !m.held) return;
+      const [x, y] = ground({ clientX: drag.x, clientY: drag.y });
+      carry(m, m.held, { x: x - drag.gx, y: y - drag.gy }, { x, y });
+    };
+    const pick = (e: MouseEvent): string | null => {
+      const [x, y] = ground(e);
       return m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => el.addEventListener(type, f, { passive: false, signal: off.signal });
@@ -347,14 +358,23 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) zoomAt(m, ...spot(e), Math.exp(-e.deltaY * WHEEL));
       else pan(m, -e.deltaX, -e.deltaY);
+      if (m.held) {
+        byHand(m);
+        hand();
+      }
       wake();
     });
+    const press = (e: PointerEvent, over: boolean) => {
+      const [gx, gy] = ground(e);
+      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e), gx, gy, holds: false, over };
+    };
     on('pointerdown', (e) => {
       if (e.button || e.ctrlKey) return; // that is a right click
-      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e), x0: e.clientX, y0: e.clientY };
+      press(e, false);
       el.setPointerCapture(e.pointerId);
     });
-    on('pointermove', (e) => {
+    const move = (e: PointerEvent) => {
+      if (drag && !(e.buttons & 1)) letGo(); // the button went up where nobody told us
       if (!drag) {
         const id = pick(e);
         el.style.cursor = id ? 'pointer' : '';
@@ -362,19 +382,30 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       }
       const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
       if (!drag.far && Math.abs(dx) + Math.abs(dy) <= 4) return;
-      if (!drag.far && drag.id && call.current.onDrop && !m.offline) {
-        m.held = lift(m, drag.id);
-        if (m.held) byHand(m);
+      if (!drag.far) {
+        el.setPointerCapture(e.pointerId);
+        if (drag.id && call.current.onDrop && !m.offline) m.held = lift(m, drag.id);
+        if (m.held) {
+          byHand(m);
+          drag.holds = true;
+        }
       }
       drag = { ...drag, x: e.clientX, y: e.clientY, far: true };
+      if (drag.holds && !m.held) return; // it was removed while he held it: the map stays where it is
       run.current.dragged = true;
       el.style.cursor = 'grabbing';
-      if (m.held) {
-        const [sx, sy] = spot(e);
-        carry(m, m.held, { x: (e.clientX - drag.x0) / m.k, y: (e.clientY - drag.y0) / m.k }, { x: (sx - m.tx) / m.k, y: (sy - m.ty) / m.k });
-      } else pan(m, dx, dy);
+      if (m.held) hand();
+      else pan(m, dx, dy);
       wake();
-    });
+    };
+    on('pointermove', move);
+    // A card that asks is full of buttons: it is taken by them too, once the pointer goes off with one. A press alone is theirs.
+    const own = { signal: off.signal };
+    const onCard = (e: PointerEvent) => e.target !== el && !!(e.target as HTMLElement).closest('.wings-ask') && !(e.target as HTMLElement).closest('input,textarea,.ov-whole,.ask-pop');
+    root.current!.addEventListener('pointerdown', (e) => !e.button && !e.ctrlKey && onCard(e) && press(e, true), own);
+    root.current!.addEventListener('pointermove', (e) => e.target !== el && drag?.over && move(e), own);
+    root.current!.addEventListener('pointerup', (e) => e.target !== el && drag?.over && (drag = null), own);
+    addEventListener('blur', () => drag && letGo(), own);
     on('pointerup', (e) => {
       const was = drag;
       drag = null;
@@ -385,7 +416,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         if (was) call.current.onDrop?.(m, held);
         return letGo();
       }
-      if (!was || was.far) return;
+      if (!was || was.far || was.over) return;
       const id = pick(e);
       if (call.current.onDrop && (e.shiftKey || e.metaKey) && id && m.joins.has(id)) {
         m.picked = new Set(m.picked.has(id) ? [...m.picked].filter((x) => x !== id) : [...m.picked, id]);

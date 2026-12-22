@@ -26,7 +26,8 @@ export interface Held {
   into: Id | null; // the group it would come into
 }
 export const BUNCH = 'group:';
-const [ROOM, HEAD] = [34, 34]; // px between two that he put somewhere, and for the name of a group
+const ROOM = 34; // px between two that he put somewhere
+export const HEAD = 34; // for the name of a group
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 const hits = (a: Box, b: Box) => a[0] < b[2] + ROOM && b[0] < a[2] + ROOM && a[1] < b[3] + ROOM && b[1] < a[3] + ROOM;
@@ -181,7 +182,7 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
   const areas = heads.map((c) => {
     const { x, y } = at(c);
     const [x0, y0, x1, y1] = around(ground(c, held?.is === 'chat' ? held : undefined).map((b) => by(b, x, y)));
-    const more = (ROOM - CLOSE) / 2 + 1; // so that it leaves as much room between two as the map does
+    const more = (ROOM - CLOSE) / 2; // so that it leaves as much room between two as the map does
     const r = rect([x0 - more, y0 - more, x1 + more, y1 + more]);
     corner.set(c.id, { x: c.X - half(m) + x - r.x, y: c.Y - c.h! / 2 + y - r.y });
     return { ...r, key: c.id, kind: 'task', slim: !c.away };
@@ -198,7 +199,11 @@ function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, fro
   const placed = Object.fromEntries([...m.places].flatMap(([k, p]) => (corner.has(k) ? [[k, { x: p.x - corner.get(k)!.x, y: p.y - corner.get(k)!.y }]] : [])));
   const act = putDown(board, placed, id.replace(BUNCH, ''), to(board), into);
   if (!act) return null;
-  const places = Object.fromEntries(Object.entries(act.places ?? {}).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
+  // The app's own stay the app's: only what he moved, what he had placed before and what had to step aside is kept, and the group
+  // that it came into, because he put it beside those. The earlier map would show the others somewhere else, too.
+  const his = new Set([id, ...m.places.keys(), ...(m.bunches.find((g) => g.id === into || BUNCH + g.id === id)?.chats.map((c) => c.id) ?? [])]);
+  const aside = (k: string, p: Spot) => board.areas.some((a) => a.key === k && Math.hypot(p.x * REM - a.x, p.y * REM - a.y) > 1);
+  const places = Object.fromEntries(Object.entries(act.places ?? {}).filter(([k, p]) => his.has(k) || (p && aside(k, p))).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
   return { ...act, places };
 }
 // What he held, where he let it go. The map around it is the one he saw while he held it.

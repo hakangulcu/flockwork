@@ -10,7 +10,7 @@ import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
-import { half } from './paths';
+import { at, half, leadCurves, talkCurves } from './paths';
 import { width, wrap } from './text';
 import { joinedTo, short, sync } from './world';
 
@@ -118,7 +118,7 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
   const onScreen = (x: { x: number; y: number }) => Math.abs(x.y * m.k + m.ty - 450) < 450 && Math.abs(x.x * m.k + m.tx - 720) < 720;
   expect(onScreen(c)).toBe(true);
   const out = outside(m).reduce((n, e) => n + e.n, 0);
-  expect(out).toBeGreaterThanOrEqual(20);
+  expect(out).toBeGreaterThanOrEqual(24);
   expect(out + m.chats.filter(onScreen).length).toBeGreaterThanOrEqual(m.chats.length);
   for (let i = 0; i < 12; i++) {
     zoomTo(m, 0.8);
@@ -322,6 +322,14 @@ const covers = (m: Model) => {
   }).map((b) => `${a.name} / ${b.name}`));
 };
 const kept = (act: ReturnType<typeof dropped>, before: Places = {}): Places => ({ ...before, ...Object.fromEntries(Object.entries(act!.places!).map(([k, p]) => [k, { x: p!.x * REM, y: p!.y * REM }])) });
+// Lines that run behind a card which is not theirs, and so seem to come out of it.
+const strays = (m: Model): string[] => {
+  const ways = [...m.chats.filter((c) => c.parent || c.his).map((c) => [leadCurves(m, c), [c, c.parent]] as const), ...[...m.talks.values()].map((t) => [talkCurves(m, t.a, t.b), [t.a, t.b]] as const)];
+  return ways.flatMap(([way, own]) => {
+    const points = way.flatMap((s) => Array.from({ length: 41 }, (_, i) => at(s, i / 40)));
+    return m.chats.filter((q) => !own.includes(q) && points.some(([x, y]) => Math.abs(x - q.x) < half(m) - 1 && Math.abs(y - q.y) < q.h! / 2 - 1)).map((q) => `to ${own[0]!.name} behind ${q.name}`);
+  });
+};
 function drag(m: Model, id: string, x: number, y: number) {
   m.held = lift(m, id)!;
   const c = m.byId.get(id) as Chat;
@@ -352,7 +360,7 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     put(m, day, places);
     expect([which, x, y, corner(m, c)]).toEqual([which, x, y, to]);
     c.kids.forEach((q, i) => expect(Math.hypot(q.x - c.x - apart[i]![0]!, q.y - c.y - apart[i]![1]!)).toBeLessThan(1));
-    expect([which, x, y, covers(m)]).toEqual([which, x, y, []]);
+    expect([which, x, y, covers(m), strays(m)]).toEqual([which, x, y, [], []]);
     settle(m);
     read(m);
     // Tomorrow, in another window.
@@ -390,11 +398,74 @@ it('chats that he put together stand below each other under their name, and one 
   const places = kept(act);
   put(m, day, places, [{ id: 'g', name: 'Before the release', chats: [a.id, b.id] }]);
   settle(m);
-  expect(covers(m)).toEqual([]);
+  expect([covers(m), strays(m)]).toEqual([[], []]);
   read(m);
   expect(drawn(m).words.filter((w) => w.s === 'Before the release')).toHaveLength(1);
   frames(m);
   const { frame } = m.bunches[0]!;
   const { into, act: came } = drag(m, c.id, frame.x + frame.w / 2 - c.x, frame.y + frame.h / 2 - c.y);
   expect([into, came!.tasks]).toEqual(['g', { [c.id]: 'g' }]);
+  // From far away its name can still be read, and pressed.
+  [m.k, m.tx, m.ty] = [0.3, 300, 300];
+  const name = drawn(m).words.find((w) => w.s === 'Before the release')!;
+  const hit = m.hits.find(([id]) => id === 'group:g')!;
+  expect(name.size).toBeGreaterThanOrEqual(12);
+  expect(hit[4] * m.k).toBeGreaterThanOrEqual(24);
+});
+
+it('goes on holding a chat when one that it leads is removed meanwhile', () => {
+  const day = dayOf('led', NOW);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const c = m.roots.find((r) => r.kids.length)!;
+  const kid = c.kids.at(-1)!;
+  m.held = lift(m, c.id)!;
+  sync(m, { app: { ...day.app, chats: day.app.chats.filter((q) => q.id !== kid.id) }, transcripts: day.transcripts, project: 'shop' }, NOW);
+  expect(m.held?.all.some(([q]) => q === kid)).toBe(false);
+  carry(m, m.held!, { x: 0, y: 300 }, { x: 0, y: 0 });
+  rest(m);
+  expect(Object.keys(dropped(m, m.held!)!.places!)).toContain(c.id);
+});
+
+it('a line never comes out of a card that it does not belong to, however the cards were put', () => {
+  let day = dayOf('led', NOW);
+  for (let i = 0; i < 4; i++) day = newChat(day, null);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const bare = m.roots.filter((r) => !r.kids.length && !r.agents.length);
+  const [a, b, c] = bare as [Chat, Chat, Chat];
+  const lead = m.roots.find((r) => r.kids.length)!;
+  const [w, kid] = [2 * half(m), lead.kids[0]!];
+  const cases: Places[] = [
+    ...[0, 40, -60].map((y): Places => ({ [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 + y } })),
+    { [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 }, [c.id]: { x: 2 * w + 80, y: 900 } }, // three in a row
+    { [a.id]: { x: -w - 200, y: corner(m, lead).y } }, // before one that he did not move
+    { [a.id]: { x: 0, y: 900 }, [kid.id]: { x: w + 40, y: 900 } }, // one that somebody leads, beside another one
+    { [kid.id]: { x: corner(m, kid).x + w + 60, y: corner(m, kid).y } },
+  ];
+  for (const [i, places] of cases.entries())
+    for (const group of [false, true]) {
+      put(m, day, places, group ? [{ id: 'g', name: 'Before the release', chats: Object.keys(places) }] : []);
+      expect([i, group, covers(m), strays(m)]).toEqual([i, group, [], []]);
+      settle(m);
+      read(m);
+    }
+});
+
+it('keeps the place of the card that he moved, and none of a group elsewhere that the app put there', () => {
+  let day = dayOf('led', NOW);
+  for (let i = 0; i < 4; i++) day = newChat(day, null);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const [a, b, c, d] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat, Chat];
+  const groups = [{ id: 'g', name: 'Payments', chats: [a.id, b.id] }];
+  put(m, day, {}, groups);
+  expect(Object.keys(drag(m, c.id, 0, -900).act!.places!)).toEqual([c.id]);
+  put(m, day, {}, groups);
+  // But those that he puts one beside stay with it.
+  const { act, into } = drag(m, d.id, b.x - d.x + 60, b.y - d.y);
+  expect([into, new Set(Object.keys(act!.places!))]).toEqual(['g', new Set([a.id, b.id, d.id])]);
 });

@@ -89,7 +89,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const ofGroup: Hands['ofGroup'] = (id) => {
     const name = nameOf(id);
     if (name === undefined || model.offline) return null;
-    return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the group', title: 'What is in it stays where it is', onPick: () => mine.remove(id, KEPT) }] };
+    return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the group', title: 'Its chats stay on the map', onPick: () => mine.remove(id, KEPT) }] };
   };
 
   const moved = Object.keys(mine.now?.project.places ?? {}).length > 0;

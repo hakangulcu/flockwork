@@ -3,7 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, led } from '../hands/places';
+import { BUNCH, HEAD, led } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -471,9 +471,18 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         g.stroke();
       }
       if (m.naming?.id === b.id) continue;
-      const s = wrap(m, b.name, small, 600, 2 * H, 1)[0]!;
-      text(s, x, y + 20, small, 600, on ? C.ink : C.ink2, 'left', alpha * Math.max(near, 0.6));
-      hit(id, x - 8, y, width(m, s, small, 600) + 16, 28);
+      // Never smaller than a word one can read, and high enough for the hand: he moves the group by it. Far away nothing stands beside it.
+      const size = Math.max(least + 1, grown(m, small) * k);
+      if (2 * HEAD * k < size) continue; // no room for it above the card
+      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? b.frame.x + w - x : 2 * H) * k), 1)[0]!;
+      const [sx, sy] = [X(x), Y(y + HEAD) - Math.max(5, 14 * k)];
+      g.globalAlpha = alpha;
+      g.font = font(size, 600);
+      g.fillStyle = on ? C.ink : C.ink2;
+      g.textAlign = 'left';
+      g.fillText(s, px(sx), px(sy));
+      const high = Math.max(28 * k, 26);
+      hit(id, x - 8 / k, y + HEAD - high / k, (widthAt(m, s, size, 600) + 16) / k, high / k);
     }
   }
 
