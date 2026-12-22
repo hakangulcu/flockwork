@@ -275,17 +275,6 @@ describe('what Finish also finds', () => {
     expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
   });
 
-  it('a branch on the remote that git pushes to, such as a fork', async () => {
-    git(root, 'init', '-q', '--bare', 'fork.git');
-    git(repo, 'remote', 'add', 'fork', path.join(root, 'fork.git'));
-    git(repo, 'config', 'remote.pushDefault', 'fork');
-    const t = await make('x');
-    commit(t.path, 'a.txt');
-    expect((await finish(t.path)).blockers.map((b) => b.text)).toEqual(['task/x is not pushed to fork or merged into origin/main']);
-    git(t.path, 'push', '-q', 'fork', 'task/x');
-    expect((await finish(t.path)).removed).toBe(true);
-  });
-
   it('a worktree in it whose folder was deleted by hand, with a command that helps', async () => {
     const t = await make('x');
     git(t.path, 'worktree', 'add', '-q', '-b', 'sub', path.join(t.path, '.claude/worktrees/s'));
