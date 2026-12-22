@@ -268,6 +268,8 @@ export function buildLocalSettings(
   }
 
   addRules(deny, AI_CLI_DENY, [resolvedCwd]);
+  // Claude Code's own messaging to other chats: a local model gives no work. Ollama accounts have no such tool (OLLAMA_TOOLS).
+  if (local.kind !== 'ollama') addRules(deny, ['SendMessage'], [resolvedCwd]);
 
   // Subagents are disabled on Ollama accounts via --tools, so the reader SubagentStart hook is only needed on servers.
   if (readOnly && local.kind !== 'ollama') {
