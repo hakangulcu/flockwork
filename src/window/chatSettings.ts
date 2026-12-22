@@ -34,8 +34,8 @@ function accountOf(model: Model, c: Chat, readOnly: string | null): Setting {
   const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
   const others = accounts.filter((x) => x.id !== a.id);
   const isLocal = a.provider === 'local';
-  const hasSame = !isLocal && others.some((x) => x.provider === a.provider);
-  const hasOther = isLocal ? others.length > 0 : others.some((x) => x.provider !== a.provider);
+  const hasSame = !isLocal && a.provider !== 'grok' && others.some((x) => x.provider === a.provider);
+  const hasOther = isLocal || a.provider === 'grok' ? others.length > 0 : others.some((x) => x.provider !== a.provider);
   const hint = !others.length
     ? null
     : hasSame && hasOther

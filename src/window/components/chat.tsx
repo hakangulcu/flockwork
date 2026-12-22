@@ -74,7 +74,7 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
         </>
       }
     >
-      {model.account(x.accountId).provider === 'gemini' ? 'Gemini' : 'Claude'} chat “{x.title}” was called from here. {failed}
+      {{ claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok' }[model.account(x.accountId).provider]} chat “{x.title}” was called from here. {failed}
     </MessageBar>
   ));
 }

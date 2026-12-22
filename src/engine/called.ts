@@ -113,7 +113,7 @@ export class CalledChats {
       for (const { by, callId, command, text, at } of fresh) {
         const chat = this.deps.chats().find((c) => c.id === by);
         if (!chat) continue;
-        const accounts = this.deps.accounts().filter((a) => (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
+        const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
         const fits: { e: ExistingChat; account: Account }[] = []; // also one that still runs: it can be the run
         for (const account of accounts) {
           for (const e of await this.deps.listExisting(account.id)) {

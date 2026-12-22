@@ -500,7 +500,7 @@ export class OutsideFollower {
   }
 
   private mayFollow(chat: Chat): boolean {
-    return !this.deps.closing() && !chat.removedAt && !this.deps.isDoneTask(chat.taskId) && this.deps.getAccount(chat.accountId)?.provider !== 'local';
+    return !this.deps.closing() && !chat.removedAt && !this.deps.isDoneTask(chat.taskId) && !['local', 'grok'].includes(this.deps.getAccount(chat.accountId)?.provider ?? ''); // Grok says nowhere what a chat outside does
   }
 
   private shouldWatch(chat: Chat): boolean {

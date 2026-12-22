@@ -66,6 +66,7 @@ async function main(): Promise<void> {
     removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
     rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
+    grokFile: path.join(dataDir, 'grok.json'),
   });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({
