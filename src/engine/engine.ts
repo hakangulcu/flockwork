@@ -888,6 +888,9 @@ export class Engine {
     for (const chat of stored) {
       chat.removedAt ??= null; // chats stored before Remove lack it
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
+      const last = this.store.lastTranscriptItem(chat.id);
+      // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
+      if (!chat.found) for (const requestId of this.store.openPermissions(chat.id)) if (!requestId.startsWith(PAIR)) this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId });
       if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId)) {
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
