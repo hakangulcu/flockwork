@@ -96,7 +96,11 @@ export class Chat {
     const back = /Answer with ask\(chat: "(.*?)", message/.exec(text);
     const now = /do it now with tell\(chat: "(.*?)", ticket: "([\w-]+)"/.exec(text) ?? /tell\(chat: "(.*?)", ticket: "([\w-]+)", message: \.\.\.\) answers it/.exec(text);
     if (back) await this.answer(voice, 'ask', { chat: back[1] }, mine);
-    else if (now) await this.answer(voice, 'tell', { chat: now[1], ticket: now[2] }, mine.length ? mine : (this.asked.get(now[2]) ?? []));
+    else if (now) {
+      // One that it has not read yet comes with its next step: no model answers what it does not know.
+      const its = mine.length ? mine : (this.asked.get(now[2]) ?? []);
+      if (its.length) await this.answer(voice, 'tell', { chat: now[1], ticket: now[2] }, its);
+    }
   }
 
   // Asks or tells; more than one: all of them in one call.
