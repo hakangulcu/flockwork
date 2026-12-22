@@ -58,7 +58,7 @@
 .c-side .ui-bar .ui-button.filled{border-color:transparent;color:var(--on-fill)}
 
 /* a chat: its two faces in one place, then what presses, then the foot. Both faces at once in the whole window */
-.s-chat.cp{--in:var(--c-side-pad);--line-w:760px;flex:1;display:grid;grid-template:minmax(0,1fr) auto auto auto/minmax(0,1fr);min-height:0}
+.s-chat.cp{--in:var(--c-side-pad);--line-w:720px;flex:1;display:grid;grid-template:minmax(0,1fr) auto auto auto/minmax(0,1fr);min-height:0}
 .s-chat[data-both]{grid-template-columns:minmax(0,1fr) var(--term)}
 .s-said,.s-term{grid-row:1;grid-column:1;display:flex;flex-direction:column;min-height:0}
 .s-chat[data-both] .s-term{grid-column:2;grid-row:1/-1;border-left:1px solid var(--c-line)}
