@@ -59,6 +59,11 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
         <Input
           ref={inputRef}
           type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="pal-list"
+          aria-activedescendant={shown[at] ? `pal-${at}` : undefined}
           aria-label="Jump to project, task, chat, or action"
           placeholder="Jump to a project, task, chat, or action…"
           value={query}
@@ -81,11 +86,13 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
           }}
         />
       </div>
-      <div className="pal-list" role="listbox" aria-label="Results">
+      <div className="pal-list" id="pal-list" role="listbox" aria-label="Results">
         {shown.map((item, i) => (
           <button
             key={item.id}
+            id={`pal-${i}`}
             type="button"
+            tabIndex={-1}
             className="pal-row"
             role="option"
             aria-selected={i === at}

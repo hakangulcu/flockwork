@@ -358,6 +358,7 @@ it('a chat of a folder with rules keeps them in a task of another project, and a
   const root = path.join(h.dataDir, 'git', 'Bank');
   mkdirSync(root);
   const { repo } = makeRepo(root);
+  await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'app' }), mayPublish: true } });
   const session = { ...outside('Claude Work', 's-1', repo), title: 'Bank' };
   h.claude.existing = [session];
   await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId: h.account('Claude Work').id, sessionId: 's-1' }] });
@@ -368,6 +369,7 @@ it('a chat of a folder with rules keeps them in a task of another project, and a
   await expect(h.cmd({ type: 'move_chat_account', chatId: id('Bank'), accountId: h.account('Gemini').id })).rejects.toThrow('allow only Claude, not Gemini');
   await h.cmd({ type: 'move_chat_account', chatId: id('Bank'), accountId: h.account('Claude Personal').id });
   await say('Bank', 'go on');
+  expect(h.turns.at(-1)!.prompt).toContain('Only the user brings a branch into its base branch');
   expect(h.claude.started.at(-1)!.options).toMatchObject({ permissionMode: 'manual', forbids: { push: true, auto: true } });
 });
 

@@ -627,7 +627,7 @@ function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; 
     <>
       {also.length > 0 && (
         <>
-          <h2>Also {also.length === 1 ? 'waits' : 'wait'} for you</h2>
+          <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
               <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.failed ? 'failed' : 'waits'} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />

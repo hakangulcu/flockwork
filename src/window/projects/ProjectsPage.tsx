@@ -11,7 +11,7 @@ import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -55,6 +55,14 @@ interface Note {
   says: string;
   text: string; // of a hidden project, where its question itself is said
 }
+
+// One of each tone; it opens the first of them.
+const summed = (notes: readonly Note[]): Note[] =>
+  TONES.flatMap((tone) => {
+    const [first, ...more] = notes.filter((x) => x.tone === tone);
+    const n = more.length + 1;
+    return first ? [{ ...first, says: tone === 'asks' ? `${n} chats wait for you` : tone === 'failed' ? `${n} failed` : `${n} silent` }] : [];
+  });
 
 let left: { id: Id; y: number } | null = null; // the project he went to from here: back on it when he returns
 
@@ -202,6 +210,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
       return [{ id: x.id, tone: x.is, says, text: says }];
     }),
   ];
+  // From three on who ask, how many they are says more than their names.
+  const asking = shown.reduce((n, c) => n + c.asks.length, 0);
   const notes = shown.flatMap(notesOf).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
   const through = hidden.flatMap((c) => {
     const [first, ...more] = notesOf(c);
@@ -211,10 +221,21 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
+  // What brings a hidden one back stands in sight: at the end of the stack, when there is one.
+  const back = hidden.length > 0 && (
+    <span className="pj-back">
+      {hidden.length} hidden:{' '}
+      {hidden.map((c) => (
+        <button key={c.id} title={`Show ${c.name} again`} onClick={() => act.keep('show', c.id)}>
+          {c.name}
+        </button>
+      ))}
+    </span>
+  );
   return (
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
-        <header className="pj-top">
+        <header className="pj-top" data-covered={sideWidth > 0 || undefined} style={{ '--covered': `${sideWidth}px` } as React.CSSProperties}>
           {!model.offline && (
             <h1>
               {count.reads ? STILL_READING : atWorkWords(count) || 'Nobody is at work'}
@@ -223,12 +244,12 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
           {notes.length > 0 && (
             <p>
-              {notes.slice(0, 3).map((x) => (
+              {(asking < 3 ? notes.slice(0, 3) : summed(notes)).map((x) => (
                 <button key={x.id} className="c-link" data-is={x.tone} onClick={() => act.open({ kind: 'chat', id: x.id })}>
                   {x.says}
                 </button>
               ))}
-              {notes.length > 3 && <span>and {notes.length - 3} more</span>}
+              {asking < 3 && notes.length > 3 && <span>and {notes.length - 3} more</span>}
             </p>
           )}
           {calm && !model.offline && !count.reads && (
@@ -275,22 +296,14 @@ export function ProjectsPage(props: ProjectsPageProps) {
                 <button className="pj-add" onClick={() => latest.current.onNewProject()}>
                   New project
                 </button>
+                {back}
               </aside>
             )}
           </div>
         )}
         <footer className="pj-foot">
           {!folded.length && <button onClick={() => latest.current.onNewProject()}>New project</button>}
-          {hidden.length > 0 && (
-            <span>
-              {hidden.length} hidden:{' '}
-              {hidden.map((c) => (
-                <button key={c.id} title={`Show ${c.name} again`} onClick={() => act.keep('show', c.id)}>
-                  {c.name}
-                </button>
-              ))}
-            </span>
-          )}
+          {!folded.length && back}
         </footer>
       </main>
       {menu && (
@@ -372,7 +385,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
       </div>
       {!folded && (
         <p>
-          {(c.asks.length > 0 || c.waits > 1) && <b>{c.waits > 1 ? `${c.waits} chats wait for you` : `${c.asks[0]!.name} waits for you`}</b>}
+          {c.asks.length > 0 && <b>{c.asks.length > 1 ? `${c.asks.length} chats wait for you` : `${c.asks[0]!.name} waits for you`}</b>}
           {c.failed > 0 && <b data-is="failed">{c.failed === 1 ? `${all.find((x) => x.is === 'failed')!.name} failed` : `${c.failed} failed`}</b>}
           <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
         </p>
@@ -381,34 +394,31 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
   );
 }
 
-// Of one that is only a head: its question, else what goes on there, else the last word.
+// Of one that is only a head: its question, else what failed, else what goes on there, else the last word.
 function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
-  const ask = c.asks[0];
+  const first = firstOf(c);
   const works = atWorkWords(c);
   const last = c.last;
-  const failed = c.failed > 0 && <b>{c.failed} failed</b>;
-  if (ask)
+  if (first)
     return (
-      <button className="pj-says" onClick={() => act.open({ kind: 'chat', id: ask.chatId })}>
-        <Said lines={2} asks>
-          {ask.text}
+      <button className="pj-says" data-is={first.is} onClick={() => act.open({ kind: 'chat', id: first.chatId })}>
+        <Said lines={2} asks={first.is === 'asks'}>
+          {first.text}
         </Said>
         <small>
-          {ask.name}
-          {c.waits > 1 && `, and ${c.waits - 1} more ${c.waits === 2 ? 'waits' : 'wait'} for you`}
+          {first.is === 'failed' ? <b>{first.name} failed</b> : first.name}
+          {first.is === 'asks' && c.waits > 1 && `, and ${c.waits - 1} more ${c.waits === 2 ? 'needs' : 'need'} you`}
+          {first.is === 'failed' && c.failed > 1 && `and ${c.failed - 1} more`}
         </small>
       </button>
     );
-  if (!last) return <p className="pj-says">{failed || works || (offline ? 'Not known' : 'Nothing yet')}</p>;
+  if (!last) return <p className="pj-says">{works || (offline ? 'Not known' : 'Nothing yet')}</p>;
   return (
     <button className="pj-says" onClick={() => act.open({ kind: 'chat', id: last.chatId })}>
       <Said lines={2} old={!works}>
         {last.text}
       </Said>
-      <small>
-        {failed}
-        {works || dayOf(last.at, now, clock)}
-      </small>
+      <small>{works || dayOf(last.at, now, clock)}</small>
     </button>
   );
 }
@@ -511,21 +521,18 @@ function Line({ pieces, way, now, opened, act }: { pieces: readonly Piece[]; way
   );
 }
 
-// Not that it goes on then: that the rules of the app decide.
-const limitOf = (x: Piece, now: number) => (x.until && Date.parse(x.until) > now ? `Until ${untilOf(x.until, now)}` : 'Until its account has room');
-// "8:07 PM"; of another day "Thu 8:07 PM"
-const untilOf = (at: string, now: number) => (new Date(at).toDateString() === new Date(now).toDateString() ? '' : `${new Date(at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, `) + clock(at);
-
 function PieceCard({ x, now, act }: { x: Piece; now: number; act: Doing }) {
   const n = x.agents.working;
-  const small = x.is === 'quiet' ? `Silent for ${lasted(now - Date.parse(x.since!))}` : x.is === 'limit' ? limitOf(x, now) : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
+  const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
+  const small = x.is === 'quiet' ? `Silent for ${lasted(now - Date.parse(x.since!))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
   const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
   return (
-    <Card asks={x.is === 'asks'} label={`${x.name}, ${x.account}. ${x.is === 'asks' ? 'Waits for you: ' : ''}${x.text}`} onOpen={() => act.open({ kind: 'chat', id: x.id })}>
+    <Card asks={x.is === 'asks'} label={`${x.name}${x.about && `: ${x.about}`}, ${x.account}. ${x.is === 'asks' ? 'Waits for you: ' : ''}${x.text}`} onOpen={() => act.open({ kind: 'chat', id: x.id })}>
       <span className="pj-name">
         <Sign vendor={x.vendor} />
         <span className="c-name">{x.name}</span>
       </span>
+      {x.about && <span className="pj-small">{x.about}</span>}
       {x.text && (
         <span className="pj-text" data-is={x.is}>
           <Said lines={x.is === 'asks' ? 4 : 2} asks={x.is === 'asks'} old={x.is !== 'asks'}>
@@ -537,7 +544,7 @@ function PieceCard({ x, now, act }: { x: Piece; now: number; act: Doing }) {
         <span className="pj-small">
           {n > 0 && (
             <b data-vendor={x.vendor ?? undefined}>
-              {n} {n === 1 ? 'agent' : 'agents'} at work
+              {n} {n === 1 ? 'agent' : 'agents'} at work{silent > 0 && `, ${silent} silent`}
             </b>
           )}
           {(small || age) && <span>{small || age}</span>}

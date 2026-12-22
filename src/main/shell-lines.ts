@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, appendFileSync, closeSync, constants, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
+import { signalGroup, watchGroup } from '../engine/adapters/own-group.js';
 import type { ShellLines } from './bridge.js';
 import { quoted } from './orch-command.js';
 
@@ -48,9 +49,10 @@ export function linesFor(orch: string, openEnd: string | null = null): string {
 }
 
 // Runs the user's shell away from any terminal. Null: it did not end in time, or not well.
-function ask(shell: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+export function ask(shell: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
     const child = spawn(shell, args, { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    void watchGroup(child);
     let out = '';
     const done = (answer: string | null): void => {
       clearTimeout(timer);
@@ -58,11 +60,7 @@ function ask(shell: string, args: string[], env: NodeJS.ProcessEnv): Promise<str
       resolve(answer);
     };
     const timer = setTimeout(() => {
-      try {
-        process.kill(-child.pid!, 'SIGKILL');
-      } catch {
-        // it has just ended
-      }
+      signalGroup(child, 'SIGKILL');
       done(null);
     }, ASK_MS);
     child.stdout.setEncoding('utf8').on('data', (text: string) => (out += text));

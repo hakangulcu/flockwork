@@ -27,7 +27,7 @@ function placeOf(el: Element): Place | null {
 const EVERY = 50; // ms
 const all = new Set<() => void>();
 let ticks: ReturnType<typeof setInterval> | undefined;
-function lookedAt(look: () => void): () => void {
+export function lookedAt(look: () => void): () => void {
   all.add(look);
   ticks ??= setInterval(() => all.forEach((f) => f()), EVERY);
   return () => {
@@ -81,6 +81,7 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
     <Button
       ref={ref}
       type="button"
+      data-acts=""
       kind={kind}
       small={small}
       disabled={disabled}

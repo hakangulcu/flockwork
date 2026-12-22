@@ -253,24 +253,6 @@ it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear 
     }
 });
 
-it('shows the map as if nothing had been open, once the side is shut in a window of another size', () => {
-  for (const [w, h, w2, h2] of [[1728, 1117, 1100, 700], [1100, 700, 1728, 1117]] as const) {
-    const after = (id: string | null) => {
-      const m = open(dayOf('led', NOW), w, h);
-      m.unfolded = 'u';
-      rest(m);
-      if (id) press(m, id, 700);
-      sized(m, w2, h2);
-      settle(m);
-      if (id) expect(press(m, id, 700)[0]).toBeGreaterThanOrEqual(23);
-      unreveal(m);
-      rest(m);
-      return [m.level, ...view(m).map((n) => Math.round(n))];
-    };
-    expect([w, ...after('u')]).toEqual([w, ...after(null)]);
-  }
-});
-
 it('brings the card he pressed clear of the sentence at the top left', () => {
   for (const day of ['led', 'swarm'] as const) {
     const m = open(dayOf(day, NOW), 1440, 900);

@@ -26,7 +26,7 @@ export async function begin(chats: string[] = ['A'], cli: Record<string, unknown
   const s = scenario(home, { home, ...cli });
   Object.assign(own, { records: s.records, letAgentsEnd: s.letAgentsEnd, home: () => home });
   const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'chats') });
-  h.gemini.start = (o) => real.start({ ...o, model: 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
+  h.gemini.start = (o) => real.start({ ...o, model: cli.claude ? 'claude-opus-5' : 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Gemini'])));
   if (!cli.trust && !cli.asksAfter && !cli.asksOn) await ready(chats.length);
 }

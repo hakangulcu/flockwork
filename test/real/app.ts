@@ -15,7 +15,7 @@ const BRIDGE = `<script>{
   const none = () => () => {};
   const connection = async () => { for (;;) { const r = await (await fetch('/connection')).json(); if (r) return r; await new Promise((f) => setTimeout(f, 300)); } };
   const no = async () => { throw new Error('Not in the real test.'); };
-  window.orchestrator = { connection, setRunningCount() {}, notify() {}, setNeedsYou() {}, onNotesOff: none, lastRun: async () => null, onOpenChat: none, onEngineState: none, retryEngine() {}, useDemo() {}, pickFolder: async () => null, onNewBuild: none, orchCommand: no, shellLines: no, pathOf: () => '', restart() {} };
+  window.orchestrator = { connection, setRunningCount() {}, notify() {}, setNeedsYou() {}, onNotesOff: none, onReader: none, lastRun: async () => null, onOpenChat: none, onEngineState: none, retryEngine() {}, useDemo() {}, pickFolder: async () => null, onNewBuild: none, orchCommand: no, shellLines: no, pathOf: () => '', restart() {} };
 }</script>`;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
@@ -118,8 +118,9 @@ export class Seen {
       for (const l of e.state.limits) this.limits.set(l.accountId, l);
       for (const c of e.state.chats) this.chat(c);
     } else if (e.type === 'chat') {
-      this.chats.set(e.chat.id, e.chat);
-      this.chat(e.chat);
+      const chat = e.chat as Chat; // with its commands, for this connection names no protocol
+      this.chats.set(chat.id, chat);
+      this.chat(chat);
     } else if (e.type === 'agents') {
       const c = this.chats.get(e.chatId);
       if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });

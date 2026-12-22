@@ -131,19 +131,18 @@ export class DrawnRows {
 export class PtyScreen implements ChatScreen {
   private readonly drawn = new Drawn();
   private readonly listeners = new Set<(data: string) => void>();
+  size: { cols: number; rows: number }; // what it was last given, also while repaint() has it a row shorter
+  private back: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly pty: IPty,
     private readonly onKeys: (data: string) => void,
   ) {
+    this.size = { cols: pty.cols, rows: pty.rows };
     pty.onData((data) => {
       this.drawn.push(data);
       for (const l of this.listeners) l(data);
     });
-  }
-
-  get size(): { cols: number; rows: number } {
-    return { cols: this.pty.cols, rows: this.pty.rows };
   }
 
   get text(): string {
@@ -159,9 +158,15 @@ export class PtyScreen implements ChatScreen {
   }
 
   resize(cols: number, rows: number): void {
-    if (cols === this.pty.cols && rows === this.pty.rows) return;
+    if (cols === this.size.cols && rows === this.size.rows) return;
+    this.size = { cols, rows };
+    clearTimeout(this.back);
+    this.draws(rows);
+  }
+
+  private draws(rows: number): void {
     try {
-      this.pty.resize(cols, rows);
+      this.pty.resize(this.size.cols, rows);
     } catch {
       // it has just ended
     }
@@ -170,8 +175,8 @@ export class PtyScreen implements ChatScreen {
   // A CLI draws all it shows again when its size changes.
   repaint(): void {
     if (this.drawn.whole) return;
-    const { cols, rows } = this.size;
-    this.resize(cols, rows - 1);
-    setTimeout(() => this.resize(cols, rows), 50).unref();
+    this.draws(this.size.rows - 1);
+    clearTimeout(this.back);
+    this.back = setTimeout(() => this.draws(this.size.rows), 50).unref();
   }
 }

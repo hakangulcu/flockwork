@@ -33,7 +33,7 @@ export function Wants({ model, c, act }: { model: Model; c: Chat; act: Pick<MapA
     if (alt) buttons.push(button(`Use ${alt.label}`, () => act.switchModel(c, alt.id), `Goes on with ${alt.label} on ${model.account(c.accountId).name}`));
     if (next) buttons.push(button(`Move to ${shortName(next, model.accounts)}`, () => act.move(c, next.id), `Moves this chat to ${next.name}${what ? `, where ${what} still has room` : ''}`));
     if (!buttons.length) says = 'No other account free';
-    buttons.push(button('Settings', () => act.rules(c), 'Choose what chats do when an account is full'));
+    buttons.push(button('Settings', () => act.rules(c), 'Choose what chats do when an account is used up'));
   }
   return (
     <Acts buttons={buttons} onMore={onMore}>

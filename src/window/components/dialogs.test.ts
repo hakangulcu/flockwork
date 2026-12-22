@@ -5,6 +5,7 @@ import { HandOver } from '../calm/dialogs/HandOver';
 import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
+import { textIsAll } from '../literal';
 import { PermissionCard } from './chat';
 import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
@@ -16,6 +17,20 @@ it('a request offers no Allow until it is known that all of it can be read', () 
   const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
   expect(buttons()).toEqual(['See what', 'Deny']);
   expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
+});
+
+it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces every place, and what the app does not know', () => {
+  const says = (tool: string, input: unknown) => renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} })).replace(/<[^>]*>/g, ' ');
+  const edit = { old_string: 'a', new_string: 'b' };
+  const command = { command: 'npm install', description: 'Install', timeout: 1000 };
+  expect(says('Bash', { ...command, dangerouslyDisableSandbox: true })).toContain('Runs outside the sandbox');
+  expect(says('Bash', { ...command, shell_as: 'root' })).toContain('shell_as: &quot;root&quot;');
+  expect(says('Bash', command)).not.toMatch(/sandbox|timeout/);
+  expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: true })).toContain('Replaces every place');
+  expect(says('MultiEdit', { file_path: '/r/a.ts', edits: [edit, { ...edit, replace_all: true }] })).toContain('Replaces every place');
+  expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: false })).not.toContain('every place');
+  // On the map only the command shows: Allow stands beside it when that is all.
+  expect([textIsAll('Bash', command), textIsAll('Bash', { ...command, dangerouslyDisableSandbox: true })]).toEqual([true, false]);
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
@@ -45,8 +60,8 @@ it('New chat says beside its account how much is left, the tighter limit first',
     return renderToStaticMarkup(createElement(NewChatDialog, { model, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   };
   expect(html(38, 92)).toMatch(/title="week 8% left, 5h 62%"[^]*<small data-is="low">8% of the week left, until [^<]+<\/small>/);
-  expect(html(100, 40)).toMatch(/title="Full until [^"]+, week 60%"[^]*<small data-is="full">Full until [^<]+<\/small>/);
-  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Full until [^<]+<\/small>/); // refused, whatever the numbers say
+  expect(html(100, 40)).toMatch(/title="Used up until [^"]+, week 60%"[^]*<small data-is="full">Used up until [^<]+<\/small>/);
+  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Used up until [^<]+<\/small>/); // refused, whatever the numbers say
 });
 
 it('Import shows project toggle and account pills, and DemoEngine imports multiple chats isolating failures', async () => {
@@ -137,7 +152,7 @@ it('New chat says what holds: an account whose models are not known, and a task 
   expect(html).not.toContain('start it as a new task');
 });
 
-it('Handing over a chat of a full account offers the one with room, and says what goes with it', () => {
+it('Handing over a chat of an account that is used up offers the one with room, and says what goes with it', () => {
   const now = Date.parse('2026-12-17T12:00:00Z');
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const used: Record<string, number> = { 'acc-work': 100, 'acc-personal': 30, 'acc-gemini': 50 };

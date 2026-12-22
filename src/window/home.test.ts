@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
+import { StatusBar } from './components/chrome';
 import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
@@ -11,7 +12,7 @@ import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
-import { Model, clock, resetTime, tellTimesAs } from './model';
+import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -227,6 +228,36 @@ describe('the line under the title', () => {
     expect(line(busy)).toContain(`${counted(works.length, 'chat')} are at work in 3 projects`);
   });
 
+  it('counts the chats at work as the bottom line does: not one that also needs the user, but one without a sign that they have looked at', () => {
+    const { state } = quietDay();
+    const chat: Chat = { ...state.app!.chats[0]!, state: 'working', step: null, agents: [], quietSince: null };
+    const both = (x: Partial<Chat>, seen: string[] = []) => {
+      const c = { ...chat, ...x };
+      const m = new Model({ ...state.app!, chats: [c] }, {}, new Set(), NOW, {}, false, seen);
+      const line = renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+      return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)(?:\s+chats?)?\s+at work/.exec(line)![1]];
+    };
+    expect(both({})).toEqual(['One chat is', '1']);
+    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nobody']);
+    const silent = { ...chat, quietSince: ago(9) };
+    expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
+  });
+
+  it('says in the bottom line that an account is used up while it is, and only then', () => {
+    const { app } = quietDay().state;
+    const a = app!.accounts.find((x) => x.id === 'acc-work')!;
+    const line = (limits: Partial<AccountLimits>) => {
+      const l: AccountLimits = { accountId: a.id, fiveHour: null, weekly: { usedPct: 10, resetsAt: ago(-3000) }, updatedAt: ago(3), reported: true, ...limits };
+      const m = new Model({ ...app!, accounts: [a], limits: [l], chats: [] }, {}, new Set(), NOW);
+      return renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+    };
+    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+used up/);
+    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(1) } })).toMatch(/week\s+90%/); // it has reset since
+    expect(line({ fiveHour: { usedPct: 10, resetsAt: ago(1) }, weekly: { usedPct: 40, resetsAt: ago(1) } })).toMatch(/not known now(?!.*%)/s);
+    expect(line({ fiveHour: null, weekly: { usedPct: 40, resetsAt: ago(1) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*%)/s);
+    expect(line({ fiveHour: { usedPct: 40, resetsAt: ago(-50) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*60%)/s);
+  });
+
   it('says that every account has room only when each one is known to have some', () => {
     const room = { fiveHour: { usedPct: 85, resetsAt: ago(-60) }, weekly: { usedPct: 40, resetsAt: ago(-600) }, updatedAt: ago(1) };
     let s = quietDay().state;
@@ -236,7 +267,7 @@ describe('the line under the title', () => {
     expect(line(s)).toBe(all);
     expect(line(account(s, 'acc-personal', { fiveHour: { usedPct: 86, resetsAt: ago(-60) } }))).toMatch(/has 14% of its 5 hours left/);
     expect(line(account(s, 'acc-personal', { weekly: { usedPct: 93, resetsAt: ago(5) } }))).toBe(all); // that week is over
-    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 100, resetsAt: ago(-60) } }))).toMatch(/^One chat is at work\. Claude Personal is full until .+\.$/);
+    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 100, resetsAt: ago(-60) } }))).toMatch(/^One chat is at work\. Claude Personal is used up until .+\.$/);
     for (const unknown of [account(s, 'acc-personal', {}, { signedIn: false }), account(s, 'acc-personal', { reported: false }), account(s, 'acc-personal', { updatedAt: ago(24 * 60) })]) expect(line(unknown)).toBe('One chat is at work.');
   });
 });
@@ -267,7 +298,7 @@ describe('since you last looked', () => {
       ['Rate limits', 'Merged into main', null, false],
       ['Cost report', 'Ready to merge', 'Review', true],
       ['Rename the env vars', 'Finished', 'Open', true],
-      ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null, false],
+      ['Offline mode', 'Claude Personal was used up, it went on in Claude Work', null, false],
       ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look', true],
     ]);
     expect(homeOf(model, merges, ago(0)).since).toEqual([]);
@@ -367,19 +398,19 @@ describe('home', () => {
   });
 });
 
-it('names the day of what is not today: until when an account is full, and when a chat ended', () => {
+it('names the day of what is not today: until when an account is used up, and when a chat ended', () => {
   const { state } = day('calm');
   const friday = ago(-(20 * 60)); // Friday 08:00 UTC, while NOW is a Thursday
   const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: { usedPct: 97, resetsAt: friday }, updatedAt: ago(5), reported: true, blockedUntil: friday, blockedAt: ago(5) };
   const model = modelOf(reduce(state, { type: 'limits', limits }));
-  expect(homeOf(model, none, ago(0)).left.find((x) => x.id === 'acc-work')!.note).toMatch(/^Full until Fri /);
+  expect(homeOf(model, none, ago(0)).left.find((x) => x.id === 'acc-work')!.note).toMatch(/^Used up until Fri /);
   tellTimesAs('en-BE-u-hc-h23');
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
   tellTimesAs();
 });
 
-it('says at an account when it will be full at this pace, and nothing once that is old', () => {
+it('says at an account when it will be used up at this pace, and nothing once that is old', () => {
   const { state } = day('calm');
   const later = (min: number) => ago(-min);
   const limits: AccountLimits = {
@@ -391,9 +422,9 @@ it('says at an account when it will be full at this pace, and nothing once that 
   };
   const model = modelOf(reduce(state, { type: 'limits', limits }));
   const [a, l] = [model.account('acc-work'), (m: Model) => homeOf(m, none, ago(0)).left.find((x) => x.id === 'acc-work')!.pace];
-  const at = resetTime(later(100), NOW);
-  expect(l(model)).toEqual([expect.stringMatching(new RegExp(`^At this pace ${a.name} is full ${at}, 50 minutes before it resets\\. \\w+ chats? works? on it\\.$`))]);
-  expect(leftWords(model, a)).toContainEqual({ text: `full ${at} at this pace`, tone: 'low' });
+  const at = resetTime(later(100), NOW).replace('at ', 'by ');
+  expect(l(model)).toEqual([expect.stringMatching(new RegExp(`^At this pace ${a.name} is used up ${at}, 50 minutes before it resets\\. \\w+ chats? works? on it\\.$`))]);
+  expect(leftWords(model, a)).toContainEqual({ text: `used up ${at} at this pace`, tone: 'low' });
   const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
   expect([l(old), paceWords(old, a)]).toEqual([[], []]);
 });

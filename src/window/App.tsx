@@ -40,11 +40,13 @@ import { preview } from './markdown';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
+import { keepFocus } from './focus';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
-import { initialState, reduce, sameScope } from './state/reducer';
+import { initialState, oldestInLine, reduce, sameScope } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
+import { together } from './state/together';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
@@ -53,7 +55,7 @@ import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
-import { CARD_LINES, LoadLines, PANEL_LINES, tooLong, type Loader } from './state/transcript';
+import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface OpenTrail {
@@ -105,6 +107,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [finds]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
+  const removed = undos.find((t) => t.pause); // Cmd+Z brings it back, before what was moved on the map (which has its own steps)
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
@@ -195,22 +198,30 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
 
   useEffect(() => {
+    const news = together((events) => {
+      for (const e of events) {
+        const lost = takeLive(e);
+        if (lost) void conn.send({ type: 'get_live', chatId: lost }).catch(() => {}); // not connected: the next snapshot brings it
+        if (e.type === 'live' || e.type === 'reply' || e.type === 'notify') continue;
+        if (e.type === 'snapshot') loaded.current.clear();
+        dispatch(e);
+        if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
+      }
+    });
     const off = conn.subscribe((e) => {
-      takeLive(e);
       takeScreen(e);
-      if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen' || e.type === 'auth_url') return;
-      dispatch(e);
+      if (e.type === 'screen' || e.type === 'auth_screen' || e.type === 'auth_url') return;
+      news.got(e);
       if (e.type === 'account_auth_done') say(e.message);
-      if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(asSettings(e.body)) });
       }
-      if (e.type === 'snapshot') loaded.current.clear();
     });
     const offStatus = conn.onStatus(setStatus);
     const offEngine = bridge?.onEngineState(setEngine);
     return () => {
       off();
+      news.stop();
       offStatus();
       offEngine?.();
     };
@@ -323,19 +334,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }
   }, [app, status, shown, loadTranscript]);
   // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
-  const letGo = useRef(new Set<Id>());
   useEffect(() => {
-    if (status !== 'open' || demo !== null) return; // the demo gives all lines at once, so it would ask for ever
-    for (const id of tooLong(client.transcripts, reading.current)) {
-      if (letGo.current.has(id)) continue;
-      letGo.current.add(id);
-      loaded.current.delete(id); // to be read again when it opens
-      void lines
-        .load(id, { before: null, limit: CARD_LINES }, () => reading.current !== id)
-        .catch(() => {})
-        .finally(() => letGo.current.delete(id));
-    }
-  }, [client.transcripts, panel, sel, status, lines, demo]);
+    const open = [openChat, reading.current];
+    for (const [id, limit] of loaded.current) if (!open.includes(id)) loaded.current.set(id, Math.min(limit, CARD_LINES)); // the rest is read again when it opens
+    dispatch({ type: 'shorten', open });
+  }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A chat that finishes while you look at it is read.
   useEffect(() => {
@@ -675,6 +678,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     addEventListener('keydown', once, true); // before everything else that takes keys
     return () => removeEventListener('keydown', once, true);
   }, []);
+  useEffect(keepFocus, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -738,6 +742,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         }
         case 'zoom':
         case 'undo': {
+          if (hit.kind === 'undo' && removed) {
+            e.preventDefault();
+            return removed.undo?.();
+          }
           if (!mapShows) return;
           e.preventDefault();
           if (NEXT && hit.kind === 'undo') return nextMap.current?.undo();
@@ -923,9 +931,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const older = async () => {
     if (!app || olderBusy) return;
     setOlderBusy(true);
-    const first = app.messages[0];
     await conn
-      .send({ type: 'get_messages', beforeId: first?.id ?? null, limit: 50 })
+      .send({ type: 'get_messages', beforeId: oldestInLine(client), limit: 50 })
       .then(
         (data) => dispatch({ type: 'older_messages', messages: Array.isArray(data) ? (data as Message[]) : [] }),
         (e: unknown) => say(e instanceof Error ? e.message : String(e)),
@@ -997,8 +1004,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small onClick={t.undo}>
-              Undo
+            <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
+              Undo{t === removed && <kbd>⌘Z</kbd>}
             </Button>
           </div>
         ))}

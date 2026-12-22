@@ -13,8 +13,9 @@ import {
   validateLocalBaseUrl,
 } from '../../shared/local';
 import { usedAccount, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
-import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
+import { claudeAccountSlug, codexAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
 import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
+import { forReader, screenKeys } from '../focus';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { THEMES } from '../state/look';
@@ -119,7 +120,7 @@ export function AccountLines({ model, run, onGo }: { model: Model; run: Run; onG
   );
 }
 
-const ADDS: Record<Provider, string> = { claude: 'Add a Claude account', gemini: 'Add a Gemini account', local: 'Add a local model', grok: 'Add a Grok account' };
+const ADDS: Record<Provider, string> = { claude: 'Add a Claude account', gemini: 'Add a Gemini account', local: 'Add a local model', grok: 'Add a Grok account', codex: 'Add a Codex account' };
 
 export function AddAccountDialog({ what, model, run, onQueue, onAdded, onClose }: { what: Provider; model: Model; run: Run; onQueue?: (draft: { provider: Provider; name: string }) => void; onAdded?(id: Id): void; onClose(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -203,7 +204,7 @@ export function AccountSignInRow({
   const checking = isLocal ? a.installed === null && !a.localStatus : a.installed === null && a.signedIn === null;
   const expired = signInExpired(a, model.now);
   const limits = !isLocal && a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
-  const cli = a.provider === 'gemini' ? 'agy' : a.provider === 'grok' ? 'grok' : 'claude';
+  const cli = a.provider === 'gemini' ? 'agy' : a.provider === 'grok' ? 'grok' : a.provider === 'codex' ? 'codex' : 'claude';
   const shortProblem = problem
     ? (() => {
         const s = problem.what.startsWith(`${a.name} is `) ? problem.what.slice(a.name.length + 4) : problem.what;
@@ -339,7 +340,7 @@ export function AccountSignInRow({
                 {copiedLink ? 'Copied' : 'Copy sign-in link'}
               </Button>
             )}
-            <Button small type="button" onClick={() => setShowCli((s) => !s)}>
+            <Button small type="button" data-out="" onClick={() => setShowCli((s) => !s)}>
               {showCli ? 'Hide CLI' : 'Show CLI'}
             </Button>
             <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
@@ -347,6 +348,7 @@ export function AccountSignInRow({
             </Button>
           </Actions>
           {showCli && <AuthScreen accountId={a.id} run={run} />}
+          {showCli && <p className="note">All keys go to the CLI. ⌘T leads out of it.</p>}
         </div>
       )}
       {sameEmail.length > 0 && !signingIn && !signingOut && (
@@ -500,7 +502,7 @@ export function AccountNotes({ a, model, run }: { a: Account; model: Model; run:
         const last = i === missing.length - 1;
         await run(
           { type: 'set_rules', rules: withAccountInHandover(missing[i]!, a.id) },
-          last ? `${a.name} can now take over when a limit is full` : false,
+          last ? `${a.name} can now take over when a limit is used up` : false,
         );
       }
     } catch {
@@ -521,7 +523,7 @@ export function AccountNotes({ a, model, run }: { a: Account; model: Model; run:
             </Button>
           }
         >
-          <span title={`Not chosen under “When an account is full” (${missing.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>When another account is full, chats do not go on here.</span>
+          <span title={`Not chosen under “When an account is used up” (${missing.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>When another account is used up, chats do not go on here.</span>
         </MessageBar>
       )}
     </>
@@ -746,8 +748,8 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
     });
     term.onData((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
     term.onBinary((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
-    const keys = (e: KeyboardEvent) => e.stopPropagation();
-    el.addEventListener('keydown', keys);
+    const offKeys = screenKeys(el);
+    const offReader = forReader(term);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -760,7 +762,8 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       off();
       clearTimeout(timer);
       seen.disconnect();
-      el.removeEventListener('keydown', keys);
+      offKeys();
+      offReader();
       term.dispose();
       send({ type: 'close_auth_screen', accountId });
     };
@@ -1003,20 +1006,22 @@ export function AddAccountForm({
   const [more, setMore] = useState(false);
 
   const isGemini = provider === 'gemini';
-  const isGrok = provider === 'grok';
+  const own = provider === 'grok' ? 'Grok' : provider === 'codex' ? 'Codex' : null; // of these an account shares nothing
   const trimmed = name.trim();
   const folder = isGemini
     ? trimmed
       ? `~/.gemini-${geminiAccountSlug(trimmed)}`
       : '~/.gemini-<name>'
-    : isGrok
-      ? trimmed.toLowerCase() === 'grok'
-        ? '~/.grok'
-        : `~/.grok-${trimmed ? grokAccountSlug(trimmed) : '<name>'}`
+    : own
+      ? trimmed.toLowerCase() === provider
+        ? `~/.${provider}`
+        : `~/.${provider}-${trimmed ? (own === 'Grok' ? grokAccountSlug(trimmed) : codexAccountSlug(trimmed)) : '<name>'}`
       : trimmed
         ? `~/.claude-${claudeAccountSlug(trimmed)}`
         : '~/.claude-<name>';
   const handoverRules = handoverRulesForNewAccount(model, provider);
+  // The engine takes the folder of a removed Claude account back without changing anything in it.
+  const usedAgain = provider === 'claude' && !onQueue && !!trimmed && (model.app.removedAccounts ?? []).some((r) => r.provider === 'claude' && r.configDir && shortPath(r.configDir) === folder);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1055,18 +1060,21 @@ export function AddAccountForm({
           required
           autoFocus
           maxLength={40}
-          placeholder={isGemini ? 'e.g. Gemini Personal' : isGrok ? 'Grok' : 'e.g. Claude Personal'}
+          placeholder={isGemini ? 'e.g. Gemini Personal' : own ? own : 'e.g. Claude Personal'}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
       </Field>
       <p className="note w">
-        It gets a folder of its own, <code>{folder}</code>
-        {isGrok
-          ? `${trimmed.toLowerCase() === 'grok' ? ', the one that Grok uses in your terminal' : ', and shares nothing with other accounts'}.${signIn ? ' Then your browser opens to sign in.' : ''} Grok works only in the projects that you opened for it.`
-          : onQueue
-            ? ', once you apply the changes at the end.'
-            : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
+        {usedAgain ? 'It gets the folder of the account you removed, ' : 'It gets a folder of its own, '}
+        <code>{folder}</code>
+        {own
+          ? `${trimmed.toLowerCase() === provider ? `, the one that ${own} uses in your terminal` : ', and shares nothing with other accounts'}.${signIn ? ' Then your browser opens to sign in.' : ''} ${own} works only in the projects that you opened for it.`
+          : usedAgain
+            ? `, as it is: what it shares stays as it was, whatever is ticked here. You can change that afterwards.${signIn ? ' If it is signed out, your browser opens to sign in.' : ''}`
+            : onQueue
+              ? ', once you apply the changes at the end.'
+              : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
       </p>
       {!onQueue && more && (
         <>
@@ -1089,7 +1097,7 @@ export function AddAccountForm({
           </Check>
           {handoverRules.length > 0 && (
             <Check className="w" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)}>
-              Chats may go on here when another account is full
+              Chats may go on here when another account is used up
               <small>Where that is on: {handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}.</small>
             </Check>
           )}
@@ -1106,7 +1114,7 @@ export function AddAccountForm({
         </p>
       )}
       <Actions end className="w">
-        {!onQueue && !isGrok && (
+        {!onQueue && !own && (
           <Button type="button" className="at-start" aria-expanded={more} onClick={() => setMore(!more)}>
             {more ? 'Fewer choices' : 'More choices'}
           </Button>
@@ -1126,7 +1134,7 @@ export function SignOutDialog({ a, model, run, onClose }: { a: Account; model: M
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const cli = a.provider === 'claude' ? 'claude auth' : a.provider === 'grok' ? 'grok' : 'agy';
+  const cli = a.provider === 'claude' ? 'claude auth' : a.provider === 'grok' ? 'grok' : a.provider === 'codex' ? 'codex' : 'agy';
   const folder = accountFolder(a);
   const stopping = model.chats.filter((c) => c.accountId === a.id && (isRunning(c) || !!c.runs));
   const sharedGemini =

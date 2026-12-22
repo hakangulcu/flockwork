@@ -6,12 +6,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as breath } from 'node:timers/promises';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { usedAccount, type Chat, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
+import { usedAccount, type Chat, type ChatNews, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
+import { appError } from '../shared/clean.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
-import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import type { Store } from './store.js';
+import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Mark, type UseRow } from './use.js';
 import { git } from './worktrees.js';
 
@@ -24,7 +25,6 @@ const FEW = 500; // rows that are read or written at once; of more, each piece t
 const WORK_MS = 8;
 const PRUNE_MS = 86_400_000;
 const LATE = 'useLate '; // the settings with rows of a long past that are not written yet
-const isUseRow = (v: unknown): v is UseRow => isMap(v) && [v.id, v.chatId, v.accountId].every(isText) && isNumber(v.at);
 const CUT = 'useCut'; // the chats that the end of the app cut in a turn whose replies are known
 const MAX_FILES = 500; // of one worktree that are looked at
 
@@ -37,11 +37,13 @@ export interface TallyDeps {
   provider(accountId: Id): Provider | undefined;
   sessionFile(accountId: Id, sessionId: string, cwd: string): string | null; // of a chat, where its CLI keeps it
   emit(event: EngineEvent): void;
+  log?(line: string): void;
+  busy?(): boolean; // the engine reads the open chats for the first time: the files of the agents wait
 }
 
 // A session whose agents may still write. A chat that moved has two for a while: what they use is of the account it ran on.
 interface Source {
-  chat: Chat;
+  chat: ChatNews;
   accountId: Id;
   sessionId: string;
   cwd: string;
@@ -67,6 +69,7 @@ const rowOf = (r: Row): UseRow => ({
   agent: r.agent === null ? null : String(r.agent),
 });
 
+const isUseRow = (v: unknown): v is UseRow => isMap(v) && isText(v.id) && isText(v.chatId) && isText(v.accountId) && isNumber(v.at);
 const rowOfUsed = (u: Used): Line => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false });
 // Something was used, and nobody says how much.
 const gap = (id: string, at: number): Line => ({ id, at, input: null, output: null, cached: null, cost: null, fixed: true });
@@ -134,7 +137,7 @@ export class Tally {
   /* ---------- what the CLIs report ---------- */
 
   // The end of a turn that the app ran. how: a command that the CLI ran without a model uses nothing.
-  turn(chat: Chat, u: TurnUsage, how: 'model' | 'command' | 'limit'): void {
+  turn(chat: ChatNews, u: TurnUsage, how: 'model' | 'command' | 'limit'): void {
     if (u.inputTokens === null && u.outputTokens === null) return how === 'command' ? void this.live.delete(chat.id) : this.cut(chat, how === 'limit');
     this.live.delete(chat.id);
     const at = this.deps.now();
@@ -148,7 +151,7 @@ export class Tally {
 
   // A turn that ended without a number: it was stopped, or its CLI ended, or does not report. The replies that the CLI told
   // of count; without one the sum has a gap. At a limit a Claude chat without a reply was refused at once, and used nothing.
-  cut(chat: Chat, limit = false): void {
+  cut(chat: ChatNews, limit = false): void {
     if (this.closed) return;
     const told = this.live.get(chat.id);
     this.live.delete(chat.id);
@@ -167,7 +170,7 @@ export class Tally {
   }
 
   // Told while they work: by a chat, whose turn's end says it all again, or by the agents of a Gemini chat, in the app or outside.
-  used(chat: Chat, by: readonly Used[]): void {
+  used(chat: ChatNews, by: readonly Used[]): void {
     for (const u of by) {
       if (u.agent) continue;
       const live = this.live.get(chat.id) ?? { accountId: usedAccount(chat), whole: chat.runs === 'screen', by: new Map<string, Used>() };
@@ -178,7 +181,7 @@ export class Tally {
   }
 
   // Read from the file of such a chat. leftOut: there was more in front of it. accountId: whose limits it used; null: nobody knows.
-  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], leftOut = false, accountId: Id | null = usedAccount(chat)): void {
+  read(chat: ChatNews, entries: readonly ImportedTranscriptEntry[], leftOut = false, accountId: Id | null = usedAccount(chat)): void {
     if (entries.length) this.watch(chat, this.deps.now() + 2 * AGENTS_MS); // its agents have files of their own, and it may never work again
     const rows = new Map<string, Line>();
     for (const [i, { at: when, item, key, use }] of entries.entries()) {
@@ -194,7 +197,7 @@ export class Tally {
     this.add(chat, accountId, [...rows.values()]);
   }
 
-  private add(chat: Chat, accountId: Id | null, rows: readonly Line[]): void {
+  private add(chat: ChatNews, accountId: Id | null, rows: readonly Line[]): void {
     if (!rows.length) return;
     const all = rows.map((r) => ({ ...r, chatId: chat.id, taskId: this.taskAt(chat, r.at), accountId: bookedOn(accountId) }));
     if (all.length <= FEW) return this.write(all);
@@ -223,11 +226,24 @@ export class Tally {
       await breath();
       if (this.closed) return;
       const { key, rows } = this.late[0]!;
-      for (const since = performance.now(); n < rows.length && performance.now() - since < WORK_MS; n += 50) this.write(rows.slice(n, n + 50));
-      if (n < rows.length) continue;
-      this.deps.store.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
-      this.late.shift();
+      const kept = this.tryTo(() => {
+        for (const since = performance.now(); n < rows.length && performance.now() - since < WORK_MS; n += 50) this.write(rows.slice(n, n + 50));
+        if (n >= rows.length) this.deps.store.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+      });
+      if (kept && n < rows.length) continue;
+      this.late.shift(); // not kept: its setting is still there, and the next start of the app writes it
       n = 0;
+    }
+  }
+
+  // What a timer or the end of the app writes. On a full disk that fails, and nothing may end with it.
+  private tryTo(write: () => void): boolean {
+    try {
+      write();
+      return true;
+    } catch (err) {
+      this.deps.log?.(`keeping what the chats used failed: ${appError(err)}`);
+      return false;
     }
   }
 
@@ -269,10 +285,16 @@ export class Tally {
 
   // Once a day, what is too old.
   private async prune(): Promise<void> {
+    if (!this.loaded || this.pruning || this.deps.now() - Number(this.deps.store.setting('usePruned') ?? 0) < PRUNE_MS) return;
+    this.pruning = true;
+    await this.dropOld()
+      .catch((err: unknown) => this.deps.log?.(`dropping what is too old failed: ${appError(err)}`)) // again at the next tick
+      .finally(() => (this.pruning = false));
+  }
+
+  private async dropOld(): Promise<void> {
     const { store } = this.deps;
     const now = this.deps.now();
-    if (!this.loaded || this.pruning || now - Number(store.setting('usePruned') ?? 0) < PRUNE_MS) return;
-    this.pruning = true;
     const [some, files, worked] = [
       store.db.prepare('DELETE FROM used WHERE id = ?'),
       store.db.prepare('DELETE FROM agent_files WHERE at < ?'),
@@ -292,18 +314,17 @@ export class Tally {
       await breath();
     }
     if (!this.closed) store.putSetting('usePruned', String(now));
-    this.pruning = false;
   }
 
   /* ---------- the task that it was for ---------- */
 
   // What a chat did before it came into a task is not of that task, and what it did in it stays there. One that the app found
   // at work in a task counts from the beginning of the task.
-  private taskAt(chat: Chat, at: number): Id | null {
+  private taskAt(chat: ChatNews, at: number): Id | null {
     return this.placesOf(chat).findLast((p) => p.since <= at)?.taskId ?? null;
   }
 
-  private placesOf(chat: Chat): { taskId: Id | null; since: number }[] {
+  private placesOf(chat: ChatNews): { taskId: Id | null; since: number }[] {
     const places = this.places.get(chat.id);
     if (!places) {
       const since = Date.parse((chat.found && this.deps.tasks.get(chat.taskId ?? '')?.createdAt) || chat.createdAt);
@@ -317,7 +338,7 @@ export class Tally {
 
   /* ---------- the agents of Claude chats ---------- */
 
-  private watch(chat: Chat, until: number): void {
+  private watch(chat: ChatNews, until: number): void {
     const { id, accountId, sessionId, cwd } = chat;
     if (!sessionId || this.deps.provider(accountId) === 'gemini') return;
     const key = `${id} ${accountId} ${sessionId}`;
@@ -327,7 +348,7 @@ export class Tally {
   }
 
   private async look(): Promise<void> {
-    if (this.looking) return;
+    if (this.looking || this.deps.busy?.()) return;
     this.looking = true;
     for (const [key, s] of this.sources) {
       if (this.closed) break;
@@ -344,7 +365,7 @@ export class Tally {
     this.looking = false;
   }
 
-  private async readAgents(s: Source, chat: Chat, file: string): Promise<void> {
+  private async readAgents(s: Source, chat: ChatNews, file: string): Promise<void> {
     const outside = !!chat.found || chat.openElsewhere;
     const from = outside || chat.outside?.length ? 0 : this.began;
     for await (const news of agentNews(file, (f) => Number(this.readTo.get(f)?.read_to ?? 0), Math.max(from, this.deps.now() - KEPT_MS))) {
@@ -386,7 +407,7 @@ export class Tally {
 
   private tick(): void {
     const now = this.deps.now();
-    this.deps.store.atomic(() => this.use.tick(now));
+    this.tryTo(() => this.deps.store.atomic(() => this.use.tick(now)));
     void this.prune();
     const working = new Map<Id, Chat[]>();
     for (const c of this.deps.chats()) if (c.taskId && c.state === 'working') working.set(c.taskId, [...(working.get(c.taskId) ?? []), c]);
@@ -470,18 +491,19 @@ export class Tally {
   }
 
   private keep(moved: readonly TaskProgress[]): void {
-    this.deps.store.atomic(() => {
+    const write = () => {
       for (const { taskId } of moved) {
         const last = this.progress.last(taskId);
         if (last) this.keepLast.run(taskId, JSON.stringify(last));
       }
-    });
+    };
+    this.tryTo(() => this.deps.store.atomic(write));
   }
 
   shutdown(): void {
     if (this.closed) return;
     const { store } = this.deps;
-    store.atomic(() => {
+    const write = () => {
       this.use.tick(this.deps.now());
       const cut: Id[] = [];
       for (const [id, told] of this.live) {
@@ -491,7 +513,8 @@ export class Tally {
         if (told.whole) cut.push(id);
       }
       store.putSetting(CUT, JSON.stringify(cut));
-    });
+    };
+    this.tryTo(() => store.atomic(write));
     this.keep(this.state().progress);
     this.closed = true;
     clearInterval(this.ticker);

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { appError, factsIn, windowError } from './clean.js';
+import { appError, factsIn, isAuthError, windowError } from './clean.js';
 
 describe('the log says of a text that is not its own', () => {
   it.each([
@@ -24,6 +24,10 @@ describe('the log says of a text that is not its own', () => {
   ])('%s', (text, facts) => {
     expect(factsIn(text, 'in the chat')).toBe(`${facts} (the text is in the chat)`);
   });
+});
+
+it.each(['Error: not signed in; run agy login', 'Please sign in to continue', 'API Error: 401 authentication_error'])('knows that an account is signed out: %s', (text) => {
+  expect(isAuthError(text)).toBe(true);
 });
 
 it('keeps the message of an error only where it comes from the system or names code', () => {

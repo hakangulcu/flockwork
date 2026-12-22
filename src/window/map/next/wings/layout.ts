@@ -318,7 +318,7 @@ function wings(m: Model, c: Chat): void {
     const bow = H + wide(m, big ? 'wing-many' : 'wing');
     const bend = wide(m, 'bend');
     const off = (y: number) => {
-      if (!big) return Math.min(bow - H - 44, 0.0016 * y * y);
+      if (!big) return all.length > 12 ? Math.min(bow - H - 44, 0.0016 * y * y) : 0; // the names of a small team begin below each other
       const p = Math.min(1.04, Math.abs(y) / 480);
       return (bend * (1 - Math.sqrt(1 - 0.9 * p * p))) / 0.684;
     };

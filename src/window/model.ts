@@ -21,7 +21,7 @@ import type {
 } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
-import { claudeModelKey, modelLimitLabel } from '../shared/models';
+import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -95,7 +95,7 @@ const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
-  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat' || agentsGoOn(c));
+  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
 // What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
@@ -167,6 +167,8 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
+// The user's own commands are no part of a turn: one may end after the turn was cut off.
+const ofTurn = (i: TranscriptItem) => i.type !== 'shell' && i.type !== 'shell_end';
 const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
@@ -199,6 +201,19 @@ export function inputText(tool: string, input: unknown): string {
   if ((tool === 'Bash' || tool === 'run_command') && typeof i.command === 'string') return i.command;
   return fileOf(tool, input) ?? allOf(input);
 }
+
+// What else a request asks for that its command or its change does not show, in words where the app knows it.
+export function asksToo(tool: string, input: unknown): string[] {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (tool === 'Bash') {
+    const more = Object.entries(i).filter(([k]) => !BASH_SHOWN.has(k) && k !== 'dangerouslyDisableSandbox');
+    return [...(i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : []), ...(typeof i.command === 'string' ? more.map(([k, v]) => `${k}: ${allOf(v)}`) : [])];
+  }
+  const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
+  return FILE_TOOLS.has(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
+}
+// Its command, and what changes nothing about what that does.
+const BASH_SHOWN = new Set(['command', 'description', 'timeout', 'run_in_background']);
 
 export function allOf(input: unknown): string {
   try {
@@ -347,7 +362,7 @@ const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in thi
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
   if (rules.providers && !rules.providers.ids.includes(account.provider)) {
-    const name = { claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok' }[account.provider];
+    const name = { claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok', codex: 'Codex' }[account.provider];
     return `${name} is not allowed ${WHERE[rules.providers.level]}`;
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
@@ -465,17 +480,18 @@ export function modelLabelOf(id: string, models: ModelInfo[]): string {
   return matchModel(id, models)?.label ?? claudeLabel(id) ?? id;
 }
 
-// An account's limits for the status bar: the windows it reports, and when it last did.
+// An account's limits for the status bar: the windows it reports, and when it last did. One that is over since then says
+// nothing about the next one, so no page names it.
 export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
   const parts = [
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
-  ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
+  ].flatMap(({ label, w }) => (w && !(w.resetsAt && Date.parse(w.resetsAt) <= now) ? [{ label, left: Math.max(0, 100 - Math.round(w.usedPct)), resetsAt: w.resetsAt }] : []));
   // reported false: the account's CLI cannot report limits at all.
   if (l?.reported === false) return { parts: [], asOf: null, none: 'limits not reported' };
   // No reading yet: wait for the first answer. A reading without these windows: not reported.
   if (!l) return { parts, asOf: null, none: 'limit not known yet' };
-  if (!parts.length) return { parts, asOf: null, none: 'limits not reported' };
+  if (!parts.length) return { parts, asOf: null, none: l.fiveHour || l.weekly ? 'limit not known now' : 'limits not reported' };
   // The engine keeps the last reading across restarts, with its time: one not refreshed for a while
   // (often from an earlier run) says when it is from.
   const old = now - Date.parse(l.updatedAt) > 15 * MIN;
@@ -526,7 +542,7 @@ export class Model {
       return gone ? master(gone.parentId) : id;
     };
     const shown = app.chats.filter((c) => !hidden.has(c.id)).map((c) => (c.parentId && hidden.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c));
-    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null })) : shown;
+    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null, agents: undefined, step: null, quietSince: null })) : shown;
     for (const a of app.accounts) this.accountById.set(a.id, a);
     for (const c of this.chats) this.chatById.set(c.id, c);
     for (const c of this.chats) {
@@ -748,12 +764,12 @@ export class Model {
     return awaitsAnswer(c) || !!c.screenWaits || restsOnYou(c) || this.cutOff(c) || (c.state === 'account_limit' && !this.limitEnds(c));
   }
   private cutOff(c: Chat): boolean {
-    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.findLast((e) => ofTurn(e.item))?.item);
   }
   // The limit resets at a known time, or the rules let the app move the chat.
   private limitEnds(c: Chat): boolean {
     const { handover } = effectiveRules(this.app.rules, c.projectId, c.taskId);
-    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off');
+    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off' && handover.accounts.length > 0);
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
@@ -761,6 +777,10 @@ export class Model {
     if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
     return !!trouble && !this.seen.includes(trouble);
+  }
+  // What every count of the chats at work counts: one that needs the user is counted there.
+  atWork(c: Chat): boolean {
+    return !this.offline && isWorking(c) && !this.needsYou(c);
   }
   // How many of its agents failed since the user looked.
   failed(c: Chat): number {
@@ -837,10 +857,7 @@ export class Model {
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
     const l = this.limits(this.accountOf(c).id);
-    if (c.limitModel) {
-      const m = l?.models?.[c.limitModel];
-      return m?.blockedUntil ?? m?.resetsAt ?? null;
-    }
+    if (c.limitModel) return modelResetsAt(l?.models?.[c.limitModel], this.now);
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);
     return full[0]?.resetsAt ?? null;
   }
@@ -855,7 +872,7 @@ export class Model {
     if (hit) return hit;
     const events = this.linesOf(c.id);
     const items = events.map((e) => e.item);
-    // Permission requests of the current turn minus the ones answered in it. Only a chat in
+    // Permission requests of the current turn, and of agents from before it, minus the ones answered. Only a chat in
     // needs_permission has any: the engine keeps that state until the last one is answered,
     // and a chat that went idle without a turn_end (an engine restart) has none left.
     let open: Pending[] = [];
@@ -863,14 +880,15 @@ export class Model {
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
-      if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      if (it.type === 'permission_request') open = [...open.filter((p) => p.requestId !== it.requestId), { requestId: it.requestId, tool: it.tool, input: it.input }];
       else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
-      else if (it.type === 'turn_end' || it.type === 'user_text') {
-        open = open.filter((p) => OWN_REQUESTS.includes(p.tool)); // the app's own outlives the turn
-        // A question stays open through text the user sends meanwhile: the engine records its answer.
-        if (it.type === 'turn_end') asks = [];
+      else if (it.type === 'user_text') turnFrom = e.seq; // what is open stays so: the engine records its answer
+      else if (it.type === 'turn_end') {
+        const stays = (id: string) => !!it.open?.includes(id); // of an agent that works on
+        open = open.filter((p) => OWN_REQUESTS.includes(p.tool) || stays(p.requestId)); // the app's own outlives the turn too
+        asks = asks.filter((q) => stays(q.requestId));
         turnFrom = e.seq;
       }
     }
@@ -928,7 +946,7 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        if (isCutOff(items.at(-1))) return CUT_OFF;
+        if (isCutOff(items.findLast(ofTurn))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';

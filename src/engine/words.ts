@@ -1,6 +1,7 @@
 // Keeps the few words of each chat that a page shows without its transcript (Chat.words): the last sentence it wrote that
 // tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
 // the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
+import { appError } from '../shared/clean.js';
 import type { Chat, Id, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
 import { heard, skipped } from '../shared/says.js';
@@ -77,11 +78,15 @@ export class Words {
       const chat = this.deps.getChat(id);
       if (chat && this.read(chat)) this.changed.add(id);
     }
-    for (const id of this.changed) {
-      const chat = this.deps.getChat(id);
-      if (chat) this.deps.save(chat);
+    try {
+      for (const id of this.changed) {
+        const chat = this.deps.getChat(id);
+        if (chat) this.deps.save(chat);
+        this.changed.delete(id);
+      }
+    } catch (err) {
+      this.deps.log(`keeping what a chat said last failed: ${appError(err)}`); // a full disk: with the next line it is tried again
     }
-    this.changed.clear();
     if (this.behind.size) this.soon();
   }
 

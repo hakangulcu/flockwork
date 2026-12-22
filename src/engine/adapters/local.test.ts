@@ -249,6 +249,7 @@ describe('local model isolation and adapter', () => {
     const existingManual = path.join(home, '.claude-ollama');
     fs.mkdirSync(existingManual, { recursive: true });
     fs.writeFileSync(path.join(existingManual, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' } }));
+    fs.writeFileSync(path.join(existingManual, '.claude.json'), '{}'); // Claude Code was used in it
     createLocalAccountFolder(path.join(home, '.claude-local-ollama'), home);
 
     const detected = detectAccounts(home, '');

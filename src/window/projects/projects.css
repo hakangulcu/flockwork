@@ -3,13 +3,14 @@
 .pj{flex:1;display:flex;flex-direction:column;overflow-y:auto;padding:28px 32px 24px;--c-pad:16px;
   --line:color-mix(in srgb,var(--c-ink) 40%,var(--c-ground))} /* the branches: not to be seen through, as they lie over each other */
 .pj button{text-align:left}
-.pj-top{position:relative;flex:none;min-height:56px;margin-bottom:8px}
+.pj-top{position:relative;flex:none;padding-right:var(--covered,0px);min-height:56px;margin-bottom:8px}
 .pj-top h1{font:var(--c-top);letter-spacing:-.01em}
-.pj-top p{display:flex;gap:16px;margin-top:3px;color:var(--c-ink2)}.pj-top p+p:last-of-type{margin-bottom:16px}
+.pj-top p{display:flex;flex-wrap:wrap;gap:3px 16px;margin-top:3px;color:var(--c-ink2)}.pj-top p+p:last-of-type{margin-bottom:16px}
 .pj .c-link[data-is=failed]{color:var(--c-failed)}.pj .c-link[data-is=quiet]{color:var(--c-ink2)}
 .pj-through{max-width:min(720px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.pj-top nav{position:absolute;right:0;top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
+.pj-top nav{position:absolute;right:var(--covered,0px);top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
+.pj-top[data-covered] nav{position:static;max-width:none;margin-top:3px} /* beside the open side it has a line of its own */
 .pj-top nav button{display:flex;align-items:center;gap:4px;font:inherit;white-space:nowrap;overflow:hidden}.pj-top nav button:hover{color:var(--c-ink)}.pj-top nav svg{flex:none;width:12px;height:12px}
 /* as wide as the page: what does not fit is at the right, and what is open there covers nothing for good */
 .pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -32px;padding:16px calc(32px + var(--covered,0px)) 0 32px;overflow:auto hidden;scroll-padding:0 32px;scrollbar-width:none}
@@ -87,7 +88,7 @@
 .pj-team b{font-weight:500}.pj-team span,.pj-team small{font:var(--c-small);color:var(--c-ink2)}.pj-team small{display:block}
 .pj-team:hover b,.pj-team[data-lit] b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .pj-more{display:block;padding:8px 0;font:var(--c-small);font-weight:500;color:var(--c-ink2)}.pj-more:hover{color:var(--c-ink)}
-.pj-work>.pj-more{margin:8px 0 0 26px}
+.pj-work>.pj-more{margin:8px 0 0 26px}.pj-rests>.pj-more{margin-left:26px}
 .pj-none{padding-top:16px;color:var(--c-ink2)}
 
 /* the way from him to the one who asks, or failed, has its colour */
@@ -110,10 +111,10 @@
 .pj-folded .pj-head{margin-bottom:0}
 .pj-says{display:block;width:100%;color:var(--c-ink2);font:var(--c-words)}.pj-says small{font:var(--c-small);color:var(--c-ink3)}.pj-says[class] .c-said{margin:0}
 .pj-says b{font-weight:500;margin-right:8px;color:var(--c-failed)}
-.pj-says .c-said[data-asks]{color:var(--c-waits)}
+.pj-says .c-said[data-asks]{color:var(--c-waits)}.pj-says[data-is=failed] .c-said{color:var(--c-failed)}
 
 .pj-foot{display:flex;justify-content:flex-end;gap:24px;padding-top:32px;font:var(--c-small);color:var(--c-ink3)}
-.pj-foot button{font:inherit;color:var(--c-ink2)}.pj-foot button:hover{color:var(--c-ink)}.pj-foot span button:not(:last-child)::after{content:", ";white-space:pre}
+:is(.pj-foot,.pj-back) button{font:inherit;color:var(--c-ink2)}:is(.pj-foot,.pj-back) button:hover{color:var(--c-ink)}.pj-folded .pj-back{font:var(--c-small);color:var(--c-ink3)}.pj-back button:not(:last-child)::after{content:", ";white-space:pre}
 @media (prefers-reduced-motion:reduce){.pj-col,.pj-acts{transition:none}}
 /* no word alone on the last line */
 .pj .c-said,.pj-talk>span>span,.pj-order span{text-wrap:pretty}

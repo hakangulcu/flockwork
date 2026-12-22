@@ -9,7 +9,7 @@ import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { acquireLock, cleanEnv } from '../../src/engine/lifecycle.js';
 import { launchEngine } from '../../src/main/engine.js';
 import { openLog } from '../../src/main/log.js';
-import type { AppState, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Account, AppState, WindowCommandBody } from '../../src/shared/protocol.js';
 import { makeRepo } from './harness.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'orchestrator-life-'));
@@ -123,6 +123,37 @@ describe('the engine process', () => {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  // Ctrl+C, or a terminal that closes, reaches the whole process group of the app. The app asks before it ends anything.
+  it.each(['SIGINT', 'SIGHUP'] as const)('a %s from the terminal leaves the engine to the app, and it still never outlives the app', async (signal) => {
+    const dataDir = tmp();
+    const file = path.join(dataDir, 'app.mjs');
+    writeFileSync(
+      file,
+      `import { launchEngine } from ${JSON.stringify(path.join(build, 'main', 'engine.js'))};
+       process.on('${signal}', () => {}); // its question is open
+       const engine = launchEngine({ enginePath: ${JSON.stringify(main)}, allowedOrigins: [], log: () => {} });
+       await engine.ready;
+       console.log(engine.pid);`,
+    );
+    const app = spawn(process.execPath, [file], { env: { ...process.env, PATH: '/usr/bin:/bin', HOME: home, ORCHESTRATOR_DATA_DIR: dataDir }, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+    started.push(app);
+    const engine = Number(await new Promise<string>((r) => readline.createInterface({ input: app.stdout! }).once('line', r)));
+    const alive = () => {
+      try {
+        return process.kill(engine, 0);
+      } catch {
+        return false;
+      }
+    };
+    process.kill(-app.pid!, signal);
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect([app.exitCode, app.signalCode, alive()]).toEqual([null, null, true]);
+    app.kill('SIGKILL');
+    for (const end = Date.now() + 45_000; alive() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
   it('says which line of a broken accounts.json it cannot read, as the last line it writes', async () => {
     const dataDir = tmp();
     const file = path.join(dataDir, 'accounts.json');
@@ -141,6 +172,33 @@ describe('the engine process', () => {
       expect(readFileSync(file, 'utf8')).toBe(text);
     }
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('Rescan finds a CLI in a folder that the shell knows only since the app was started, as after installing Homebrew', async () => {
+    const own = tmp();
+    const engine = spawn(process.execPath, [main], {
+      env: { PATH: '/usr/bin:/bin', HOME: own, SHELL: '/bin/zsh', ORCHESTRATOR_DATA_DIR: path.join(own, 'data') },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    started.push(engine);
+    const { port, token } = JSON.parse(await new Promise<string>((r) => engine.stdout!.once('data', (d) => r(String(d)))));
+    const bin = path.join(own, 'homebrew', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho \'{"loggedIn":false}\'\n', { mode: 0o755 });
+    writeFileSync(path.join(own, '.zprofile'), `echo Welcome\nexport PATH="${bin}:$PATH"\n`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`);
+    const found = new Promise<Account[]>((resolve) =>
+      ws.on('message', (d) => {
+        const event = JSON.parse(String(d));
+        if (event.id === 'r1') resolve(event.data);
+      }),
+    );
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'rescan_accounts', id: 'r1' })));
+    expect(await within(found, 45_000)).toMatchObject([{ name: 'Claude', installed: true }]);
+    ws.close();
+    engine.stdin!.end();
+    await new Promise((r) => engine.once('exit', r));
+    rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('run from a terminal (stdin not a pipe), it keeps running until a signal; no other user of the Mac can open its folder', async () => {
