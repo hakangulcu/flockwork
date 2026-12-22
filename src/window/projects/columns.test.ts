@@ -64,7 +64,11 @@ it('joins two that talk where they stand one below the other, and names the othe
   // Nothing stands between the two: the letter from the other project comes below them, with both names.
   const [upper, lower] = flat(col('atlas').pieces);
   expect([upper!.beyond, lower!.under!.who]).toEqual([null, 'Cost report, in little-shop, to Nightly import']);
-  state = { ...state, messages: state.messages.filter((m) => m.text !== 'Which roles are there?') };
+  expect(lower!.talk).toMatchObject({ down: true, by: { name: 'Nightly import' }, open: true, before: { name: 'Search filters' } });
+  const now = state.messages;
+  state = { ...state, messages: now.map((m): Message => ({ ...m, at: ago(11) })) };
+  expect(flat(col('atlas').pieces)[1]!.talk).toMatchObject({ open: false, before: null }); // it closes after ten minutes
+  state = { ...state, messages: now.filter((m) => m.text !== 'Which roles are there?') };
   expect(flat(col('harbor').pieces)[1]!.talk).toMatchObject({ open: false }); // one letter alone
   state = { ...state, messages: state.messages.map((m): Message => ({ ...m, at: ago(3000) })) };
   expect(flat(col('harbor').pieces).some((x) => x.talk || x.beyond)).toBe(false);
