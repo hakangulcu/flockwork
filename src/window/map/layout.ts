@@ -508,9 +508,10 @@ function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: K
     if (a.kind === 'loose') {
       const ids = new Map(a.chats.map((c) => [c.id, c]));
       const cards = (shown[a.key] = was!.shown[a.key]!.filter((id) => ids.has(id)));
+      const knew = new Set((JSON.parse(was!.saw[a.key]!)[2] as MapChat[]).map((c) => c.id));
       for (const id of awake(a)) {
         if (cards.includes(id)) continue;
-        // Where a quiet one stood, else after the others, else it is told in the last line.
+        // Where a quiet one stood, else after the others, else it is told in the last line. One that comes in anew always has a card.
         const at = lacks || (ids.get(id)!.parent && ids.has(ids.get(id)!.parent!)) ? -1 : cards.findIndex((x) => ids.get(x)!.quiet && !a.all && !a.chats.some((c) => c.parent === x || (c.id === x && c.parent && ids.has(c.parent))));
         const before = [...cards];
         if (at < 0) cards.push(id);
@@ -518,7 +519,7 @@ function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: K
           cards[at] = id;
           got[id] = 0;
         }
-        if (!fits()) cards.splice(0, Infinity, ...before);
+        if (knew.has(id) && !fits()) cards.splice(0, Infinity, ...before);
       }
     }
     // A new chat may take the room of agents: first of those that ended.
