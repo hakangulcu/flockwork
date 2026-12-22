@@ -59,7 +59,7 @@ it('leaves everybody in place while he is on the page', () => {
 it('joins two that talk where they stand one below the other, and names the other one elsewhere', () => {
   const [sync, flow] = flat(col('harbor').pieces);
   expect(sync!.talk).toBeNull();
-  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member', down: false, count: 2 });
+  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member can sign in.', down: false, count: 2 });
   expect(flat(col('little-shop').pieces).find((x) => x.name === 'Cost report')!.beyond).toMatchObject({ who: 'to Nightly import, in atlas', text: 'Does the importer keep the payer?' });
   expect(flat(col('atlas').pieces)[0]!.beyond!.who).toBe('from Cost report, in little-shop');
   state = { ...state, messages: state.messages.map((m): Message => ({ ...m, at: ago(3000) })) };
