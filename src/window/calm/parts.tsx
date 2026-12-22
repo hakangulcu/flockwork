@@ -1,6 +1,7 @@
-// The small parts of the new language, for the map, Home and All projects. Values: values.css. No state, no data of the app.
+// The small parts of the new language, for the map, Home and All projects. Values: values.css. No state.
 import type { ReactNode } from 'react';
 import type { Provider } from '../../shared/protocol';
+import { clock } from '../model';
 import './values.css';
 import './parts.css';
 
@@ -54,12 +55,8 @@ export function Said({ lines = 3, old, asks, children }: { lines?: number; old?:
   );
 }
 
-const two = (n: number) => String(n).padStart(2, '0');
-// 14:05, in the time of this Mac.
-export function clockOf(at: string | number): string {
-  const d = new Date(at);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-}
+// 14:05 or 2:05 PM, as this Mac says it.
+export const clockOf = (at: string | number): string => clock(new Date(at).toISOString());
 // "7 min", "2 h 5 min", "3 days"
 export function lasted(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));

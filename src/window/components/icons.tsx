@@ -1,5 +1,7 @@
 import type { Account } from '../../shared/protocol';
+import { Sign } from '../calm/parts';
 import { COLORS } from '../model';
+import { NEXT } from '../state/pages';
 
 export type IconName = Account['look']['icon'] | 'branch' | 'chevron' | 'down' | 'up' | 'close' | 'more' | 'plus' | 'minus' | 'back' | 'trail' | 'info' | 'full' | 'stop';
 
@@ -85,13 +87,17 @@ export function shortName(a: Pick<Account, 'id' | 'name'>, all?: readonly Pick<A
   return rest;
 }
 
-export const accColor = (a: Pick<Account, 'look'>) => COLORS[a.look.color];
+// On the new pages a colour says whose model it is, and only that.
+const OF_VENDOR: Record<string, string> = { claude: 'var(--c-claude)', gemini: 'var(--c-gemini)', codex: 'var(--c-codex)' };
+type Looks = Pick<Account, 'look'> & Partial<Pick<Account, 'provider'>>;
+export const accColor = (a: Looks) => (NEXT ? (OF_VENDOR[a.provider ?? ''] ?? 'var(--c-ink2)') : COLORS[a.look.color]);
+export const Mark = ({ account: a }: { account: Looks }) => (NEXT ? <Sign vendor={a.provider ?? null} size={12} /> : <Icon name={a.look.icon} />);
 
 // The account in words, with its icon and colour.
 export function Own({ account, full, all }: { account: Account; full?: boolean; all?: readonly Pick<Account, 'id' | 'name'>[] }) {
   return (
     <span className="own" style={{ '--c': accColor(account) } as React.CSSProperties}>
-      <Icon name={account.look.icon} />
+      <Mark account={account} />
       {full ? account.name : shortName(account, all)}
     </span>
   );

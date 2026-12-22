@@ -13,7 +13,7 @@ import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
 import { LoadLines, present } from '../state/transcript';
-import { Icon, accColor } from './icons';
+import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
@@ -708,7 +708,7 @@ export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c
       <div className="who">
         {a && (
           <span className="own" title={a.name}>
-            <Icon name={a.look.icon} />
+            <Mark account={a} />
           </span>
         )}
         {f && model.chat(from) ? (

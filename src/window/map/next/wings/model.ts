@@ -1,0 +1,260 @@
+// What the map holds while it runs: who is there (world.ts), where they stand (layout.ts), how one looks at it (camera.ts). One
+// object that lives as long as the map; each frame moves it a step nearer to where it wants to be.
+import type { MapAgent, MapChat, Team } from '../../../../shared/map-data';
+import type { Id, Message, Provider } from '../../../../shared/protocol';
+
+export const MIN = 60_000;
+export type Half = 'up' | 'dn';
+export type Wing = 'L' | 'R';
+export const WINGS: readonly Wing[] = ['L', 'R'];
+export const HALVES: readonly Half[] = ['up', 'dn'];
+
+export interface Say {
+  at: number;
+  text: string;
+}
+export interface Group {
+  name: string;
+  list: Agent[];
+  up: boolean; // the first group stands on both sides of the lane, the others below it
+}
+
+export interface Agent {
+  is: 'agent';
+  id: Id;
+  chat: Chat;
+  now: MapAgent;
+  name: string; // in its team
+  full: string;
+  group: string | null;
+  up: Agent | null; // the agent that called it
+  sub: Agent[];
+  born: number;
+  end: number | null;
+  last: number | null; // its last sign; null: not known
+  st: 'work' | 'done' | 'stopped' | 'failed';
+  /* where it stands */
+  side: Wing | null;
+  half: Half;
+  indent: boolean;
+  head: string | null; // the name of the team that starts with it
+  x: number;
+  y: number;
+  gx: number; // where its mark is: on its way out of the chat
+  gy: number;
+  rx: number;
+  ry: number;
+  sg: 1 | -1;
+  app: number; // 0 to 1: it has come
+  hp?: number; // the height it takes
+  w?: number; // 1: with its name, 0: only a mark
+  u?: number; // 1: its words stand under its name
+  nm?: number; // 1: there is room for its name
+  nl?: number; // lines of its name
+  nw: number;
+  fold: boolean;
+}
+
+export type Count = Record<Agent['st'], number>;
+export interface ChatState {
+  k: 'asks' | 'failed' | 'limit' | 'works' | 'rests';
+  text: string;
+}
+export interface Card {
+  h: number;
+  st: ChatState;
+  n: Count;
+  name: string[];
+  about: string[];
+  say: string[];
+  before: string[]; // the sentence before the last one, where there is room
+  foot: { text: string; is: 'work' | 'over' | 'failed' }[];
+}
+
+export interface Chat {
+  is: 'chat';
+  id: Id;
+  now: MapChat;
+  name: string;
+  vendor: Provider | null;
+  account: string;
+  parent: Chat | null;
+  by: string | null; // who started it, when that one is not on the map
+  his: boolean; // he started it
+  kids: Chat[];
+  born: number;
+  says: Say[]; // the last ones, the newest last
+  order: Say | null; // what he told it last
+  asks: string | null; // what it asks him
+  works: boolean;
+  last: number;
+  agents: Agent[];
+  done: Agent[]; // the newest first
+  teams: Team[];
+  groups: Group[];
+  up: Record<Wing, Agent[]>;
+  dn: Record<Wing, Agent[]>;
+  teamed: boolean;
+  big: boolean;
+  brief: Record<Wing, boolean>; // its names are short, so there is room for what they do
+  /* where it stands */
+  t: Card;
+  x: number;
+  y: number;
+  X: number; // where it wants to be
+  Y: number;
+  vis: number;
+  h?: number;
+  askH: number; // px of the map that the buttons of its question take
+  askY: number; // where they stand, from the middle of the card
+  U: number;
+  D: number;
+  sU: number;
+  sD: number;
+  gp?: number;
+  ext: Record<Wing, number>;
+  eL?: number;
+  eR?: number;
+  lane?: number;
+  pL?: number;
+  pR?: number;
+  bow: Record<Wing, number>;
+  lev: Record<Wing, number>;
+  lone: boolean;
+  listOn: boolean;
+  listN: number;
+  listH?: number;
+  roomKey: string;
+  room: number;
+  headW: number;
+  words: string;
+  fresh: number;
+  rows: Map<Agent, Eased>;
+}
+export interface Eased {
+  y: number;
+  a: number;
+}
+
+export interface Msg {
+  at: number;
+  from: Chat;
+  to: Chat;
+  text: string;
+  of: Message;
+}
+export interface Talk {
+  key: string;
+  a: Chat;
+  b: Chat;
+  list: Msg[]; // those the window has, the newest last
+  count: number;
+  last: number;
+  rows: Map<Msg, Eased>;
+}
+export interface Trip {
+  path: { order: Chat } | { back: Chat } | { result: Agent } | { from: Chat; to: Chat };
+  t0: number;
+  ms: number;
+}
+
+export const COLOURS = ['ground', 'card', 'edge', 'ink', 'ink1', 'ink2', 'ink3', 'claude', 'gemini', 'codex', 'failed', 'waits', 'waits-edge', 'waits-tint', 'lift'] as const;
+export type Colour = (typeof COLOURS)[number];
+
+// The numbers of values.css by their names there.
+export const NUMBERS = [
+  'window', 'type-name', 'type-words', 'type-small', 'type-talk', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'ink-lead', 'ink-agent', 'dim',
+  'say', 'foot', 'gap', 'talk-once', 'talk-much', 'talk-room', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
+  'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
+] as const;
+export type Values = Record<(typeof NUMBERS)[number], number[]>;
+export function valuesOf(get: (name: string) => string): Values {
+  return Object.fromEntries(
+    NUMBERS.map((n) => {
+      const list = get(`--m-${n}`).trim().split(/\s+/).map(parseFloat);
+      if (!list.every(Number.isFinite)) throw new Error(`values.css: --m-${n} is no number`);
+      return [n, list];
+    }),
+  ) as Values;
+}
+
+export type Look = [k: number, tx: number, ty: number];
+export interface Model {
+  v: Values;
+  measure(text: string, font: string): number;
+  now: number;
+  /* who is there */
+  him: { x: number; y: number; X: number; Y: number };
+  chats: Chat[];
+  roots: Chat[];
+  agents: Agent[];
+  talks: Map<string, Talk>;
+  older: { id: Id; name: string }[];
+  byId: Map<Id, Chat | Agent>;
+  /* the window */
+  VW: number;
+  VH: number;
+  F: number; // 0 in a small window, 1 in a large one
+  /* how one looks at it */
+  k: number;
+  tx: number;
+  ty: number;
+  auto: boolean;
+  aim: Look | null;
+  back: { auto: boolean; look: Look } | null;
+  seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
+  step: { right: number; below: boolean }; // how it makes room for the words at the top left
+  top: { right: number; bottom: number };
+  still: number;
+  low: number;
+  swift: number;
+  level: number;
+  KF: number; // how small the map is drawn: words grow against it
+  Z: number;
+  /* what happens */
+  alive: boolean; // false: all comes at once, without movement
+  moving: boolean;
+  clock: number;
+  dt: number;
+  trips: Trip[];
+  hov: string | null;
+  sel: string | null;
+  joined: Set<string> | null; // what stays lit
+  hits: [id: string, x: number, y: number, w: number, h: number][];
+}
+
+export function newModel(v: Values, measure: Model['measure'], now: number): Model {
+  return {
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, aim: null, back: null,
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, joined: null, hits: [],
+  };
+}
+
+export const clamp = (x: number, a = 0, b = 1): number => (x < a ? a : x > b ? b : x);
+export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+export const smooth = (a: number, b: number, x: number): number => {
+  const u = clamp((x - a) / (b - a));
+  return u * u * (3 - 2 * u);
+};
+// Between a small and a large window; one that has a value for each level; one of several.
+export const mix = (m: Model, a: number, b: number): number => lerp(a, b, m.F);
+export const wide = (m: Model, n: keyof Values): number => mix(m, m.v[n][0]!, m.v[n][1]!);
+export const level = (m: Model, n: keyof Values): number => m.v[n][m.level]!;
+export const one = (m: Model, n: keyof Values, i = 0): number => m.v[n][i]!;
+
+// Nearer to where it wants to be. rate: how much of the way in a second.
+export function ease<K extends string>(m: Model, o: { [P in K]?: number }, k: K, to: number, rate: number): void {
+  const was = o[k];
+  const at = was === undefined || !m.alive || Math.abs(to - was) < 0.01 ? to : lerp(was, to, 1 - Math.exp(-m.dt * rate));
+  if (at !== to) m.moving = true;
+  (o as Record<string, number>)[k] = at;
+}
+
+export const isLive = (a: Agent): boolean => a.st === 'work' || a.st === 'failed';
+export const isSilent = (m: Model, a: Agent): boolean => a.st === 'work' && a.last !== null && m.now - a.last > one(m, 'silent') * MIN;
+export const talkOf = (m: Model, a: Chat, b: Chat): Talk | undefined => m.talks.get(a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`);
+export function countOf(list: readonly Agent[]): Count {
+  const n: Count = { work: 0, done: 0, stopped: 0, failed: 0 };
+  for (const a of list) n[a.st]++;
+  return n;
+}
