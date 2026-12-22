@@ -8,7 +8,8 @@ import { vi } from 'vitest';
 import type { Account, Chat, EngineEvent, Id, LimitHandoverRule, Project, Provider, RuleSet, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, LimitsRead, StartOptions } from '../../src/engine/adapters/types.js';
 import type { AccountEntry } from '../../src/engine/accounts.js';
-import type { Engine } from '../../src/engine/engine.js';
+import type { Engine, Runtime } from '../../src/engine/engine.js';
+import type { HeldTurn, LimitState } from '../../src/engine/limit-state.js';
 import type { Store } from '../../src/engine/store.js';
 
 export interface Code {
@@ -22,6 +23,9 @@ export interface Played {
   // The most starts of a chat within any limitRetryMs of the last part of the run, in which nobody writes and every account
   // refuses each turn after some work, though its readings say it has room.
   alone: { chat: string; starts: number; names: boolean }[]; // names: the refusals name a reset, which has soon passed
+  // From this line on an engine with the faults that `differs` names shows something else. Null: they did not come up.
+  apart: number | null;
+  forgotten: string[]; // asks that are open at the end, and that nobody has any more
 }
 
 const START = Date.parse('2026-12-20T12:00:00Z');
@@ -208,6 +212,11 @@ class Cli implements ChatProcess {
 
   emit(e: ChatProcessEvent): void {
     if (this.life.over) return;
+    if (this.used) {
+      const { world, engine } = this.life;
+      const { r, cut, hit } = atLimit(engine, chatNamed(world, this.name)?.id ?? null);
+      if (((e.type === 'turn_end' || e.type === 'exit') && cut && hit) || (e.type === 'account_limit' && r?.interrupting)) world.differs();
+    }
     if (e.type === 'exit') {
       this.ended = true;
       this.inTurn = false;
@@ -373,8 +382,9 @@ class World {
   readonly full = new Map<string, Full>();
   readonly dirs: string[] = [];
   readonly traps: { at: 'limit' | 'end'; run: (name: string) => void }[] = [];
-  lies = false;
-  private quits = false; // every account refuses each turn, and its readings say it has room
+  lies = false; // every account refuses each turn, and its readings say it has room
+  private quits = false;
+  apart: number | null = null;
   sessions = 0;
   life!: Life;
   store!: Store;
@@ -415,6 +425,12 @@ class World {
   spring(at: 'limit' | 'end', name: string): void {
     const i = this.traps.findIndex((t) => t.at === at);
     if (i >= 0 && !this.lies && !this.quits) this.traps.splice(i, 1)[0]!.run(name);
+  }
+
+  // Older checkouts went wrong here: the user moved a chat (or gave it a new session) while the app looked for an account for
+  // it, its master interrupted a turn that had hit a limit, or the user typed during a look and that turn was cut too.
+  differs(line = this.seen.length): void {
+    this.apart = Math.min(this.apart ?? line, line);
   }
 
   prompted(name: string): void {
@@ -497,17 +513,51 @@ class World {
 
   // A command of the window: what comes back is part of the record.
   cmd(body: WindowCommandBody): Promise<void> {
+    const [line, at] = [this.seen.length, Date.now()];
     this.say(`> ${JSON.stringify(body)}`);
     const { life } = this;
+    const { cut, look } = atLimit(life.engine, 'chatId' in body ? body.chatId : null);
+    const moves = (cut || look) && (body.type === 'move_chat_account' || body.type === 'start_fresh_chat');
     return life.engine.handleCommand({ id: 'x', ...body } as never).then(
-      () => life.say(`< ${body.type}`),
-      (e: Error) => life.say(`< ${body.type} fails: ${e.message}`),
+      () => {
+        if (moves) this.differs(line);
+        life.say(`< ${body.type}`);
+      },
+      (e: Error) => {
+        if (moves && Date.now() > at) this.differs(line); // else it was refused, and moved nothing
+        life.say(`< ${body.type} fails: ${e.message}`);
+      },
     );
   }
 }
 
 const accountId = (w: World, name: string): Id => w.life.engine.snapshot().accounts.find((a) => a.name === name)?.id ?? 'gone';
 const chatNamed = (w: World, name: string): Chat | undefined => w.life.engine.snapshot().chats.find((c) => c.name === name);
+
+// What the engine holds of a chat at a limit: a cut turn, a look for an account, and the limit that its running turn hit.
+interface Inside {
+  runtimes: Map<Id, Runtime & { heldHandover?: HeldTurn | null; lazyMove?: unknown; hitLimit?: unknown }>;
+  atLimit?: { all: Map<Id, { state: LimitState; hit: unknown }> }; // older checkouts have it in the runtime
+}
+function atLimit(engine: Engine, chatId: Id | null): { r: Runtime | undefined; cut: HeldTurn | null; look: boolean; hit: boolean } {
+  const { runtimes, atLimit: now } = engine as unknown as Inside;
+  const r = runtimes.get(chatId!);
+  const c = now?.all.get(chatId!);
+  const errand = c && 'errand' in c.state ? c.state.errand : null;
+  return { r, cut: errand?.cut ?? r?.heldHandover ?? null, look: !!(errand?.look ?? r?.lazyMove), hit: !!(c?.hit ?? r?.hitLimit) };
+}
+
+function forgotten({ life: { engine } }: World): string[] {
+  const { runtimes } = engine as unknown as Inside;
+  const { messages } = engine.snapshot();
+  return [...runtimes.values()].flatMap((asker) => asker.outgoing).filter((rec) => {
+    const { r, cut } = atLimit(engine, rec.to);
+    const jobs = [...(r?.jobs ?? []), ...(cut?.activeJobs ?? [])];
+    const has = [r, cut].flatMap((x) => (x ? [...x.turnWaiters, ...x.questions, ...x.during.map((d) => d.rec)] : []));
+    const waits = messages.find((m) => m.id === rec.messageId)?.status === 'queued';
+    return !rec.done && !waits && ![...has, ...jobs.flatMap((j) => j.askers), ...(r?.queue ?? []).map((d) => d.waiter)].includes(rec);
+  }).map((rec) => `${rec.from} -> ${rec.to}: ${messages.find((m) => m.id === rec.messageId)?.text}`);
+}
 
 // The app asks this account's CLI for its limits, as it does on its timer. (In older checkouts the engine itself did.)
 function readNow(w: World, account: Account): void {
@@ -571,6 +621,10 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
     if (!from || !target) return;
     const { life } = w;
     (life.engine as unknown as { chats: Map<Id, Chat> }).chats.get(target.id)!.parentId = from.id;
+    const line = w.seen.length;
+    const { r, hit } = atLimit(life.engine, target.id);
+    const was = r?.interrupting;
+    queueMicrotask(() => hit && !was && r?.interrupting && w.differs(line));
     void life.engine.toolInterrupt(from.id, { chat: name, reason: 'enough' }).then((r) => life.say(`interrupt returns: ${r.text}`), (e: Error) => life.say(`interrupt fails: ${e.message}`));
   }],
   [4, 'merge', (w, luck) => {
@@ -672,11 +726,13 @@ export async function play(code: Code, seed: number, steps = 30): Promise<Played
     }
     const { chats, messages, limits } = w.life.engine.snapshot();
     w.say(JSON.stringify({ chats, messages: messages.map((m) => [m.id, m.status, m.statusReason]), limits }));
+    const { apart } = w;
+    const lost = forgotten(w).map((x) => w.plain(x));
     const alone = [...w.starts].map(([chat, at]) => ({ chat, names: w.lie().says === 'when', starts: Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + w.retryMs).length)) }));
     await outcome(w.life.engine.shutdown());
     w.life.over = true;
     w.store.close();
-    return { seen: w.seen, log: w.log, alone };
+    return { seen: w.seen, log: w.log, alone, apart, forgotten: lost };
   } finally {
     vi.useRealTimers();
     for (const d of w.dirs) rmSync(d, { recursive: true, force: true });
