@@ -26,7 +26,7 @@ import { overChat } from './map/next/over/Over';
 import type { OverActs } from './map/next/over/state';
 import type { WingsHandle } from './map/next/wings';
 import { OpenSide } from './side/OpenSide';
-import { chatsOf, type Thing } from './side/thing';
+import { projectOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
@@ -501,9 +501,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'switch views');
   };
   // Lit on the map of its project, and open beside it.
-  const projectOf = (t: Thing) => (t.kind === 'task' ? model?.task(t.id) : model && chatsOf(model, t)[0])?.projectId;
   const toItsMap = (t: Thing) => {
-    const to = projectOf(t);
+    const to = model && projectOf(model, t);
     if (!to) return openThing(t);
     leaveSettings(() => {
       setTrail(null);
@@ -1008,7 +1007,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && projectOf(side.shown);
+  const onMap = NEXT && side.shown && projectOf(model, side.shown);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.

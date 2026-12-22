@@ -41,6 +41,8 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   const ids = t.kind === 'chat' ? [t.id] : t.kind === 'talk' ? [t.a, t.b] : 'chatId' in t && t.chatId ? [t.chatId] : [];
   return ids.flatMap((id) => model.named(id) ?? []);
 }
+// The project whose map shows it. A task has one also without a chat.
+export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
 
 // Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
 export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
