@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OTHER_SESSION } from './cuts.js';
 import type { Chat, ChatWords, Message, TranscriptItem } from './protocol.js';
-import { agentsSay, chatSays, heard, isNew, lineOf, nameOf, taskSays } from './says.js';
+import { agentsSay, chatSays, endedAsking, heard, isNew, lineOf, nameOf, taskSays } from './says.js';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -127,4 +127,36 @@ it('shows the whole first sentence in place of a cut-off name, until the chat ge
   const words = { seq: 1, name: { of: 'Sort the price list by…', text: 'Sort the price list by name.' } };
   expect(nameOf({ name: 'Sort the price list by…', words })).toBe('Sort the price list by name.');
   expect(nameOf({ name: 'Prices', words })).toBe('Prices');
+});
+
+describe('a question at the end of its last message', () => {
+  const ASKS = answer('The price list is sorted. Shall I merge it?');
+  const asked = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => endedAsking(chat(more, [30, ORDER], [20, ASKS], ...lines))?.text ?? null;
+
+  it('is what stands under the name of a chat that rests, and of its task', () => {
+    expect(asked()).toBe('Shall I merge it?');
+    expect(line(chat({}, [30, ORDER], [20, ASKS]))).toBe('Ended with a question: Shall I merge it?');
+    expect(taskSays([chat({}, [30, ORDER], [20, ASKS]), chat({ id: 'd' }, [15, ORDER], [10, DONE])], [], around)).toMatchObject({ chatId: 'c', asks: true });
+  });
+
+  it.each<[string, [number, TranscriptItem]]>([
+    ['the user writes', [10, order('Yes.')]],
+    ['another chat writes', [10, order('Wait with it.', 'lead')]],
+    ['the app writes', [10, order('Its branch was merged.', 'app')]],
+    ['it goes on', [10, call('1')]],
+    ['it says more', [10, DONE]],
+    ['its turn is cut', [10, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'stopped' }]],
+  ])('is over when %s', (_what, next) => expect(asked({}, next)).toBeNull());
+
+  it.each<[string, Partial<Chat>]>([
+    ['is at work', { state: 'working' }],
+    ['was stopped', { state: 'stopped' }],
+    ['is run by a command', { found: 'command' }],
+    ['was closed in its terminal', { found: 'terminal', closedAt: ago(1) }],
+  ])('does not count of a chat that %s', (_what, more) => expect(asked(more)).toBeNull());
+
+  it('does not count when another chat asked, or while the message goes on', () => {
+    expect(endedAsking(chat({}, [30, order('Sort it.', 'lead')], [20, ASKS]))).toBeNull();
+    expect(asked({}, [10, { type: 'assistant_text', text: 'Shall I look at the menu too?', goesOn: true }])).toBeNull();
+  });
 });
