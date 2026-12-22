@@ -452,6 +452,7 @@ export async function startHarness(
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     home?: string;
     authTimeoutMs?: number;
+    policyCheckMs?: number;
     rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   } = {},
 ): Promise<Harness> {
@@ -510,6 +511,8 @@ export async function startHarness(
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,
+    policyFile: path.join(dataDir, 'policy.json'),
+    policyCheckMs: opts.policyCheckMs,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),

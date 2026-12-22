@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 50;
+export const PROTOCOL_VERSION = 51;
 
 /* ---------- basics ---------- */
 
@@ -881,6 +881,15 @@ export interface RuleSet {
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
+// The company's rules (docs/company-rules.md): a file of the administrator's that no command changes. They lie over all RuleSets.
+export interface PolicyState {
+  file: string;
+  problem: string | null; // why the file cannot be used: then no new work starts
+  weak: boolean; // the user can change the file without an administrator
+  note: string | null; // the administrator's words
+  lines: { words: string; value: string }[]; // what is fixed, one rule each
+}
+
 /* ---------- chats that already exist on this Mac ---------- */
 
 // A CLI session that a chat's command started or went on with.
@@ -960,6 +969,7 @@ export interface AppState {
   use?: UseState;
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
+  policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
 
 export type EngineEvent =
@@ -989,6 +999,7 @@ export type EngineEvent =
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
+  | { type: 'policy'; policy: PolicyState | null }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.

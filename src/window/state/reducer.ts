@@ -95,6 +95,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       const use = { chats: into(app.use?.chats, chats, (x) => x.chatId), tasks: into(app.use?.tasks, tasks, (x) => x.taskId), accounts: into(app.use?.accounts, accounts, (x) => x.accountId) };
       return { ...state, app: { ...app, use, progress: into(app.progress, action.progress, (x) => x.taskId) } };
     }
+    case 'policy':
+      return { ...state, app: { ...app, policy: action.policy } };
     case 'limits':
       return { ...state, app: { ...app, limits: upsert(app.limits, action.limits, (a, b) => a.accountId === b.accountId) } };
     case 'project':
