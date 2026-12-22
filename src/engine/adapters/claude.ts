@@ -37,7 +37,7 @@ import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { ClaudeAppAccounts } from './claude-app-account.js';
 import { wholeJson } from '../../shared/text.js';
-import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
+import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, writeMcpConfig } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
@@ -48,6 +48,7 @@ import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
   type Adapter,
+  type ChatAtRest,
   type ChatProcess,
   type ChatProcessEvent,
   type LimitsRead,
@@ -497,6 +498,9 @@ export class ClaudeChat implements ChatProcess {
   // By task id. foreground: the call that started it has no result until it ends. An end is told whatever was told before.
   private readonly subagentTasks = new Map<string, { callId: string; foreground: boolean; parent: string | null; working: boolean }>();
   private readonly tasks = new Set<string>(); // the other ones: commands and the like that run behind the turn
+  private mode: string | null = null; // the permission mode that it last named; null: the one it started with
+  private beforePlan: string | null = null; // and the one before it went into plan mode
+  private leavesPlan = ''; // the call that asks to
   private readonly wokenBy = new Map<string, string>(); // a later call that woke an agent -> the call that started it
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private commands: SlashCommand[] = [];
@@ -630,10 +634,12 @@ export class ClaudeChat implements ChatProcess {
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     if (this.chatOptions.forbidAuto && mode === 'auto') throw new Error('Local accounts do not support Auto mode.');
     await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
+    this.mode = cliPermissionMode(mode);
   }
 
   // It does not say which prompts it has planned for later.
-  canSleep({ scheduled }: { scheduled(): boolean }): boolean {
+  canSleep({ permissionMode, scheduled }: ChatAtRest): boolean {
+    if (this.mode && !startsInMode(this.mode, permissionMode)) return false;
     const works = this.turnOpen || this.ownTurn || this.state !== 'idle' || [...this.subagentTasks.values()].some((t) => t.working);
     return !works && !this.tasks.size && !this.permissions.size && !this.controls.size && !scheduled();
   }
@@ -821,6 +827,7 @@ export class ClaudeChat implements ChatProcess {
           this.edits.set(String(block.id), { name: String(block.name), input: block.input });
         }
         if (!parent) this.turnLines.said();
+        if (!parent) this.planMode(String(block.name), String(block.id));
         this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
       } else if (parent) {
         continue; // a subagent's own words stay inside the subagent; its tool calls are shown
@@ -862,12 +869,20 @@ export class ClaudeChat implements ChatProcess {
     for (const block of results) {
       const edit = this.edits.get(String(block.tool_use_id));
       this.edits.delete(String(block.tool_use_id));
+      if (this.leavesPlan === block.tool_use_id && this.mode === 'plan' && !block.is_error) this.mode = this.beforePlan;
       // tool_use_result describes the message's one result.
       this.item(toolResult(block, edit, results.length === 1 ? m.tool_use_result : undefined, this.saveImage));
     }
   }
 
+  // The model goes into plan mode by itself, and out of it with the user's yes. The CLI names the mode at the next turn.
+  private planMode(tool: string, callId: string): void {
+    if (tool === 'EnterPlanMode' && this.mode !== 'plan') [this.beforePlan, this.mode] = [this.mode, 'plan'];
+    if (tool === 'ExitPlanMode') this.leavesPlan = callId;
+  }
+
   private onSystem(m: Json): void {
+    if (typeof m.permissionMode === 'string') this.mode = m.permissionMode;
     if (m.subtype === 'compact_boundary') {
       this.lastContextTokens = num(m.compact_metadata?.post_tokens);
       return this.emit({ type: 'compacted', contextTokens: this.lastContextTokens });

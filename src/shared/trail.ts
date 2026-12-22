@@ -10,16 +10,16 @@
 //   fit any more is the oldest. An order that came from outside the task begins where it came in.
 // - The summary (trail-summary.ts) is counted from the lines themselves, also where the tree has no room for their steps.
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
-import type { Chat, FileDiff, Id, IsoTime, Message, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
+import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, toolArgs } from './describe.js';
-import { CUT_BEFORE, Facts, isOrder, isShell, linesOf, plainPath, shellCommand as commandOf } from './trail-summary.js';
+import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shellCommand as commandOf } from './trail-summary.js';
 
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
-  // All chats that it has or had, and where its code is or was. left: who went on without it, and when. unsure: some may be missing.
-  task(id: Id): { chats: Id[]; folders: string[]; left?: ReadonlyMap<Id, IsoTime>; unsure?: true } | undefined;
+  // All chats that it has or had, and where its code is or was. times: when each was in it; missing: always. unsure: some may be missing.
+  task(id: Id): { chats: Id[]; folders: string[]; times?: ReadonlyMap<Id, readonly TaskTime[]>; unsure?: true } | undefined;
   near(folders: readonly string[]): Id[]; // the chats that work in one of these folders
   message(id: Id): Message | undefined;
   answerTo(id: Id): Message | undefined;
@@ -274,7 +274,6 @@ class Builder {
   private readonly wokenBy = new Map<string, Message | null>();
   private readonly seen: { chatId: Id; ranges: [number, number][] }[] = [];
   private within: Set<Id> | null = null; // the chats of a task: the way up ends at them
-  private gone: ReadonlyMap<Id, IsoTime> = new Map(); // chats that went on without the task, and when
   private facts: Facts; // for the summary
 
   constructor(private readonly src: TrailSource) {
@@ -520,7 +519,7 @@ class Builder {
       if (!m || been.has(m.id)) return { root: { chatId, row, message: null }, on };
       been.add(m.id);
       on ??= `m:${m.id}`;
-      if (this.within && m.from !== 'user' && !this.within.has(m.from)) return { root: { chatId: m.to, row: null, message: m, far: true }, on };
+      if (this.within && m.from !== 'user' && (!this.within.has(m.from) || !this.facts.counts(m.from, ms(m.at)))) return { root: { chatId: m.to, row: null, message: m, far: true }, on };
       below = m;
       chatId = m.from;
       seq = yield* this.sentAt(m);
@@ -580,16 +579,23 @@ class Builder {
     yield;
     const seen = new Map<Id, [number, number][]>();
     for (const { chatId, ranges } of this.seen) seen.set(chatId, [...(seen.get(chatId) ?? []), ...ranges]);
-    if (!this.facts.work.length) this.facts.work = this.workOf(steps[0]?.chatId);
+    if (!this.within && steps[0]) this.workOf(steps[0]);
     const summary = yield* this.facts.sum(steps, seen, (folders) => this.src.near(folders));
     return { steps, at: at && this.steps.has(at) ? at : (steps[0]?.id ?? ''), live: steps.some((s) => ['queued', 'working', 'waiting'].includes(s.state)), notes: [...this.notes], summary };
   }
 
   // Where the code of an order is: in the worktree of its chat's task, or where the chat works.
-  private workOf(chatId: Id | undefined): string[] {
-    const chat = chatId === undefined ? undefined : this.src.chat(chatId);
-    const folders = (chat?.taskId && this.src.task(chat.taskId)?.folders) || [];
-    return (folders.length ? folders : chat?.cwd ? [chat.cwd] : []).map(plainPath);
+  // Of an order from before it came there, or between two tasks, nobody knows.
+  private workOf({ chatId, at }: TrailStep): void {
+    const chat = this.src.chat(chatId);
+    if (!chat) return;
+    const then = chat.tasks?.find((t) => isDuring(t, ms(at)));
+    if (chat.tasks?.length && !then && (chat.taskId || ms(at) < ms(chat.tasks.at(-1)!.from))) return void this.facts.homes.set(chatId, null);
+    if (then?.cwd) this.facts.homes.set(chatId, then.cwd);
+    const taskId = then?.id ?? chat.taskId;
+    const folders = (taskId && this.src.task(taskId)?.folders) || [];
+    const cwd = then?.cwd ?? chat.cwd;
+    this.facts.work = (folders.length ? folders : cwd ? [cwd] : []).map(plainPath);
   }
 
   // Every order in a task, or in one chat of it.
@@ -598,7 +604,7 @@ class Builder {
     if (!task) throw new Error('That task is not in the app any more.');
     this.within = new Set(only && chatId ? [chatId] : task.chats);
     this.facts.work = [...new Set(task.folders.map(plainPath))];
-    this.gone = task.left ?? new Map();
+    this.facts.times = task.times ?? new Map();
     if (task.unsure) {
       this.notes.add('Chats that you had in a terminal may be missing here: they went on without the task when it was finished, and the app does not have them any more.');
       this.facts.partial = true;
@@ -607,9 +613,13 @@ class Builder {
     const begins: TranscriptEvent[] = [];
     for (const id of this.within) {
       const first = this.src.rows(id, 1, 1, 1);
-      const left = this.gone.get(id);
-      const its = (e: TranscriptEvent) => !left || e.at <= left;
-      begins.push(...first.filter(its));
+      // What it did before it came into this task, or after it left, is no work for this one.
+      const its = (e: TranscriptEvent) => {
+        const is = this.facts.counts(id, ms(e.at));
+        if (!is) this.notes.add(`What "${this.src.chat(id)?.name ?? id}" did outside this task, before or after it, is not here.`);
+        return is;
+      };
+      begins.push(...first.filter((e) => e.item.type === 'user_text' ? its(e) : this.facts.counts(id, ms(e.at))));
       for (let from = 1; ; ) {
         const marks = this.src.marks(id, from, PAGE);
         yield;
@@ -1663,7 +1673,7 @@ class Builder {
     const like = path ? `f ${plainPath(path)}` : `t ${chatId} ${c.name}`;
     // What an edit was for, another one of the same file does not say.
     this.facts.try({ key: `${like} ${JSON.stringify(c.input)}`, like, other: path ? 'The file was changed later' : 'It worked later with another input', ms: c.end.ms, ok, kind: path ? 'file' : 'tool', text: path || wants(c.name, c.input), why: failLine(text), chatId, step });
-    if (path && ok) this.facts.edit(path, c.end.ms, c.end.diffs, step);
+    if (path && ok) this.facts.edit(chatId, path, c.end.ms, c.end.diffs, step);
     return !ok;
   }
 

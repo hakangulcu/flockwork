@@ -8,7 +8,7 @@ import { cutOf, type TurnCut } from '../shared/cuts.js';
 import { describeTool, toolArgs } from '../shared/describe.js';
 import type { Id, IsoTime, Message, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { callKind, isReading, type CallKind } from '../shared/trail.js';
-import { unpacked } from './packed.js';
+import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
 import { git, hasRef, inProgress, real, remoteOf } from './worktrees.js';
 
@@ -42,9 +42,10 @@ export function briefRecords(store: Store, chatId: Id): BriefRecords {
   const events: TranscriptEvent[] = [];
   let chars = 0;
   for (const r of db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT ?').iterate(chatId, LINES) as Iterable<Row>) {
-    chars += String(r.item).length;
+    const e = parse(r);
+    chars += lengthOf(String(r.item), e.item);
     if (chars > CHARS && events.length) break;
-    events.push(parse(r));
+    events.push(e);
   }
   const told = (order: string, limit: number) =>
     (db.prepare(`SELECT seq, at, item FROM transcript WHERE chat_id = ? AND ${TOLD} ORDER BY seq ${order} LIMIT ?`).all(chatId, limit) as Row[]).map(parse);

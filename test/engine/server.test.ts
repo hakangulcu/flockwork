@@ -103,7 +103,7 @@ describe('the window connection', () => {
     const told = h.events.length;
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'the job' });
     const ends = (events: EngineEvent[]) => events.some((e) => e.type === 'notify');
-    await h.waitFor(() => ends(h.events.slice(told)) && windows.every((w) => ends(w.got)), 'the end of the turn');
+    await h.waitFor(() => ends(h.events.slice(told)) && windows.every((w) => ends(w.got) && w.got.length > h.events.length - told), 'the end of the turn');
     // The engine's own are not copied: a later step can have changed them.
     const kept = (events: EngineEvent[]) => events.map((e) => (e.type === 'transcript' ? JSON.stringify(e) : e.type));
     const all = kept(h.events.slice(told));

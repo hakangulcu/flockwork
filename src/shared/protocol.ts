@@ -430,13 +430,22 @@ export interface ChatWords {
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
 }
 
+export interface TaskTime {
+  id: Id;
+  from: IsoTime;
+  to?: IsoTime; // missing: it is still in it
+  cwd?: string; // with "to": the folder that it worked in then
+}
+
 export interface Chat {
   id: Id;
   name: string;
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
-  leftTask?: { id: Id; at: IsoTime }; // it runs in the user's terminal and went on without this task when that was finished
+  // The tasks that it is or was in, oldest first: only what it did in that time is work for the task. Missing: it was in none,
+  // or came into taskId before the app kept this (protocol 44).
+  tasks?: TaskTime[];
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.

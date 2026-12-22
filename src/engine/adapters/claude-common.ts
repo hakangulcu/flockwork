@@ -216,6 +216,9 @@ export function cliPermissionMode(mode: PermissionMode): string {
   return mode === 'auto' ? 'auto' : mode === 'accept_edits' ? 'acceptEdits' : 'manual';
 }
 
+// Is the CLI in the mode that it would start in with this setting? A mode of its own (plan) or a looser one is no setting.
+export const startsInMode = (is: string, mode: PermissionMode): boolean => (is === 'default' ? 'manual' : is) === cliPermissionMode(mode);
+
 export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
   const env = chatEnv();
   // Keep CLAUDE_CONFIG_DIR byte-for-byte as expandHome produces it: macOS keychain hashes that exact string.

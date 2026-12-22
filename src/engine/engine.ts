@@ -156,7 +156,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
-import { readTrail } from './trail.js';
+import { inside, readTrail, timesIn } from './trail.js';
 import { recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
@@ -219,7 +219,7 @@ const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back with
 const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
 const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
-const LEFT_TASK = 'A chat went on in its terminal, without the task';
+const LEFT_TASK = 'A chat went on without this task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
 const folderOfFound = (id: Id, cwds: string[]): string | null => {
@@ -6598,10 +6598,8 @@ export class Engine {
       await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The task was finished');
       for (const c of this.chats.values()) {
         if (!c.found || c.taskId !== task.id) continue;
-        c.taskId = null; // it goes on where the user has it open
-        c.leftTask = { id: task.id, at: this.iso() };
+        this.intoTask(c, { taskId: null, cwd: c.cwd }); // it goes on where the user has it open
         this.saveChat(c);
-        this.taskLog(task, 'info', `${LEFT_TASK}: "${c.name}".`);
       }
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
@@ -6991,6 +6989,24 @@ export class Engine {
 
   /* ---------- records the window and the tools create ---------- */
 
+  // When a session that worked in this folder came into the task: one in its worktree did from the start.
+  private cameInto(task: Task, cwd: string): IsoTime {
+    return this.worktreesOf(task).some((f) => inside(f, cwd)) ? task.createdAt : this.iso();
+  }
+
+  // The chat goes to another task or folder, or out of its task. What it did stays with the task where it did it.
+  private intoTask(chat: Chat, { taskId, cwd }: Pick<Chat, 'taskId' | 'cwd'>, from = this.iso()): void {
+    if (chat.taskId === taskId && chat.cwd === cwd) return;
+    const was = this.tasks.get(chat.taskId ?? '');
+    const to = chat.removedAt ?? this.iso();
+    const before = timesIn(chat, (id) => this.tasks.get(id)).map((t) => (t.to ? t : { ...t, to, cwd: chat.cwd }));
+    chat.tasks = [...before, ...(taskId ? [{ id: taskId, from }] : [])];
+    Object.assign(chat, { taskId, cwd });
+    if (!was || was.id === taskId) return;
+    this.taskLog(was, 'info', `${LEFT_TASK}: "${chat.name}".`);
+    this.saveTask(was);
+  }
+
   private createChat(
     c: Omit<
       Chat,
@@ -7004,7 +7020,9 @@ export class Engine {
     const modelCtx = account?.models.find((m) => m.id === c.model)?.contextWindow ?? null;
     const initialContextWindow =
       modelCtx ?? (account?.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
+    const createdAt = this.iso();
     const chat: Chat = {
+      ...(c.taskId ? { tasks: [{ id: c.taskId, from: createdAt }] } : {}),
       ...c,
       id: c.id ?? randomUUID(),
       state: 'idle',
@@ -7020,7 +7038,7 @@ export class Engine {
       unread: false,
       commands: [],
       imageInput: account?.provider === 'claude' ? true : null,
-      createdAt: this.iso(),
+      createdAt,
       removedAt: null,
     };
     this.chats.set(chat.id, chat);
@@ -7288,10 +7306,14 @@ export class Engine {
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
+    // One that a chat called belongs to its task as long as that chat does.
+    const task = this.tasks.get(taskId ?? '');
+    const from = by && taskId ? timesIn(by, (id) => this.tasks.get(id)).findLast((t) => t.id === taskId)?.from : task && this.cameInto(task, listed.cwd);
     const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), runsOn: s.runsOn, openElsewhere: !closedAt };
     if (before) {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
+      this.intoTask(before, there, from);
       Object.assign(before, { ...there, closedAt: null, leftAt: null });
       this.words.catchUp(before);
       this.saveChat(before);
@@ -7300,7 +7322,7 @@ export class Engine {
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);
-      const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null, ...(closedAt ? { closedAt } : {}), ...(gone ? { leftAt: this.iso() } : {}) });
+      const chat = this.createChat({ ...there, ...(taskId && from ? { tasks: [{ id: taskId, from }] } : {}), id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null, ...(closedAt ? { closedAt } : {}), ...(gone ? { leftAt: this.iso() } : {}) });
       this.keepLines(chat, s.sessionId, transcript, id);
       if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
       if (listed.titled) this.store.putSetting(TITLED + chat.id, name);
@@ -7677,10 +7699,11 @@ export class Engine {
 
   // A removed chat returns with its transcript and settings, in the place the user picked now: on its own there, like
   // any continued chat, unless the place names its parent, and not as a task's coder.
-  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'> & Partial<Pick<Chat, 'parentId'>>): Chat {
+  private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'> & Partial<Pick<Chat, 'parentId'>>, from?: IsoTime): Chat {
     this.outside.stopWatching(chat.id);
     // Nor what it did where it was open.
     delete chat.agents;
+    this.intoTask(chat, place, from);
     Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
@@ -8896,10 +8919,10 @@ export class Engine {
             })
           : null;
 
-        const prev = { ...back, card: { ...back.card } };
+        const prev = { ...back, card: { ...back.card }, tasks: back.tasks };
         // One that goes on where it showed stays under the chat that started it.
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
-        const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
+        const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere }, task ? this.cameInto(task, existing.cwd) : undefined);
         restoredBack = { chat, prev };
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         this.keepFrom(chat, places);
@@ -8990,6 +9013,7 @@ export class Engine {
         accountId: account.id,
         projectId: project.id,
         taskId,
+        ...(task ? { tasks: [{ id: task.id, from: this.cameInto(task, existing.cwd) }] } : {}),
         parentId: null,
         isCoder,
         model: resolved.model,

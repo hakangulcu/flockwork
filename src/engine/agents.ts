@@ -4,12 +4,12 @@
 // A chat can have a thousand of them: an item costs the same, however many there are.
 import type { Chat, ChatAgent, EngineEvent, TranscriptItem } from '../shared/protocol.js';
 import { describeTool } from '../shared/describe.js';
+import { cutByUser } from '../shared/cuts.js';
 import { resultLine } from '../shared/result.js';
 
 // The calls that start an agent: Claude's, then agy's.
 const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
 const WAITED = new Set(['Agent', 'Task']); // of these the result is the agent's answer, when the call waited for it
-const WAITS = 'Waiting for its own command';
 const EARLY_MS = 60_000; // an end that came too early: within this it goes on, later it was called again
 export const KEPT = 100; // so many that ended stay
 const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
@@ -22,7 +22,7 @@ export class AgentTree {
   private readonly steps = new Map<string, Map<string, string>>(); // the same by agent: callId -> step
   private readonly said = new Map<string, string>(); // what an agent handed back before its end
   private readonly changed = new Set<string>();
-  private left = false; // some of them left since the last news
+  private left = true; // some of them left since the last news, or those of a list before this one
   private atWork = 0;
   private list: ChatAgent[] | undefined;
 
@@ -58,7 +58,7 @@ export class AgentTree {
       const agent = item.subagentOf ? this.of(item.subagentOf) : undefined;
       if (!agent) return changed;
       if (item.name === 'SubagentHandback') this.said.set(agent.id, String((item.input as { message?: unknown } | null)?.message ?? ''));
-      const step = describeTool(item.name, item.input).slice(0, 200);
+      const step = sure(() => describeTool(item.name, item.input).slice(0, 200)) || 'Working';
       this.calls.set(item.callId, agent.id);
       if (!this.steps.has(agent.id)) this.steps.set(agent.id, new Map());
       this.steps.get(agent.id)!.set(item.callId, step);
@@ -69,11 +69,12 @@ export class AgentTree {
       let changed = false;
       const started = this.of(item.callId);
       if (!item.ok && started?.state === 'working') {
-        this.ended(started, 'failed', item.text);
+        const cut = cutByUser(item.text);
+        this.ended(started, cut ? 'stopped' : 'failed', cut ? '' : item.text);
         changed = true;
       } else if (started && WAITED.has(this.starts.get(item.callId)?.name ?? '') && item.text && !item.text.startsWith('Async agent launched')) {
         if (started.state === 'working') this.said.set(started.id, this.said.get(started.id) || item.text);
-        else if (!started.result) changed = !!this.set(started, { result: resultLine(item.text) });
+        else if (!started.result) changed = !!this.set(started, { result: sure(() => resultLine(item.text)) });
       }
       const agent = this.agents.get(this.calls.get(item.callId) ?? '');
       this.calls.delete(item.callId);
@@ -88,6 +89,8 @@ export class AgentTree {
     if (known) this.byCall.set(item.callId, known.id);
     if (item.status !== 'started') {
       if (!known) return false;
+      // The call that waited for it failed, because somebody stopped it.
+      if (known.state === 'failed' && item.stopped) return !!this.set(known, { state: 'stopped', result: undefined });
       // Said again, or an answer after all from one that seemed to have failed.
       if (known.state !== 'working' && !(known.state !== 'done' && item.status === 'done' && item.text)) return false;
       this.ended(known, item.stopped ? 'stopped' : item.status, item.text);
@@ -119,11 +122,11 @@ export class AgentTree {
     return true;
   }
 
-  // Its turn is over, but it is not: it waits for a command of its own. Or it did, and goes on. True when that shows.
-  waits(id: string, on: boolean): boolean {
+  // Its turn is over, but it is not: it waits, and `step` says for what. Null: it goes on. True when that shows.
+  waits(id: string, step: string | null): boolean {
     const a = this.agents.get(id);
-    if (a?.state !== 'working' || this.steps.get(id)?.size || (a.step === WAITS) === on) return false;
-    this.set(a, { step: on ? WAITS : 'Thinking' });
+    if (a?.state !== 'working' || this.steps.get(id)?.size || a.step === (step ?? 'Thinking')) return false;
+    this.set(a, { step: step ?? 'Thinking' });
     return true;
   }
 
@@ -137,12 +140,13 @@ export class AgentTree {
 
   // The chat got its next message. As long as one of them works all stay, with what came out: of those that ended the last
   // hundred, and the ones that others still work under. Once none works, that work is over, and they leave.
-  nextMessage(): void {
+  // stays: which of those that ended.
+  nextMessage(stays: (a: ChatAgent) => boolean = () => true): void {
     const keep = new Set<string>();
     for (const a of this.agents.values())
       if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.agents.get(at.parentId ?? '')) keep.add(at.id);
     if (this.atWork) {
-      const ended = [...this.agents.values()].filter((a) => a.endedAt).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
+      const ended = [...this.agents.values()].filter((a) => a.endedAt && stays(a)).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
       for (const a of ended.slice(0, KEPT)) keep.add(a.id);
     }
     for (const id of [...this.agents.keys()]) {
@@ -186,7 +190,7 @@ export class AgentTree {
   }
 
   private ended(a: ChatAgent, state: 'done' | 'failed' | 'stopped', text = ''): void {
-    const result = resultLine(this.said.get(a.id) || text);
+    const result = sure(() => resultLine(this.said.get(a.id) || text));
     this.said.delete(a.id);
     this.set(a, { state, endedAt: this.now(), step: null, ...(result ? { result } : {}) });
     for (const callId of this.steps.get(a.id)?.keys() ?? []) this.calls.delete(callId);
@@ -209,5 +213,14 @@ export class AgentTree {
     if (Object.entries(about).every(([k, v]) => a[k as keyof ChatAgent] === v)) return false;
     this.set(a, about);
     return true;
+  }
+}
+
+// Words for people. Whatever is wrong with them, the state of an agent does not hang on it.
+function sure(words: () => string): string {
+  try {
+    return words();
+  } catch {
+    return '';
   }
 }
