@@ -33,12 +33,12 @@ export function loadPty(): typeof import('node-pty') {
 // On a Mac node-pty (1.1.0) opens a second pseudo-terminal at each start, and never closes it. The Mac has 511 for all
 // programs: without this no terminal could be opened any more after so many starts. Only node-pty opens them here, so each
 // that is not the one of a running CLI is such a spare.
-const inUse = new Set<number>();
+const inUse = new Map<number, IPty>();
 function withoutSpare(start: () => IPty): IPty {
   const term = start();
   const { fd } = term as IPty & { fd: number };
-  inUse.add(fd);
-  term.onExit(() => inUse.delete(fd));
+  inUse.set(fd, term);
+  term.onExit(() => inUse.get(fd) === term && inUse.delete(fd)); // another can have the number by then
   const kind = (n: number) => {
     try {
       return fstatSync(n).rdev >>> 24; // the major number of the device
