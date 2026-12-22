@@ -29,9 +29,16 @@ const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
 const WORKS = 8; // pieces of work at rest that still stand there
 const NOISE = /^(Runs a command|Wait on|[A-Z][a-z]+[A-Z]\w+|Reads \S+\.(png|jpg))$/;
 
-// Each time is written once: to write one costs more than to draw it.
+// Each time is written once a day: to write one costs more than to draw it, and from the next day on it says its day too.
 const clocks = new Map<number, string>();
+let [from, to] = [0, 0]; // the day they were written on
 export function clock(at: number): string {
+  const now = Date.now();
+  if (now < from || now >= to) {
+    const day = new Date(now);
+    [from, to] = [day.setHours(0, 0, 0, 0), day.setDate(day.getDate() + 1)];
+    clocks.clear();
+  }
   let s = clocks.get(at);
   if (s === undefined) {
     if (clocks.size > 5000) clocks.clear();

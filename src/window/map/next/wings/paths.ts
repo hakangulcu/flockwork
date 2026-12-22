@@ -56,6 +56,7 @@ const straight = (x0: number, y0: number, x1: number, y1: number): Curve => [x0,
 type Pt = [x: number, y: number];
 type Box = readonly [x0: number, y0: number, x1: number, y1: number];
 const boxOf = (m: Model, q: Chat, more: number): Box => [q.x - half(m) - more, q.y - q.h! / 2 - more, q.x + half(m) + more, q.y + q.h! / 2 + more];
+const wingsOf = (q: Chat): Box => [q.x - q.ext.L - 4, q.y - q.U - 4, q.x + q.ext.R + 4, q.y + q.D + 4]; // with its agents
 
 // Straight lines from point to point, with round corners.
 function bent(all: readonly Pt[]): Curve[] {
@@ -88,7 +89,7 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   const a = from ? from.x + s * H : x0;
   const b = beside ? c.x + H : c.x - s * H;
   const side = beside ? 1 : -s; // of the chat where it comes in
-  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => boxOf(m, q, 4)), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
+  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
   const all = [...others, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
   const meets = ([p, q]: Pt, [u, v]: Pt) => all.filter(([l, t, r, d]) => Math.min(p, u) < r && Math.max(p, u) > l && Math.min(q, v) < d && Math.max(q, v) > t);
   const [lo, hi] = beside ? [Math.max(a, b) + 28, Math.max(a, b) + 140] : [Math.min(a, b) + 14, Math.max(a, b) - 14];
@@ -112,10 +113,17 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   return bent(way);
 }
 
-// The way as the app draws it, unless a card that he moved stands on it.
-function past(m: Model, way: Curve[], c: Chat, from: Chat | null): Curve[] {
-  const there = m.chats.filter((q) => q.away && q !== c && q !== from).map((q) => boxOf(m, q, 2));
-  if (!there.length || !way.some((s) => Array.from({ length: 17 }, (_, i) => at(s, i / 16)).some(([x, y]) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d)))) return way;
+// The way as the app draws it, unless a card stands on it because he moved something: that one, or for a talk any other.
+function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): Curve[] {
+  if (!m.places.size && !m.bunches.length) return way;
+  const there = m.chats.filter((q) => (any || q.away) && q !== c && q !== from).map((q) => boxOf(m, q, 2));
+  const behind = ([x, y]: Pt) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d);
+  const meets = (s: Curve) => {
+    const n = Math.min(200, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 24));
+    for (let i = 1; i < n; i++) if (behind(at(s, i / n))) return true;
+    return false;
+  };
+  if (!there.length || !way.some(meets)) return way;
   return from ? around(m, 0, from.y, c, from) : around(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, null);
 }
 
@@ -131,7 +139,7 @@ export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const apart = Math.abs(row.indexOf(a) - row.indexOf(b));
   if (a.away || b.away || (row.length && apart === 1 && (b.y > a.y ? b : a).broken)) return around(m, 0, a.y, b, a);
-  return past(m, betweenTwo(m, a, b, row.length ? apart : 0), b, a);
+  return past(m, betweenTwo(m, a, b, row.length ? apart : 0), b, a, true);
 }
 // apart: how many steps in their row; 0: they are not in one.
 function betweenTwo(m: Model, a: Chat, b: Chat, apart: number): Curve[] {

@@ -12,7 +12,7 @@ import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { at, half, leadCurves, talkCurves } from './paths';
 import { width, wrap } from './text';
-import { joinedTo, short, sync } from './world';
+import { clock, joinedTo, short, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -467,4 +467,34 @@ it('keeps the place of the card that he moved, and none of a group elsewhere tha
   // But those that he puts one beside stay with it.
   const { act, into } = drag(m, d.id, b.x - d.x + 60, b.y - d.y);
   expect([into, new Set(Object.keys(act!.places!))]).toEqual(['g', new Set([a.id, b.id, d.id])]);
+});
+
+it.each(['swarm', 'many', 'stress'] as const)('%s: after many drops anywhere no card lies on another one, and no line comes out of a strange card', (which) => {
+  const day = dayOf(which, NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  let seed = 7;
+  const any = (n: number) => ((seed = (seed * 16807) % 2147483647) / 2147483647) * n;
+  let places: Places = {};
+  for (let i = 0; i < 12; i++) {
+    const c = m.chats[Math.floor(any(m.chats.length))]!;
+    places = kept(drag(m, c.id, any(3000) - 1000 - c.x, any(3000) - c.y).act, places);
+    put(m, day, places);
+    expect([i, c.name, covers(m), strays(m)]).toEqual([i, c.name, [], []]);
+  }
+});
+
+it('says the day of a time from yesterday once midnight has passed', () => {
+  vi.useFakeTimers();
+  try {
+    const at = new Date(2026, 11, 22, 14, 5).getTime();
+    vi.setSystemTime(new Date(2026, 11, 22, 23, 59));
+    const today = clock(at);
+    vi.setSystemTime(new Date(2026, 11, 23, 0, 1));
+    expect(clock(at)).not.toBe(today);
+    expect(clock(at)).toContain(today); // and still the time
+  } finally {
+    vi.useRealTimers();
+  }
 });
