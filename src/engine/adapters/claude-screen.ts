@@ -877,7 +877,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       if (!isFor(r)) continue;
       const question = r.tool === QUESTION_TOOL;
       if (!question) this.granted = true;
-      const byUser = question && this.line.lastKey > r.at;
+      const byUser = question && this.line.lastKey >= r.at;
       return this.closeRequest(id, byUser ? Object.values((input.answers ?? {}) as Json).join('; ') : undefined);
     }
   }

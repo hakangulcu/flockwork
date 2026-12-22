@@ -3482,6 +3482,8 @@ export class Engine {
       this.tellsRead(r);
       this.workedOn(r, opened);
       const knows = new Set(answered.map((a) => a.from));
+      // As an asker gets it: what a turn wrote before it was cut goes with the reason.
+      if (error && (replied || this.onlyAnswers(chat))) for (const job of r.toldJobs.values()) if (job.active) job.said.push(whole);
       if (error) this.replyToTells(chat, r, { why: `"${chat.name}" ended its turn with an error${this.onlyAnswers(chat) ? '.' : `: ${error}`}` }, knows);
       else this.replyToTells(chat, r, { text: whole, done: this.toldDone(r, replied ? whole : null) }, knows);
     }
