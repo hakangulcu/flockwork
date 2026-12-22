@@ -4293,6 +4293,7 @@ export class Engine {
         if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
+    this.atLimit.turnBegins(chat.id, [...r.given]);
     r.telling = null;
     const news = takesNotes ? this.rulesNews(chat, r) : null;
     if (news) {
@@ -7178,6 +7179,7 @@ export class Engine {
         const m = this.store.getMessage(d.messageId);
         if (m) this.saveMessage({ ...m, to: to.id });
       }
+      this.atLimit.givenAgain([d.messageId]);
       this.deliver(to, { ...d, restored: false }); // work for the heir now, also what waited through a restart
     }
     for (const q of questions) {
@@ -7698,6 +7700,7 @@ export class Engine {
         if (r.queue.some((d) => d.restored && d.from !== 'user')) {
           const last = r.queue.findLast((d) => !d.shell);
           if (last) last.restored = false;
+          this.atLimit.givenAgain(r.queue.map((d) => d.messageId));
         }
         this.ensureProcess(chat);
         return chat;
