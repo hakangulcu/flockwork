@@ -15,6 +15,9 @@ import { Own } from './icons';
 import { forget, useSession } from '../state/session';
 import { importPlace } from './importPlace';
 import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
+import { NewChatForm } from '../calm/dialogs/NewChat';
+import '../calm/dialogs/dialogs.css';
+import { NEXT } from '../state/pages';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -190,11 +193,46 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
     ...managers.map((c, i) => ({ value: c.id, label: `Under ${c.name}`, note: c.taskId ? model.task(c.taskId)?.name : 'Only reads', line: i === 0 })),
   ];
 
+  const title = place === '+' ? 'New task' : 'New chat';
+  const placeName = where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own');
+  const placeValue = where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : '';
+  const toProject = (id: Id) => {
+    setPicked(id);
+    setError('');
+    if (where !== '+') setWhere('');
+  };
+  const toPlace = (to: string) => {
+    setWhere(to);
+    // A new task is where code gets written: its first chat writes it unless the user unticks that.
+    if (to === '+') setCoder(true);
+  };
+  const shut = () => {
+    if (!busy) void undo(); // else submit() does it, when it knows what was made
+    onClose();
+  };
+  if (NEXT)
+    return (
+      <NewChatForm
+        {...{ ref, model, title, busy, error, onSetup, msg, setMsg, happens, none, accounts, acc, mi, more, setMore, name, called, setName, eff, setEffort, setMode, canCode, coder, setCoder }}
+        onShut={shut}
+        close={() => ref.current?.close()}
+        submit={() => void submit()}
+        project={<ProjectChoice model={model} value={projectId} last={last} onChoose={toProject} />}
+        place={{ value: placeValue, shown: placeName, options: places, choose: toPlace }}
+        setAccount={setAccountId}
+        setModel={setModelId}
+        mode={effectiveMode}
+        notes={blocked}
+        branch={
+          place === '+' && projectId ? (
+            there ? `The first try made the task already, on a branch from ${base}. Start uses it.` : <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
+          ) : null
+        }
+      />
+    );
+
   return (
-    <Dialog ref={ref} title={place === '+' ? 'New task' : 'New chat'} className="ask" onClose={() => {
-      if (!busy) void undo(); // else submit() does it, when it knows what was made
-      onClose();
-    }}>
+    <Dialog ref={ref} title={title} className="ask" onClose={shut}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -227,25 +265,17 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
               model={model}
               value={projectId}
               last={last}
-              onChoose={(id) => {
-                setPicked(id);
-                setError('');
-                if (where !== '+') setWhere('');
-              }}
+              onChoose={toProject}
             />{' '}
             {where === '+' ? 'as ' : under ? 'under ' : placeTask ? 'in ' : ''}
             <Choose
               start
-              shown={where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own')}
+              shown={placeName}
               menu="Where it works"
               label="Place"
-              value={where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : ''}
+              value={placeValue}
               options={places}
-              onChoose={(to) => {
-                setWhere(to);
-                // A new task is where code gets written: its first chat writes it unless the user unticks that.
-                if (to === '+') setCoder(true);
-              }}
+              onChoose={toPlace}
             />{' '}
             {!none && (
               <>
@@ -633,7 +663,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
           <Check className="w" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)}>Show removed app chats{removedCount ? ` (${removedCount})` : ''}</Check>
         )}
         <div className="w">
-          <p className="says">
+          <div className="says">
             {selectedItems.length > 1 ? 'They go' : 'It goes'} to{' '}
             <ProjectChoice
               model={model}
@@ -656,7 +686,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
                 setCoder(false);
               }}
             />
-          </p>
+          </div>
           <p className="note">What the CLI keeps of a chat stays as it is.</p>
         </div>
         {single && more && (
