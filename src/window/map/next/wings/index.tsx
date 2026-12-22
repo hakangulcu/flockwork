@@ -11,11 +11,12 @@ import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
-import { along, stay, stays, whole } from '../hands/view';
+import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
 import { byHand, fit, goTo, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -118,6 +119,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
+  const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
@@ -193,6 +195,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(isLoose(m));
+    setNames(canName(m));
     root.current?.toggleAttribute('data-cut', isCut(m));
     setFolds(m.chats.flatMap((c) => (c.folded ? [c.id] : [])).join());
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
@@ -560,12 +563,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       model: () => model.current!,
       draw: wake,
       names: () => {
-        const m = model.current!;
-        m.names = !m.names;
-        m.auto = true;
-        settle(m);
+        act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
-        wake();
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
@@ -645,9 +644,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
           +
         </button>
-        {m?.chats.some((c) => c.big) && (
+        {m && names && (
           <button className="wings-names" onClick={tools.names}>
-            {m.names ? 'Show fewer names' : 'Show all names'}
+            {m.names ? 'Show fewer names' : 'Show more names'}
           </button>
         )}
       </div>

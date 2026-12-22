@@ -65,6 +65,7 @@ export interface Agent {
   note: Note | null; // what is new about it
   ny?: number; // where that stands
   na?: number; // 1: it shows
+  named?: boolean; // among many: its name has room beside its dot
 }
 
 // A chat with many agents is a few teams. Each has its own ground, on one or more parts of the wings.

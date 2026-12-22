@@ -1,8 +1,8 @@
 // How the window goes along with his hands: near its edge the map moves on under what he holds, and when all goes back into the
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
-import { byHand, pan } from '../wings/camera';
-import { roof } from '../wings/edge';
+import { anew, byHand, pan } from '../wings/camera';
+import { isCut, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 
@@ -53,6 +53,15 @@ export function stay(m: Model, wide: number): void {
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
   const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
   m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
+}
+// All agents with their names, or only those with news. The size stays: a map that is cut stays cut, and on another one the chat in the
+// middle keeps its place.
+export function moreNames(m: Model, wide: number): void {
+  m.names = !m.names;
+  anew(m);
+  if (m.auto && isCut(m)) return;
+  stay(m, wide);
+  if (m.stays) m.stays.more = { x: 0, y: 0 };
 }
 // Is that chat in a group, then he looked at the group: how much farther the map goes so that its name and all its cards stand in
 // the window. Of a group that is higher than the window only the chat keeps its place.

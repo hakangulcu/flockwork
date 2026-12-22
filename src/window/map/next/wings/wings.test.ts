@@ -6,9 +6,9 @@ import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import type { Message, Project } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
-import { spread } from './calm';
+import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
-import { along, stay, stays, whole } from '../hands/view';
+import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { byHand, fit, look, settle, show, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, isClear, outside, seat } from './edge';
 import { layout, sized } from './layout';
@@ -1761,4 +1761,36 @@ it('a card let go in the view by names: on a group it is in it, on free ground i
   settle(m);
   rest(m);
   expect(spots()).toEqual(before);
+});
+
+it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
+  const many = (n: number, works: number): Day => {
+    const day = crowd(n, {});
+    const like = day.app.chats[4 % n]!.agents![0] ?? dayOf('stress', NOW).app.chats[1]!.agents![0]!;
+    const agents = Array.from({ length: 28 }, (_, i) => ({ ...like, id: `s${i}`, callId: `s${i}`, name: `Look at file ${i}`, state: i < works ? ('working' as const) : ('done' as const), endedAt: i < works ? null : new Date(NOW - 60_000 * (30 + i)).toISOString() }));
+    return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.id === 'n0' ? agents : [] })) } };
+  };
+  const at = (n: number, works: number, w: number) => {
+    const m = open(many(n, works), w, 900);
+    m.unfolded = 'n0';
+    settle(m);
+    for (let i = 0; i < 300; i++) (layout(m), stays(m), look(m));
+    return m;
+  };
+  expect(canName(at(4, 4, 2324))).toBe(false); // all of them have one
+  for (const [n, cut] of [[4, false], [25, true]] as const) {
+    const m = at(n, 28, 2324);
+    rest(m);
+    const names = () => drawn(m).words.filter((q) => q.s.startsWith('Look at file')).length;
+    const [k, few] = [m.k, names()];
+    expect([n, m.cut, canName(m)]).toEqual([n, cut, true]);
+    for (const more of [true, false]) {
+      moreNames(m, m.VW);
+      for (let i = 0; i < 300; i++) (layout(m), stays(m), look(m));
+      expect([n, m.k, m.cut, canName(m), names() > few]).toEqual([n, k, cut, true, more]);
+    }
+    fit(m);
+    rest(m);
+    if (cut) expect(canName(m)).toBe(false); // there only the names of chats stand
+  }
 });
