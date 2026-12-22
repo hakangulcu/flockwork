@@ -5,15 +5,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
-import type { Effort, FileDiff, ImageRef, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import type { Effort, FileDiff, ImageRef, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import type { AcpAside, AcpProgram } from './acp.js';
 import { EventHub, StderrTail, imageNote, killTree, nearest, parseLine, slashName, stopProcess } from './common.js';
 import { lineDiff } from './diff.js';
-import { parseAgyUsage } from './gemini.js';
-import { GeminiAgents } from './gemini-agents.js';
-import { inspectSecondaryGemini, isSecondaryGemini } from './gemini-common.js';
-import type { Call } from './gemini-log.js';
 import { SessionLoadError, type ChatProcess, type ChatProcessEvent, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
-import { AGY_UPDATES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from './unreadable.js';
+import { AGY_UPDATES as ACP_UPDATES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
 
@@ -59,7 +56,7 @@ interface Queued {
 }
 
 export class AcpChat implements ChatProcess {
-  readonly provider = 'gemini' as const;
+  readonly provider: Provider;
   readonly sessionOpened = true; // start() resolves only after initialize + session/new or session/load succeeded
   private readonly hub = new EventHub();
   private readonly stderr = new StderrTail();
@@ -75,8 +72,8 @@ export class AcpChat implements ChatProcess {
   private instructionsPending: boolean;
   private replaying = false;
   private inTurn = false;
-  private queued: Queued[] = []; // sent during the turn, not given to agy yet
-  private unseen: string[] = []; // given to agy since the model's last word
+  private queued: Queued[] = []; // sent during the turn, not given to the program yet
+  private unseen: string[] = []; // given to the program since the model's last word
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
@@ -90,23 +87,20 @@ export class AcpChat implements ChatProcess {
   private lastTexts: string[] = [];
   private textOpen = false; // no tool call since the last text
   private sentDuring = false;
-  // Every text since a message came during the turn, and the one being written then: agy ends the earlier prompt at once
-  // and goes on under the new one, so any of them may be the final answer to what came before.
+  // Every text since a message came during the turn, and the one being written then: the program ends the earlier prompt at
+  // once and goes on under the new one, so any of them may be the final answer to what came before.
   private kept: string[] = [];
   private context: { used: number | null; size: number | null } = { used: null, size: null };
   private state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private permissionCounter = 0;
-  // agy numbers nothing for us; ids start over in every process, so each process gets its own prefix.
+  // ACP numbers nothing for us; ids start over in every process, so each process gets its own prefix.
   private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
-  private arrived: string[] = []; // the updates agy sent, by type, until the SDK hands them on
-  private readonly turnLines = new TurnLines(AGY_UPDATES);
+  private arrived: string[] = []; // the updates that came, by type, until the SDK hands them on
+  private readonly turnLines = new TurnLines(ACP_UPDATES);
   private stopping = false;
   private exited = false;
   private exitSignal: NodeJS.Signals | null = null;
-  // The subagents it starts, each in a session of its own: agy tells of them only in their logs, also after the turn.
-  private readonly agents: GeminiAgents;
-  private readonly invoked = new Map<string, Call>(); // its invoke_subagent calls without a result
-  private agentsTimer: NodeJS.Timeout | null = null;
+  private readonly aside: AcpAside | null;
 
   get killedBySignal(): boolean {
     return this.exitSignal !== null;
@@ -115,17 +109,12 @@ export class AcpChat implements ChatProcess {
   constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly options: StartOptions,
-    private readonly stopGraceMs: number,
-    private readonly gitFolder: string | null, // outside the chat's folder, for agy to let in
-    private readonly realHome: string,
-    private readonly onTier: (tier: string) => void,
-    brain: string,
+    private readonly program: AcpProgram,
+    private readonly stopGraceMs: number, // stop(): how long the program may take to end by itself
+    private readonly folder: string | null, // outside the chat's own, for the program to let in
   ) {
-    const said = (item: TranscriptItem) => {
-      this.item(item);
-      if (item.type === 'subagent' && item.status === 'started') this.lookAtAgents(); // also one that was woken: its end may be no line
-    };
-    this.agents = new GeminiAgents(brain, options.mcp.name, said, (line) => this.unreadable(line), () => this.hub.emit({ type: 'alive' }));
+    this.provider = program.provider;
+    this.aside = program.aside?.({ item: (item) => this.item(item), unreadable: (line) => this.unreadable(line), alive: () => this.hub.emit({ type: 'alive' }) }) ?? null;
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -160,7 +149,7 @@ export class AcpChat implements ChatProcess {
     if (!m) return line.trim() ? this.unreadable(NOT_JSON) : undefined;
     if (m.method !== 'session/update' || this.replaying || m.params?.sessionId !== this.sessionId) return;
     const type = m.params?.update?.sessionUpdate;
-    if (AGY_UPDATES.has(type)) this.arrived.push(type);
+    if (ACP_UPDATES.has(type)) this.arrived.push(type);
     else this.turnLines.got({ type });
   }
 
@@ -180,10 +169,10 @@ export class AcpChat implements ChatProcess {
         headers: Object.entries(this.options.mcp.headers).map(([name, value]) => ({ name, value })),
       },
     ];
-    const more = this.gitFolder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.gitFolder] } : {};
+    const more = this.folder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.folder] } : {};
     let opened: { configOptions?: acp.SessionConfigOption[] | null; _meta?: Json | null };
     if (this.options.resumeSessionId) {
-      if (!init.agentCapabilities?.loadSession) throw new SessionLoadError('This agy cannot continue a session (no session/load).');
+      if (!init.agentCapabilities?.loadSession) throw new SessionLoadError(`This ${this.program.name} cannot continue a session (no session/load).`);
       this.sessionId = this.options.resumeSessionId;
       this.replaying = true;
       try {
@@ -199,28 +188,27 @@ export class AcpChat implements ChatProcess {
       this.sessionId = created.sessionId;
       opened = created;
     }
-    const tier = (opened._meta as Json | undefined)?.antigravity?.tier?.name;
-    if (typeof tier === 'string') this.onTier(tier);
+    this.program.opened?.(opened);
     this.configOptions = opened.configOptions ?? [];
-    this.agents.before(this.sessionId);
+    this.aside?.opened(this.sessionId);
     this.hub.emit({ type: 'session', sessionId: this.sessionId });
     this.hub.emit({ type: 'image_input', supported: this.imageInput });
 
+    const { optionIds } = this.program;
     if (this.options.model && this.options.model !== 'default') {
-      await this.setOption('model', this.options.model);
+      await this.setOption(optionIds.model, this.options.model);
     } else {
-      const current = this.configOptions.find((o) => o.id === 'model')?.currentValue;
+      const current = this.configOptions.find((o) => o.id === optionIds.model)?.currentValue;
       if (typeof current === 'string' && current) {
         this.hub.emit({ type: 'settings', model: { id: current, label: null } });
       }
     }
-    if (this.options.effort) await this.setOption('thought_level', this.thoughtLevel(this.options.effort));
-    await this.setOption('mode', this.agyMode());
+    if (this.options.effort) await this.setOption(optionIds.effort, this.level(this.options.effort));
+    await this.setOption(optionIds.mode, this.mode());
   }
 
-  // A reading chat stays in "default" mode whatever its permission mode: there agy asks before it edits.
-  private agyMode(): string {
-    return this.options.readOnly ? 'default' : agyMode(this.permissionMode);
+  private mode(): string {
+    return this.program.mode(this.permissionMode, this.options.readOnly);
   }
 
   get pid(): number | null {
@@ -231,7 +219,7 @@ export class AcpChat implements ChatProcess {
     return this.hub.on(listener);
   }
 
-  // Why agy failed to open: the last lines it wrote to stderr (waits briefly for it to exit).
+  // Why the program failed to open: the last lines it wrote to stderr (waits briefly for it to exit).
   async failureDetail(): Promise<string> {
     if (!this.exited) {
       await new Promise<void>((resolve) => {
@@ -269,10 +257,10 @@ export class AcpChat implements ChatProcess {
     this.sendQueued();
   }
 
-  // Gives agy the messages at the head of the queue, inside the running turn. A slash command waits for the turn's end,
+  // Gives the program the messages at the head of the queue, inside the running turn. A slash command waits for the turn's end,
   // and so does what came after it; nothing goes in while a permission request waits for the user.
   private sendQueued(): void {
-    if (!this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
+    if (!this.program.promptsInTurn || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
     void this.send(this.nextQueued()!);
   }
 
@@ -290,21 +278,17 @@ export class AcpChat implements ChatProcess {
   }
 
   async setModel(model: string): Promise<void> {
-    await this.setOption('model', model, true);
+    await this.setOption(this.program.optionIds.model, model, true);
   }
 
   async setEffort(effort: Effort): Promise<void> {
-    await this.setOption('thought_level', this.thoughtLevel(effort), true);
+    await this.setOption(this.program.optionIds.effort, this.level(effort), true);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
-    if (mode === 'auto' && isSecondaryGemini(this.options.account, this.realHome)) {
-      if (inspectSecondaryGemini(this.options.account, this.realHome).hooksWeaker) {
-        throw new Error(`Cannot switch to Auto mode on ${this.options.account.name}: its hooks.json is weaker than ~/.gemini's.`);
-      }
-    }
+    this.program.checkMode?.(mode);
     this.permissionMode = mode;
-    await this.setOption('mode', this.agyMode());
+    await this.setOption(this.program.optionIds.mode, this.mode());
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
     }
@@ -349,7 +333,7 @@ export class AcpChat implements ChatProcess {
     if (next.images.length && this.imageInput) {
       prompt.unshift(...next.images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
     } else if (next.images.length) {
-      this.item({ type: 'error', text: 'agy does not take images in this chat: the message went without them.' });
+      this.item({ type: 'error', text: `${this.program.name} does not take images in this chat: the message went without them.` });
     }
     try {
       if (withInstructions) this.instructionsPending = false;
@@ -357,9 +341,9 @@ export class AcpChat implements ChatProcess {
         sessionId: this.sessionId,
         prompt,
       })) as acp.PromptResponse & { usage?: Json };
-      if (slashName(next.text) === 'usage') {
+      if (this.program.limits && slashName(next.text) === this.program.limits.command) {
         this.flushText();
-        const limits = parseAgyUsage(this.lastTexts.at(-1) ?? '');
+        const limits = this.program.limits.read(this.lastTexts.at(-1) ?? '');
         if (limits) this.hub.emit({ type: 'limits', ...limits });
       }
       const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
@@ -367,11 +351,11 @@ export class AcpChat implements ChatProcess {
       this.sum.output = add(this.sum.output, response.usage?.outputTokens);
       this.sum.cacheRead = add(this.sum.cacheRead, response.usage?.cachedReadTokens);
     } catch (error) {
-      if (withInstructions) this.instructionsPending = true; // agy has not taken them
+      if (withInstructions) this.instructionsPending = true; // the program has not taken them
       this.flushText();
       const message = error instanceof Error ? error.message : String(error);
       this.error = message;
-      this.limitHit = /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(message);
+      this.limitHit = this.program.isLimit(message);
       if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
       this.queued = [];
     }
@@ -399,7 +383,7 @@ export class AcpChat implements ChatProcess {
       inputTokens: this.sum.input,
       outputTokens: this.sum.output,
       cacheReadTokens: this.sum.cacheRead,
-      costUsd: null, // agy reports tokens, not money
+      costUsd: null, // read from no program yet
       contextTokens: this.context.used,
       contextWindow: this.context.size,
     };
@@ -423,12 +407,12 @@ export class AcpChat implements ChatProcess {
   private async setOption(configId: string, value: string, mustExist = false): Promise<void> {
     const option = this.configOptions.find((o) => o.id === configId);
     if (!option || option.type !== 'select') {
-      if (mustExist) throw new Error(`This agy session has no "${configId}" option.`);
+      if (mustExist) throw new Error(`This ${this.program.name} session has no "${configId}" option.`);
       return;
     }
     if (option.currentValue === value) return;
     if (!flatOptions(option).includes(value)) {
-      throw new Error(`agy does not offer ${configId} "${value}" (it offers: ${flatOptions(option).join(', ')}).`);
+      throw new Error(`${this.program.name} does not offer ${configId} "${value}" (it offers: ${flatOptions(option).join(', ')}).`);
     }
     const response = await this.connection.agent.request('session/set_config_option', {
       sessionId: this.sessionId,
@@ -438,21 +422,21 @@ export class AcpChat implements ChatProcess {
     this.configOptions = response.configOptions ?? this.configOptions;
   }
 
-  // Effort to agy's thinking level: the same name, else the nearest level below it that the session offers.
-  private thoughtLevel(effort: Effort): string {
-    const option = this.configOptions.find((o) => o.id === 'thought_level');
+  // Effort to the program's thinking level: the same name, else the nearest level below it that the session offers.
+  private level(effort: Effort): string {
+    const option = this.configOptions.find((o) => o.id === this.program.optionIds.effort);
     const offered = option ? flatOptions(option) : [];
     return nearest(effort, offered) ?? offered[0] ?? effort;
   }
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
-    const appTool = toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
+    const appTool = this.toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
     const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
       const text =
-        `Refused ${toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
-        `(agy calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
+        `Refused ${this.toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
+        `(${this.program.name} calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
       this.item({ type: 'error', text });
       this.sayRefusal(text);
       return choose(params.options, false);
@@ -464,12 +448,12 @@ export class AcpChat implements ChatProcess {
     return new Promise((resolve) => {
       this.permissions.set(requestId, { options: params.options, resolve });
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
-      this.item({ type: 'permission_request', requestId, tool: toolName(tool), input: tool.rawInput ?? null });
+      this.item({ type: 'permission_request', requestId, tool: this.toolName(tool), input: tool.rawInput ?? null });
     });
   }
 
-  // agy tells the model only that its tool was refused: the app says why, once in a turn, as a message into it. After the
-  // refusal itself, which agy waits for.
+  // The model learns only that its tool was refused: the app says why, once in a turn, as a message into it. After the
+  // refusal itself, which the program waits for.
   private sayRefusal(text: string): void {
     // The chat goes on after this: what it wrote so far is not its last text any more, and counts all the same.
     this.flushText();
@@ -492,7 +476,7 @@ export class AcpChat implements ChatProcess {
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
-    // Not an update of a tool call: that is agy saying what the tool did.
+    // Not an update of a tool call: that is the program saying what the tool did.
     if (/^agent_|^tool_call$/.test(u.sessionUpdate)) {
       this.unseen = [];
       this.hub.emit({ type: 'works' });
@@ -546,32 +530,19 @@ export class AcpChat implements ChatProcess {
     if (this.toolCalls.has(u.toolCallId)) return;
     this.toolCalls.add(u.toolCallId);
     this.turnLines.said();
-    if (toolName(u) !== `mcp__${this.options.mcp.name}__tell`) {
+    const name = this.toolName(u);
+    if (name !== `mcp__${this.options.mcp.name}__tell`) {
       if (this.sentDuring && this.textOpen) this.kept.push(...this.lastTexts.splice(0));
       this.textOpen = false;
     }
-    this.item({ type: 'tool_call', callId: u.toolCallId, name: toolName(u), input: u.rawInput ?? null, subagentOf: null });
-    if (toolName(u) !== 'invoke_subagent') return;
-    const call: Call = { callId: u.toolCallId, name: 'invoke_subagent', args: (u.rawInput ?? {}) as Json };
-    this.invoked.set(call.callId, call);
-    this.agents.called(this.sessionId, call);
-    this.lookAtAgents();
+    this.item({ type: 'tool_call', callId: u.toolCallId, name, input: u.rawInput ?? null, subagentOf: null });
+    this.aside?.called(u.toolCallId, name, u.rawInput ?? null);
   }
 
-  // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
-  private lookAtAgents(): void {
-    this.stopLooking();
-    if (this.exited) return;
-    this.agentsTimer = setTimeout(() => {
-      this.agents.look();
-      if (this.agents.any) this.lookAtAgents();
-    }, this.agents.busy ? 250 : 2_000);
-    this.agentsTimer.unref();
-  }
-
-  private stopLooking(): void {
-    if (this.agentsTimer) clearTimeout(this.agentsTimer);
-    this.agentsTimer = null;
+  // MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
+  private toolName(tool: Json): string {
+    const mcp = tool.rawInput ? this.program.mcpTool(tool.rawInput) : null;
+    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : String(tool.name ?? tool.title ?? 'tool');
   }
 
   private onCommands(list: unknown): void {
@@ -619,7 +590,7 @@ export class AcpChat implements ChatProcess {
     const extras = this.toolExtras.get(u.toolCallId);
     this.toolExtras.delete(u.toolCallId);
     let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
-    const ok = u.status === 'completed' && !exitedNonzero(u, text);
+    const ok = u.status === 'completed' && !this.program.exitCode?.(u, text);
     if (extras?.notes.length) text = [text, ...extras.notes].filter(Boolean).join('\n');
     this.item({
       type: 'tool_result',
@@ -629,11 +600,7 @@ export class AcpChat implements ChatProcess {
       ...(extras?.images.length ? { images: extras.images } : {}),
       ...(extras?.diffs.length ? { diffs: extras.diffs } : {}),
     });
-    const invoked = this.invoked.get(u.toolCallId);
-    if (!invoked) return;
-    this.invoked.delete(u.toolCallId);
-    this.agents.started(this.sessionId, invoked, text, ok);
-    this.agents.look();
+    this.aside?.answered(u.toolCallId, text, ok);
   }
 
   private item(item: TranscriptItem): void {
@@ -650,12 +617,11 @@ export class AcpChat implements ChatProcess {
     if (this.exited) return;
     this.exited = true;
     this.exitSignal = signal;
-    this.stopLooking();
-    this.agents.close();
+    this.aside?.exited();
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissions.clear();
     this.connection.close();
-    const error = this.stopping ? null : this.stderr.value || `agy exited unexpectedly (${signal ?? `code ${code}`})`;
+    const error = this.stopping ? null : this.stderr.value || `${this.program.name} exited unexpectedly (${signal ?? `code ${code}`})`;
     this.hub.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error });
   }
 }
@@ -663,19 +629,6 @@ export class AcpChat implements ChatProcess {
 // The kinds of tool a reading chat may use. The others ACP knows are edit, delete, move, switch_mode and other: "other",
 // or no kind at all, can be anything, so it is refused too.
 const READER_KINDS: readonly acp.ToolKind[] = ['read', 'search', 'fetch', 'think', 'execute'];
-
-function agyMode(mode: PermissionMode): string {
-  return mode === 'auto' ? 'auto' : 'default';
-}
-
-// MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
-function toolName(tool: Json): string {
-  const input = tool.rawInput as Json | undefined;
-  if (input && typeof input.ServerName === 'string' && typeof input.ToolName === 'string') {
-    return `mcp__${input.ServerName}__${input.ToolName}`;
-  }
-  return String(tool.name ?? tool.title ?? 'tool');
-}
 
 function flatOptions(option: acp.SessionConfigOption): string[] {
   if (option.type !== 'select') return [];
@@ -686,12 +639,4 @@ function choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPer
   const kinds = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
   const option = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean);
   return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
-}
-
-// agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
-function exitedNonzero(u: Json, text: string): boolean {
-  const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
-  if (typeof code === 'number') return code !== 0;
-  const said = /^Command exited with code (-?\d+)/.exec(text.trimStart());
-  return said !== null && Number(said[1]) !== 0;
 }

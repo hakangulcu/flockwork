@@ -38,13 +38,15 @@ import os from 'node:os';
 import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { isAuthError } from '../../shared/clean.js';
-import type { Account, Effort, ExistingChat, LimitWindow, ModelInfo } from '../../shared/protocol.js';
+import type { Account, Effort, ExistingChat, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import type { AcpAside, AcpProgram, AcpSink } from './acp.js';
 import { AcpChat, acpStream, initializeParams, num } from './acp-chat.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
+import { GeminiAgents } from './gemini-agents.js';
 import { writeChatFolder } from './gemini-config.js';
-import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
+import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
 import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
@@ -289,11 +291,9 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       const chat = new AcpChat(
         child,
         startOptions,
+        agyAcp(startOptions, home, (tier) => lastPlan.set(startOptions.account.id, tier)),
         stopGraceMs,
         options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
-        home,
-        (tier) => lastPlan.set(startOptions.account.id, tier),
-        geminiBrainDir(startOptions.account, home),
       );
       try {
         await withTimeout(chat.open(), timeoutMs, 'agy');
@@ -363,6 +363,98 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return readGeminiTranscript(geminiBrainDir(account, home), sessionId);
     },
   };
+}
+
+// What is agy's own in a chat over ACP.
+function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): AcpProgram {
+  return {
+    provider: 'gemini',
+    name: 'agy',
+    optionIds: { model: 'model', effort: 'thought_level', mode: 'mode' },
+    // A reading chat stays in "default" mode whatever its permission mode: there agy asks before it edits.
+    mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
+    promptsInTurn: true,
+    isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
+    mcpTool: (input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
+    exitCode: exitCodeOf,
+    limits: { command: 'usage', read: parseAgyUsage },
+    opened(answer) {
+      const tier = answer._meta?.antigravity?.tier?.name;
+      if (typeof tier === 'string') onTier(tier);
+    },
+    checkMode(mode) {
+      if (mode === 'auto' && isSecondaryGemini(o.account, home) && inspectSecondaryGemini(o.account, home).hooksWeaker) {
+        throw new Error(`Cannot switch to Auto mode on ${o.account.name}: its hooks.json is weaker than ~/.gemini's.`);
+      }
+    },
+    aside: (to) => new AgyAgents(geminiBrainDir(o.account, home), o.mcp.name, to),
+  };
+}
+
+// agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
+function exitCodeOf(u: Json, text: string): number {
+  const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
+  return typeof code === 'number' ? code : Number(/^Command exited with code (-?\d+)/.exec(text.trimStart())?.[1] ?? 0);
+}
+
+// The subagents a chat starts, each in a session of its own: agy tells of them only in their logs, also after the turn.
+class AgyAgents implements AcpAside {
+  private readonly agents: GeminiAgents;
+  private readonly invoked = new Map<string, Call>(); // the invoke_subagent calls without a result
+  private sessionId = '';
+  private timer: NodeJS.Timeout | null = null;
+  private gone = false;
+
+  constructor(brain: string, server: string, to: AcpSink) {
+    const said = (item: TranscriptItem) => {
+      to.item(item);
+      if (item.type === 'subagent' && item.status === 'started') this.look(); // also one that was woken: its end may be no line
+    };
+    this.agents = new GeminiAgents(brain, server, said, (line) => to.unreadable(line), () => to.alive());
+  }
+
+  opened(sessionId: string): void {
+    this.sessionId = sessionId;
+    this.agents.before(sessionId);
+  }
+
+  called(callId: string, name: string, input: unknown): void {
+    if (name !== 'invoke_subagent') return;
+    const call: Call = { callId, name, args: (input ?? {}) as Json };
+    this.invoked.set(callId, call);
+    this.agents.called(this.sessionId, call);
+    this.look();
+  }
+
+  answered(callId: string, text: string, ok: boolean): void {
+    const invoked = this.invoked.get(callId);
+    if (!invoked) return;
+    this.invoked.delete(callId);
+    this.agents.started(this.sessionId, invoked, text, ok);
+    this.agents.look();
+  }
+
+  // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
+  private look(): void {
+    this.stopLooking();
+    if (this.gone) return;
+    this.timer = setTimeout(() => {
+      this.agents.look();
+      if (this.agents.any) this.look();
+    }, this.agents.busy ? 250 : 2_000);
+    this.timer.unref();
+  }
+
+  private stopLooking(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  exited(): void {
+    this.gone = true;
+    this.stopLooking();
+    this.agents.close();
+  }
 }
 
 async function listSessions(connection: acp.ClientConnection, accountId: string): Promise<ExistingChat[]> {
