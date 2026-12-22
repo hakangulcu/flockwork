@@ -4,12 +4,12 @@
 // stands is read from git each time, so it is right after a crash too.
 // In the user's checkout only git's own fast-forward writes files. The app never deletes, restores or resets any there.
 
-import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
-import { blobHash, GIT_LIMITS, git, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
+import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 
 export interface TaskBranch {
   repoPath: string;
@@ -140,8 +140,12 @@ export function compareLink(remoteUrl: string, base: string, branch: string): st
 const landedBefore = new Map<string, boolean>();
 async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
   const key = `${head} ${base}`;
-  if (!landedBefore.has(key)) landedBefore.set(key, await landed(repo, head, base, GIT_LIMITS.write, signal));
-  return landedBefore.get(key)!;
+  const known = landedBefore.get(key);
+  if (known !== undefined) return known;
+  const before = gitUnanswered();
+  const found = await landed(repo, head, base, GIT_LIMITS.write, signal);
+  if (gitUnanswered() === before) landedBefore.set(key, found);
+  return found;
 }
 
 // How a commit came onto the branch, by the branch's log: made there, or (null) moved to, as by a fast-forward or a reset.
@@ -176,25 +180,37 @@ export interface Work {
   merged: boolean;
 }
 
-// The same for several branches of one repository and one base: one question says where all of them stand, and only a
-// branch that moved, or whose base did, is looked at again.
-const workBefore = new Map<string, { at: MergeCommits; found: Work }>();
-export async function mergedWorks(tasks: readonly TaskBranch[], signal?: AbortSignal): Promise<Work[]> {
+// The same for several branches of one repository (`common`: its git folder) and one base: one question says where all of
+// them stand, and only a branch whose log or commit changed, or whose base moved, is looked at again. The log tells a new
+// branch from one of the same name at the same commit. Where git keeps no such file, each is looked at every time.
+const workBefore = new Map<string, { log: string; at: MergeCommits; found: Work }>();
+const logState = (file: string): string | null => {
+  const st = statSync(file, { throwIfNoEntry: false });
+  return st ? `${st.ino} ${st.size} ${st.mtimeMs}` : null;
+};
+export async function mergedWorks(common: string, tasks: readonly TaskBranch[], signal?: AbortSignal): Promise<Work[]> {
   const [first] = tasks;
   if (!first) return [];
   const { baseRef } = await baseOf(first);
+  const files = tasks.map((t) => path.join(common, 'logs/refs/heads', t.branch));
+  const logs = files.map(logState); // before the commits: what changes in between is seen at the next look
   const refs = await git(first.repoPath, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', baseRef], { signal });
   signal?.throwIfAborted();
   if (!refs.ok) return tasks.map(() => ({ work: null, merged: false }));
   const tips = new Map(refs.out.split('\n').map((l) => l.split(' ') as [string, string]));
   const out: Work[] = [];
-  for (const t of tasks) {
+  for (const [i, t] of tasks.entries()) {
     const at = { head: tips.get(`refs/heads/${t.branch}`) ?? '', base: tips.get(baseRef) ?? '' };
-    const key = `${t.repoPath} ${t.branch}`;
-    const before = workBefore.get(key);
-    const same = before?.at.head === at.head && before.at.base === at.base;
-    const found = same ? before.found : await workAt(t, at, signal);
-    workBefore.set(key, { at, found });
+    const [file, log] = [files[i]!, logs[i]!];
+    const before = workBefore.get(file);
+    if (log && before?.log === log && before.at.head === at.head && before.at.base === at.base) {
+      out.push(before.found);
+      continue;
+    }
+    const failed = gitUnanswered();
+    const found = await workAt(t, at, signal);
+    if (log && gitUnanswered() === failed) workBefore.set(file, { log, at, found });
+    else workBefore.delete(file);
     out.push(found);
   }
   return out;

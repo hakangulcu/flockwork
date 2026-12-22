@@ -21,6 +21,7 @@ const READ_MS = 10_000; // what a run wrote is read by then, also when its last 
 const RESTS_MS = 3_000; // nobody is known to run it, and its file is as old as this: nobody does
 const GONE_MS = 60_000; // what stood above a process is known for this long after its end
 const CALL_MS = 30 * 60_000; // a command behind the turn, or without a result, may still start it for as long
+const PART_SAYS = 10; // so many letters of a command say which one it is a part of
 const CALLS = 2_000; // of the caller's lines, to find the command that made a run
 const ENDED = 'It ended before it answered.';
 const LEFT = 'The app stopped showing that chat before it answered.';
@@ -54,6 +55,15 @@ export interface Call {
   behind?: boolean;
 }
 
+// A command that ran when its chat's CLI was cut with the engine.
+export interface CutCommand {
+  by: Id;
+  callId: string;
+  command: string;
+  text: string; // its letters and digits
+  at: number;
+}
+
 export interface StartedDeps {
   store: Store;
   chat(id: Id): Chat | undefined; // on the map
@@ -72,9 +82,9 @@ interface Above {
 // The app keeps what it needs of its asks itself: they are never on their way.
 export const isRunAsk = (id: Id): boolean => id.startsWith(RUN_ID);
 
-const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
+const keyOf = (p: { pid: number; startedAt: string }) => `${p.pid} ${p.startedAt}`;
 // ps escapes what is no plain letter, and a shell its quotes.
-const plain = (text: string) => text.replace(/\\(?:\d{3}|M?[-^].)/g, '').replace(/[^A-Za-z0-9]+/g, '').slice(0, 2_000);
+export const plain = (text: string) => text.replace(/\\(?:\d{3}|M?[-^].)/g, '').replace(/[^A-Za-z0-9]+/g, '').slice(0, 2_000);
 
 export class StartedChats {
   private kept: Runs[];
@@ -82,22 +92,23 @@ export class StartedChats {
   private readonly seenAt = new Map<string, number>(); // process of a CLI -> when it last ran
   private readonly sessions = new Map<string, { accountId: Id; sessionId: string }>(); // process -> what it had open last
   private readonly known = new Map<string, Id>(); // process -> the chat it held last
-  private readonly oldClis = new Map<number, Id>(); // the CLIs of an engine that died, and their chats
-  private cutCommands: { by: Id; text: string; at: number }[] = []; // of these chats, without a result
+  private readonly oldClis = new Map<string, Id>(); // process -> chat: the CLIs of an engine that died
+  cutCommands: readonly CutCommand[] = []; // of these chats, without a result
 
   constructor(private readonly deps: StartedDeps) {
     this.kept = JSON.parse(deps.store.setting(KEPT) ?? '[]') as Runs[];
   }
 
   // The engine that ran these CLIs died.
-  engineDied(left: readonly { pid: number; chatId: Id }[]): void {
-    for (const { pid, chatId } of left) this.oldClis.set(pid, chatId);
+  engineDied(left: readonly { pid: number; startedAt: string; chatId: Id }[]): void {
+    for (const p of left) this.oldClis.set(keyOf(p), p.chatId);
     this.cutCommands = [...new Set(left.map((x) => x.chatId))].flatMap((by) => {
       const items = this.deps.store.lastTranscriptEvents(by, CALLS);
       const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(item.text) ? [item.callId] : [])));
-      return items.flatMap(({ at, item }) => {
-        const text = item.type === 'tool_call' && !over.has(item.callId) ? plain(commandOf(item.input) ?? '') : '';
-        return text ? [{ by, text, at: Date.parse(at) }] : [];
+      const end = Date.parse(items.at(-1)?.at ?? '');
+      return items.filter(({ at }) => end - Date.parse(at) <= CALL_MS).flatMap(({ at, item }) => {
+        const command = item.type === 'tool_call' && !over.has(item.callId) && commandOf(item.input);
+        return command ? [{ by, callId: item.callId, command, text: plain(command), at: Date.parse(at) }] : [];
       });
     });
   }
@@ -106,7 +117,7 @@ export class StartedChats {
   belowCli(processes: readonly Process[]): (p: Process) => boolean {
     const byPid = new Map(processes.map((p) => [p.pid, p]));
     return (p) => {
-      const above = this.above.get(keyOf(p)) ?? parents(p, byPid);
+      const above = this.above.get(keyOf(p)) ?? parents(p, byPid).map((x) => ({ key: keyOf(x), pid: x.pid, command: x.command }));
       return above.some((x) => RUNS_CLI.test(x.command) || !!this.deps.ownChat(x.pid)) || !!this.cutBy(p, above);
     };
   }
@@ -224,7 +235,7 @@ export class StartedChats {
     let command = p.command;
     for (const a of this.above.get(keyOf(p)) ?? []) {
       const s = this.sessions.get(a.key);
-      const id = this.deps.ownChat(a.pid) ?? this.oldClis.get(a.pid) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
+      const id = this.deps.ownChat(a.pid) ?? this.oldClis.get(a.key) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
       if (id) this.known.set(a.key, id);
       const chat = id && this.deps.chat(id);
       if (chat) return !accountId || this.deps.canTalk(chat.accountId, accountId) ? { chat, command } : null;
@@ -235,14 +246,22 @@ export class StartedChats {
     return chat && (!accountId || this.deps.canTalk(chat.accountId, accountId)) ? { chat, command: cut.command } : null;
   }
 
-  // The chat of an engine that died whose command is the topmost process above this one, or this one itself.
-  private cutBy(p: Process, above: readonly { command: string }[]): { by: Id; command: string } | null {
+  // The chat of an engine that died whose command is the topmost process above this one, or this one itself. Rather none
+  // than a wrong one: the command that is all it runs, else one of which it is a part, and of these the last that was called
+  // before the process began. Two chats at the same moment: nobody knows.
+  private cutBy(p: Process, above: readonly Above[]): { by: Id; command: string } | null {
     if (!this.cutCommands.length) return null;
-    const { command } = above.at(-1) ?? p;
-    const shell = plain(command);
-    const from = Date.parse(`${p.startedAt} UTC`) + 1_500; // ps gives the start to the second
-    const call = this.cutCommands.findLast((c) => from >= c.at && sameCommand(shell, c.text));
-    return call ? { by: call.by, command } : null;
+    const top = above.at(-1) ?? { key: keyOf(p), command: p.command };
+    const from = Date.parse(`${top.key.slice(top.key.indexOf(' ') + 1)} UTC`) + 1_500; // ps gives the start to the second
+    const near = this.cutCommands.filter((c) => from >= c.at && from - c.at <= CALL_MS);
+    const ran = near.length ? plain(commandIn(top.command)) : '';
+    // A shell can have some more around the command than the app knows.
+    const whole = near.filter((c) => ran.includes(c.text) && c.text.length >= ran.length * 0.7);
+    const longest = Math.max(...whole.map((c) => c.text.length));
+    const fits = whole.length ? whole.filter((c) => c.text.length === longest) : ran.length >= PART_SAYS ? near.filter((c) => c.text.includes(ran)) : [];
+    const last = Math.max(...fits.map((c) => c.at));
+    const by = new Set(fits.filter((c) => last - c.at <= 1_000).map((c) => c.by));
+    return by.size === 1 ? { by: [...by][0]!, command: top.command } : null;
   }
 
   // Has the app all that the session file holds, and does the file rest?
@@ -334,6 +353,9 @@ function commandOf(input: unknown): string | null {
   const text = command ?? CommandLine;
   return typeof text === 'string' ? text : null;
 }
+
+// The command that a shell of a CLI runs, without what the CLI puts around it.
+const commandIn = (shell: string): string => (/\beval (.*?)(?: \\?< ?\/dev\/null[^<]*)?$/s.exec(shell) ?? /^\S*sh (?:-\w+ )*-\w*c (.*)$/s.exec(shell))?.[1] ?? shell;
 
 // Both without all but letters and digits: what ps shows, and the command of a call.
 const sameCommand = (shell: string, text: string): boolean => !!text && !!shell && (shell.includes(text) || text.includes(shell));

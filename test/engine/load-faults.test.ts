@@ -1,5 +1,5 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { processStart, type Process } from '../../src/engine/adapters/common.js'
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
 import type { TranscriptEvent } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
@@ -18,6 +19,7 @@ const made: string[] = []; // folders of a test
 afterEach(async () => {
   vi.unstubAllEnvs();
   await h?.close();
+  h = undefined as never; // the next test may need none
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -78,15 +80,104 @@ describe('the look for merges', () => {
   });
 });
 
+describe('the look for merges, when it knows a branch already', () => {
+  const setup = async () => {
+    h = await startHarness({ mergeLook: { firstMs: 100, waitingMs: 100, usualMs: 100 } });
+    const { projectId } = await h.setup({ Alpha: 'Claude Work' });
+    git(h.repo, 'remote', 'remove', 'origin');
+    return () => h.cmd<{ id: string; worktreePath: string; branch: string }>({ type: 'create_task', projectId, name: 'Fix login' });
+  };
+  const merged = (id: string) => h.engine.snapshot().tasks.find((t) => t.id === id)!.merged;
+  const works = (t: { worktreePath: string; branch: string }) => {
+    writeFileSync(path.join(t.worktreePath, 'new.md'), 'new\n');
+    git(t.worktreePath, 'add', '.');
+    git(t.worktreePath, 'commit', '-q', '-m', 'the work');
+    git(h.repo, 'merge', '-q', '--ff-only', t.branch);
+  };
+
+  it('a new task whose branch has the name and the commit of a merged one is not merged', async () => {
+    const create = await setup();
+    const first = await create();
+    works(first);
+    await h.waitFor(() => merged(first.id), 'the merge');
+    await h.cmd({ type: 'finish_task', taskId: first.id });
+    git(h.repo, 'branch', '-d', first.branch);
+    const second = await create();
+    expect(second.branch).toBe(first.branch);
+    await new Promise((r) => setTimeout(r, 1_000)); // some looks
+    expect(merged(second.id)).toBeFalsy();
+  });
+
+  it('one question that git could not answer does not hide a merge', async () => {
+    const create = await setup();
+    const task = await create();
+    await new Promise((r) => setTimeout(r, 500));
+    const bin = path.join(h.dataDir, 'bin');
+    mkdirSync(bin);
+    const real = execFileSync('which', ['git']).toString().trim();
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nif [ "$1" = log ] && [ "$2" = -g ] && mkdir ${bin}/failed 2>/dev/null; then exit 128; fi\nexec ${real} "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    works(task);
+    await h.waitFor(() => existsSync(path.join(bin, 'failed')), 'it fails once');
+    await h.waitFor(() => merged(task.id), 'the merge');
+  });
+});
+
+describe('whose command started a run that stands alone after a kill', () => {
+  const T = Date.parse('2026-12-22T10:00:00Z');
+  const ps = (ms: number) => new Date(ms).toUTCString().replace(/^(\w+), 0?(\d+) (\w+) (\d+) (\S+) GMT$/, (_, day, d, month, year, time) => `${day} ${month} ${d.padStart(2)} ${time} ${year}`);
+  const REVIEW = "agy -p 'Run npm test and fix what fails'";
+  const wrapped = (command: string) => `/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB && eval ${command} < /dev/null && pwd -P >| /tmp/claude-1-cwd`;
+  // The chats A and B had these commands without a result, so many seconds before the run began.
+  const callerOf = (a: [string, number] | null, b: [string, number] | null, shell: string | null, run = 'agy -p Run npm test and fix what fails') => {
+    const line = (c: [string, number] | null) => (c ? [{ seq: 1, at: new Date(T - c[1] * 1_000).toISOString(), item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: c[0] }, subagentOf: null } }] : []);
+    const lines: Record<string, unknown[]> = { A: line(a), B: line(b) };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.engineDied([{ pid: 11, chatId: 'A', startedAt: ps(T - 60_000) }, { pid: 12, chatId: 'B', startedAt: ps(T - 60_000) }]);
+    const p: Process = { pid: 500, ppid: shell ? 499 : 1, tty: null, startedAt: ps(T + 1_000), command: run };
+    const all = [...(shell ? [{ pid: 499, ppid: 1, tty: null, startedAt: ps(T), command: shell }] : []), p];
+    started.look(all, [{ pid: 500, sessionId: 'S', accountId: 'x', cwd: '/', name: null, where: 'other_app', headless: true }]);
+    return started.callerOf(p, 'x')?.id;
+  };
+  const DAY = 86_400;
+
+  it.each<[string, string | undefined, Parameters<typeof callerOf>]>([
+    ['the whole command counts more than a part of it', 'A', [[REVIEW, 0], ['npm test', 5], wrapped(REVIEW)]],
+    ['words of the shell around a command say nothing', undefined, [null, ['pwd', 5], wrapped(REVIEW)]],
+    ['a part of the prompt says nothing', undefined, [null, ['npm test', 5], wrapped(REVIEW)]],
+    ['a command of a day before is no command of this run', undefined, [null, [REVIEW, DAY], wrapped(REVIEW)]],
+    ['of two that ran the same, the nearest one before', 'A', [[REVIEW, 1], [REVIEW, 600], wrapped(REVIEW)]],
+    ['two at the same moment: nobody knows', undefined, [[REVIEW, 1], [REVIEW, 1], wrapped(REVIEW)]],
+    ['the shell is gone, and the CLI is a part of the command', 'A', [[`cd /tmp && ${REVIEW} | tail -5`, 1], ['npm test', 1], null]],
+    ['a script of the command runs it', 'A', [['cd tools && python3 review-all.py --fast', 1], null, 'python3 review-all.py --fast']],
+  ])('%s', (_what, who, args) => expect(callerOf(...args)).toBe(who));
+
+  it('a process of the user that got the number of an old CLI is not that CLI', () => {
+    const lines: Record<string, unknown[]> = { A: [] };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.engineDied([{ pid: 812, chatId: 'A', startedAt: ps(T - 60_000) }]);
+    const mine: Process = { pid: 900, ppid: 812, tty: 'ttys001', startedAt: ps(T + 5_000), command: 'claude' };
+    started.look([{ pid: 812, ppid: 1, tty: 'ttys001', startedAt: ps(T), command: '-zsh' }, mine], [{ pid: 900, sessionId: 'S', accountId: 'x', cwd: '/', name: null, where: 'terminal', headless: false }]);
+    expect(started.callerOf(mine, 'x')).toBeNull();
+  });
+});
+
 describe('a chat that a command started, when the engine was killed', () => {
   const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444';
   const PROMPT = 'Look at the "login" part';
 
-  // found: before the CLI of its caller is gone, or only after it.
+  // found: before the CLI of its caller is gone, or only after it. Long after: the run ended before the next engine began.
   it.each([
     ['claude', 'before'],
     ['claude', 'after'],
     ['gemini', 'after'],
+    ['claude', 'long after'],
   ])('is found under its caller, with its question and answer (%s, %s the end of its CLI)', async (provider, found) => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
     made.push(root);
@@ -120,7 +211,7 @@ describe('a chat that a command started, when the engine was killed', () => {
       const launchd = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
       let processes: Process[] = [{ pid: caller.pid!, ppid: 1, tty: null, startedAt: await startOf(caller.pid!), command: 'claude' }].filter(() => found === 'before');
       const mine: Process = { pid: run.pid!, ppid: found === 'before' ? caller.pid! : 1, tty: null, startedAt: await startOf(run.pid!), command: `${provider === 'claude' ? 'claude' : 'agy'} -p ${PROMPT}` };
-      processes.push(launchd, mine);
+      processes.push(launchd, ...(found === 'long after' ? [] : [mine]));
       const at = () => new Date().toISOString();
       const claudeFile = path.join(home, '.claude/projects', encodeClaudeFolder(work), `${SESSION}.jsonl`);
       const agyFile = logOf(geminiBrainDir({ configDir: null }, home), SESSION);
@@ -130,9 +221,14 @@ describe('a chat that a command started, when the engine was killed', () => {
         writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''), { flag: 'a' });
       };
       if (provider === 'claude') {
-        writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: mine.startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
+        if (found !== 'long after') writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: mine.startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
         write({ type: 'user', uuid: 'u1', timestamp: at(), cwd: work, message: { role: 'user', content: PROMPT } });
       } else write({ step_index: 0, created_at: at(), status: 'DONE', type: 'USER_INPUT', content: PROMPT });
+      const answers = () =>
+        provider === 'claude'
+          ? write({ type: 'assistant', uuid: 'a1', timestamp: at(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } })
+          : write({ step_index: 1, created_at: at(), status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' });
+      if (found === 'long after') answers();
       h = await startHarness({ home, dataDir, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20 });
       if (provider === 'gemini') {
         const { describeSession, readTranscript, sessionFile } = createGeminiAdapter({ home, command: 'false' });
@@ -142,8 +238,7 @@ describe('a chat that a command started, when the engine was killed', () => {
       const started = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.found === 'command'), 'the started chat');
       expect(started).toMatchObject({ parentId: callerId, projectId: h.chat('Caller').projectId, sessionId: SESSION });
 
-      if (provider === 'claude') write({ type: 'assistant', uuid: 'a1', timestamp: at(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } });
-      else write({ step_index: 1, created_at: at(), status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' });
+      if (found !== 'long after') answers();
       await new Promise((r) => setTimeout(r, 200)); // some looks
       processes = [launchd];
       const between = () => h.engine.snapshot().messages.filter((m) => [m.from, m.to].includes(started.id)).map((m) => [m.from === callerId, m.kind, m.text]);
@@ -188,6 +283,26 @@ describe('a message that came into a turn, when the engine was killed before tha
     expect(reply.prompt).toContain('I know the port');
     const texts = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: workerId, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
     expect(texts.filter((t) => t.includes('the port moved'))).toHaveLength(1);
+  });
+
+  it('has no such word when only an agent of the chat went on after it', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work' });
+    const chatId = h.chat('Worker').id;
+    h.scripts.set('Worker', () => new Promise(() => {}));
+    await h.cmd({ type: 'send', chatId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'working', 'it works');
+    await h.cmd({ type: 'send', chatId, text: 'the port moved' });
+    await h.waitFor(() => h.proc('Worker').sentNow.length, 'it is in the turn');
+    h.proc('Worker').emit({ type: 'item', item: { type: 'tool_call', callId: 's1', name: 'Bash', input: { command: 'ls' }, subagentOf: 'c1' } });
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orch-killed-'));
+    made.push(h.dataDir);
+    cpSync(h.dataDir, dataDir, { recursive: true });
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('Worker', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'go on' });
+    expect((await h.waitFor(() => h.turns[0], 'the next turn')).prompt).toBe('the port moved\n\ngo on');
   });
 });
 

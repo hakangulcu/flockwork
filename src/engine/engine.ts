@@ -208,7 +208,7 @@ const NEED_CHARS = 300;
 const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
-const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut when the app ended, and no reply to it went out.';
+const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut, and no reply to it went out.';
 const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
 export interface ToolResult {
@@ -989,6 +989,7 @@ export class Engine {
     }
     this.outside.start();
     this.called.start();
+    void seen.then(() => this.called.cut());
     void this.pastOfEarlierImports();
   }
 
@@ -3787,6 +3788,7 @@ export class Engine {
       this.closeWalledAsks(`"${chat.name}" moved to another account.`);
       // An unstarted Gemini copy goes only AFTER the new state is safely committed: its source may be the only other one.
       if (oldGeminiCopy) {
+        this.store.keep();
         removeGeminiCopy(oldGeminiCopy.copiedDbPath, oldGeminiCopy.copiedBrainPath, oldGeminiCopy.sourceDbPath);
         restoreGeminiAside(oldGeminiCopy.aside);
       }
@@ -6257,7 +6259,7 @@ export class Engine {
 
       const look = async (of: Task[]): Promise<Task[]> => {
         const here = of.filter((t) => t.status === 'open' && t.worktreePath && t.branch);
-        const works = await mergedWorks(here.map((t) => this.branchOf(t)), signal);
+        const works = await mergedWorks(repos.get(tasks[0]!.projectId)!, here.map((t) => this.branchOf(t)), signal);
         const open: Task[] = [];
         for (const [i, t] of here.entries()) if (await this.noteMerge(t, signal, works[i])) open.push(t);
         return open;
