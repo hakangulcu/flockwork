@@ -191,7 +191,7 @@ describe('what the user does', () => {
     // A chat of the Claude app that ran on another account than the one of its folder, on which it would go on.
     await put({ moveToOtherAccount: false });
     h.claude.existing = [outside('Claude Work', 's-2', h.repo)];
-    h.claude.ranOn = async () => h.account('Claude Personal').id;
+    Object.assign(h.claude, { ranOn: async () => h.account('Claude Personal').id });
     const moved = await h.cmd<ImportChatsResult>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: h.account('Claude Work').id, sessionId: 's-2' }] });
     expect(moved.failed.map((f) => f.error)).toEqual(['"Chat s-2" runs on Claude Personal in the Claude app, and the company\'s rules do not let work move to another account.']);
   });
