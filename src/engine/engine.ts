@@ -212,7 +212,7 @@ const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
-const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
+const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'get_live', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
 const LEFT_TASK = 'A chat went on in its terminal, without the task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
@@ -395,7 +395,7 @@ export interface Runtime {
   refusalStopped: boolean; // current turn was stopped after hitting the refusal cap
   contextWarned75: boolean; // 75% local context warning already posted for the current session
   nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
-  live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
+  live: Map<LiveText['kind'], { text: string | (() => string); sent: string; nr: number; timer: NodeJS.Timeout | null }>; // being written now
 }
 
 export interface EngineOptions {
@@ -492,6 +492,7 @@ export class Engine {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private liveTexts = 0; // texts that were being written since the engine began
   private readonly toldCommands = new Map<Id, SlashCommand[]>(); // as the windows have them since the engine began; a list is never changed
   private mcpBase = '';
 
@@ -1197,6 +1198,10 @@ export class Engine {
 
   // The same for a window from before protocol 62, which knows no news in parts.
   forOldWindow(event: EngineEvent): EngineEvent {
+    if (event.type === 'live') {
+      const { chatId, kind } = event.live;
+      return { type: 'live', live: { chatId, kind, text: this.runtimes.get(chatId)?.live.get(kind)?.sent ?? '' } };
+    }
     if (event.type !== 'chat' && event.type !== 'commands') return event;
     const id = event.type === 'chat' ? event.chat.id : event.chatId;
     const chat = this.chats.get(id) ?? this.removed.get(id);
@@ -1204,6 +1209,7 @@ export class Engine {
   }
 
   private emit(event: EngineEvent): void {
+    if (event.type === 'snapshot') return [event, ...this.liveNow()].forEach((e) => this.emitNow(e)); // it begins the window anew
     if (event.type !== 'chat') return this.emitNow(event);
     const { commands, ...chat } = event.chat;
     this.emitNow({ type: 'chat', chat });
@@ -6222,15 +6228,17 @@ export class Engine {
   // Shows the window what is being written, at most every LIVE_MS.
   private showLive(chatId: Id, kind: LiveText['kind'], text: string | (() => string)): void {
     const { live } = this.runtime(chatId);
-    const l = live.get(kind) ?? { text: '', sent: '', timer: null };
+    const l = live.get(kind) ?? { text: '', sent: '', nr: 0, timer: null };
     live.set(kind, l);
     l.text = text;
     const send = () => {
       l.timer = null;
       const now = typeof l.text === 'string' ? l.text : l.text();
       if (now === l.sent) return;
+      const from = now.startsWith(l.sent) ? l.sent.length : 0;
+      if (!from) l.nr = ++this.liveTexts;
       l.sent = now;
-      this.emit({ type: 'live', live: { chatId, kind, text: now } });
+      this.emit({ type: 'live', live: { chatId, kind, text: now.slice(from), nr: l.nr, from } });
       l.timer = setTimeout(send, LIVE_MS);
       l.timer.unref();
     };
@@ -6245,8 +6253,15 @@ export class Engine {
       if (!l) continue;
       clearTimeout(l.timer ?? undefined);
       live!.delete(kind);
-      if (kind !== by && l.sent) this.emit({ type: 'live', live: { chatId, kind, text: '' } });
+      if (kind !== by && l.sent) this.emit({ type: 'live', live: { chatId, kind, text: '', nr: ++this.liveTexts, from: 0 } });
     }
+  }
+
+  // All that is being written now, whole, as far as the windows have it.
+  liveNow(only?: Id): EngineEvent[] {
+    return [...this.runtimes].flatMap(([chatId, { live }]) =>
+      only && only !== chatId ? [] : [...live].flatMap(([kind, { sent, nr }]): EngineEvent[] => (sent ? [{ type: 'live', live: { chatId, kind, text: sent, nr, from: 0 } }] : [])),
+    );
   }
 
   /* ---------- tasks and their worktrees ---------- */
@@ -7910,6 +7925,9 @@ export class Engine {
       case 'open_screen':
         if (!from) throw new Error('Only a window can open a screen.');
         this.screens.open(this.chat(cmd.chatId).id, from);
+        return null;
+      case 'get_live':
+        for (const e of this.liveNow(this.chat(cmd.chatId).id)) from?.send(e);
         return null;
       case 'close_screen':
         if (from) this.screens.close(cmd.chatId, from);

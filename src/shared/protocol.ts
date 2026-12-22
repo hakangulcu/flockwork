@@ -693,12 +693,16 @@ export interface TranscriptPart {
   through?: number; // agent: the chat's last line that was looked at
 }
 
-// Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
-// transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
+// Text that is still being written, or the last part of a shell command's output. Only what was added is sent: `from` is the
+// length at which it starts, 0 for all of it so far, as when a window connects or the text does not go on from the last one
+// (then it is another text, with a higher `nr`). Never stored; the transcript item of the same kind (shell_end for 'shell')
+// takes its place, and an empty text takes it back. Without `nr`, for a window from before protocol 62, it is all of it.
 export interface LiveText {
   chatId: Id;
   kind: 'assistant_text' | 'thinking' | 'shell';
   text: string;
+  nr?: number;
+  from?: number;
 }
 
 /* ---------- the search in all chats ---------- */
@@ -1070,6 +1074,7 @@ export type WindowCommandBody =
   | { type: 'open_screen'; chatId: Id }
   | { type: 'close_screen'; chatId: Id }
   | { type: 'type_screen'; chatId: Id; data: string }
+  | { type: 'get_live'; chatId: Id } // a piece of what it writes is missing here: 'live' events with all of it come before the reply
   // What this window has room for. The CLI takes it only while this window leads: see `size` of the 'screen' event.
   // focus: the user turned to this screen, so it leads now.
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }

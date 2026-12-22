@@ -104,6 +104,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // and each write of its own takes longer than all the rest that sending it does.
   let held: Duplex[] = [];
   const letOut = (): void => held.splice(0).forEach((socket) => socket.uncork());
+  const begin = (ws: WebSocket): void => [{ type: 'snapshot' as const, state: engine.snapshot() }, ...engine.liveNow()].forEach((e) => send(ws, e));
   const send = (ws: WebSocket, event: EngineEvent, text = JSON.stringify(event)): void => {
     if (ws.readyState !== ws.OPEN) return;
     const socket = windows.get(ws);
@@ -149,7 +150,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         });
         ws.on('error', (err) => log(`window connection error: ${appError(err)}`));
         ws.on('message', (data) => void onCommand(ws, viewer, String(data)));
-        send(ws, { type: 'snapshot', state: engine.snapshot() });
+        begin(ws);
         for (const event of early ?? []) send(ws, event);
         early = null;
       });
@@ -180,7 +181,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const id = typeof cmd.id === 'string' ? cmd.id : '';
     try {
       const data = await engine.handleCommand(cmd, viewer);
-      if (cmd.type === 'hello') send(ws, { type: 'snapshot', state: engine.snapshot() });
+      if (cmd.type === 'hello') begin(ws);
       send(ws, { type: 'reply', id, ok: true, data: data ?? null });
     } catch (err) {
       send(ws, { type: 'reply', id, ok: false, error: err instanceof Error ? err.message : String(err) });

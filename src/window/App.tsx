@@ -175,7 +175,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   useEffect(() => {
     const off = conn.subscribe((e) => {
-      takeLive(e);
+      const lost = takeLive(e);
+      if (lost) void conn.send({ type: 'get_live', chatId: lost }).catch(() => {}); // not connected: the next snapshot brings it
       takeScreen(e);
       if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen' || e.type === 'auth_url') return;
       dispatch(e);
