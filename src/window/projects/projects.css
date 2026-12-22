@@ -68,11 +68,11 @@
 .pj-wing circle{fill:currentColor;stroke:transparent;stroke-width:3;cursor:pointer}
 .pj-wing circle:is([data-is=done],[data-is=stopped]){fill:var(--c-ink3)}.pj-wing circle[data-is=failed]{fill:var(--c-failed)}
 .pj-wing circle[data-is=late]{fill:var(--c-ground);stroke:currentColor;stroke-width:1.4}
-.pj-wing circle:hover{stroke:currentColor}
+.pj-wing circle:is(:hover,[data-lit]){stroke:currentColor}
 
 .pj-talk{position:relative;display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;padding:14px 0 14px 46px;margin-top:-16px;color:var(--c-ink1);font:var(--c-words)}
 .pj-row:has(+ .pj-talk){z-index:1}
-.pj-talk>span{min-width:0}.pj-talk>span>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pj-talk>span{display:contents}.pj-talk>span>*{min-width:0}.pj-talk>.c-time{grid-area:1/2}.pj-talk>span>small:last-child:not(:first-child),.pj-talk>span>small+span{grid-column:1/3}.pj-talk>span>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .pj-talk small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--c-small);color:var(--c-ink3)}
 .pj-talk::before{content:"";position:absolute;left:22px;top:0;bottom:-16px;border-left:2px solid var(--line)}
 .pj-talk+.pj-row{margin-top:16px}
@@ -102,11 +102,17 @@
 .pj-letters>svg{position:absolute;z-index:1;left:-5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.pj-letters[data-is=down]>svg{bottom:1px}.pj-letters[data-is=up]>svg{top:1px}
 .pj-letters+.pj-row,.pj-line>li[data-way]>.pj-letters{z-index:1}
 .pj-letter{display:block;color:var(--c-ink2);font:var(--c-words)}.pj-letter[data-side=lower]{text-align:right}.pj-letter small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--c-small)}
-.pj-letter>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
-.pj-letter:not([data-last])>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pj-letter[data-last]{color:var(--c-ink)}.pj-letter[data-last]>span{font:600 18px/23px var(--c-font)}
+.pj-letter>span{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
+.pj-letter:not([data-last])>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pj-letter[data-side=lower]>span{margin-right:-13px;padding-right:13px}.pj-letter[data-last]{color:var(--c-ink)}.pj-letter[data-last]>span{font:600 18px/23px var(--c-font)}
 .pj-letters:hover .pj-letter[data-last]>span,.pj-letters[data-lit] .pj-letter[data-last]>span{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
 :is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-letters,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-letters{margin-top:-6px}
 :is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-letters::after,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-letters::after{top:-10px}
+
+/* the upper one was started by another and stands further in: their line leaves it, not the air beside it */
+li:has(>.pj-line)+li>.pj-letters{width:calc(100% - 60px);margin-left:60px}li:has(>.pj-line)+li>.pj-letters::after{left:-81px}
+li:has(>.pj-line)+li>.pj-talk:not([data-is=beyond],[data-is=under]){padding-left:72px}li:has(>.pj-line)+li>.pj-talk:not([data-is=beyond],[data-is=under])::before{left:48px}li:has(>.pj-line)+li>.pj-talk>svg{left:43px}
+/* older than ten minutes: only its colour goes while he looks at it */
+.pj .pj-letters{transition:color .3s}.pj .pj-letters[data-old],.pj .pj-letters[data-old] small{color:var(--c-ink3)}
 
 /* he answers in the card: over.css, with the room of this one */
 .pj .ov{margin-top:4px;padding-bottom:0}.pj .ov+.pj-small{margin-top:10px}.pj .ov .ov-question{font:500 15px/22px var(--c-font)}
@@ -114,7 +120,7 @@ button.pj-name{width:100%;font:inherit}button.pj-name:hover .c-name{text-decorat
 
 /* the agents of a team, each a dot */
 .pj-dots{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 2px}
-.pj-dots>i{flex:none;box-sizing:border-box;width:9px;height:9px;border-radius:50%;background:currentColor}.pj-dots>i:hover{outline:2px solid currentColor;outline-offset:1px}
+.pj-dots>i{flex:none;box-sizing:border-box;width:9px;height:9px;border-radius:50%;background:currentColor}.pj-dots>i:is(:hover,[data-lit]){outline:2px solid currentColor;outline-offset:1px}
 .pj-dots>[data-is=late]{border:1.6px solid currentColor;background:none}.pj-dots>:is([data-is=done],[data-is=stopped]){width:5px;height:5px;margin:0 2px;background:var(--c-ink3)}.pj-dots>[data-is=failed]{background:var(--c-failed)}
 .pj-team{display:block;width:100%;padding:8px 0 0 var(--c-pad);font:var(--c-words)}
 .pj-team b{font-weight:500}.pj-team span,.pj-team small{font:var(--c-small);color:var(--c-ink2)}.pj-team small{display:block}
