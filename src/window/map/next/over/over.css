@@ -1,9 +1,10 @@
 /* The states of the map, over its canvas. Colours, type and corners: calm/values.css. The box is as wide as the card has room
    and is drawn as large as the words of the canvas around it (wings/index.tsx). */
-.wings{overflow:clip} /* the keyboard may go to a button out of sight: the page must not scroll for it */
+.wings.wings{overflow:clip} /* the keyboard may go to a button out of sight: the page must not scroll for it */
 .wings-ask{pointer-events:none}
 .ov{--well:transparent;--text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--fill:var(--c-ink);--on-fill:var(--c-ground);--hover:var(--c-line);--pick:var(--c-waits-tint);--link:var(--c-ink1);--r-card:var(--c-r-control);display:flex;flex-direction:column;gap:6px;padding-bottom:6px;color:var(--c-ink);font:var(--c-words)}
-.ov p{margin:0;overflow-wrap:anywhere}
+
+.ov{position:relative}.ov p{margin:0;overflow-wrap:anywhere}
 .ov-word{font-weight:500}
 .ov-text{white-space:pre-line}.ov[data-is=asks] .ov-text{font-weight:500}.ov[data-is=failed]>.ov-word{color:var(--c-failed)}
 .ov-note{font:var(--c-small);color:var(--c-ink2)}
@@ -14,6 +15,7 @@
 .ov-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:6px;font:var(--c-small);color:var(--c-ink2)}
 .ov-acts .ui-button{height:30px;padding:0 10px;font-size:14px}.ov-acts .ui-button.filled{padding:0 16px}
 /* a question with its answers */
+.ov .permit+.ov-acts{position:absolute;right:0;bottom:11px;margin:0}
 .ov .permit{gap:12px;margin:0;padding:0;background:none}.ov .ask-top{display:none}.ov .q h3{margin:0;font:var(--c-words);font-weight:500}.ov .ask-all{gap:16px}
 .ov .opts{grid-template-columns:1fr;gap:6px;margin:10px 0 8px}
 .ov .opt{padding:7px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:none;font:var(--c-words);text-align:left}.ov .opt:hover{background:var(--c-line)}

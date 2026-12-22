@@ -21,6 +21,7 @@ export function overChat(acts: OverActs, id: Id): ReactNode {
   return over ? <State key={over.pending?.requestId ?? over.key} c={c} over={over} acts={acts} /> : null;
 }
 
+const Note = ({ children }: { children: string }) => <p className="ov-note">{children}</p>;
 const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', stopped: 'was stopped' };
 
 function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
@@ -45,13 +46,10 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
           {f}
         </p>
       ))}
+      {ask && notes.map((n) => <Note key={n}>{n}</Note>)}
       {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={(answers) => acts.onReply(c.id, ask.requestId, answers)} />}
-      {notes.map((n) => (
-        <p key={n} className="ov-note">
-          {n}
-        </p>
-      ))}
-      {presses.length > 0 && (
+      {!ask && notes.map((n) => <Note key={n}>{n}</Note>)}
+      {(ask || presses.length > 0) && (
         <div className="ov-acts">
           {presses.map((p) =>
             p.is === 'allow' ? (
