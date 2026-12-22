@@ -118,8 +118,9 @@ export class Seen {
       for (const l of e.state.limits) this.limits.set(l.accountId, l);
       for (const c of e.state.chats) this.chat(c);
     } else if (e.type === 'chat') {
-      this.chats.set(e.chat.id, e.chat);
-      this.chat(e.chat);
+      const chat = e.sameAgents ? { ...e.chat, agents: this.chats.get(e.chat.id)?.agents } : e.chat;
+      this.chats.set(chat.id, chat);
+      this.chat(chat);
     } else if (e.type === 'agents') {
       const c = this.chats.get(e.chatId);
       if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });

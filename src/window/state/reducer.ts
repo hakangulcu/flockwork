@@ -105,7 +105,9 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, tasks: upsert(app.tasks, action.task, (a, b) => a.id === b.id) } };
     case 'chat': {
       // A chat that starts goes starting, idle, working: the idle in between is not shown.
-      const was = app.chats.find((c) => c.id === action.chat.id)?.state;
+      const had = app.chats.find((c) => c.id === action.chat.id);
+      const was = had?.state;
+      const now: Chat = action.sameAgents && had?.agents ? { ...action.chat, agents: had.agents } : action.chat;
       const others = (list: Chat[]) => list.filter((c) => c.id !== action.chat.id);
       if (action.chat.removedAt || action.chat.leftAt) {
         const held = { ...state.held };
@@ -113,7 +115,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
         return { ...state, app: { ...app, chats: others(app.chats), removedChats: [...others(app.removedChats), action.chat] }, held };
       }
       const hold = action.chat.state === 'idle' && was === 'starting';
-      const chat = hold ? { ...action.chat, state: 'starting' as const } : action.chat;
+      const chat = hold ? { ...now, state: 'starting' as const } : now;
       let held = state.held;
       if (hold !== !!held[chat.id]) {
         held = { ...held };

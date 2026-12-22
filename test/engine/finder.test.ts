@@ -465,6 +465,21 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
   await looks();
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
+
+  // None works any more, and the user goes on: what they brought back stays, also when the app is opened again.
+  b.does(gave('b-4', 'ok'));
+  b.is({ finished: true });
+  chat(over('b', 'completed', 'The docs are built'));
+  await h.waitFor(() => agents(name).includes('a > b: done'), 'the end of b');
+  chat(said(dir, 'u7', 'And the next thing'), answered('u8', 'Fine.'));
+  await looks();
+  const ended = ['- > a: done', '- > bad: failed', '- > k: stopped', '- > slow: stopped', '- > w: done', 'a > b: done'];
+  expect(agents(name).sort()).toEqual(ended);
+  await h.close(true);
+  await start();
+  await looks();
+  expect(agents(name).sort()).toEqual(ended);
+  expect(h.chat(name).agents!.find((x) => x.id === 'b')).toMatchObject({ result: 'The docs are built' });
 });
 
 it('gives an agent to the order that caused it, however late it begins: of a workflow, or called again, also before the app found the chat', async () => {
