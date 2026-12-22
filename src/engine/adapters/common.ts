@@ -209,6 +209,16 @@ export async function withEmptyDir<T>(fn: (dir: string) => Promise<T>): Promise<
   }
 }
 
+// Removes the folder of a CLI that has ended. What the CLI started may still write there: then it is tried again for a
+// moment, and never an error, since the news that the CLI has ended comes after it.
+export function removeDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }, () => {}); // a chat's that still stays goes at the next start of the app
+  }
+}
+
 // One line of JSON; null for anything else.
 export function parseLine(line: string): Record<string, any> | null {
   try {

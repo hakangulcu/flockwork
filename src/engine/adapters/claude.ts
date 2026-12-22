@@ -41,7 +41,7 @@ import { claudeOpenSessions, claudeOpenSince, claudeOutsideStatus, claudeRunning
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
-import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
+import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
@@ -108,7 +108,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     const { secret, remove } = hooks.add((call) => (chat ? chat.onHook(call) : call.reply()));
     const onExit = () => {
       remove();
-      rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     };
     try {
       const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly);

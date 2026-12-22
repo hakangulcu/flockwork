@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isPidAlive, killTree } from './common.js';
+import { isPidAlive, killTree, removeDir } from './common.js';
 import { PtyScreen, loadPty } from './pty-screen.js';
 import type { AuthProcess } from './types.js';
 
@@ -54,7 +54,7 @@ export function startAuthPty(
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   };
 
   let pty: ReturnType<typeof spawnPty>;
