@@ -12,15 +12,15 @@ Home, All projects, the map of a project and what opens at the right are new, an
 - **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
 - A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
 
-![The map of a project: you, the leads you gave work to, and two chats of a task that ask you something, with buttons on their cards](look-map.png)
+![The map of a project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other; two chats ask you something, with buttons on their cards](look-map.png)
 
 ![A chat with 85 agents at work in two teams; only the agents that went silent have their names](look-agents.png)
 
-![A chat open at the right, over its map: what you asked, what it did, the agents it called and the messages it sent](look-chat.png)
+![A chat open at the right, over its map: what its lead asked, what it did, the agents it called, and a command that waits for Allow or Deny](look-chat.png)
 
-![A task open at the right, over Home: what came out, what was checked, and Merge into main](look-task.png)
+![A task open at the right, over Home: what you asked, what came out, what was checked, and Merge into main](look-task.png)
 
-![All projects: a column for each, with your order, who leads whom and what they write to each other](look-projects.png)
+![All projects: a column for each, with who leads whom, what they write to each other, and what waits for you or failed](look-projects.png)
 
 | Earlier | Now |
 |---|---|
