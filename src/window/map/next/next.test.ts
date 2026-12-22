@@ -115,5 +115,8 @@ it('puts a button with a name over each thing of a painted map, and one of them 
   const html = renderToStaticMarkup(createElement(Reach, { bodies, opened: 'lead', onPoint() {}, onOpen() {}, onBack() {} }));
   expect(html.match(/tabindex="0"/g)).toHaveLength(1);
   expect(html).toContain('aria-label="You. Nobody waits for you"');
+  const [task, app] = [{ id: 't', name: 'Late refunds', status: 'open' }, dayOf('alone').app];
+  const lead = sees({ app: { ...app, tasks: [task as (typeof app.tasks)[number]], chats: app.chats.map((c) => ({ ...c, name: 'Lead', taskId: 't' })) }, transcripts: {} }).things[1]!;
+  expect(lead.name).toMatch(/^Lead, Late refunds, at work/); // many are called Lead
   expect(html).toMatch(/aria-label="Why are two prices[^"]*at work[^"]*"/);
 });
