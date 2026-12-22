@@ -39,6 +39,8 @@ import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
+import { useKept } from './projects/kept';
+import type { Thing } from './side/thing';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, tooLong, type Loader } from './state/transcript';
@@ -62,6 +64,7 @@ const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started c
 // The new map, while it has no look: only in a build with VITE_MAP_NEXT=1. In any other it is not even there.
 const NextMap = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./map/next').then((m) => ({ default: m.MapNext }))) : null;
 const NEXT = !!import.meta.env.VITE_MAP_NEXT; // with it, one side shows whatever is open (side/), in place of the panel
+const NextProjects = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))) : null;
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -242,7 +245,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Home is about all projects. The map is a project's; for all of them there is a page of its own.
   const shown = page === 'home' ? 'all' : (view ?? 'all');
   const [order, setOrder] = useTabOrder();
-  const projects = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
+  const everyProject = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
+  const [keptProjects, keepProject] = useKept();
+  const projects = useMemo(() => (NextProjects ? everyProject.filter((p) => !keptProjects.hidden.includes(p.id)) : everyProject), [everyProject, keptProjects]);
   const { folded, fold, over } = useFolds(model, client.app, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
@@ -372,9 +377,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
       if (NEXT) return openThing({ kind: 'chat', id });
+      const stays = !!NextProjects && page === 'map' && view === 'all'; // it opens beside all projects
       leaveSettings(() => {
-        if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
-        if (c.projectId !== view) {
+        if (!stays && !(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
+        if (!stays && c.projectId !== view) {
           setView(c.projectId);
           setFitKey((k) => k + 1);
         }
@@ -484,7 +490,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     fold(openIds, on);
   };
   // The New chat dialog, with what is already known filled in; without a project, first the one that makes one.
-  const openNew = (fields: { where?: string; coder?: boolean; account?: Id } = {}) => {
+  const openNew = (fields: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
     forget('newchat:', TYPED);
     for (const [k, v] of Object.entries(fields)) sessionStorage.setItem(`newchat:${k}`, JSON.stringify(v));
     setDialog(own.length ? 'new' : 'first');
@@ -1053,6 +1059,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return openSetup();
     }
   };
+  // What was pressed on All projects, for the panel as it is.
+  const openThing = (t: Thing) => {
+    if (t.kind === 'chat') return open(t.id);
+    if (t.kind === 'agent' || t.kind === 'team') return openAgent(t.chatId, t.kind === 'agent' ? t.agentId : null);
+    const last = t.kind === 'talk' && model.app.messages.findLast((m) => (m.from === t.a && m.to === t.b) || (m.from === t.b && m.to === t.a));
+    if (last) pickMessage(last.id);
+  };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
   const hasFolded = viewTasks.some((t) => folded.has(t.id));
@@ -1265,7 +1278,32 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               </Home>
             )}
             {page === 'map' && shown === 'all' && !model.projects.length && nothing}
-            {page === 'map' && shown === 'all' && model.projects.length > 0 && (
+            {NextProjects && page === 'map' && shown === 'all' && model.projects.length > 0 && (
+              <Suspense>
+                <NextProjects
+                  model={model}
+                  projects={everyProject}
+                  ready={ready}
+                  kept={keptProjects}
+                  onKeep={keepProject}
+                  opened={panel === 'chat' && sel ? { kind: 'chat', id: sel } : null}
+                  sideWidth={0}
+                  onOpen={openThing}
+                  onMap={(id) => {
+                    go(id);
+                    setCameFrom('all');
+                  }}
+                  onTask={goTask}
+                  onOrder={setOrder}
+                  onNewChat={(id) => openNew({ project: id })}
+                  onNewProject={() => setDialog('project')}
+                >
+                  {offbar}
+                  {toastBox}
+                </NextProjects>
+              </Suspense>
+            )}
+            {!NextProjects && page === 'map' && shown === 'all' && model.projects.length > 0 && (
               <AllProjects model={model} projects={projects} ready={ready} onOpenChat={open} onTask={goTask} onMap={go}>
                 {offbar}
                 {toastBox}
