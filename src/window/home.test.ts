@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
+import { StatusBar } from './components/chrome';
 import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
@@ -11,7 +12,7 @@ import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
-import { Model, clock, resetTime, tellTimesAs } from './model';
+import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -225,6 +226,36 @@ describe('the line under the title', () => {
     const works = busy.app!.chats.filter((c) => modelOf(busy).dot(c) === 'working');
     expect(works.some((c) => c.found) && works.some((c) => c.taskId)).toBe(true);
     expect(line(busy)).toContain(`${counted(works.length, 'chat')} are at work in 3 projects`);
+  });
+
+  it('counts the chats at work as the bottom line does: not one that also needs the user, but one without a sign that they have looked at', () => {
+    const { state } = quietDay();
+    const chat: Chat = { ...state.app!.chats[0]!, state: 'working', step: null, agents: [], quietSince: null };
+    const both = (x: Partial<Chat>, seen: string[] = []) => {
+      const c = { ...chat, ...x };
+      const m = new Model({ ...state.app!, chats: [c] }, {}, new Set(), NOW, {}, false, seen);
+      const line = renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+      return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)(?:\s+chats?)?\s+at work/.exec(line)![1]];
+    };
+    expect(both({})).toEqual(['One chat is', '1']);
+    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nobody']);
+    const silent = { ...chat, quietSince: ago(9) };
+    expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
+  });
+
+  it('says in the bottom line that an account is used up while it is, and only then', () => {
+    const { app } = quietDay().state;
+    const a = app!.accounts.find((x) => x.id === 'acc-work')!;
+    const line = (limits: Partial<AccountLimits>) => {
+      const l: AccountLimits = { accountId: a.id, fiveHour: null, weekly: { usedPct: 10, resetsAt: ago(-3000) }, updatedAt: ago(3), reported: true, ...limits };
+      const m = new Model({ ...app!, accounts: [a], limits: [l], chats: [] }, {}, new Set(), NOW);
+      return renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+    };
+    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+used up/);
+    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(1) } })).toMatch(/week\s+90%/); // it has reset since
+    expect(line({ fiveHour: { usedPct: 10, resetsAt: ago(1) }, weekly: { usedPct: 40, resetsAt: ago(1) } })).toMatch(/not known now(?!.*%)/s);
+    expect(line({ fiveHour: null, weekly: { usedPct: 40, resetsAt: ago(1) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*%)/s);
+    expect(line({ fiveHour: { usedPct: 40, resetsAt: ago(-50) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*60%)/s);
   });
 
   it('says that every account has room only when each one is known to have some', () => {

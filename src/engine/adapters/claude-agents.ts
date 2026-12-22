@@ -24,6 +24,7 @@ export class ClaudeAgents {
   private readonly agents = new Map<string, Agent>(); // by the CLI's id
   private readonly calls = new Map<string, { kind: string; description: string; by: string | null }>(); // whose agent has not started yet
   private readonly timers = new Set<NodeJS.Timeout>();
+  private running: string[] = []; // what went on when the last prompt ended, as the CLI said
 
   constructor(private readonly item: (item: TranscriptItem) => void) {}
 
@@ -97,6 +98,7 @@ export class ClaudeAgents {
 
   // The chat's prompt is over: what it waited for is too. `running`: the agents that go on, when the CLI tells. byUser: Esc.
   promptEnded(running: string[] | null, byUser = false): void {
+    this.running = running ?? [];
     const over = [...this.agents].filter(([id, a]) => a.working && !this.goesOn(id, running));
     for (const [, a] of over) {
       a.cut = Date.now();
@@ -107,6 +109,10 @@ export class ClaudeAgents {
     }
     if ([...this.agents.values()].some((a) => a.held)) return; // one of these calls is its
     for (const [callId, c] of this.calls) if (c.by === null) this.calls.delete(callId);
+  }
+
+  works(id: string): boolean {
+    return this.agents.get(id)?.working ?? this.running.includes(id);
   }
 
   private goesOn(id: string, running: string[] | null): boolean {

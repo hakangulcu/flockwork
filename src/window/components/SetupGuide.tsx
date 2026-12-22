@@ -95,7 +95,9 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
         about={
           provider === 'local'
             ? 'No messages to or from chats on other accounts, no chats moved here, and no small jobs for it.'
-            : 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
+            : isSecondary
+              ? 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
+              : `Its chats and messages stay apart, and no chat of another account goes on here. Accounts that use the settings or tools of ${main} go on using these files until you turn that off there.`
         }
       >
         <Switch disabled={disabled} on={c.separate} onSwitch={(separate) => onChange({ separate })} />
@@ -200,6 +202,7 @@ function sharesWords(of: ShareOf, c: AccountSharingChoices): string {
   const uses = [c.settings && 'settings', c.tools && 'tools', c.sessions && 'open sessions'].filter(Boolean);
   if (of.isSecondary) return uses.length ? `Uses the ${uses.join(', ').replace(/, ([^,]*)$/, ' and $1')} of the main account` : 'Uses its own settings and tools';
   if (of.provider === 'grok') return 'Shares no files with other accounts';
+  if (of.provider === 'codex') return 'Shares no files with other accounts';
   return of.provider === 'local' ? 'Has a folder of the app, shares no files' : 'The main account, others can use its settings';
 }
 
@@ -543,7 +546,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
               ))}
             </div>
             <AddAccountButton model={model} onAdd={setAdding} />
-            {adding && <AddAccountDialog what={adding} model={model} run={run} onQueue={adding === 'grok' ? undefined : queueAccount} onClose={() => setAdding('')} />}
+            {adding && <AddAccountDialog what={adding} model={model} run={run} onQueue={adding === 'grok' || adding === 'codex' ? undefined : queueAccount} onClose={() => setAdding('')} />}
           </>
         )}
 
@@ -645,6 +648,7 @@ export const AddAccountButton = ({ model, onAdd }: { model: Model; onAdd(what: P
       { value: 'gemini', label: 'Gemini account' },
       { value: 'local', label: 'Local model', note: 'Ollama or a server' },
       ...(model.app.grokOn ? [{ value: 'grok' as const, label: 'Grok account' }] : []),
+      ...(model.app.codexOn ? [{ value: 'codex' as const, label: 'Codex account' }] : []),
     ]}
     onChoose={(what) => onAdd(what as Provider)}
   />

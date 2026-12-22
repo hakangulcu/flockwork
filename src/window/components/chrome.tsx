@@ -6,8 +6,9 @@ import { usedAccount, type Account, type Chat, type Id } from '../../shared/prot
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, STILL_READING, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
-import { howMuch, paceWords } from '../accountWords';
+import { clock, isRunning, isWorking, limitsText, Model, resetTime, STILL_READING } from '../model';
+import { fullUntil } from '../home';
+import { howMuch, paceWords, usedUpUntil } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -311,7 +312,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : model.offline ? 'offline' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
+                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : taskSummary(model, l).dot} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -534,12 +535,16 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
   const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
   const least = l.parts.length ? l.parts.reduce((x, y) => (y.left < x.left ? y : x)) : null;
   const all = l.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ');
+  const full = problem ? null : fullUntil(model, a);
   const pace = problem ? [] : paceWords(model, a);
-  const title = `${a.name}: ${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${pace.map((p) => `\n${p.says}`).join('')}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
+  const title = `${a.name}: ${full === null ? '' : `${usedUpUntil(full, model.now)} · `}${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${pace.map((p) => `\n${p.says}`).join('')}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
   return (
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
-      {least && (
+      {/* Its CLI refuses turns, whatever the last numbers say. */}
+      {least?.left !== 0 && full !== null ? (
+        <span className="out">used up</span>
+      ) : least && (
         <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>
           {howMuch(least.left).says.replace(/%$/, '% left')}
@@ -552,9 +557,10 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
-      {l.none && <span className="none">{l.none}</span>}
+      {l.none && full === null && <span className="none">{l.none}</span>}
     </button>
   );
 }
 
-export const runningCount = (chats: Chat[]) => chats.filter(isRunning).length;
+// The chats in which a quit stops something: their own work, or a command that the user runs there.
+export const runningCount = (chats: Chat[]) => chats.filter((c) => isRunning(c) || !!c.shell).length;

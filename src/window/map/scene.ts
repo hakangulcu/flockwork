@@ -4,7 +4,7 @@ import type { Chat, Id, Message, Project, Task } from '../../shared/protocol';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, fileOf, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, type Shape } from '../model';
-import { agentsText, chatsText, countsOf } from '../taskFold';
+import { agentsText, chatsText, countsOf, signTogether } from '../taskFold';
 import { formsOf, isOpen } from './card';
 import type { MapArea, MapChat } from './layout';
 import { linesOf } from './tray';
@@ -105,12 +105,11 @@ export interface AreaState {
 
 export function stateOf(model: Model, { chats, task }: Pick<AreaData, 'chats' | 'task'>): AreaState {
   const wants = chats.filter((c) => wantOf(model, c)).sort((a, b) => RANK.indexOf(wantOf(model, a)!) - RANK.indexOf(wantOf(model, b)!));
-  const signs = new Set(chats.map((c) => model.dot(c)));
   const { working } = countsOf(chats.filter(isWorking).flatMap((c) => c.agents ?? []));
   const failed = chats.reduce((n, c) => n + model.failed(c), 0);
   const since = chats.map((c) => restsSince(model, c));
   const first = wants[0] && WANTS[wantOf(model, wants[0])!];
-  const is = first?.is ?? (['offline', 'working', 'starting', 'blocked', 'unread', 'done', 'new', 'paused'] as const).find((s) => signs.has(s)) ?? 'new';
+  const is = first?.is ?? signTogether(model, chats);
   return { is, word: first?.word ?? '', wants, agents: working, failed, since: since.includes(null) ? null : Math.max(task ? Date.parse(task.createdAt) : 0, ...(since as number[])) };
 }
 

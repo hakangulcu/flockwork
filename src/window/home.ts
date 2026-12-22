@@ -128,7 +128,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);
       const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
-      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool) && said.length <= SHORT } };
+      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool, p.input) && said.length <= SHORT } };
     }
     case 'question': {
       const ask = info.asks[0];
@@ -244,7 +244,7 @@ const RESTS: readonly Shape[] = ['done', 'new', 'unread', 'paused', 'offline'];
 // One line for each task in which a chat works that does not need the user, in the order of the projects, and then the chats
 // outside a task: those at work, and those that wait for something else than the user.
 export function atWork(model: Model, chats: readonly Chat[]): WorkRow[] {
-  const working = chats.filter((c) => isWorking(c) && !model.needsYou(c) && !model.offline);
+  const working = chats.filter((c) => model.atWork(c));
   const order = new Map(model.projects.map((p, i) => [p.id, i]));
   const tasks = model.tasks.filter((t) => t.status === 'open').sort((a, b) => (order.get(a.projectId) ?? 0) - (order.get(b.projectId) ?? 0));
   const rows = tasks.flatMap((t): WorkRow[] => {
@@ -391,7 +391,7 @@ export function whatIsLeft(model: Model): Left[] {
     // Its CLI refused a turn, whatever the last numbers say.
     const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `U${usedUpUntil(l.blockedUntil, model.now).slice(1)}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => modelUsedUp(model, a, k).says);
-    const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
+    const none = text.none?.startsWith('limit not known') ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
     return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
 }
@@ -408,12 +408,12 @@ export function fullUntil(model: Model, a: Account): string | null {
 const STALE = 6 * 60 * MIN; // an older reading says how much was left, not how much there is
 
 // The windows of its limits that go on now, as far as the last reading knows.
-const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > model.now);
+const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts;
 
 // Nothing says that it cannot be used now, or soon not any more.
 function hasRoom(model: Model, a: Account): boolean {
   const l = model.limits(a.id);
-  if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || !limitsText(a, l, model.now).parts.length) return false;
+  if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || l.reported === false || !(l.fiveHour || l.weekly)) return false;
   const windows = windowsNow(model, a);
   return windows.every((w) => w.left >= LOW_LEFT) && !paceWords(model, a).length && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
 }
@@ -421,7 +421,7 @@ function hasRoom(model: Model, a: Account): boolean {
 // What goes on: how many chats work, and what the user should know about the accounts.
 export function sentence(model: Model, chats: readonly Chat[], needs: number, since: string): string {
   if (model.offline) return '';
-  const works = chats.filter((c) => model.dot(c) === 'working');
+  const works = chats.filter((c) => model.atWork(c));
   const places = new Set(works.map((c) => c.projectId)).size;
   const used = model.accounts.filter((a) => a.provider !== 'local');
   const room = used.length > 1 && used.every((a) => hasRoom(model, a));
