@@ -32,7 +32,7 @@ The app takes out what it can know as a secret, and when it is not sure it takes
 
 - **An account that you keep separate, and a project that you removed**, unless you choose them by name. What counts is the account at the time of the order, of the chat that gave it and of the one that got it, also when a chat moved to another account later. The files say how many accounts and projects are left out, not which.
 - **The name, the branch and the merges of a task** in which a chat had a part that ever was on such an account, or when nobody knows any more who had a part. The same holds for the name of a chat that was once on one. The files say how many.
-- **Orders whose account is not known any more**, while an account is kept separate: they may be from it. The files say how many, and the sums then say "at least".
+- **Orders whose account is not known**, while an account is kept separate: they may be from it. The files say how many, and the sums then say "at least".
 - **What the app does not have.** It keeps its copy of a chat in a terminal for 14 days after you closed it, and only the last part of a long one.
 - Your own shell commands (`!command`), questions and permissions, and what was only read.
 
@@ -40,7 +40,7 @@ The app takes out what it can know as a secret, and when it is not sure it takes
 
 - **Tokens not reported**: the CLI said nothing, as for every chat outside the app, or the order was read in the middle of other work and is counted there. **At least**: one of its turns did not say.
 - **Model not recorded**: turns from before this version, and turns outside the app, do not say their model. The files have the model that the chat is on now, as `modelNow`.
-- **An account that is not known any more**: the chat moved more than once, and the order is older than its last two moves. This is said only when no account is kept separate.
+- **Account not known**: the chat is or was one of the Claude app, whose session file does not say for certain which account it uses. Or it moved more than once, and the order is older than its last two moves. While an account is kept separate, such an order is left out instead.
 - **Delivered; what came of it is not known**: a chat told another one something, and the turn that read it has not ended or its end is missing. Otherwise the result of a tell is that of the turn that read it, which can have been about something else too.
 - **Probably**: the app is not sure which chat started this one with a command.
 - **Went on in the background; its end is not known**: a command that the chat did not wait for. The app sees that it was started, not how it ended.
@@ -59,7 +59,7 @@ Version 1. Each line is a JSON object, and `fact` says what it is. Times are UTC
 | `account` | `id`, `name`, `provider` |
 | `project` | `id`, `name`, `named`, `removed`; with texts `path` |
 | `task` | `id`, `name`, `named`, `project`, `status`, `branch` and `base` (`null`: left out or none), `createdAt` |
-| `chat` | `id`, `name`, `named`, `account` and `modelNow` (as of now), `project`, `task` (`null`: outside tasks), `outside` (the app only shows it), `removed` |
+| `chat` | `id`, `name`, `named`, `account` (`null`: not known) and `modelNow` (as of now), `project`, `task` (`null`: outside tasks), `outside` (the app only shows it), `removed` |
 | `order` | `id`; `kind`: `order` (from the user, or the app itself), `ask`, `tell`, or `command` (a command of a chat ran the other one); `at`; `by` (a chat, `user` or `app`); `to`; `partOf` (the order it was given for, when that is in the file); `probably`; `state`: `done`, `failed`, `stopped`, `working`, `waiting`, `queued` or `delivered`; `ms`; `tokens` (`input`, `output`, `atLeast`); `ranOn` (a list of `account` and `model`, in order); `fromSessionFile`; `whole` (`false`: too long, a part is missing); `notes`; with texts `text` and `answer` |
 | `agent` | `order`, `kind`, `state`, `ms`; with texts `name` |
 | `file` | `order`, `edits`, lines `added` and `removed`; with texts `path` |

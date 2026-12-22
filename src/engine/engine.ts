@@ -146,7 +146,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
-import { recordEnds, TITLED, writeRecord } from './record.js';
+import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
@@ -1991,7 +1991,8 @@ export class Engine {
 
   private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
     const chat = this.chats.get(chatId);
-    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
+    const accountId = chat && usedAccount(chat);
+    return accountId ? { ranOn: { accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -8408,6 +8409,7 @@ export class Engine {
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
         restoredBack = { chat, prev };
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
+        if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
@@ -8505,6 +8507,7 @@ export class Engine {
       });
       created = chat;
       if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name); // the user typed it
+      if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);
