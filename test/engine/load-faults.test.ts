@@ -1,5 +1,5 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
 import type { TranscriptEvent } from '../../src/shared/protocol.js';
-import { gate, git, startHarness, type Harness } from './harness.js';
+import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
 const made: string[] = []; // folders of a test
@@ -197,6 +197,32 @@ describe('a chat that a command started, when the engine was killed', () => {
   const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444';
   const PROMPT = 'Look at the "login" part';
 
+  // An engine died while the chat Caller ran this command.
+  const killedDuring = async (root: string, running: ChildProcess[], command: string) => {
+    const home = path.join(root, 'home');
+    const work = path.join(home, 'work');
+    for (const dir of [work, path.join(home, '.claude/sessions')]) mkdirSync(dir, { recursive: true });
+    const caller = spawn('sleep', ['60']);
+    running.push(caller);
+    h = await startHarness({ home, dataDir: path.join(root, 'first') });
+    h.claude.pid = caller.pid!;
+    await h.setup({ Caller: 'Claude Work' });
+    h.scripts.set('Caller', async (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c1', name: 'Bash', input: { command }, subagentOf: null } });
+      return new Promise(() => {}); // until the engine dies
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Caller').id, text: 'go' });
+    await h.waitFor(() => h.chat('Caller').step?.text.includes('-p'), 'the command runs');
+    const store = new Store(h.dataDir);
+    const left = await h.waitFor(() => (store.listProcesses().length ? store.listProcesses() : null), 'its process is kept');
+    store.close();
+    const dataDir = path.join(root, 'second');
+    cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
+    const callerId = h.chat('Caller').id;
+    await h.close();
+    return { home, work, dataDir, callerId, caller, left };
+  };
+
   // found: before the CLI of its caller is gone, or only after it. Long after: the run ended before the next engine began.
   it.each([
     ['claude', 'before'],
@@ -206,31 +232,12 @@ describe('a chat that a command started, when the engine was killed', () => {
   ])('is found under its caller, with its question and answer (%s, %s the end of its CLI)', async (provider, found) => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
     made.push(root);
-    const home = path.join(root, 'home');
-    const work = path.join(home, 'work');
-    for (const d of [work, path.join(home, '.claude/sessions')]) mkdirSync(d, { recursive: true });
-    const running = [spawn('sleep', ['60'])]; // they stand in for the two CLIs
-    const caller = running[0]!;
+    const running: ChildProcess[] = []; // they stand in for the two CLIs
     const startOf = async (pid: number) => (await processStart(pid))!;
     try {
-      h = await startHarness({ home, dataDir: path.join(root, 'first') });
-      h.claude.pid = caller.pid!;
-      await h.setup({ Caller: 'Claude Work' });
-      h.scripts.set('Caller', async (_p, ctx) => {
-        ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: `cd /tmp && ${provider === 'claude' ? 'claude' : 'agy'} -p '${PROMPT}' | tail -5` }, subagentOf: null } });
-        return new Promise(() => {}); // until the engine dies
-      });
-      await h.cmd({ type: 'send', chatId: h.chat('Caller').id, text: 'go' });
-      await h.waitFor(() => h.chat('Caller').step?.text.includes('-p'), 'the command runs');
-      const store = new Store(h.dataDir);
-      await h.waitFor(() => store.listProcesses().length, 'its process is kept');
-      store.close();
+      const { home, work, dataDir, callerId, caller } = await killedDuring(root, running, `cd /tmp && ${provider === 'claude' ? 'claude' : 'agy'} -p '${PROMPT}' | tail -5`);
       const run = spawn('sleep', ['60']);
       running.push(run);
-      const dataDir = path.join(root, 'second');
-      cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
-      const callerId = h.chat('Caller').id;
-      await h.close();
 
       // Its CLI is a child of the caller's, or of nobody any more.
       const launchd = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
@@ -272,6 +279,94 @@ describe('a chat that a command started, when the engine was killed', () => {
     } finally {
       for (const p of running) p.kill('SIGKILL');
     }
+  });
+
+  describe('and that was over before the next one looked', () => {
+    const launchd: Process = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
+    const OWN = 'bbbbbbbb-1111-4222-8333-444444444444';
+    const DAYS = 3 * 86_400_000;
+    // A session of Claude that was used just now.
+    const session = (home: string, work: string, id: string, prompt: string, age = 0) => {
+      const file = path.join(home, '.claude/projects', encodeClaudeFolder(work), `${id}.jsonl`);
+      mkdirSync(path.dirname(file), { recursive: true });
+      const lines = [
+        { type: 'user', uuid: `u-${id}`, timestamp: new Date(Date.now() - age).toISOString(), cwd: work, message: { role: 'user', content: prompt } },
+        { type: 'assistant', uuid: `a-${id}`, timestamp: new Date().toISOString(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } },
+      ];
+      writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+    };
+    const found = () => h.engine.snapshot().chats.filter((c) => c.found === 'command').map((c) => c.sessionId);
+    const looks = () => new Promise((r) => setTimeout(r, 1_000));
+
+    it.each([
+      ['is older than the command, and the run left no session', false, DAYS],
+      ['is older than the command, and the run goes on', true, DAYS],
+      ['began after the command, and the run goes on', true, 0],
+    ])('a chat of the user is no run of it: it %s', async (_what, alive, age) => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+      made.push(root);
+      const running: ChildProcess[] = [];
+      try {
+        const { home, work, dataDir } = await killedDuring(root, running, "claude -p 'Fix the bug, then run the tests'");
+        session(home, work, OWN, 'run the tests', age);
+        const processes = [launchd];
+        if (alive) {
+          const run = spawn('sleep', ['60']);
+          running.push(run);
+          const startedAt = (await processStart(run.pid!))!;
+          session(home, work, SESSION, 'Fix the bug, then run the tests');
+          writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
+          processes.push({ pid: run.pid!, ppid: 1, tty: null, startedAt, command: 'claude -p Fix the bug, then run the tests' });
+        }
+        h = await startHarness({ home, dataDir, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20 });
+        if (alive) await h.waitFor(() => found().includes(SESSION), 'the run');
+        await looks();
+        expect(found()).toEqual(alive ? [SESSION] : []);
+      } finally {
+        for (const p of running) p.kill('SIGKILL');
+      }
+    });
+
+    it.each(['claude', 'agy'])('is looked for once, also when it has left the map and the app is killed again (%s)', async (cli) => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+      made.push(root);
+      const running: ChildProcess[] = [];
+      const spies = [];
+      try {
+        const { home, work, dataDir, left } = await killedDuring(root, running, `${cli} -p '${PROMPT}'`);
+        if (cli === 'claude') session(home, work, SESSION, PROMPT);
+        else {
+          const file = logOf(geminiBrainDir({ configDir: null }, home), SESSION);
+          const at = new Date().toISOString();
+          mkdirSync(path.dirname(file), { recursive: true });
+          writeFileSync(file, [{ step_index: 0, created_at: at, status: 'DONE', type: 'USER_INPUT', content: PROMPT }, { step_index: 1, created_at: at, status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+          const real = createGeminiAdapter({ home, command: 'false' });
+          // The engine asks right after its start: so before there is one to change.
+          spies.push(
+            vi.spyOn(FakeAdapter.prototype, 'listExisting').mockImplementation(async (a) => [{ accountId: a.id, sessionId: SESSION, cwd: work, title: PROMPT, model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false }]),
+            vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)),
+            vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, work)),
+          );
+        }
+        const start = (dir: string) => startHarness({ home, dataDir: dir, processes: () => [launchd], openElsewhereCheckMs: 20, followPollMs: 20 });
+        h = await start(dataDir);
+        await h.waitFor(() => found().length, 'the run');
+
+        const again = path.join(root, 'third');
+        cpSync(dataDir, again, { recursive: true });
+        await h.close();
+        const store = new Store(again);
+        for (const p of left) store.putProcess(p);
+        for (const c of store.listChats()) if (c.found) store.putChat({ ...c, closedAt: new Date(Date.now() - 31 * 60_000).toISOString(), leftAt: new Date(Date.now() - 60_000).toISOString() });
+        store.close();
+        h = await start(again);
+        await looks();
+        expect(found()).toEqual([]);
+      } finally {
+        for (const x of spies) x.mockRestore();
+        for (const p of running) p.kill('SIGKILL');
+      }
+    });
   });
 });
 
