@@ -109,6 +109,15 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
   expect(drawn(m).words.filter((x) => x.size < 12)).toEqual([]);
 });
 
+it('draws no word behind the sentence at the top left, wherever the map is moved', () => {
+  const m = open(two('swarm'), 1440, 900);
+  for (let y = 0; y < 400; y += 23) {
+    m.ty -= 23;
+    const under = drawn(m).words.filter((w) => w.x0 < m.top.right && w.y0 < m.top.bottom && w.y1 > 0 && !m.chats.some((c) => Math.abs(c.x * m.k + m.tx - (w.x0 + w.x1) / 2) < 160 && Math.abs(c.y * m.k + m.ty - w.y1) < (c.h! / 2) * m.k));
+    expect(under.map((w) => w.s)).toEqual([]);
+  }
+});
+
 it('keeps everybody in his place when an agent comes', () => {
   let day = dayOf('swarm', NOW);
   const m = open(day, 1720, 980);
