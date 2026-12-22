@@ -50,7 +50,6 @@ const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
-const ESC_MS = 6_000; // a turn ends within this after an Esc
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
@@ -233,25 +232,25 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.outbox.length = 0;
     this.command = null;
     this.releaseKeys();
-    // One Esc ends the turn, and what waits in the CLI runs at once: that is the next turn, which no other Esc may reach. So
-    // a second one is pressed only if the first can have closed something else: a menu, once the CLI says that it is gone, or
-    // a list over what the user has half typed.
+    // One Esc ends the turn, and what waits in the CLI runs at once: that is the next turn, which no other Esc may reach. But
+    // something else can take the first one: a menu, a list over what the user has half typed, or what the app does not know
+    // of, such as the help or vim's INSERT mode. So more are pressed while nothing waits, or for a menu or a draft. Else a CLI
+    // that is slow looks the same: the turn stays open then, and the engine ends the CLI.
     this.readTranscript();
     this.ending?.now();
     const from = Date.now();
-    let pressed = from;
+    let pressed = -Infinity;
     const over = () => !this.busy || this.next.length > 0 || this.exited;
-    for (let i = 0; i < 4 && !over() && Date.now() - from < ESC_MS; i++) {
-      const menu = this.status() === 'waiting' && !this.requests.size;
-      const drafts = this.line.state !== 'empty';
-      this.pty.write('\x1b');
-      pressed = Date.now();
-      const another = () => (menu ? this.status() !== 'waiting' : drafts) && Date.now() - pressed > 1_500;
-      while (!over() && !another() && Date.now() - from < ESC_MS) {
-        await new Promise((r) => setTimeout(r, 50));
-        this.readTranscript();
-        if (!over() && Date.now() - pressed > 700 && this.status() === 'idle') this.putBack(); // no word of it in the transcript
+    for (let i = 0, other = true; !over(); ) {
+      if (i < 4 && Date.now() - pressed > 1_500 && (other || !this.unread.length)) {
+        other = (this.status() === 'waiting' && !this.requests.size) || this.line.state !== 'empty';
+        this.pty.write('\x1b');
+        pressed = Date.now();
+        i++;
       }
+      await new Promise((r) => setTimeout(r, 50));
+      this.readTranscript();
+      if (!over() && Date.now() - pressed > 700 && this.status() === 'idle') this.putBack(); // no word of it in the transcript
     }
     // The first one did it after all, only late: what the second one ends goes out again.
     const late = pressed > from + 1_000 ? pressed + (Date.now() - from) + 500 : 0;
@@ -266,7 +265,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (lost && !this.exited) this.emptyLine(typing!.text); // it may stand in the line
     this.interrupting = false;
     this.turnLines.begins(); // what it was stopped in need not have a reply
-    if (this.turnOpen) this.endTurn('');
+    if (this.turnOpen && !this.exited) this.endTurn('');
     const left = [...this.next, ...this.left];
     this.left = [];
     if (this.next.length) {

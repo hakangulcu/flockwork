@@ -38,8 +38,8 @@ export const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', c
 export const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
 export const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt.trim()] : []));
 export const times = (word: string) => prompts().join('\n').split(word).length - 1; // that agy read it
-// The keys that went to a question of agy's, without a paste, Alt+M and Ctrl+U: one that was on its way when it opened does nothing there.
-export const answers = () => records().flatMap((r) => (r.kind === 'answer' && !['\x1bm', '\x15'].includes(r.key) && !r.key.startsWith('\x1b[200~') ? [r.key] : []));
+// The keys that went to a question of agy's, without a paste and Alt+M: one that was on its way when it opened does nothing there.
+export const answers = () => records().flatMap((r) => (r.kind === 'answer' && r.key !== '\x1bm' && !r.key.startsWith('\x1b[200~') ? [r.key] : []));
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Per agy, and as one text: a busy one reads at once what was typed one after the other.
 const typed = () => {

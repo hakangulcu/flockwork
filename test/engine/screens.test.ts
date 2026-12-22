@@ -21,7 +21,7 @@ let letAgentsEnd: () => void;
 let logged: string[];
 afterEach(() => h.close());
 
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}): Promise<void> {
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number } = {}): Promise<void> {
   const home = tempDir();
   const accounts = [
     { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -29,7 +29,7 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {})
     { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
   ];
   logged = [];
-  h = await startHarness({ quietCheckMs: 200, home, accounts, log: (line) => logged.push(line) });
+  h = await startHarness({ quietCheckMs: 200, ...engine, home, accounts, log: (line) => logged.push(line) });
   const s = scenario(home, { turns: [], ...cli });
   ({ records, letAgentsEnd } = s);
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
@@ -312,6 +312,39 @@ it('a master interrupts over a half-typed draft, where a second Esc may be neede
   await h.waitFor(() => prompts().length === 3 && h.chat('A').state === 'working', 'sent again');
   expect(prompts()).toEqual(['HOLD on', 'HOLD that', 'HOLD that']);
 }, 40_000);
+
+it.each([
+  ['the help', {}, '?'],
+  ['vim\'s INSERT mode', { vim: true }, ''],
+  ['vim\'s INSERT mode with a draft', { vim: true }, 'half'],
+  ['a menu of two levels', {}, '/menu 2\r'],
+])('a master interrupts, and %s takes the first Esc: the turn ends all the same, and the CLI goes on', async (_, cli, typed) => {
+  await begin(['Boss', 'A'], cli);
+  h.chat('A').parentId = h.chat('Boss').id;
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  await keys(typed);
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  if (typed === 'half') await keys('\x03'); // the user's draft is still there
+  await send('next');
+  await answered('done: next');
+  expect([starts().length, prompts()]).toEqual([2, ['HOLD on', 'next']]);
+});
+
+it('a master interrupts, and something else takes the one Esc that may be pressed while a message waits: the CLI is ended, and the message is answered', async () => {
+  await begin(['Boss', 'A'], {}, { interruptMs: 7_000 });
+  h.chat('A').parentId = h.chat('Boss').id;
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  await send('that');
+  await h.waitFor(() => prompts().length === 2, 'taken');
+  await keys('?');
+  const { text } = await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  expect(text).toContain('its CLI did not react');
+  await answered('done: that');
+  expect([starts().length, prompts()]).toEqual([3, ['HOLD on', 'that', 'that']]);
+  expect(await turnEnds()).toBe(1);
+});
 
 it('words of the app are never taken for the user\'s, whatever ends the turn meanwhile, and go out once', async () => {
   await begin(['Boss', 'A'], { slowHook: 150 });

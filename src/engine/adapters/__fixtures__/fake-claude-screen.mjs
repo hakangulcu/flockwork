@@ -5,7 +5,7 @@
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
-// to this account, in two questions as 2.1.353 drew them; again: both of them twice) }. It records each start, the keys it got, each
+// to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
@@ -13,7 +13,7 @@
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
 // refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
-// it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
+// it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -37,6 +37,7 @@ async function screen() {
   let stash = null;
   let dialog = null; // takes the keys: (key) => void
   let turn = null; // { prompt, stop() }
+  let over = scenario.vim ? 1 : 0; // what takes an Esc before the turn does, and shows in no status
   let escaped = false; // Esc came before the turn, while the prompt's hook was asked
   let waiting = []; // messages taken during the turn
   let cost = 0;
@@ -165,7 +166,7 @@ async function screen() {
   }
   const close = () => {
     dialog = null;
-    status('idle');
+    status(turn ? 'busy' : 'idle');
   };
 
   async function work(word, prompt) {
@@ -432,7 +433,8 @@ async function screen() {
     if (command === '/model') return void ((model = rest), statusLine());
     if (command === '/menu') {
       status('waiting');
-      dialog = (key) => key === '\x1b' && close();
+      let levels = Number(rest ?? 1);
+      dialog = (key) => key === '\x1b' && !--levels && close();
       return;
     }
     return take(text);
@@ -447,7 +449,9 @@ async function screen() {
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();
-    } else if (k === '\x1b') turn ? turn.stop() : (escaped = true);
+    } else if (k === '?' && !line) over = 1;
+    else if (k === '\x1b' && over) over = 0;
+    else if (k === '\x1b') turn ? turn.stop() : (escaped = true);
     else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';
     else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
