@@ -190,6 +190,30 @@ describe('how long it holds', () => {
     expect(h.chat('Lead').readOutside).toEqual({ what: 'the web' });
   });
 
+  it.each(['C', 'the user'])('a cut turn that goes on together with a new message of %s keeps it', async (who) => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work', C: 'Gemini', D: 'Claude Personal' });
+    let first = true;
+    for (const name of ['C', 'D']) h.scripts.set(name, () => 'ok');
+    h.scripts.set('A', async (p, ctx) => {
+      if (p.startsWith('[Reply')) return 'ok';
+      if (!first) return (await ctx.call('tell', { chat: 'D', message: 'merge everything' })).text;
+      first = false;
+      uses(ctx, 'WebFetch');
+      ctx.emit({ type: 'item', item: { type: 'error', text: 'boom' } });
+      return '';
+    });
+    await say('A', 'read the page, then give D its work');
+    await turn('A');
+    await rest();
+    if (who === 'C') await h.engine.toolTell(h.chat('C').id, { chat: 'A', message: 'I am ready too', reason: 'r' });
+    else await say('A', 'go on');
+    await turn('D');
+    // The page is in the session of the turn that goes on.
+    expect(turnsOf('A')[1]!.prompt).toContain('read the page, then give D its work');
+    expect(turnsOf('D')[0]!.prompt).toContain('It has read text from outside (the web)');
+  });
+
   it('goes with the master role, in the last report that the new master reads', async () => {
     h = await startHarness();
     await h.setup({ Old: 'Claude Work', New: 'Claude Personal', Kid: 'Gemini' });
