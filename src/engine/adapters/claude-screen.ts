@@ -39,7 +39,7 @@ import { EDIT_TOOLS, epochToIso, findTranscript, type Json, num, ownPids, QUESTI
 import { CLI_TAG } from './claude-history.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
-import { parseClaudeLimit } from './claude-usage.js';
+import { isClaudeThrottle, parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { capText, parseLine, realPath, slashName } from './common.js';
 import { type ChatAtRest, type ChatProcess, type PromptImage, TOOL_TIMEOUT_MS } from './types.js';
@@ -582,9 +582,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         this.ends(String(body.last_assistant_message ?? ''));
         if (Array.isArray(body.background_tasks)) this.planned = Array.isArray(body.session_crons) ? body.session_crons.length : 'unsaid';
         return;
-      case 'StopFailure':
+      case 'StopFailure': {
         this.agents.promptEnded(null);
-        return this.ends('', String(body.last_assistant_message || body.error || 'The turn ended with an error.'), body.error === 'rate_limit');
+        const error = String(body.last_assistant_message || body.error || 'The turn ended with an error.');
+        return this.ends('', error, body.error === 'rate_limit' && !isClaudeThrottle(error));
+      }
     }
   }
 

@@ -17,6 +17,7 @@ import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from '.
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
 
 const SID = '6f1c2a0e-1111-4222-8333-944455556666';
+const THROTTLE = 'API Error: Server is temporarily limiting requests (not your usage limit)';
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-1', headers: { Authorization: 'Bearer t' } };
 const started: ChatProcess[] = [];
 
@@ -1424,7 +1425,12 @@ describe('claude adapter', () => {
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: spendMsg }] } } },
           result({ is_error: true, api_error_status: 429, result: spendMsg, subtype: 'error_during_execution' }),
         ],
-        // 4) Non-error local slash command (/cost) using <synthetic> must still show its assistant_text.
+        // 4) A passing throttle of the server is an ordinary error: the CLI says so, and no rejected rate_limit_event comes before it.
+        [
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: THROTTLE }] } } },
+          result({ is_error: true, api_error_status: 429, result: THROTTLE, subtype: 'success' }),
+        ],
+        // 5) Non-error local slash command (/cost) using <synthetic> must still show its assistant_text.
         [
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: costMsg }] } } },
           result({ is_error: false, result: costMsg }),
@@ -1461,7 +1467,14 @@ describe('claude adapter', () => {
     expect(events.find((e) => e.type === 'account_limit')).toEqual({ type: 'account_limit', resetsAt: resetsAtIso });
     expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'error', text: spendMsg }]);
 
-    // Turn 4: Non-error synthetic (/cost) still emits assistant_text
+    // Turn 4: a throttle is no limit
+    events.length = 0;
+    chat.prompt('try again');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.find((e) => e.type === 'account_limit')).toBeUndefined();
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ error: THROTTLE });
+
+    // Turn 5: Non-error synthetic (/cost) still emits assistant_text
     events.length = 0;
     chat.prompt('/cost');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
@@ -1556,6 +1569,15 @@ describe('claude adapter', () => {
       type: 'account_limit',
       resetsAt: null,
     });
+
+    // A passing throttle of the server is an ordinary error.
+    events.length = 0;
+    chat.prompt('go 4');
+    hook('UserPromptSubmit', { prompt: 'go 4' });
+    hook('StopFailure', { error: 'rate_limit', last_assistant_message: THROTTLE });
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'account_limit')).toBeUndefined();
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ error: THROTTLE });
     for (const cb of exitCbs) cb({ exitCode: 0 });
   });
 

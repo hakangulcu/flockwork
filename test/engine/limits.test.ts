@@ -1125,3 +1125,169 @@ it.each(['{"cut', 'null', `{"Work":{"fiveHour":{"resetsAt":${Date.parse(FAR)}}}}
   await work(5);
   expect(h.engine.snapshot().limits.find((l) => l.accountId === account)!.fiveHour!.usedPct).toBe(53);
 });
+
+const HOUR = 3_600_000;
+const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+// What a reading says of an account from here on: how full its 5 hours are, and until when Sonnet is full there.
+function reads(says: Record<string, { fiveHour?: number; sonnetUntil?: string }>, resetsAt = FAR): void {
+  h.claude.readLimits = async ({ name }) => {
+    const { fiveHour = 5, sonnetUntil } = says[name] ?? {};
+    return { fiveHour: { usedPct: fiveHour, resetsAt }, weekly: { usedPct: 5, resetsAt: FAR }, ...(sonnetUntil ? { models: { sonnet: { usedPct: 100, resetsAt: sonnetUntil } } } : {}) };
+  };
+}
+
+it.each([['with a reset time', FAR], ['without one', null]])('while it waits, and no account has room by what is known: what the user writes is tried, once, and nothing again before they write or a reading comes (refused %s)', async (_how, resetsAt) => {
+  await h.close();
+  await start({ limitRetryMs: 100 });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order');
+  h.claude.silent = true;
+  looked.open();
+  reads({ Work: { fiveHour: 100 }, Personal: { fiveHour: 100 } });
+  await Promise.all([read('Work'), read('Personal')]);
+  expect(await failure(send('A', 'one'))).toMatch(/^No allowed account has limit left/);
+  h.scripts.set('A', (_p, ctx) => ('Work' in full ? (ctx.emit({ type: 'account_limit', resetsAt }), '') : 'done'));
+  for (const [i, text] of ['two', 'three'].entries()) {
+    await send('A', text);
+    await h.waitFor(() => prompts('A').length === i + 1 && h.chat('A').state === 'account_limit', 'the try, refused');
+    await wait(600); // six times as long as the app waits between its own tries
+    expect(prompts('A')).toHaveLength(i + 1);
+  }
+  full = {}; // it answers again, and no reading says so
+  for (const [i, text] of ['four', 'five'].entries()) {
+    await send('A', text);
+    await h.waitFor(() => done('A') === i + 1, 'its turn');
+    await wait();
+  }
+  expect(await tell('Other', 'A', 'some news')).toMatch(/is at its limit|No allowed account/); // only the user's word is a try
+  await wait(300);
+  expect([at('A'), prompts('A').length]).toEqual(['Work', 4]);
+  expect((await transcript('A')).filter((i) => i.type === 'note' && /^Work reads as full until .* may use paid extra usage/.test(i.text))).toHaveLength(1);
+});
+
+it('a try that worked counts for that limit only: at the next one the user first hears that there is no room', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order');
+  looked.open();
+  full = {};
+  limited('A');
+  const both = async (fiveHour: number, resetsAt: string) => {
+    reads({ Work: { fiveHour }, Personal: { fiveHour } }, resetsAt);
+    await Promise.all([read('Work'), read('Personal')]);
+  };
+  const goesIn = async (text: string, n: number) => {
+    await send('A', text);
+    await h.waitFor(() => done('A') === n, 'its turn');
+    await wait();
+  };
+  await both(100, soon(HOUR));
+  await failure(send('A', 'one'));
+  await goesIn('two', 1);
+  shift = 2 * HOUR; // that limit is over
+  await both(5, soon(4 * HOUR));
+  await goesIn('three', 2);
+  shift = 3 * HOUR;
+  await both(100, soon(4 * HOUR));
+  expect(await failure(send('A', 'four'))).toMatch(/^No allowed account has limit left/);
+  await wait();
+  expect(done('A')).toBe(2);
+});
+
+it('does not go to an account where its own model is full: not with a cut turn, which waits for the first one with room for it, and not as a new chat', async () => {
+  await h.close();
+  await start({ accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
+  await h.setup({ A: 'Work', B: 'Work' });
+  const [hour, days] = [soon(HOUR), soon(72 * HOUR)];
+  reads({ Personal: { sonnetUntil: days } });
+  await Promise.all(['Work', 'Personal', 'Third'].map(read));
+  full = { Work: hour };
+  for (const name of ['A', 'B']) limited(name);
+  await rule('order', ['Personal']);
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect([at('A'), h.chat('A').limitResetsAt]).toEqual(['Work', hour]);
+  await rule('order', ['Personal', 'Third']);
+  await send('B', 'the job');
+  await h.waitFor(() => done('B'), 'it goes on');
+  expect([at('B'), told().filter((t) => t.startsWith('B moved to ')).length]).toEqual(['Third', 1]);
+  const rules = h.engine.snapshot().rules.find((r) => r.scope.level === 'app')!;
+  await h.cmd({ type: 'set_rules', rules: { ...rules, defaults: { ...rules.defaults, accountId: h.account('Work').id } } });
+  h.engine.toolOpenChat(id('A'), { name: 'New', purpose: 'helps', reason: 'test' });
+  expect(at('New')).toBe('Third');
+  h.engine.toolOpenChat(id('A'), { name: 'Named', purpose: 'helps', reason: 'test', model: 'haiku' });
+  expect(at('Named')).toBe('Personal'); // only Sonnet is full there
+});
+
+it('names the reset of another account as that, not as the reset of its own', async () => {
+  looked.open();
+  const [work, personal] = [soon(117 * HOUR), soon(25 * HOUR)];
+  reads({ Work: { sonnetUntil: work }, Personal: { sonnetUntil: personal } });
+  await Promise.all(['Work', 'Personal'].map(read));
+  const when = new Date(personal).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  expect(await failure(send('A', 'the job'))).toBe(`No allowed account has room for Sonnet (earliest reset ${when}). Switch to another model on Work to continue.`);
+  expect(await tell('Other', 'A', 'some news')).toContain(`A's model (Sonnet) on Work is at its limit; the first account that it may use has room again at ${personal}`);
+});
+
+it.each(['its model, and the account is full by now', 'the 5 hours, and the week is full too'])('without the rules: a reset gives no word that it can work again while something else there is still full (%s)', async (which) => {
+  await rule('off');
+  const [reset, later] = [soon(500), soon(HOUR)];
+  h.scripts.set('A', (_p, ctx) => {
+    ctx.emit({ type: 'works' });
+    if (which.startsWith('its model')) ctx.emit({ type: 'account_limit', resetsAt: reset, model: 'sonnet' });
+    else {
+      ctx.emit({ type: 'limits', fiveHour: { usedPct: 100, resetsAt: reset }, weekly: { usedPct: 100, resetsAt: later } });
+      ctx.emit({ type: 'account_limit', resetsAt: reset });
+    }
+    return '';
+  });
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  if (which.startsWith('its model')) h.proc('B').emit({ type: 'account_limit', resetsAt: later });
+  await wait(1_800);
+  expect(h.chat('A')).toMatchObject({ state: 'account_limit', limitResetsAt: later, limitModel: null });
+  expect(told().filter((t) => t.includes('can work again'))).toEqual([]);
+});
+
+it('while it waits: a clock that is set back does not leave it at its limit after the reset', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work' });
+  await rule('off');
+  full = { Work: soon(200) };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  shift = -1_200;
+  await h.waitFor(() => told().some((t) => t.startsWith('Work can work again')), 'the word');
+  expect(h.chat('A').state).not.toBe('account_limit');
+});
+
+it('while chats work on an account, the limits of its models are read as often as else, and count as old until then', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work', Busy: 'Personal' });
+  const says = (sonnet: number) => (h.claude.readLimits = async () => ({ fiveHour: { usedPct: 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR }, models: { sonnet: { usedPct: sonnet, resetsAt: FAR } } }));
+  const sonnet = () => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Personal').id)!.models!.sonnet!.usedPct;
+  const turn = () => h.proc('Busy').emit({ type: 'limits', fiveHour: { usedPct: 6, resetsAt: FAR }, weekly: { usedPct: 6, resetsAt: FAR } });
+  says(10);
+  await read('Personal');
+  shift = 120_000;
+  turn();
+  await wait();
+  expect(sonnet()).toBe(10); // not yet
+  says(100);
+  await rule('order');
+  h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: FAR, model: 'sonnet' }), ''));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect([at('A'), prompts('A').length]).toEqual(['Work', 1]); // it asked Personal before it moved there
+  says(20);
+  shift += 5 * 60_000;
+  turn();
+  await h.waitFor(() => sonnet() === 20, 'the reading that is due');
+});

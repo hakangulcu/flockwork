@@ -763,6 +763,10 @@ describe('gemini adapter', () => {
     expect(run?.cwd).not.toBe(process.cwd());
     expect(ok.records().some((r) => r.kind === 'request' && r.method === 'session/new')).toBe(false);
 
+    // A little that is left is not a full account.
+    const last = { status: 'SUCCESS', command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.004 }, { id: 'gemini-weekly', remaining_fraction: 0 }] }] } } };
+    expect(await setup({ usage: last }).adapter.readLimits!(account('gemini'))).toMatchObject({ fiveHour: { usedPct: 99 }, weekly: { usedPct: 100 } });
+
     // Failed, signed-out, non-SUCCESS, slow, aborted, or missing CLI -> null (keeps last reading).
     expect(await setup({ usageFail: 'You are not signed in.' }).adapter.readLimits!(account('gemini'))).toBeNull();
     expect(await setup({ usage: { status: 'ERROR', response: 'boom' } }).adapter.readLimits!(account('gemini'))).toBeNull();

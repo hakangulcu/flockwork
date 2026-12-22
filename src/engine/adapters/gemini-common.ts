@@ -15,6 +15,12 @@ import { chatEnv, dropClaudeCodeVars, expandHome, realPath } from './common.js';
 
 type Json = Record<string, any>;
 
+// How much of a limit is used, in whole percent. 100 means that it is full, so never while anything is left.
+export function usedPct(leftFraction: number): number {
+  const used = Math.min(100, Math.max(0, Math.round((1 - leftFraction) * 100)));
+  return leftFraction > 0 ? Math.min(99, used) : used;
+}
+
 // Folders under ~/.gemini that hold hooks: always symlinked into secondary accounts when present, whatever the user ticked.
 export const GEMINI_HOOK_DIRS = ['config/hooks', 'antigravity-cli/hooks'] as const;
 
