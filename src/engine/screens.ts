@@ -79,6 +79,11 @@ export class Screens {
     if (this.views.get(chatId)?.delete(viewer)) this.fit(chatId);
   }
 
+  // Does somebody look at it, in a window or a terminal?
+  isOpen(chatId: Id): boolean {
+    return this.viewsOf(chatId).length > 0;
+  }
+
   left(viewer: Viewer): void {
     for (const chatId of this.views.keys()) this.close(chatId, viewer);
   }

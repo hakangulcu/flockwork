@@ -492,6 +492,15 @@ export class Store {
     return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }
 
+  // Did the chat, or an agent of its, ever call one of these tools?
+  calledTool(chatId: Id, names: readonly string[]): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = 'tool_call' AND json_extract(item, '$.name') IN (${names.map(() => '?').join(', ')}) LIMIT 1`,
+      )
+      .get(chatId, ...names);
+  }
+
   // Does the chat's transcript have this message?
   showsMessage(chatId: Id, messageId: Id): boolean {
     return !!this.db

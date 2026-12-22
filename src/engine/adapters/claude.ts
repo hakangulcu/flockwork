@@ -471,6 +471,7 @@ export class ClaudeChat implements ChatProcess {
   private readonly permissions = new Map<string, unknown>(); // request id -> tool input
   // By task id. foreground: the call that started it has no result until it ends. An end is told whatever was told before.
   private readonly subagentTasks = new Map<string, { callId: string; foreground: boolean; parent: string | null; working: boolean }>();
+  private readonly tasks = new Set<string>(); // the other ones: commands and the like that run behind the turn
   private readonly wokenBy = new Map<string, string>(); // a later call that woke an agent -> the call that started it
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private commands: SlashCommand[] = [];
@@ -592,6 +593,12 @@ export class ClaudeChat implements ChatProcess {
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     if (this.chatOptions.forbidAuto && mode === 'auto') throw new Error('Local accounts do not support Auto mode.');
     await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
+  }
+
+  // It does not say which prompts it has planned for later.
+  canSleep({ scheduled }: { scheduled(): boolean }): boolean {
+    const works = this.turnOpen || this.ownTurn || this.state !== 'idle' || [...this.subagentTasks.values()].some((t) => t.working);
+    return !works && !this.tasks.size && !this.permissions.size && !this.controls.size && !scheduled();
   }
 
   async interrupt(): Promise<string[]> {
@@ -829,9 +836,16 @@ export class ClaudeChat implements ChatProcess {
       const list = names.map((name) => known.get(name) ?? { name, description: '', hint: '' });
       return this.setCommands(list.filter((c, i) => list.findIndex((x) => x.name === c.name) === i));
     }
+    if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
+      this.tasks.clear(); // it names all that run now
+      for (const t of m.tasks) this.tasks.add(String(t?.task_id));
+      return;
+    }
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);
     const task = this.subagentTasks.get(m.task_id);
+    if (!isSubagent && !task && (m.subtype === 'task_started' ? m.is_backgrounded !== false : m.subtype === 'task_updated' && m.patch?.is_backgrounded)) this.tasks.add(String(m.task_id));
+    if (m.subtype === 'task_notification') this.tasks.delete(String(m.task_id));
     if (m.subtype === 'task_started' && isSubagent) {
       if (task && task.callId !== callId) this.wokenBy.set(callId, task.callId);
       const now = { callId: task?.callId ?? callId, foreground: m.is_backgrounded === false, parent: m.parent_task_id == null ? null : String(m.parent_task_id), working: true };

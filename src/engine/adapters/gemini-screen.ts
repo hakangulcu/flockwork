@@ -170,6 +170,10 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     return this.takesKeys && !this.turnOpen && !this.works() && !this.asks() && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
   }
 
+  canSleep({ scheduled }: { scheduled(): boolean }): boolean {
+    return this.canRestart() && !this.agents.busy && this.known.agent_state === 'idle' && !scheduled();
+  }
+
   async interrupt(): Promise<string[]> {
     this.interrupting = true;
     this.confirmed();
