@@ -77,7 +77,7 @@ function saidIn(model: Model, view: string): Exchange[] {
 export function LastSaid({ model, view }: { model: Model; view: string }) {
   const all = saidIn(model, view);
   const e = all[0];
-  if (!e) return <span>No messages yet</span>;
+  if (!e) return <span>{view === 'all' ? 'No messages between projects yet' : 'No messages yet'}</span>;
   const m = (e.ask ?? e.answer)!;
   const name = (id: Side) => (id === 'user' ? 'you' : id === 'app' ? 'the app' : (model.named(id)?.name ?? 'a closed chat'));
   const who = name(senderOf(m));
@@ -133,7 +133,7 @@ export function Log(props: {
         ))}
         {!list.length && (
           <p className="note">
-            {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
+            {hidden > 0 ? 'None of the newest messages is from here.' : view === 'all' ? 'No messages between projects yet. Those inside a project are in its own list.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
           </p>
         )}
         {(all.length > n || hidden > 0) && (
