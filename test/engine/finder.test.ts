@@ -862,6 +862,20 @@ it('takes a session that two accounts have a file of for the account whose file 
   expect(chats()).toMatchObject([{ accountId: h.account('Claude Work').id }]);
 });
 
+it('takes a session for the account whose record says that it runs, when two accounts share the folder of files', async () => {
+  fs.rmSync(path.join(home, '.claude-personal/sessions'));
+  fs.mkdirSync(path.join(home, '.claude-personal/sessions'));
+  fs.mkdirSync(path.join(home, '.claude/projects'));
+  fs.symlinkSync(path.join(home, '.claude/projects'), path.join(home, '.claude-personal/projects'));
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  const { pid } = await open('s-1', dir);
+  fs.renameSync(path.join(home, `.claude/sessions/${pid}.json`), path.join(home, `.claude-personal/sessions/${pid}.json`));
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  expect(h.chat('Fix the login').accountId).toBe(h.account('Claude Personal').id);
+});
+
 it('never drops what the app did in a found chat while it ran as an older version, nor messages with a chat of the user', async () => {
   const [mine, other] = [repo('code/mine'), repo('code/other')];
   for (const [sid, dir, title] of [['s-1', mine, 'Worked in'], ['s-2', other, 'Worked in too'], ['s-3', mine, 'Told'], ['s-4', mine, 'Only seen']] as const) session(sid, dir, title);

@@ -66,7 +66,7 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
     open.push({
       pid: r.pid,
       sessionId: r.sessionId,
-      accountId: ownerOf(accounts, home, r.sessionId, cwd, p),
+      accountId: ownerOf(accounts, home, r.sessionId, cwd, p, path.dirname(r.file)),
       cwd,
       name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
       where: p.tty || entry === 'cli' ? 'terminal' : entry === 'claude-desktop' ? 'claude_app' : 'other_app',
@@ -79,16 +79,18 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
 
 // Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
 // file. The process writes to its own, so the last line says it, once it has written one.
-function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {
+function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process, records: string): string | null {
   const key = `${p.pid} ${p.startedAt} ${sessionId}`;
   const known = owners.get(key);
   if (known && accounts.some((a) => a.id === known.accountId) && fs.existsSync(known.file)) return known.accountId;
   const everywhere = !(Date.now() - (searched.get(sessionId) ?? 0) < SEARCH_MS);
-  const files = new Map<string, { accountId: string; file: string }>(); // accounts may share the folder too
+  // Accounts may share the folder of files too. Then the folder of its record says whose it is, unless they share that as well.
+  const recorded = accounts.filter((a) => realPath(path.join(claudeConfigRoot(a, home), 'sessions')) === realPath(records));
+  const files = new Map<string, { accountId: string; file: string }>();
   for (const a of accounts) {
     const root = claudeConfigRoot(a, home);
     const file = everywhere ? findTranscript(root, sessionId, cwd)?.file : path.join(root, 'projects', encodeClaudeFolder(cwd), `${sessionId}.jsonl`);
-    if (file && fs.existsSync(file) && !files.has(realPath(file))) files.set(realPath(file), { accountId: a.id, file });
+    if (file && fs.existsSync(file) && (!files.has(realPath(file)) || (recorded.length === 1 && recorded[0] === a))) files.set(realPath(file), { accountId: a.id, file });
   }
   let [owner] = files.values();
   if (files.size > 1) {
@@ -315,18 +317,18 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     }
 
     let cwd: string | null = null;
-    let entrypoint: string | null = null;
-    let firstMessage: string | null = null;
     // A session can go on in another folder (/cd, a worktree). Its file goes there too, and its first lines name the old one.
     const isPlace = (c: unknown): c is string => typeof c === 'string' && encodeClaudeFolder(c) === path.basename(path.dirname(file));
     let place: string | null = null;
+    let entrypoint: string | null = null;
+    let firstMessage: string | null = null;
     for (const line of headLines) {
       const m = parse(line);
       if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
+      if (isPlace(m.cwd)) place = m.cwd;
       if (!entrypoint && typeof m.entrypoint === 'string') entrypoint = m.entrypoint;
       if (!firstMessage) firstMessage = userText(m);
-      if (isPlace(m.cwd)) place = m.cwd;
       if (cwd && entrypoint && firstMessage) break;
     }
 
@@ -338,9 +340,9 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
       if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && !line.includes('"type":"relocated"') && cwd) continue;
       const m = parse(line);
       if (!m || m.isSidechain) continue;
+      for (const c of [m.cwd, m.relocatedCwd]) if (isPlace(c)) place = c;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (m.type === 'custom-title' && m.customTitle) customTitle = String(m.customTitle);
-      for (const c of [m.cwd, m.relocatedCwd]) if (isPlace(c)) place = c;
       else if (m.type === 'ai-title' && m.aiTitle) aiTitle = String(m.aiTitle);
       else if (m.type === 'assistant' && typeof m.message?.model === 'string' && m.message.model !== '<synthetic>') {
         model = m.message.model;
@@ -662,8 +664,6 @@ export function parseClaudeLines(
   };
 }
 
-// Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
-export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
 const LINE_WITHIN = 64 * 1024 * 1024;
 
 // The last 2 MB of a file, not from before `from`, and where the last whole line in them ends. More when they are all of one
@@ -679,6 +679,8 @@ export async function readTail(handle: fs.promises.FileHandle, from: number, siz
   }
 }
 
+// Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
+export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
   if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..' || sessionId.startsWith('agent-')) return null;
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
   const file = await findSessionFile(path.join(root, 'projects'), sessionId);
