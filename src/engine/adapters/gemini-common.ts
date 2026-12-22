@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { claudeFamily } from '../../shared/models.js';
 import type { Account } from '../../shared/protocol.js';
 import { gitCommand } from '../git-command.js';
 import { chatEnv, dropClaudeCodeVars, expandHome, pastProxy, realPath } from './common.js';
@@ -19,6 +20,13 @@ type Json = Record<string, any>;
 export function usedPct(leftFraction: number): number {
   const used = Math.min(100, Math.max(0, Math.round((1 - leftFraction) * 100)));
   return leftFraction > 0 ? Math.min(99, used) : used;
+}
+
+// agy has one limit for all Gemini models, which is the account's, and one for "Claude and GPT models". What the app calls that
+// one when a chat on this model hits it: the Claude family or the model itself. Null: the account's.
+export function ownLimitOf(model: string): string | null {
+  const name = model.trim().toLowerCase().replace(/\s*\(.*\)$/, '').replace(/\s+/g, '-');
+  return /^(claude|gpt)\b/.test(name) ? (claudeFamily(name) ?? name) : null;
 }
 
 // Folders under ~/.gemini that hold hooks: always symlinked into secondary accounts when present, whatever the user ticked.

@@ -17,7 +17,9 @@ import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
 import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
-const RUNS_CLI = /\b(agy|claude)\b/;
+// Also a script or an alias that has the name in it (~/agy-gemini/ask.py, claude-work), but not a folder of the CLI:
+// ~/.claude, or ~/.claude/projects/-Users-me-shop--claude-worktrees.
+const RUNS_CLI = /(?<![.\w-])(agy|claude)\b(?!-\d)/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const RUNS_PROMPT = /\b(agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;

@@ -282,6 +282,55 @@ describe('gemini adapter', () => {
     ]);
   });
 
+  it('a switch to Auto that agy refuses leaves the chat asking first', async () => {
+    const { start, records } = setup({ refuses: 'auto', turns: [[{ permission: { toolCallId: 'c1', title: 'Run rm', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf x' } } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    await expect(chat.setPermissionMode('auto')).rejects.toThrow('auto is turned off');
+    chat.prompt('clean');
+    await waitFor((e) => e.type === 'turn_end' || (e.type === 'item' && e.item.type === 'permission_request'));
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    chat.answerPermission(askedId(events), false);
+  });
+
+  it('Ask first chosen while a switch to Auto is on its way counts at once, and is the last that agy hears', async () => {
+    const ask = (toolCallId: string) => ({ permission: { toolCallId, title: 'Run rm', name: 'run_command', kind: 'execute', rawInput: {} } });
+    const { start, records, requests } = setup({ slowTo: 'auto', turns: [[ask('c1'), ask('c2')]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    const asked = (n: number) => waitFor(() => events.filter((e) => e.type === 'item' && e.item.type === 'permission_request').length === n);
+    chat.prompt('clean');
+    await asked(1);
+    await Promise.all([chat.setPermissionMode('auto'), chat.setPermissionMode('manual')]);
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    chat.answerPermission(askedId(events), false);
+    await asked(2); // not allowed by itself
+    expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).toEqual(['auto', 'default']);
+  });
+
+  it('Auto chosen while it asks allows what is asked, and says that this closes it', async () => {
+    const { start, records } = setup({ turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    await chat.setPermissionMode('auto');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(records().filter((r) => r.kind === 'answer')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'request_closed')).toEqual([{ type: 'request_closed', requestId: askedId(events), allow: true }]);
+  });
+
+  it('Auto that agy refuses allows nothing', async () => {
+    const configOptions = [{ id: 'mode', name: 'Mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }];
+    const { start, records } = setup({ configOptions, turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { waitFor } = recorder(chat);
+    await expect(chat.setPermissionMode('auto')).rejects.toThrow('does not offer');
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+  });
+
   it("reads the Gemini quotas from agy's /usage output as the account's limits", async () => {
     // agy 1.6.0's /usage answer, as tester E saw it.
     const usage =
@@ -419,6 +468,7 @@ describe('gemini adapter', () => {
       ['s3', true, undefined],
     ]);
     expect(resultOf({ callId: 's4', name: 'run_command', args: {} }, { content: 'no such file', exit_code: 2 })).toMatchObject({ ok: false, exitCode: 2 }); // on its own screen
+    expect(resultOf({ callId: 's5', name: 'view_file', args: {} }, { status: 'INVALID', content: 'no such tool' })).toMatchObject({ ok: false, text: 'no such tool' });
   });
 
   it('a subagent that rested and is written to again ends again, also when it says no word to its parent', async () => {
@@ -580,6 +630,25 @@ describe('gemini adapter', () => {
     expect(states.slice(0, 4)).toEqual(['working', 'needs_permission', 'working', 'idle']);
   });
 
+  it('says why agy ended a turn before its work was done, and keeps what it wrote', async () => {
+    const { start } = setup({
+      turns: [
+        [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'The first of three faults is' } } }, { respond: { stopReason: 'max_tokens' } }],
+        [{ respond: { stopReason: 'refusal' } }],
+        [{ respond: { stopReason: 'a new reason' } }],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const ends = () => events.flatMap((e) => (e.type === 'turn_end' ? [[e.resultText, e.error]] : []));
+    for (const n of [1, 2, 3]) {
+      chat.prompt('go');
+      await waitFor(() => ends().length === n);
+    }
+    expect(ends()).toEqual([['The first of three faults is', expect.stringContaining('is cut')], ['', expect.stringContaining('agy refused')], ['', undefined]]);
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []))).toEqual(ends().slice(0, 2).map(([, why]) => why));
+  });
+
   it('reports an account limit before the turn ends', async () => {
     const done = { update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'the answer' } };
     const { start } = setup({ turns: [[done, { fail: 'Resource exhausted: quota for Gemini models reached' }]] });
@@ -589,6 +658,20 @@ describe('gemini adapter', () => {
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
     expect(works()).toBe(0); // the model has not read the prompt
+  });
+
+  it("a limit of agy's Claude and GPT models is not the account's", async () => {
+    const model = select('model', 'claude-opus-5', ['gemini-4-neon', 'claude-opus-5', 'gpt-oss-120b']);
+    const { start } = setup({ configOptions: [model, ...CONFIG.slice(1)], turns: Array(3).fill([{ fail: 'RESOURCE_EXHAUSTED (code 429)' }]) });
+    const chat = await start({ model: 'claude-opus-5' });
+    const { events, waitFor } = recorder(chat);
+    const full = () => events.flatMap((e) => (e.type === 'account_limit' ? [e.model ?? null] : []));
+    for (const [n, id] of ['claude-opus-5', 'gpt-oss-120b', 'gemini-4-neon'].entries()) {
+      await chat.setModel(id);
+      chat.prompt('Hi');
+      await waitFor(() => events.filter((e) => e.type === 'turn_end').length === n + 1);
+    }
+    expect(full()).toEqual(['opus', 'gpt-oss-120b', null]);
   });
 
   it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {
@@ -619,6 +702,12 @@ describe('gemini adapter', () => {
     expect(await offline.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: null, models: [], cliVersion: '1.6.0' });
     const signedOut = setup({ modelsFail: 'You are not signed in. Run agy to sign in.' });
     expect(await signedOut.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: false });
+  });
+
+  it('does not start a chat on a screen whose model agy no longer lists: it would run on another one without a word', async () => {
+    const { start, records } = setup({});
+    await expect(start({ model: 'gemini-3-gone', screen: { cols: 80, rows: 24 } })).rejects.toThrow('agy does not offer model "gemini-3-gone" (it offers: gemini-4-neon,');
+    expect(records().filter((r) => r.kind === 'start').map((r) => r.args)).toEqual([['models']]);
   });
 
   it('probes and lists without creating a session, in an empty folder', async () => {

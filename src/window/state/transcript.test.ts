@@ -71,6 +71,15 @@ describe('the lines of a chat that the window holds', () => {
     expect(askedOf(on.events, on.past)).toBe(2);
   });
 
+  it('keep what an agent that works on asked in a turn that is over, until it is closed', () => {
+    const asks = (seq: number, requestId: string) => ev(seq, { type: 'permission_request', requestId, tool: 'Bash', input: {} });
+    const end = ev(4, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, open: ['open'] });
+    const all: Lines = { events: [user(1), asks(2, 'over'), asks(3, 'open'), end, user(5), ...run(6, 200)] };
+    expect(seqs(shortened(all).past!.lead)).toEqual([3, 4, 5]);
+    all.events[9] = ev(10, { type: 'permission_closed', requestId: 'open' });
+    expect(seqs(shortened(all).past!.lead)).toEqual([3, 4, 5, 10]);
+  });
+
   it('go on with what an agent did, unless some between are missing', () => {
     const read = { events: [ev(30), ev(40)], lead: [ev(10)], through: 50 };
     expect(seqs(withSince(read, run(45, 53))!)).toEqual([10, 30, 40, 51, 52, 53]);

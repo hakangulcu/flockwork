@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
 import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
+import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
 
 export interface TaskBranch {
   repoPath: string;
@@ -274,7 +275,7 @@ export async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Pr
   return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };
 }
 
-// Where the branch stands. Reads only, and asks no remote.
+// Where the branch stands. Reads only, and asks no remote but that of a submodule whose commit nothing here says is pushed.
 export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const repo = t.repoPath;
   const { remote, base, baseRef } = await baseOf(t);
@@ -284,7 +285,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const own = all.find((w) => w.path === real(t.worktreePath));
   if (!own || !existsSync(own.path)) return blocked(`git does not know the worktree at ${t.worktreePath}`, [], `If the repository was moved, run \`git worktree repair ${t.worktreePath}\` in it.`);
   const at = (state.at = { head: own.head, base: await commitOf(repo, baseRef) });
-  if (!at.base) return blocked(`there is no branch ${base}`, [], remote ? `Push ${t.baseBranch} to ${remote} first.` : 'Bring it back first.');
+  if (!at.base) return blocked(`there is no branch ${base}`, [], remote ? `If it was merged and deleted there, push this branch yourself: \`git push ${remote} ${t.branch}\` in ${own.path}. If it was never there, push ${t.baseBranch} to ${remote} first.` : 'Bring it back first.');
   const { head } = at;
   const checkout = remote ? undefined : all.find((w) => w.branch === t.baseBranch);
   if (checkout && !existsSync(checkout.path)) return blocked(`${base} is checked out in a folder that is gone: ${checkout.path}`, [], `Bring the folder back, or run \`git worktree prune\` in ${repo}.`);
@@ -316,6 +317,21 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   if (typeof files === 'string') return blocked(`git could not read the worktree: ${files}`, [], `Run \`git status\` in ${own.path} to see why.`);
   const unsaved = [...files.changed, ...files.hidden];
   if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit');
+  if (code && code !== own && nested.includes(code.path) && existsSync(code.path)) {
+    // The newest work is there, and is no part of the branch yet.
+    const newest = await unsavedFiles(code.path, nested.filter((p) => p !== code.path), {}, GIT_LIMITS.write);
+    if (typeof newest === 'string') return blocked(`git could not read the worktree at ${code.path}: ${newest}`, [], `Run \`git status\` in ${code.path} to see why.`);
+    const open = [...newest.changed, ...newest.hidden];
+    if (open.length) return blocked(`the worktree at ${code.path} has uncommitted changes`, open, `They have to be committed on ${t.branch} first.`, 'commit');
+  }
+  const stuck = files.submodules ? (await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path)).filter((s) => s.sure) : [];
+  if (stuck.length) {
+    return blocked(
+      'the task points at submodule commits that only its worktree has',
+      stuck.map((s) => `${s.file}: ${s.commit.slice(0, 7)}`),
+      `Push them first, from ${some(stuck.map((s) => s.dir)).join(', ')}: nobody else could check this work out.${remote ? '' : ` Or fetch them into your own copy in ${all[0]!.path}.`}`,
+    );
+  }
 
   if (await hasLanded(repo, at)) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
   const merged = state.behind ? await foresee(repo, at.base, head, GIT_LIMITS.write) : null;
@@ -334,6 +350,39 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     if (way.length) return blocked(`files in your checkout of ${base} are in the way`, way, `Commit or move them in ${checkout.path}. Nothing was changed.`);
   }
   return state;
+}
+
+interface StuckSubmodule {
+  file: string;
+  commit: string;
+  dir: string;
+  sure: boolean; // its remote answered, and does not have it
+}
+
+// The submodule commits that the branch brings and that seem to be nowhere but in the task's worktrees. `users`: the user's
+// own folder, whose copy of the submodule is enough when nothing is pushed.
+async function stuckSubmodules(repo: string, worktrees: string[], at: MergeCommits, users: string | null): Promise<StuckSubmodule[]> {
+  const fork = (await git(repo, ['merge-base', at.base, at.head])).out;
+  if (!fork) return [];
+  const stuck: StuckSubmodule[] = [];
+  for (const { file, to } of await changes(repo, ['diff-tree', '-r', '--ignore-submodules=none', fork, at.head], GIT_LIMITS.write)) {
+    if (!to?.startsWith('160000 ')) continue;
+    const commit = to.slice(7);
+    if (users && (await hasSubmoduleCommit(users, file, commit))) continue;
+    const only = await onlyCopy(worktrees, file, commit);
+    if (only) stuck.push({ file, commit, ...only });
+  }
+  return stuck;
+}
+
+// The ones that keep nothing back, as the app could not find out: said when the work goes on its way.
+export async function unsureSubmodules(t: TaskBranch, at: MergeCommits): Promise<string | null> {
+  const all = await listWorktrees(t.repoPath);
+  const own = real(t.worktreePath);
+  const { remote } = await baseOf(t);
+  const unsure = (await stuckSubmodules(t.repoPath, [own, ...all.map((w) => w.path).filter((p) => p !== own && inside(p, own))], at, remote ? null : all[0]!.path)).filter((s) => !s.sure);
+  if (!unsure.length) return null;
+  return `The app could not find out whether these submodule commits are on their remote: ${unsure.map((s) => `${s.file} at ${s.commit.slice(0, 7)} (${s.dir})`).join(', ')}. If not, push them from there: nobody else can check this work out without them.`;
 }
 
 const SHOWN_COMMITS = 5;
@@ -483,7 +532,7 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   const not = await notMoved(repo, baseRef, at.base);
   for (const [ref, commit] of await heads(repo)) {
     if (commit !== target || branches.get(ref) === target) continue;
-    if (!/^(merge |$)/.test((await git(repo, ['log', '-g', '-1', '--format=%gs', ref])).out)) continue; // somebody else made it there
+    if (!/^(merge |$)/.test((await git(repo, ['log', '-g', '-1', '--no-show-signature', '--format=%gs', ref])).out)) continue; // somebody else made it there
     throw new Error(`${ref.slice(11)} moved to the merge instead of ${t.baseBranch}: it was checked out in ${dir} while git worked. Before that it was at ${branches.get(ref) ?? at.base}. ${not}.`);
   }
   const { is } = await compare(dir, at.base, list, write);

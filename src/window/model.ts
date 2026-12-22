@@ -199,6 +199,19 @@ export function inputText(tool: string, input: unknown): string {
   return fileOf(tool, input) ?? allOf(input);
 }
 
+// What else a request asks for that its command or its change does not show, in words where the app knows it.
+export function asksToo(tool: string, input: unknown): string[] {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (tool === 'Bash') {
+    const more = Object.entries(i).filter(([k]) => !BASH_SHOWN.has(k) && k !== 'dangerouslyDisableSandbox');
+    return [...(i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : []), ...(typeof i.command === 'string' ? more.map(([k, v]) => `${k}: ${allOf(v)}`) : [])];
+  }
+  const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
+  return FILE_TOOLS.has(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
+}
+// Its command, and what changes nothing about what that does.
+const BASH_SHOWN = new Set(['command', 'description', 'timeout', 'run_in_background']);
+
 export function allOf(input: unknown): string {
   try {
     return JSON.stringify(input);
@@ -860,7 +873,7 @@ export class Model {
     if (hit) return hit;
     const events = this.linesOf(c.id);
     const items = events.map((e) => e.item);
-    // Permission requests of the current turn minus the ones answered in it. Only a chat in
+    // Permission requests of the current turn, and of agents from before it, minus the ones answered. Only a chat in
     // needs_permission has any: the engine keeps that state until the last one is answered,
     // and a chat that went idle without a turn_end (an engine restart) has none left.
     let open: Pending[] = [];
@@ -868,14 +881,15 @@ export class Model {
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
-      if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      if (it.type === 'permission_request') open = [...open.filter((p) => p.requestId !== it.requestId), { requestId: it.requestId, tool: it.tool, input: it.input }];
       else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);
-      else if (it.type === 'turn_end' || it.type === 'user_text') {
-        open = open.filter((p) => OWN_REQUESTS.includes(p.tool)); // the app's own outlives the turn
-        // A question stays open through text the user sends meanwhile: the engine records its answer.
-        if (it.type === 'turn_end') asks = [];
+      else if (it.type === 'user_text') turnFrom = e.seq; // what is open stays so: the engine records its answer
+      else if (it.type === 'turn_end') {
+        const stays = (id: string) => !!it.open?.includes(id); // of an agent that works on
+        open = open.filter((p) => OWN_REQUESTS.includes(p.tool) || stays(p.requestId)); // the app's own outlives the turn too
+        asks = asks.filter((q) => stays(q.requestId));
         turnFrom = e.seq;
       }
     }
