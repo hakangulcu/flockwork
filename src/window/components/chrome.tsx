@@ -4,7 +4,8 @@ import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Account, Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { LOW_LEFT, Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { howMuch } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -67,23 +68,26 @@ export function Tree(props: {
       {row(c, d, parentRowId)}
       {model
         .kids(c.id)
-        .filter((k) => model.live(k) && k.taskId === c.taskId)
+        .filter((k) => together(k, c))
         .map((k) => leaf(k, d + 1, 'c:' + c.id))}
     </div>
   );
   const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
-  const lone = cs.filter((c) => !c.taskId);
   const [filter, setFilter] = useState('');
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const pool = needsOnly ? needChats : cs;
   const found = words.length ? pool.filter((c) => words.every((w) => c.name.toLowerCase().includes(w))) : null;
-  // A chat sits under its task, never under the shared chats, even when a shared chat manages it: a group's roots are
-  // its chats whose master is not in the same group.
-  const rootOf = (taskId: Id | null) => (c: Chat) => {
+  // The groups are those of the map (standsIn). A group's roots are its chats whose master is not in the same group.
+  const together = (a: Chat, b: Chat) => a.projectId === b.projectId && model.live(a) && model.live(b) && model.standsIn(a) === model.standsIn(b);
+  const isRoot = (c: Chat) => {
     const master = model.chat(c.parentId);
-    return c.taskId === taskId && (!master || master.taskId !== taskId);
+    return !master || !together(c, master);
   };
+  const outsideTasks = (projChats: Chat[]) =>
+    ([['shared', 'Shared chats'], ['terminals', 'In your terminals']] as const)
+      .map(([at, name]) => ({ name, chats: projChats.filter((c) => model.standsIn(c) === at) }))
+      .filter((g) => g.chats.length);
 
   const renderTask = (t: (typeof tasks)[number], projChats: Chat[], depth: number, parentRowId?: string, pickTask = () => props.onTask(t.id)) => {
     if (t.status === 'suggested') {
@@ -103,8 +107,8 @@ export function Tree(props: {
         </button>
       );
     }
-    const tChats = projChats.filter((c) => c.taskId === t.id);
-    const roots = projChats.filter(rootOf(t.id));
+    const tChats = projChats.filter((c) => model.standsIn(c) === t.id);
+    const roots = tChats.filter(isRoot);
     const isFolded = folded.has(t.id);
     const sum = taskSummary(model, tChats);
     const listId = `tree-task-${t.id}`;
@@ -283,7 +287,7 @@ export function Tree(props: {
             const l = live.filter((c) => c.projectId === p.id);
             const projOpen = openProjs.includes(p.id);
             const pTasks = model.tasks.filter((t) => t.projectId === p.id && (t.status === 'open' || t.status === 'suggested'));
-            const pLone = l.filter((c) => !c.taskId);
+            const outside = outsideTasks(l);
             const listId = `tree-proj-${p.id}`;
             return (
               <div key={p.id} style={{ display: 'contents' }}>
@@ -313,8 +317,13 @@ export function Tree(props: {
                 {projOpen && (
                   <div id={listId} style={{ display: 'contents' }}>
                     {pTasks.map((t) => renderTask(t, l, 1, 'p:' + p.id, () => props.onGoTask(p.id, t.id)))}
-                    {pLone.filter(rootOf(null)).map((c) => leaf(c, 1, 'p:' + p.id))}
-                    {!pTasks.length && !pLone.length && (
+                    {outside.map((g) => (
+                      <div key={g.name} style={{ display: 'contents' }}>
+                        <p className="note in">{g.name}</p>
+                        {g.chats.filter(isRoot).map((c) => leaf(c, 1, 'p:' + p.id))}
+                      </div>
+                    ))}
+                    {!pTasks.length && !outside.length && (
                       <p className="note in">
                         No open tasks or chats.
                       </p>
@@ -329,12 +338,12 @@ export function Tree(props: {
         <>
           {tasks.length > 0 && <h3>Tasks</h3>}
           {tasks.map((t) => renderTask(t, cs, 0))}
-          {lone.length > 0 && (
-            <>
-              <h3>Shared chats</h3>
-              {lone.filter(rootOf(null)).map((c) => leaf(c, 0))}
-            </>
-          )}
+          {outsideTasks(cs).map((g) => (
+            <div key={g.name} style={{ display: 'contents' }}>
+              <h3>{g.name}</h3>
+              {g.chats.filter(isRoot).map((c) => leaf(c, 0))}
+            </div>
+          ))}
           {done.length > 0 && (
             <>
               <h3>Done</h3>
@@ -428,11 +437,10 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
 }
 
-// The line at the bottom, on every page: how many chats work and how many need the user where the user looks (one project, or
-// all of them), which messages wait, and how much each account has left.
-export function StatusBar({ model, view, needs, status, engineNote, hidden, onNeeds, onSetup, children }: {
+// The line at the bottom, the same on every page: how many chats of all projects work and how many need the user, which
+// messages wait, and how much each account has left. What one project has is on its tab.
+export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, onSetup, children }: {
   model: Model;
-  view: string;
   needs: number;
   status: ConnectionStatus;
   engineNote: string;
@@ -441,7 +449,7 @@ export function StatusBar({ model, view, needs, status, engineNote, hidden, onNe
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const works = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && isWorking(c) && !model.needsYou(c)).length;
+  const works = model.chats.filter((c) => model.live(c) && isWorking(c) && !model.needsYou(c)).length;
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (
@@ -529,9 +537,9 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
       {least && (
-        <span className={least.left === 0 ? 'out' : least.left < LOW_LEFT ? 'low' : undefined}>
+        <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>
-          {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW_LEFT ? ' left' : ''}`}
+          {howMuch(least.left).says}
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}

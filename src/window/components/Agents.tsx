@@ -2,7 +2,7 @@
 // agent but the one that started it.
 import { useEffect, useMemo, useState } from 'react';
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { agentDot, agentState, agentTree, workFirst, workingAgents } from '../agents';
+import { agentDot, agentState, agentTree, startedBy, workFirst, workingAgents } from '../agents';
 import { countsText } from '../map/tray';
 import { firstSentence } from '../markdown';
 import type { Model } from '../model';
@@ -20,6 +20,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
   const { model, c } = props;
   const agents = c.agents ?? [];
   const works = workingAgents(c).length > 0;
+  const [only, setOnly] = useState<ChatAgent['state'] | null>(null); // one of the counts, pressed
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!works) return;
@@ -31,19 +32,50 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
   const found = useMemo(() => agentAnswers(events ?? []), [events]);
   const one = agents.find((a) => a.id === props.agentId);
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
+  const counts = ([['working', 'at work'], ['failed', 'failed'], ['done', 'done']] as const)
+    .map(([state, word]) => ({ state, word, of: agents.filter((a) => a.state === state) }))
+    .filter((x) => x.of.length);
+  const picked = counts.length > 1 ? counts.find((x) => x.state === only) : undefined; // its last one may have ended
+  const failed = agents.filter((a) => a.state === 'failed');
+  const line = (a: ChatAgent, depth?: number) => (
+    <button key={a.id} className={`two-lines ${a.state}`} style={{ '--d': Math.min(depth ?? 0, 3) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
+      <Sign is={agentDot(a)} title={agentState(a)} />
+      <b>{a.name}</b>
+      <small>
+        {/* Outside the tree nothing else says whose it is. */}
+        <span>{[depth === undefined && `Started by ${startedBy(c, a).name}`, a.step ?? ((a.state === 'done' && firstSentence(found.get(a.callId) ?? '')) || agentState(a))].filter(Boolean).join(', ').replace(/^./, (s) => s.toUpperCase())}</span>
+        <time>· {took(a)}</time>
+      </small>
+    </button>
+  );
   return (
     <div className="scroll agents">
-      {agents.length >= MANY && <p className="ag-sum">{[works && `${workingAgents(c).length} at work`, countsText(agents)].filter(Boolean).join(', ').replace(/^a/, 'A')}</p>}
-      {agentTree(workFirst(agents)).map(({ agent: a, depth }) => (
-        <button key={a.id} className={`two-lines ${a.state}`} style={{ '--d': Math.min(depth, 3) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
-          <Sign is={agentDot(a)} title={agentState(a)} />
-          <b>{a.name}</b>
-          <small>
-            <span>{a.step ?? ((a.state === 'done' && firstSentence(found.get(a.callId) ?? '')) || agentState(a).replace(/^./, (s) => s.toUpperCase()))}</span>
-            <time>· {took(a)}</time>
-          </small>
-        </button>
-      ))}
+      {agents.length >= MANY &&
+        (counts.length > 1 ? (
+          <div className="ag-sum" role="group" aria-label="Show only">
+            {counts.map(({ state, word, of }) => (
+              <Button key={state} small aria-pressed={picked?.state === state} title={picked?.state === state ? 'Show all agents' : 'Show only these'} onClick={() => setOnly(picked?.state === state ? null : state)}>
+                {of.length} {word}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <p className="ag-sum">{works ? `${agents.length} at work` : countsText(agents).replace(/^a/, 'A')}</p>
+        ))}
+      {picked ? (
+        picked.of.map((a) => line(a))
+      ) : (
+        <>
+          {failed.length > 0 && (
+            <>
+              <h3 className="ag-sum">Failed</h3>
+              {failed.map((a) => line(a))}
+              <h3 className="ag-sum">All agents</h3>
+            </>
+          )}
+          {agentTree(workFirst(agents)).map(({ agent, depth }) => line(agent, depth))}
+        </>
+      )}
     </div>
   );
 }

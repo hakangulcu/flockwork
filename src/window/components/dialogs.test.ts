@@ -30,6 +30,20 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   expect(title()).toBe('New chat');
 });
 
+it('New chat says beside its account how much is left, the tighter limit first', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const app = (new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  const html = (fiveHour: number, weekly: number, more = {}) => {
+    const limits = app.accounts.map(({ id: accountId }) => ({ accountId, fiveHour: { usedPct: fiveHour, resetsAt: at(60) }, weekly: { usedPct: weekly, resetsAt: at(120) }, updatedAt: at(-1), ...more }));
+    const model = new Model({ ...app, limits }, {}, new Set(), now);
+    return renderToStaticMarkup(createElement(NewChatDialog, { model, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
+  };
+  expect(html(38, 92)).toContain('<small><span class="low">week 8% left</span>, <span>5h 62%</span></small>');
+  expect(html(100, 40)).toMatch(/<small><span class="out">Full until [^<]+<\/span>, <span>week 60%<\/span><\/small>/);
+  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small><span class="out">Full until [^<]+<\/span>, <span>week 80%<\/span>, <span>5h 90%/); // refused, whatever the numbers say
+});
+
 it('Import shows project toggle and account pills, and DemoEngine imports multiple chats isolating failures', async () => {
   const demo = new DemoEngine(0);
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
