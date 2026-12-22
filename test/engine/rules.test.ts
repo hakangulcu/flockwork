@@ -507,7 +507,7 @@ describe('the chat that already knows', () => {
 });
 
 describe('rules for what the user opens', () => {
-  it('open_chat, send and continue_chat from the window keep the rules too', async () => {
+  it('open_chat, send, continue_chat and an import from the window keep the rules too, also when they change while the import reads', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Gem: 'Gemini' });
     await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['claude'] }) });
@@ -517,6 +517,18 @@ describe('rules for what the user opens', () => {
     await expect(h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hi' })).rejects.toThrow(why);
     h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: 'outside-1', cwd: h.repo, title: 'old chat', model: null, lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false, inAppChat: null }];
     await expect(h.cmd({ type: 'continue_chat', projectId, taskId: null, accountId: h.account('Gemini').id, sessionId: 'outside-1' })).rejects.toThrow(why);
+    const bring = () => h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: h.account('Gemini').id, sessionId: 'outside-1' }] });
+    const refused = { imported: [], failed: [{ sessionId: 'outside-1', error: why }] };
+    expect(await bring()).toMatchObject(refused);
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' } }) });
+    const reading = gate();
+    let reads = false;
+    h.gemini.onReadTranscript = async () => ((reads = true), await reading.promise, null);
+    const late = bring();
+    await h.waitFor(() => reads, 'the import reads');
+    await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, allowedProviders: ['claude'] }) });
+    reading.open();
+    expect(await late).toMatchObject(refused);
     expect(h.gemini.started.map((s) => s.name)).toEqual(['Gem']);
     expect(h.engine.snapshot().chats.map((c) => c.name)).toEqual(['Gem']);
   });
