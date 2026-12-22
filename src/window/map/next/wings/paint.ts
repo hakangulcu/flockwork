@@ -5,7 +5,7 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './edge';
+import { closed, closes, ends, farOut, isLoose, isSeen, seat, stands } from './edge';
 import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { over, type Box } from './beside';
@@ -49,7 +49,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const you = seat(m);
   const slid = !you || !!you.on || m.hisY !== null; // he is drawn at the edge, away from his place
   const loose = isLoose(m);
-  const sides = m.auto && isCut(m);
+  const sides = closes(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
   const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.

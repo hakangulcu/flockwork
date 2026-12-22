@@ -6,7 +6,7 @@
 import { ground } from '../hands/places';
 import { KEPT, along, boxAt, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
 import { wanted } from './camera';
-import { closes, isClear } from './edge';
+import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { calm, level, mix, one, wide, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
 import { elsewhere, half, inLine, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
@@ -455,9 +455,9 @@ export function lettering(m: Model): Lettering {
   known.came = reads !== known.reads;
   known.reads = reads;
   // By hand they are named as before: no words change because he moves the map.
-  const outs = !m.auto ? known.outs : new Set(closes(m) ? m.chats.filter((c) => c.inside < 0.5).map((c) => c.id) : []);
+  const outs = !rests(m) ? known.outs : new Set(closes(m) ? m.chats.filter((c) => c.inside < 0.5).map((c) => c.id) : []);
   const lie = [...outs].join();
-  const look = still && reads && (!looked || known.gone.size > 0 || (m.auto && (!looked.fits || looked.window !== window || looked.outs !== lie || farthest(at.lines, looked.at.lines) > CHANGED)) || farthest(news, looked.news) > 0 || farthest(at.cards, looked.at.cards) > CHANGED || (m.k === looked.k && farthest(at.wings, looked.at.wings) > CHANGED));
+  const look = still && reads && (!looked || known.gone.size > 0 || (rests(m) && (!looked.fits || looked.window !== window || looked.outs !== lie || farthest(at.lines, looked.at.lines) > CHANGED)) || farthest(news, looked.news) > 0 || farthest(at.cards, looked.at.cards) > CHANGED || (m.k === looked.k && farthest(at.wings, looked.at.wings) > CHANGED));
   const passing = talks.filter((l) => l.passing).map((l) => l.t.key).join();
   const tries = !look && still && reads && known.tried !== passing;
   const is = [m.now, reads ? 1 : 0, came ? 1 : 0, ...news];
@@ -465,7 +465,7 @@ export function lettering(m: Model): Lettering {
   known.is = is;
   if (known.came) m.moving = true;
   const moved = !looked || farthest(at.cards, looked.at.cards) > CHANGED;
-  if (look) [known.looked, known.outs] = [{ at, k: m.k, news, fits: m.auto, window, outs: lie }, outs];
+  if (look) [known.looked, known.outs] = [{ at, k: m.k, news, fits: rests(m), window, outs: lie }, outs];
   if (still) known.tried = passing;
   known.now = placed(m, known, talks, look, look || tries, moved);
   if (known.gone.size && !m.held) m.moving = true; // they come back in the next frame that stands still
@@ -481,7 +481,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   // Places that he sees come first. By hand what has its place out of sight keeps it, unless a card stands elsewhere now.
   const goal: Look = m.auto && look ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
   const seen = (b: Box) => inSight(m, b, goal);
-  const leaves = look && (m.auto || moved);
+  const leaves = look && (rests(m) || moved);
   if (look) {
     gone.clear();
     // Of who is gone nothing is kept.

@@ -18,7 +18,8 @@ const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => m.cut && !m.all;
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
-export const closes = (m: Model): boolean => m.auto && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
+export const rests = (m: Model): boolean => m.auto || m.turned;
+export const closes = (m: Model): boolean => rests(m) && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
 const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
 export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
 
@@ -91,14 +92,14 @@ export const isWhole = (m: Model, c: Chat): boolean => {
   return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
 };
 
-// The chats that lie outside the window, in one word for each direction, most of them first.
+// The chats that lie outside the window, in one word for each direction.
 export function outside(m: Model): { edge: Edge; n: number }[] {
-  const out = new Map<Edge, number>();
+  const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
   const far = m.far.map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
-  return [...out].map(([edge, n]) => ({ edge, n })).sort((a, b) => b.n - a.n);
+  return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n }));
 }
 // Which chats these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [

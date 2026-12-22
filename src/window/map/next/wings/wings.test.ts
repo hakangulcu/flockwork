@@ -9,7 +9,7 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, stay, stays, whole } from '../hands/view';
-import { byHand, look, settle, show, unreveal, zoomTo } from './camera';
+import { byHand, look, pan, settle, show, slideTo, unreveal, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, seat } from './edge';
 import { meets } from './beside';
 import { layout, sized } from './layout';
@@ -1744,6 +1744,47 @@ it('a chat that is only counted takes its whole wing along: no name and no title
       expect(m.hits.filter(([id]) => /^w\d/.test(id))).toEqual([]);
     }
   expect(seen).toBeGreaterThan(3);
+});
+
+it('the directions stand in one order, and what a press on one of them shows ends at the edge as at rest, until he drags or zooms', () => {
+  const order = ['above', 'below', 'left', 'right'];
+  let [views, answers, cards] = [0, 0, 0];
+  for (const [w, h] of [[1440, 900], [2324, 1189], [1440, 520]] as const)
+    for (const asks of ['n4', 'n9', 'n13', 'n19', 'n24'])
+      for (const edge of order as ReturnType<typeof outside>[number]['edge'][]) {
+        const m = crowded(crowd(25, { [asks]: 9, n2: 3 }), w, h);
+        for (let i = 0; i < 4; i++) {
+          const out = outside(m).map((o) => o.edge);
+          expect(out).toEqual(order.filter((o) => out.includes(o as (typeof out)[number])));
+          if (!out.includes(edge)) break;
+          slideTo(m, edge);
+          m.alive = false;
+          for (let j = 0; j < 3; j++) (look(m), drawn(m));
+          const { words } = drawn(m);
+          views++;
+          expect(edgeFaults(m)).toEqual([]);
+          // Nobody stands there with a bare piece of his card, and a question can be answered only where all of it is clear.
+          for (const [id, x, y, cw, ch] of m.hits.filter(([q]) => /^n\d+$/.test(q))) {
+            cards++;
+            const c = m.byId.get(id) as Chat;
+            const [x0, y0, x1, y1] = [x * m.k + m.tx, y * m.k + m.ty, (x + cw) * m.k + m.tx, (y + ch) * m.k + m.ty];
+            expect([id, y0 >= m.top.bottom + 20, y1 <= m.VH - 84, words.some((q) => q.s === c.t!.name[0] && q.x0 > x0 - 1 && q.x1 < x1 + 1 && q.y0 > y0 && q.y1 < y1)]).toEqual([id, true, true, true]);
+          }
+          for (const c of m.chats.filter((q) => q.asks !== null && !q.folded)) {
+            const [bx, by] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty];
+            const high = c.askH * m.k;
+            const clear = isWhole(m, c) && by >= m.top.bottom + 20 && by + high <= m.VH - 92;
+            const ok = canAnswer(m, c, bx, by, bx + 200, by + high, 0);
+            if (ok) expect([c.id, clear]).toEqual([c.id, true]);
+            answers += Number(ok);
+          }
+        }
+        if (edge !== 'below') continue;
+        pan(m, 0, 37);
+        drawn(m);
+        expect(m.chats.every((c) => c.inside === 1 && !c.shut)).toBe(true);
+      }
+  expect([views > 40, answers > 0, cards > 100]).toEqual([true, true, true]);
 });
 
 /* ---------- the words on the lines ---------- */

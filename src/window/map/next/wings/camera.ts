@@ -276,6 +276,7 @@ export function look(m: Model): boolean {
     if (m.auto) anew(m);
   }
   if (m.shows) follow(m);
+  if (m.auto) m.turned = false;
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
     // A map that is cut is shown whole again once all of it can be read as it stands.
@@ -309,7 +310,7 @@ export function look(m: Model): boolean {
 
 export function byHand(m: Model): void {
   m.shows = null;
-  m.auto = false;
+  m.auto = m.turned = false;
   m.aim = null;
   m.back = null;
   m.still = 0;
@@ -406,6 +407,7 @@ export function slideTo(m: Model, edge: Edge): void {
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
   byHand(m);
+  m.turned = true;
   m.swift = 0.9;
   if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
