@@ -19,10 +19,10 @@ import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { MapView } from './map/MapView';
-import type { ChatActs } from './map/chatItems';
-import { ChatWants } from './map/next/ChatWants';
+import { NoChat } from './map/next/over/NoChat';
+import { overChat } from './map/next/over/Over';
+import type { OverActs } from './map/next/over/state';
 import type { WingsHandle } from './map/next/wings';
-import { wantOf } from './map/scene';
 import { OpenSide } from './side/OpenSide';
 import { chatsOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
@@ -985,9 +985,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
+  const noChats = view !== 'all' && !model.chats.some((c) => c.projectId === view && model.live(c));
   const emptyProject =
-    view !== 'all' &&
-    !model.chats.some((c) => c.projectId === view && model.live(c)) &&
+    noChats &&
     !model.tasks.some((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   // No account can run a chat: say so before the user tries.
   const noAccount = model.offline || model.usableAccounts.length
@@ -1112,12 +1112,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     </main>
   );
   // What a chat's card on the map can have done.
-  const chatActs: ChatActs = {
+  const chatActs: OverActs = {
     model,
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
     onAnswer: answer,
+    onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
     onMove: (id, accountId) => void run({ type: 'move_chat_account', chatId: id, accountId }, `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`),
@@ -1133,7 +1134,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overMap = (
     <>
       {offbar}
-      {emptyProject && (
+      {noChats && NEXT && <NoChat noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onTask={openNewTask} />}
+      {emptyProject && !NEXT && (
         <div className="over pass">
           <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
           <p>
@@ -1177,10 +1179,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
-            wants={(id) => {
-              const c = model.chat(id);
-              return c && wantOf(model, c) ? <ChatWants acts={chatActs} c={c} /> : null;
-            }}
+            wants={(id) => overChat(chatActs, id)}
           />
         </Suspense>
         {overMap}
