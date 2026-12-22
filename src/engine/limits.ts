@@ -804,7 +804,11 @@ export class AtLimit {
 
   private atLimitText(chat: Chat, { resetsAt, model }: { resetsAt: string | null; model: string | null }): string {
     const account = this.accountName(chat, 'unknown');
-    const when = resetsAt ? ` until ${resetsAt}` : '; when it resets is not known';
+    // It may wait for the reset of another account, that it can go on with.
+    const resets = (id: Id) => earliestReset([id], this.host.limits, this.host.now(), model) === resetsAt;
+    const other = resetsAt && this.handoverEnabled(chat) && !resets(chat.accountId) && this.host.rulesFor(chat).handover!.accounts.find(resets);
+    const theirs = other && this.host.accounts.get(other)?.name;
+    const when = theirs ? `, and ${theirs} is free again at ${resetsAt}` : resetsAt ? ` until ${resetsAt}` : '; when it resets is not known';
     if (model) {
       return `${chat.name}'s model (${modelLimitLabel(model)}) on ${account} is at its limit${when}. Ask another chat or switch models.`;
     }
@@ -925,16 +929,16 @@ export class AtLimit {
   }
 
   private noRoomText(chat: Chat, reset: string | null, limitModel: string | null): string {
-    const when = reset ? clock(Date.parse(reset)) : null;
+    const earliest = reset ? ` (earliest reset ${clock(Date.parse(reset))})` : '';
     const account = this.accountName(chat, 'Its account');
     if (chat.state !== 'stopped' && this.of(chat.id).brake.holds() && this.roomFor(chat, limitModel)) {
       // An account seems to have room: only the wait after the app's own start holds it. (A stopped chat is not tried again.)
       return `${limitModel ? `${modelLimitLabel(limitModel)} on ${account}` : account} hit its limit again. The app tries again at ${clock(this.nextTry(chat, reset, limitModel))}.`;
     }
     if (limitModel) {
-      return `No allowed account has room for ${modelLimitLabel(limitModel)} (${account} resets${when ? ` ${when}` : ' at an unknown time'}). Switch to another model on ${account} to continue.`;
+      return `No allowed account has room for ${modelLimitLabel(limitModel)}${earliest}. Switch to another model on ${account} to continue.`;
     }
-    return `No allowed account has limit left${when ? ` (earliest reset ${when})` : ''}.`;
+    return `No allowed account has limit left${earliest}.`;
   }
 
   /* ---------- the move of a cut turn ---------- */

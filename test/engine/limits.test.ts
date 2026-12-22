@@ -730,3 +730,13 @@ it('does not go to an account where its own model is full: not with a cut turn, 
   h.engine.toolOpenChat(id('A'), { name: 'New', purpose: 'helps', reason: 'test' });
   expect(at('New')).toBe('Third');
 });
+
+it('names the reset of another account as that, not as the reset of its own', async () => {
+  looked.open();
+  const [work, personal] = [soon(117 * HOUR), soon(25 * HOUR)];
+  reads({ Work: { sonnetUntil: work }, Personal: { sonnetUntil: personal } });
+  await Promise.all(['Work', 'Personal'].map(read));
+  const when = new Date(personal).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  expect(await failure(send('A', 'the job'))).toBe(`No allowed account has room for Sonnet (earliest reset ${when}). Switch to another model on Work to continue.`);
+  expect(await tell('Other', 'A', 'some news')).toContain(`A's model (Sonnet) on Work is at its limit, and Personal is free again at ${personal}`);
+});
