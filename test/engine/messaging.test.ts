@@ -3373,22 +3373,26 @@ describe('a message that waits', () => {
     expect(turnsOf('Lead').slice(3).map((t) => t.prompt)).toEqual(['FIRST', '/compact', 'SECOND']);
   });
 
-  it('a later tell of the same chat does not overtake one that waits for the turn to end', async () => {
+  it.each(['tell', 'ask'])('a later %s of the same chat does not overtake a tell that waits for the turn to end', async (tool) => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work', T: 'Claude Personal' });
     const work = gate();
     h.scripts.set('Lead', (p) => (p === 'go' ? work.promise.then(() => 'ok') : 'ok'));
-    h.scripts.set('T', async (p, ctx) => (await ctx.call('tell', { chat: 'Lead', message: p })).text);
+    h.scripts.set('T', async (p, ctx) => (await ctx.call(p === 'SECOND' ? tool : 'tell', { chat: 'Lead', message: p })).text);
     await send('Lead');
     await h.holdForUser('Lead');
-    await send('T', 'TELL-1');
+    await send('T', 'FIRST');
     await h.waitFor(() => turnsOf('T')[0]?.result, 'told');
     await h.cmd({ type: 'answer_permission', chatId: h.chat('Lead').id, requestId: 'hold', allow: true });
-    await send('T', 'TELL-2');
-    await h.waitFor(() => turnsOf('T')[1]?.result, 'told again');
-    expect(h.proc('Lead').sentNow).toEqual([]);
+    await send('T', 'SECOND');
+    const inTurn = () => h.proc('Lead').sentNow.map((t) => /FIRST|SECOND/.exec(t)?.[0]);
+    if (tool === 'ask') await h.waitFor(() => inTurn().includes('SECOND'), 'asked in the turn');
+    else await h.waitFor(() => turnsOf('T')[1]?.result, 'told again');
+    expect(inTurn()).toEqual(tool === 'ask' ? ['FIRST', 'SECOND'] : []);
     work.open();
-    await h.waitFor(() => turnsOf('Lead').map((t) => t.prompt).join().match(/TELL-1[^]*TELL-2/), 'in order');
+    if (tool === 'tell') await h.waitFor(() => turnsOf('Lead').map((t) => t.prompt).join().match(/FIRST[^]*SECOND/), 'in order');
+    else await h.waitFor(() => turnsOf('T')[1]?.result, 'answered');
+    expect(turnsOf('Lead').filter((t) => t.prompt.includes('FIRST'))).toHaveLength(tool === 'tell' ? 1 : 0);
   });
 
   it('an answer that waits in the queue is not read by the ask_many that returned its ticket', async () => {

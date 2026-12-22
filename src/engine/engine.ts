@@ -5322,8 +5322,10 @@ export class Engine {
     sent?.(rec);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: message.id };
     // A local model has no tool to answer with in the middle of its turn.
-    if (this.goesIn(target.id, tr) && !this.onlyAnswers(target)) this.askNow(caller, target, d, rec);
-    else this.deliver(target, d);
+    if (this.goesIn(target.id, tr) && !this.onlyAnswers(target)) {
+      this.tellsFirst(caller, target);
+      this.askNow(caller, target, d, rec);
+    } else this.deliver(target, d);
     this.endIfAsked(self, asked, rec);
     return result;
   }
@@ -5625,6 +5627,15 @@ export class Engine {
     tr.sentNow.push(d);
     tr.proc!.sendNow(d.text);
     return true;
+  }
+
+  // The tells of this sender that wait for the end of the target's turn go into it now: its question, which goes in, came later.
+  private tellsFirst(from: Chat, target: Chat): void {
+    const tr = this.runtime(target.id);
+    const mine = tr.queue.filter((q) => q.from === from.id);
+    if (!mine.every((q) => !q.waiter && !q.answerTo && !q.restored && !!q.messageId && this.store.getMessage(q.messageId)?.kind === 'tell')) return;
+    tr.queue = tr.queue.filter((q) => !mine.includes(q));
+    for (const d of mine) if (this.sendInto(target, d)) tr.toldBy.set(d.messageId!, 'owed');
   }
 
   // Does a turn of this chat still follow that reads the answer to an ask of its own? Not counting a chat that gives no sign:
