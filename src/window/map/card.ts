@@ -15,7 +15,7 @@ const BAND = 26;
 const LINE = 18; // of a text under the name
 const SIGN = 20; // before the name
 const TAG = 'writes code';
-export const NAMED = 3; // so many agents have their names on the card
+const NAMED = 3; // so many agents have their names on the card
 const CODE = 3; // lines of a request; a longer one opens over the map
 
 export interface Words {
