@@ -117,10 +117,10 @@ describe('blocks', () => {
     texts.push('~'.repeat(size) + '`', '- ' + ' '.repeat(size) + '\u2028', '` ' + 'a'.repeat(size) + '`', `${'|a'.repeat(n / 4)}|\n${'|-'.repeat(n / 4)}|\n${'|\n'.repeat(n)}`, '```' + ' a="b"'.repeat(n / 6) + ' c d', 'x**y '.repeat(size / 5));
     for (const text of texts) {
       const part = text.slice(0, 20);
-      const t0 = performance.now();
+      const t0 = process.cpuUsage(); // not the clock, which also counts what other programs do
       parseMarkdown(text);
       firstSentence(text);
-      expect(performance.now() - t0, JSON.stringify(part)).toBeLessThan(1500);
+      expect(process.cpuUsage(t0).user / 1_000, JSON.stringify(part)).toBeLessThan(1500);
     }
     // Nested as deep as anyone can write it: the result stays shallow enough to draw.
     const depth = (x: unknown): number => (x && typeof x === 'object' ? 1 + Math.max(0, ...Object.values(x).map(depth)) : 0);

@@ -17,6 +17,7 @@ export type PaletteAction =
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
+  | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
   | { type: 'next_needs' }
@@ -57,7 +58,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   for (const c of live) {
     const p = model.project(c.projectId);
     const t = model.task(c.taskId);
-    const a = model.account(c.accountId);
+    const a = model.accountOf(c);
     const needs = model.needsYou(c);
     const where = [p?.name, t ? t.name : 'Shared chats'].filter(Boolean).join(' / ');
     items.push({

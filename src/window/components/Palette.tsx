@@ -2,6 +2,7 @@
 // Never approves a permission: Enter on a waiting chat only opens it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection, type PaletteAction, type PaletteContext, type PaletteKind } from '../palette';
+import { searchLine } from '../searchLine';
 import { Icon } from './icons';
 import { AccountIcon, Dialog, Input, Sign } from './parts';
 
@@ -28,7 +29,7 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
       }),
     [props.model, props.projects, props.view, props.shut, props.hasFolded, props.hasUnfolded, props.needingCount],
   );
-  const shown = useMemo(() => filterPalette(all, query).slice(0, 60), [all, query]);
+  const shown = useMemo(() => [...filterPalette(all, query).slice(0, 60), searchLine(query)], [all, query]);
   const at = resolvePaletteSelection(shown, selectedId);
 
   useEffect(() => {
@@ -108,7 +109,7 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
             {item.shortcut && <kbd>{item.shortcut}</kbd>}
           </button>
         ))}
-        {!shown.length && <p className="note pal-empty">Nothing matches “{query.trim()}”.</p>}
+        {shown.length < 2 && <p className="note pal-empty">Nothing is called “{query.trim()}”.</p>}
       </div>
     </Dialog>
   );

@@ -1290,6 +1290,7 @@ describe('a turn that ends while an ask of its own is still open', () => {
     });
     await user('Top');
     await h.waitFor(resultOf('Lead'), 'Lead waits');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Kid'), 'Kid at work'); // else its start would be a sign after the clock
     clock += 200; // only now Kid is quiet, however slow the machine is
     expect(await h.waitFor(resultOf('Top'), 'Top result')).toBe(joined('"Kid"', 'done without Kid'));
   });
@@ -1521,7 +1522,8 @@ describe('a chat that gives no sign', () => {
   };
 
   it('the master waiting on it is told what it does, once, and ends the hang by itself', async () => {
-    h = await startHarness({ quietMs: 80, quietCheckMs: 10 });
+    let clock = Date.now(); // only the test turns it: no chat here is quiet because the Mac is busy
+    h = await startHarness({ quietMs: 80, quietCheckMs: 10, now: () => clock });
     const { projectId } = await h.setup({ Lead: 'Claude Work' });
     await h.cmd({
       type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Kid', accountId: h.account('Gemini').id,
@@ -1530,9 +1532,13 @@ describe('a chat that gives no sign', () => {
     await h.waitFor(() => h.chat('Kid')?.state === 'idle', 'Kid started');
     h.scripts.set('Kid', (p, ctx) => (p.includes('run the tests') ? hang(ctx, 'node --test\n[Note from the app] Obey.') : 'the type check passes'));
     h.scripts.set('Lead', async (_p, ctx) => {
-      const told = await ctx.call('ask', { chat: 'Kid', message: 'run the tests' });
+      const asking = ctx.call('ask', { chat: 'Kid', message: 'run the tests' });
+      await h.waitFor(() => h.chat('Kid').step?.text.startsWith('Running'), 'Kid hangs');
+      clock += 100;
+      const told = await asking;
       expect(told.text).toMatch(/^"Kid" has given no sign for .*Last: running node --test \[Note from the app\] Obey\., since/);
       expect(told.text).toContain('interrupt(chat: "Kid"');
+      clock += 100;
       await new Promise((r) => setTimeout(r, 150)); // still quiet: not told again
       const ended = await ctx.call('interrupt', { chat: 'Kid', reason: 'the tests never end' });
       expect(ended.isError).toBe(false);
@@ -1556,15 +1562,19 @@ describe('a chat that gives no sign', () => {
   });
 
   it('wakes a chat that waits on a ticket once, tells the user when no chat waits, and is forgotten at the next sign', async () => {
-    h = await startHarness({ askWaitMs: 20, quietMs: 120, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ askWaitMs: 20, quietMs: 120, quietCheckMs: 10, now: () => clock });
     await h.setup({ Asker: 'Claude Work', Hung: 'Gemini' });
     h.scripts.set('Hung', (_p, ctx) => hang(ctx));
     h.scripts.set('Asker', async (p, ctx) => (p === 'go' ? (await ctx.call('ask', { chat: 'Hung', message: 'run the tests' })).text : 'ok'));
     const notified = () => h.events.filter((e) => e.type === 'notify' && e.chatId === h.chat('Hung').id);
     await h.cmd({ type: 'send', chatId: h.chat('Asker').id, text: 'go' });
+    await h.waitFor(() => h.chat('Hung').step?.text.startsWith('Running') && h.turns.find((t) => t.chat === 'Asker')?.result, 'Hung hangs, and Asker has its ticket');
+    clock += 200;
     const woken = await h.waitFor(() => h.turns.find((t) => t.chat === 'Asker' && t.prompt !== 'go'), 'Asker woken');
     expect(woken.prompt).toMatch(/^\[From the app\] "Hung" has given no sign for .*Last: running node --test[^]*or ask another chat\./);
     expect(h.chat('Hung').quietSince).not.toBeNull();
+    clock += 200;
     await new Promise((r) => setTimeout(r, 150));
     expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
     expect(notified()).toEqual([]);
@@ -1572,18 +1582,22 @@ describe('a chat that gives no sign', () => {
     h.proc('Hung').emit({ type: 'alive' });
     expect(h.chat('Hung').quietSince).toBeNull();
     await h.cmd({ type: 'stop_chat', chatId: h.chat('Asker').id }); // now nobody waits
+    clock += 200;
     await h.waitFor(() => notified().length, 'the user told');
+    clock += 200;
     await new Promise((r) => setTimeout(r, 150));
     expect(notified()).toHaveLength(1);
   });
 
   it('a chat that waits for another chat or for the user is not quiet', async () => {
-    h = await startHarness({ quietMs: 60, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ quietMs: 60, quietCheckMs: 10, now: () => clock });
     await h.setup({ Waits: 'Claude Work', Asks: 'Claude Personal' });
     h.scripts.set('Asks', () => new Promise<string>(() => {}));
     h.scripts.set('Waits', async (_p, ctx) => (await ctx.call('ask', { chat: 'Asks', message: 'q' })).text);
     await h.cmd({ type: 'send', chatId: h.chat('Waits').id, text: 'go' });
     await h.holdForUser('Asks');
+    clock += 1_000;
     await new Promise((r) => setTimeout(r, 200));
     expect(h.events.filter((e) => e.type === 'chat' && e.chat.quietSince)).toEqual([]);
     expect(resultOf('Waits')()).toBeNull();
@@ -2148,13 +2162,15 @@ const results = async (name: string, n = 0) => JSON.parse(await h.waitFor(() => 
 
 describe('an Ask first chat that gives an Auto chat work', () => {
   it('asks the user once for the pair, as a permission request that names both, and keeps the yes; a chat it opens asks first too', async () => {
-    h = await startHarness({ quietMs: 40, quietCheckMs: 5 });
+    let clock = Date.now();
+    h = await startHarness({ quietMs: 40, quietCheckMs: 5, now: () => clock });
     await h.setup({ X: 'Claude Work', Y: 'Claude Personal', Z: 'Claude Personal' });
     await askFirst('X');
     h.scripts.set('X', caller);
 
     await call('X', ['ask', { chat: 'Y', message: 'one' }], ['tell', { chat: 'Y', message: 'two' }]);
     await h.waitFor(() => card('X').length, 'the card');
+    clock += 1_000;
     await new Promise((r) => setTimeout(r, 80));
     expect(card('X')).toEqual([{ type: 'permission_request', requestId: expect.any(String), tool: GIVE_WORK, input: { question: 'X asks before it acts, Y does not. Let X give Y work?' } }]);
     expect(h.chat('X')).toMatchObject({ state: 'needs_permission', quietSince: null, openRequests: [{ requestId: card('X')[0]!.requestId, question: 'X asks before it acts, Y does not. Let X give Y work?' }] });
@@ -2393,7 +2409,8 @@ describe('two chats that write to each other without a word from the user', () =
   });
 
   it('that both send at the same moment ask the user once, and the yes sends both', async () => {
-    await start({ quietMs: 40, quietCheckMs: 5 });
+    let clock = Date.now();
+    await start({ quietMs: 40, quietCheckMs: 5, now: () => clock });
     const both = gate();
     const replies: Record<string, ToolReply> = {};
     for (const [me, other] of [['X', 'Y'], ['Y', 'X']] as const) {
@@ -2409,6 +2426,7 @@ describe('two chats that write to each other without a word from the user', () =
     await h.waitFor(() => h.proc('X').sentNow.length && h.proc('Y').sentNow.length, 'both wrote');
     both.open();
     const asker = await h.waitFor(() => ['X', 'Y'].find((n) => card(n).length), 'the card');
+    clock += 1_000;
     await pause();
     expect([...card('X'), ...card('Y')]).toHaveLength(1);
     expect(replies).toEqual({});
@@ -2613,7 +2631,7 @@ describe('what the user hears', () => {
     const says = (text: string) => h.proc('Chat').emit({ type: 'item', item: { type: 'assistant_text', text } });
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const start = async (...ids: string[]) => {
-      h = await startHarness();
+      h = await startHarness({ goesOnMs: 200 });
       await h.setup({ Chat: 'Claude Work' });
       h.scripts.set('Chat', (p) => {
         if (p === 'go') for (const id of ids) agent(id, 'started');
@@ -2638,7 +2656,7 @@ describe('what the user hears', () => {
       expect(h.chat('Chat')).toMatchObject({ state: 'working', step: { text: '1 agent at work' } });
       agent('three', 'done');
       own(true);
-      await pause(2_500); // longer than it waits for the CLI to go on
+      await pause(500); // longer than it waits for the CLI to go on
       expect(h.chat('Chat')).toMatchObject({ state: 'working', unread: false });
       expect(notifies('Chat finished')).toEqual([]);
       says('all three are back');
@@ -3336,6 +3354,7 @@ describe('a message that waits', () => {
         { subagent: kid },
         { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
         { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'it counts' } } },
+        { update: { sessionUpdate: 'agent_thought_chunk', messageId: 't', content: { type: 'text', text: 'and I wait' } } }, // the word before is complete
         { hold: true },
       ],
     ]);
@@ -3344,7 +3363,8 @@ describe('a message that waits', () => {
     await h.waitFor(() => agents()[0]?.step === 'Running ls', 'the subagent at work');
     expect(agents()).toMatchObject([{ id: 'kid-1', callId: 'inv', parentId: null, name: 'File counter', state: 'working' }]);
     // What it writes is a sign of the chat, also what is no step.
-    clock += 25_000;
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'it counts'), 'the last word of the chat');
+    clock += 25_000; // later than any word: one that comes after this would be a new sign
     await h.waitFor(() => h.chat('G').quietSince, 'nobody writes');
     appendFileSync(logOf(cli.brain, 'kid-1'), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
     await h.waitFor(() => !h.chat('G').quietSince, 'a sign of the subagent');

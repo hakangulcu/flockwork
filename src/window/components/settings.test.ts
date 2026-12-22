@@ -47,6 +47,17 @@ it('every setting of the shared types has its line in Settings', () => {
   expect(all.filter((x) => !shown.has(x))).toEqual([]);
 });
 
+it("the company's rules show as fixed, and a file that cannot be used says so", () => {
+  const app = demo();
+  app.policy = { file: '/Library/policy.json', problem: null, weak: true, note: 'Ask it@acme.com.', lines: [{ words: 'Chats may push', value: 'no' }] };
+  const text = page(app, { place: '' }).replace(/<[^>]*>/g, '');
+  expect(text).toContain('Chats may push');
+  expect(text).toContain('no (fixed)');
+  expect(text).toContain('Ask it@acme.com. This file can be changed without an administrator');
+  app.policy = { ...app.policy, problem: "the company's rules in /Library/policy.json cannot be used, so no new work starts: it is not valid JSON", lines: [] };
+  expect(page(app, { place: '' }).replace(/<[^>]*>/g, '')).toContain("The company&#x27;s rules in /Library/policy.json cannot be used, so no new work starts: it is not valid JSON.");
+});
+
 it('a project or a task with a value of its own is named at the line, and leads there', () => {
   const app = demo();
   const project = app.projects[0]!;

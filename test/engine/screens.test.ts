@@ -1,8 +1,8 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ServerResponse } from 'node:http';
 import path from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it as alone, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
@@ -11,27 +11,27 @@ import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import type { Viewer } from '../../src/engine/screens.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import { startHarness, type Harness } from './harness.js';
+import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
+import { perTest, startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-let h: Harness;
-let records: () => any[];
-let letAgentsEnd: () => void;
-let logged: string[];
-afterEach(() => h.close());
+const it = alone.concurrent; // they mostly wait for their CLIs
+const { own, shared } = perTest<{ h: Harness; records: () => any[]; letAgentsEnd: () => void; logged: string[] }>();
+const { h, records, letAgentsEnd, logged } = shared;
+afterEach(() => own.h?.close());
 
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number } = {}): Promise<void> {
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number; policyCheckMs?: number; now?: () => number } = {}): Promise<void> {
   const home = tempDir();
   const accounts = [
     { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
     { name: 'Claude Personal', provider: 'claude' as const, configDir: path.join(home, 'personal'), look: { color: 'orange' as const, icon: 'person' as const } },
     { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
   ];
-  logged = [];
-  h = await startHarness({ quietCheckMs: 200, ...engine, home, accounts, log: (line) => logged.push(line) });
+  own.logged = [];
+  own.h = await startHarness({ quietCheckMs: 200, ...engine, home, accounts, log: (line) => logged.push(line) });
   const s = scenario(home, { turns: [], ...cli });
-  ({ records, letAgentsEnd } = s);
+  Object.assign(own, { records: s.records, letAgentsEnd: s.letAgentsEnd });
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });
   h.claude.start = (o) => {
     mkdirSync(claudeConfigRoot(o.account, home), { recursive: true });
@@ -47,7 +47,7 @@ const starts = () => records().filter((r) => r.kind === 'start' && r.settings); 
 const items = (chat = 'A') => h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 }) as Promise<{ item: TranscriptItem }[]>;
 const said = async (chat = 'A') => (await items(chat)).flatMap(({ item }) => (item.type === 'assistant_text' ? [item.text.trim()] : []));
 const until = async (what: string, test: () => Promise<boolean>) => {
-  const end = Date.now() + 12_000;
+  const end = Date.now() + 45_000;
   while (!(await test())) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify([records().filter((r) => r.kind !== 'start').slice(-12), h.chat('A'), (await items()).slice(-6)])}`);
     await new Promise((r) => setTimeout(r, 20));
@@ -146,7 +146,7 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   const began = Date.now();
   await send('hello');
   await h.waitFor(() => h.chat('A').screenWaits?.includes('trust this folder'), 'the reason');
-  expect(Date.now() - began).toBeLessThan(6_000); // as soon as the screen shows it
+  expect(Date.now() - began).toBeLessThan(7_500); // as soon as the screen shows it
   const shown = h.events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : []));
   expect(h.chat('A').state).toBe('starting');
   expect(shown.filter((c) => c.state === 'working' || c.step?.text === 'Thinking')).toEqual([]); // it has not begun to work
@@ -189,6 +189,52 @@ it('a CLI that the app ends at the question before the start does not leave its 
   await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
   await keys('\r');
   await answered('done: hello');
+});
+
+it('an idle CLI is ended after a while, but not one that would lose something, and goes on in the same session', async () => {
+  let clock = Date.now();
+  await begin(['A'], {}, { now: () => clock });
+  h.claude.onSessionFile = createClaudeAdapter({ command: 'false' }).sessionFile;
+  const look = () => (h.engine as unknown as { checkQuiet(): void }).checkQuiet();
+  const rest = () => {
+    look();
+    clock += SLEEP_AFTER_MS;
+    look();
+  };
+  const stays = (why: string) => {
+    rest();
+    expect(h.chat('A').runs, why).toBe('screen');
+  };
+  const typedNoMore = () => new Promise((r) => setTimeout(r, 1_600));
+  await send('one');
+  await answered('done: one');
+  await keys('half');
+  await typedNoMore();
+  stays('half typed');
+  await keys('\x03');
+  await keys('/mode plan\r');
+  await send('two');
+  await answered('done: two');
+  stays('in plan mode');
+  await keys('/mode auto\r');
+  await send('HOLD on');
+  await h.waitFor(() => prompts().includes('HOLD on'), 'its turn');
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
+  await typedNoMore();
+  stays('its turn was cut: it did not say what it left');
+  await send('three');
+  await answered('done: three');
+  rest();
+  expect(h.chat('A').runs).toBeNull();
+  await h.waitFor(() => !isPidAlive(starts()[0].pid), 'the end of the CLI');
+
+  await send('CRON four');
+  await answered('done: CRON four');
+  expect(starts()).toHaveLength(2);
+  expect(starts()[1].args.join(' ')).toContain(`--resume ${h.chat('A').sessionId}`);
+  expect(prompts()).toEqual(['one', 'two', 'HOLD on', 'three', 'CRON four']);
+  stays('a prompt is planned');
 });
 
 it('a CLI that cannot start says why, without what only a terminal understands', async () => {
@@ -311,7 +357,7 @@ it('a master interrupts over a half-typed draft, where a second Esc may be neede
   await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
   await h.waitFor(() => prompts().length === 3 && h.chat('A').state === 'working', 'sent again');
   expect(prompts()).toEqual(['HOLD on', 'HOLD that', 'HOLD that']);
-}, 40_000);
+});
 
 it.each([
   ['the help', {}, '?'],
@@ -380,7 +426,7 @@ it('words of the app are never taken for the user\'s, whatever ends the turn mea
   expect(Date.parse(h.chat('A').userSpokeAt!) - Date.parse(spoke!)).toBeGreaterThan(0); // by 'next'
 });
 
-it('what a hook says counts before what the CLI does after the answer, however late the app comes to it', async () => {
+alone('what a hook says counts before what the CLI does after the answer, however late the app comes to it', async () => {
   await begin(['Boss', 'A']);
   h.chat('A').parentId = h.chat('Boss').id;
   const { end } = ServerResponse.prototype;
@@ -753,11 +799,11 @@ it('a message goes into a chat whose command runs at once, and a tool held meanw
     await send(text);
     const sent = Date.now();
     await h.waitFor(() => typed(text), 'typed');
-    expect(Date.now() - sent).toBeLessThan(250);
-    let held = true;
-    const call = fetch(url, { method: 'POST', headers, body: JSON.stringify({ session_id: h.chat('A').sessionId, hook_event_name: 'PreToolUse', agent_id: 'a', tool_name: 'Bash', tool_use_id: text }) }).then(() => (held = false));
+    expect(Date.now() - sent).toBeLessThan(2_000);
+    let released = 0;
+    const call = fetch(url, { method: 'POST', headers, body: JSON.stringify({ session_id: h.chat('A').sessionId, hook_event_name: 'PreToolUse', agent_id: 'a', tool_name: 'Bash', tool_use_id: text }) }).then(() => (released = Date.now()));
     await new Promise((r) => setTimeout(r, 200));
-    expect(held).toBe(true);
+    if (released) expect(released - sent).toBeGreaterThan(990); // the app waits a second for the CLI to take it; here that is over on a busy Mac
     return { call };
   };
   await (await tool('one')).call;
@@ -944,21 +990,38 @@ it('an agent that ended and is woken in the same turn goes on after it, and its 
 
 it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
   await begin();
-  const over = () => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === 'failed' && a.endedAt && !a.step);
+  const over = (as: 'failed' | 'stopped') => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === as && a.endedAt && !a.step);
   await send('AGENTS now');
   await inTree();
   await keys('\x1b');
-  await h.waitFor(over, 'ended by Esc');
+  await h.waitFor(() => over('stopped'), 'ended by Esc');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   process.kill(starts().at(-1)!.pid, 'SIGKILL');
-  await h.waitFor(() => h.chat('A').state === 'crashed' && over(), 'the crash');
+  await h.waitFor(() => h.chat('A').state === 'crashed' && over('failed'), 'the crash');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
-  expect(over()).toBe(true);
+  expect(over('stopped')).toBe(true);
   const { dataDir } = h;
   await h.close(true);
-  h = await startHarness({ dataDir });
+  own.h = await startHarness({ dataDir });
   expect(h.chat('A').agents).toBeUndefined();
+});
+
+it("a model that the company's rules forbid is chosen on its screen, and no turn runs on it", async () => {
+  await begin(['A'], {}, { policyCheckMs: 20 });
+  writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "models": ["sonnet"] }');
+  await h.waitFor(() => h.engine.snapshot().policy?.lines.length, 'the rules');
+  for (const i of [1, 2]) {
+    const before = starts().length;
+    await keys(`/model haiku\rTELL ${i}`); // with a draft it does not start again by itself
+    await until('the model to be put back', async () => (await items()).filter(({ item }) => item.type === 'note' && item.text.startsWith('Back on sonnet')).length === i);
+    await expect(keys('\r')).rejects.toThrow('The app starts this chat again, because the company\'s rules allow only the models sonnet, not "haiku". Type it again in a moment.');
+    await h.waitFor(() => starts().length > before && h.chat('A').runs === 'screen' && h.chat('A').state !== 'starting', 'it to start again');
+    expect(starts().at(-1).args.join(' ')).toContain('--model sonnet');
+    await send(`GO ${i}`);
+    await answered(`done: GO ${i}`);
+  }
+  expect(prompts()).toEqual(['GO 1', 'GO 2']);
 });

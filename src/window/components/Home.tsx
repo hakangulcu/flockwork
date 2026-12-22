@@ -8,7 +8,7 @@ import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { ALLOW_HOLD_MS } from '../allowGuard';
-import { Model, clock, shortPath } from '../model';
+import { IN_CLAUDE_APP, Model, clock, shortPath } from '../model';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
@@ -496,6 +496,11 @@ const WhatIsLeft = memo(function WhatIsLeft({ left }: { left: Left[] }) {
               )}
             </Fragment>
           ))}
+          {a.pace.map((says) => (
+            <p key={says} className="low">
+              {says}
+            </p>
+          ))}
           {a.note && <p>{a.note}</p>}
         </div>
       ))}
@@ -513,7 +518,8 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
     return { rows: rows.map((f) => ({ ...f, chats: holdRows(was?.rows.find((x) => x.key === f.key)?.chats ?? null, f.chats, hold.held).rows })) };
   });
   const chats = folders.flatMap((f) => f.chats);
-  const accounts = new Set(chats.map((c) => c.account.name)).size;
+  const names = new Set(chats.map((c) => c.account.name));
+  const accounts = names.has(IN_CLAUDE_APP.name) ? 0 : names.size; // 0: not known
   const setup = model.app.setup;
   const several = model.accounts.filter((a) => a.provider !== 'local').length;
   if (!chats.length) {
@@ -545,7 +551,7 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
           {counted(chats.length, 'chat')} {chats.length === 1 ? 'is' : 'are'} open on this Mac
         </h1>
         <p>
-          {chats.length === 1 ? 'It runs outside this app' : `They run outside this app, on ${inWords(accounts).toLowerCase()} ${accounts === 1 ? 'account' : 'accounts'}`}. The app only reads {chats.length === 1 ? 'it' : 'them'}. Click one to see it.
+          {chats.length === 1 ? 'It runs outside this app' : `They run outside this app${accounts ? `, on ${inWords(accounts).toLowerCase()} ${accounts === 1 ? 'account' : 'accounts'}` : ''}`}. The app only reads {chats.length === 1 ? 'it' : 'them'}. Click one to see it.
         </p>
       </header>
       <div className="hm-folders" {...hold.on}>
