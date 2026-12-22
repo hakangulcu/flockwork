@@ -37,7 +37,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 - **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen, in **Auto**: it does not ask before each command.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.
 
-![Home on a busy day in demo mode: cards for the chats that need you, stuck ones first, then the tasks at work and the chats in your terminals](docs/home.png)
+![Home on a busy day in demo mode: lines from you to the chats that wait for you, one of them asking to run a command with Allow and Deny, and beside them who else waits, what came out and what is at work](docs/home.png)
 
 ## Start
 

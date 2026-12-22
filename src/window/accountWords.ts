@@ -1,7 +1,7 @@
 // An account in the words of Settings: how it stands, in a few of them.
 import { paceNow } from '../engine/pace';
 import { claudeModelKey } from '../shared/models';
-import { accountProblem, usedAccount, type Account, type Chat, type Id, type LimitPace } from '../shared/protocol';
+import { accountProblem, usedAccount, type Account, type Chat, type Id, type LimitHandoverRule, type LimitPace } from '../shared/protocol';
 import { modelOn, usedUp } from '../shared/says';
 import { counted, fullUntil } from './home';
 import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, effectiveRules, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
@@ -39,11 +39,9 @@ export function modelUsedUp(model: Model, a: Account, key: string): { until: str
 }
 
 type Place = { projectId: Id | null; taskId?: Id | null };
-// Do the rules there let a chat at its limit go on by itself?
-const goesOnAlone = (model: Model, { projectId, taskId = null }: Place): boolean => {
-  const { handover } = effectiveRules(model.app.rules, projectId, taskId);
-  return !!handover && handover.mode !== 'off' && handover.accounts.length > 0;
-};
+// Does this rule let a chat at its limit go on by itself?
+const alone = (rule: LimitHandoverRule | null | undefined): boolean => !!rule && rule.mode !== 'off' && rule.accounts.length > 0;
+const goesOnAlone = (model: Model, { projectId, taskId = null }: Place): boolean => alone(effectiveRules(model.app.rules, projectId, taskId).handover);
 
 // Of a chat at its limit: what is used up, and what happens then. At its start the app starts nothing by itself (engine/limits.ts,
 // roomAgain), so it must be open.
@@ -62,10 +60,9 @@ export function nextThere(model: Model, known: boolean, at?: Place): string {
   const then = known ? 'then' : 'once it has room';
   const open = 'The app must be open then.';
   if (at) return goesOnAlone(model, at) ? `A chat there goes on by itself ${then}, or sooner if another account has room. ${open}` : `A chat there does not start by itself: write to it ${then}.`;
-  const own = model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [goesOnAlone(model, { projectId: r.scope.projectId, taskId: r.scope.level === 'task' ? r.scope.taskId : null })] : []));
-  const alone = [goesOnAlone(model, { projectId: null }), ...own];
-  if (alone.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
-  if (alone.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.`;
+  const all = [goesOnAlone(model, { projectId: null }), ...model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [alone(r.handover)] : []))];
+  if (all.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
+  if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.`;
   return `Write to its chats ${then}: they do not start by themselves.`;
 }
 

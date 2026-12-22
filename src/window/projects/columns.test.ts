@@ -3,7 +3,7 @@ import type { AppState, Chat, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
-import { columnsOf, dayOf, fitted, flat, type Column } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, type Column } from './columns';
 import { after, openOf, type Kept } from './kept';
 
 const NOW = Date.parse('2026-05-06T14:00:00Z');
@@ -104,6 +104,13 @@ it('keeps an old crash in sight until he has looked at it, and says nothing of w
   change('Price rounding', { lastTurnAt: ago(3000) });
   expect(col('little-shop').failed).toBe(1);
   expect(columns(undefined, true).map((c) => c.chats + c.agents)).toEqual([0, 0, 0, 0, 0]);
+});
+
+it('says of a folded project who asks, else who failed, before the last sentence of any other', () => {
+  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'failed', name: 'Price rounding', text: 'Stopped by an error: the CLI ended with code 1.' });
+  change('Push alerts', { state: 'asked_you', quietSince: null });
+  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'asks', name: 'Push alerts' });
+  expect(firstOf(col('harbor'))).toBeNull();
 });
 
 it('puts calm work into a number where there is no room, never what asks or failed', () => {

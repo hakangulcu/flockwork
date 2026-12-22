@@ -137,7 +137,7 @@ it('New chat says what holds: an account whose models are not known, and a task 
   expect(html).not.toContain('start it as a new task');
 });
 
-it('Handing over a chat of a full account offers the one with room, and says what goes with it', () => {
+it('Handing over a chat of an account that is used up offers the one with room, and says what goes with it', () => {
   const now = Date.parse('2026-12-17T12:00:00Z');
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const used: Record<string, number> = { 'acc-work': 100, 'acc-personal': 30, 'acc-gemini': 50 };

@@ -11,7 +11,7 @@ import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -221,10 +221,21 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
+  // What brings a hidden one back stands in sight: at the end of the stack, when there is one.
+  const back = hidden.length > 0 && (
+    <span className="pj-back">
+      {hidden.length} hidden:{' '}
+      {hidden.map((c) => (
+        <button key={c.id} title={`Show ${c.name} again`} onClick={() => act.keep('show', c.id)}>
+          {c.name}
+        </button>
+      ))}
+    </span>
+  );
   return (
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
-        <header className="pj-top">
+        <header className="pj-top" style={{ '--covered': `${sideWidth}px` } as React.CSSProperties}>
           {!model.offline && (
             <h1>
               {count.reads ? STILL_READING : atWorkWords(count) || 'Nobody is at work'}
@@ -285,22 +296,14 @@ export function ProjectsPage(props: ProjectsPageProps) {
                 <button className="pj-add" onClick={() => latest.current.onNewProject()}>
                   New project
                 </button>
+                {back}
               </aside>
             )}
           </div>
         )}
         <footer className="pj-foot">
           {!folded.length && <button onClick={() => latest.current.onNewProject()}>New project</button>}
-          {hidden.length > 0 && (
-            <span>
-              {hidden.length} hidden:{' '}
-              {hidden.map((c) => (
-                <button key={c.id} title={`Show ${c.name} again`} onClick={() => act.keep('show', c.id)}>
-                  {c.name}
-                </button>
-              ))}
-            </span>
-          )}
+          {!folded.length && back}
         </footer>
       </main>
       {menu && (
@@ -391,34 +394,31 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
   );
 }
 
-// Of one that is only a head: its question, else what goes on there, else the last word.
+// Of one that is only a head: its question, else what failed, else what goes on there, else the last word.
 function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
-  const ask = c.asks[0];
+  const first = firstOf(c);
   const works = atWorkWords(c);
   const last = c.last;
-  const failed = c.failed > 0 && <b>{c.failed} failed</b>;
-  if (ask)
+  if (first)
     return (
-      <button className="pj-says" onClick={() => act.open({ kind: 'chat', id: ask.chatId })}>
-        <Said lines={2} asks>
-          {ask.text}
+      <button className="pj-says" data-is={first.is} onClick={() => act.open({ kind: 'chat', id: first.chatId })}>
+        <Said lines={2} asks={first.is === 'asks'}>
+          {first.text}
         </Said>
         <small>
-          {ask.name}
-          {c.waits > 1 && `, and ${c.waits - 1} more ${c.waits === 2 ? 'needs' : 'need'} you`}
+          {first.is === 'failed' ? <b>{first.name} failed</b> : first.name}
+          {first.is === 'asks' && c.waits > 1 && `, and ${c.waits - 1} more ${c.waits === 2 ? 'needs' : 'need'} you`}
+          {first.is === 'failed' && c.failed > 1 && `and ${c.failed - 1} more`}
         </small>
       </button>
     );
-  if (!last) return <p className="pj-says">{failed || works || (offline ? 'Not known' : 'Nothing yet')}</p>;
+  if (!last) return <p className="pj-says">{works || (offline ? 'Not known' : 'Nothing yet')}</p>;
   return (
     <button className="pj-says" onClick={() => act.open({ kind: 'chat', id: last.chatId })}>
       <Said lines={2} old={!works}>
         {last.text}
       </Said>
-      <small>
-        {failed}
-        {works || dayOf(last.at, now, clock)}
-      </small>
+      <small>{works || dayOf(last.at, now, clock)}</small>
     </button>
   );
 }
