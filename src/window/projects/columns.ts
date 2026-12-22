@@ -4,6 +4,7 @@ import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapSt
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { chatSays, isNew, nameOf } from '../../shared/says';
 import { lasted } from '../calm/parts';
+import { countOf } from '../counts';
 import type { Model } from '../model';
 import type { Dot } from './wing';
 
@@ -13,7 +14,7 @@ const FRESH = 3 * 60_000; // a talk is bright for so long, as on the map
 const TEAMS = 3; // of a chat, in words
 const FEW = 8; // up to so many agents at work, their number is enough
 
-// asks: it goes on only when he does something. limit: its account is used up, and that ends without him. quiet: at work, but
+// asks: it waits for him, as counts.ts has it. limit: its account is used up, which is no question to him. quiet: at work, but
 // without a sign for long.
 export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 'rests';
 
@@ -67,7 +68,7 @@ export interface Column {
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
-  chats: number; // at work, with signs of it
+  chats: number; // at work
   agents: number;
   failed: number;
   order: { text: string; at: IsoTime; chatId: Id } | null; // his last one to those that stand there
@@ -105,7 +106,7 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
   const pieces: Piece[] = [];
   const rests: Rest[] = [];
   const asking: { id: Id; piece: Piece }[] = [];
-  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], chats: 0, agents: 0, failed: 0, order: null, pieces, offers: [], rests, last: lastOf(model, p.id) };
+  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], ...atWorkIn(model, p.id), failed: 0, order: null, pieces, offers: [], rests, last: lastOf(model, p.id) };
 
   for (const w of groups) {
     const members = w.chats.flatMap((m) => {
@@ -129,8 +130,6 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       placed.set(c.id, piece);
       ((m.by && placed.get(m.by)?.kids) || pieces).push(piece);
       if (is === 'asks') asking.push({ id: c.id, piece });
-      out.chats += Number(is === 'works' && !model.offline);
-      out.agents += piece.agents.working;
       out.failed += Number(is === 'failed');
     }
   }
@@ -170,10 +169,15 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
   });
 }
 
+function atWorkIn(model: Model, project: Id): { chats: number; agents: number } {
+  const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
+  return { chats, agents };
+}
+
 function isOf(model: Model, c: Chat): Is {
   if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
-  if (asksHim(c) || model.waitsForYou(c)) return 'asks';
   if (c.state === 'account_limit') return 'limit';
+  if (model.live(c) && (model.waitsForYou(c) || c.needs?.length)) return 'asks';
   if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
   if (c.state === 'waiting_for_chat') return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
