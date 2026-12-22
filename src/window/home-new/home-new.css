@@ -65,7 +65,7 @@
 .hn-right h2{font:600 14px/20px var(--c-font);color:var(--c-ink);margin-bottom:6px}.hn-right h2 small{margin-left:8px;font:var(--c-small);color:var(--c-ink2)}
 .hn-right>*+h2,.hn-right>*+div{margin-top:26px}
 .hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}
-.hn-row{position:relative;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
+.hn-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
 .hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}
 .hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
 .hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
@@ -81,8 +81,10 @@
 .hn-card[data-item=first]{width:100%}.hn-card textarea{width:100%;border:0;background:none;resize:none;outline:0;color:var(--c-ink);font:400 16px/24px var(--c-font)}
 .hn-chats>.hn-small{margin-top:0!important}
 
+/* little room: what came out stands under the cards */
+[data-under]{flex-direction:column}
+
 /* no room for the lines: one under the other */
-[data-narrow]{flex-direction:column;padding:26px 32px 40px;gap:24px}
+[data-narrow]{padding:26px 32px 40px;gap:24px}
 [data-narrow]>.hn-lines,[data-narrow]>.hn-you,[data-narrow]>.hn-order{display:none}
 [data-narrow]>.hn-head{position:static}[data-narrow]>section{width:100%;padding-top:0!important}[data-narrow] .hn-card{width:100%}
-@media (prefers-reduced-motion:reduce){.hn-in,.hn-head,.hn-you{transition:none}}

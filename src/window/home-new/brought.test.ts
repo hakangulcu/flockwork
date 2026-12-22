@@ -43,7 +43,7 @@ describe('his chats', () => {
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
     expect([pdf!.who, pdf!.question, pdf!.folder]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', '/Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/^\/Users\/[^/]+/, '~')]);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
-    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The CLI ended with code 137.', 'restart']);
+    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The program was ended from outside, code 137.', 'restart']);
   });
 });
 
@@ -121,7 +121,7 @@ describe('where each stands', () => {
     const cards = fitting(turn, turn.map(() => 100), 20, 460).map((p) => p.key); // 100 + 3 x 120 = 460
     expect(cards).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
     expect(right(list, cards).work.map((p) => p.key).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
-    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The CLI ended with code 137.']);
+    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The program was ended from outside, code 137.']);
     expect(fitting(turn, turn.map(() => 900), 20, 250)).toHaveLength(1);
   });
 
