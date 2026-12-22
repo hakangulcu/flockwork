@@ -226,7 +226,7 @@ function grokAcp(o: StartOptions): AcpProgram {
     mode: modeOf, // it has no "accept edits": see unasked
     startsInMode: true,
     mcpName,
-    mcpTool: (input) => mcpTool(input, mcpName, o.mcp.name),
+    mcpTool: (_name, input) => mcpTool(input, mcpName, o.mcp.name),
     unasked: (mode, call) => mode === 'accept_edits' && call.kind === 'edit' && inFolder(o.cwd, call),
     // Both off: "always approve" in the user's settings would else count here too.
     meta: { ...(o.instructions.trim() ? { rules: `${o.instructions.trim()}\n\nHere the app's MCP server "${o.mcp.name}" is called "${mcpName}": its tools are ${mcpName}__<tool>.` } : {}), yoloMode: false, autoMode: auto },
@@ -251,13 +251,14 @@ function grokAcp(o: StartOptions): AcpProgram {
 }
 
 // Grok calls every MCP tool through one of its own, use_tool, and names it "<server>__<tool>". Only a call with nothing but the fields
-// of that one counts: a command with such a name in it must not pass for a tool of the app.
+// of that one counts: a command with such a name in it must not pass for a tool of the app. Nor may a server whose name only begins
+// like the app's: the last "__" ends the server's name.
 const USE_TOOL = new Set(['tool_name', 'tool_input', 'tool_input_file', 'variant']);
 function mcpTool(input: Json, ours: string, app: string): { server: string; tool: string } | null {
   if (typeof input.tool_name !== 'string' || !Object.keys(input).every((k) => USE_TOOL.has(k))) return null;
-  const [, server, tool] = /^(.+?)__(.+)$/s.exec(input.tool_name) ?? [];
+  const [, server, tool] = /^(.+)__([\w.-]+)$/s.exec(input.tool_name) ?? [];
   if (!server || !tool) return null;
-  return { server: server === ours ? app : server === app ? `other-${app}` : server, tool };
+  return { server: server === ours ? app : server === app || server.startsWith(`${app}__`) ? `other-${server}` : server, tool };
 }
 
 // Where a file really is, or will be: some of the folders above it may not be there yet.
