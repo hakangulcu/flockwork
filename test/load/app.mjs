@@ -9,6 +9,7 @@ import electron from 'electron';
 import { WebSocket } from 'ws';
 
 const here = import.meta.dirname;
+const REPLY_MS = 60_000; // a command without a reply for so long gets none
 const STEP = /\b(c\d+(?:\.a\d+)?) #(\d+)/;
 export const ROOT = path.resolve(here, '../..');
 
@@ -179,6 +180,11 @@ export class App extends EventEmitter {
     const reply = await new Promise((resolve) => {
       this.replies.set(id, resolve);
       this.ws.send(JSON.stringify({ id, ...body }));
+      setTimeout(() => {
+        if (!this.replies.has(id)) return;
+        this.emit('silent', body.type);
+        this.answered(id, { ok: false, error: 'no reply' });
+      }, REPLY_MS).unref();
     });
     if (!reply.ok) throw new Error(`${body.type}: ${reply.error}`);
     return reply.data;

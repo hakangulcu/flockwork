@@ -115,6 +115,7 @@ function makeHome() {
 /* ---------- what happens ---------- */
 
 const app = new App(folders);
+app.on('silent', (type) => wrong.push({ what: `the engine did not reply to "${type}" within a minute`, chat: '', message: null, at: Date.now() }));
 let clis = null;
 const views = []; // what stood in front, since when: { at, project }; null: no map to see
 const seen = [];
