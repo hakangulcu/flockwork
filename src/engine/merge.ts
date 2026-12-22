@@ -166,10 +166,42 @@ const DROPPED = 5; // commits that are not on the branch any more, asked whether
 // to nothing on top of what they were made on are no work, and neither is what the branch was only moved to: the base's
 // commits, or those of another branch. Null when there is none, or none that counts any more. What is uncommitted in the
 // worktree says nothing here. Reads only, and asks no remote. Throws when `signal` ends it.
-export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<{ work: string | null; merged: boolean }> {
+export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<Work> {
+  const at = { head: await commitOf(t.repoPath, `refs/heads/${t.branch}`), base: await commitOf(t.repoPath, (await baseOf(t)).baseRef) };
+  return workAt(t, at, signal);
+}
+
+export interface Work {
+  work: string | null;
+  merged: boolean;
+}
+
+// The same for several branches of one repository and one base: one question says where all of them stand, and only a
+// branch that moved, or whose base did, is looked at again.
+const workBefore = new Map<string, { at: MergeCommits; found: Work }>();
+export async function mergedWorks(tasks: readonly TaskBranch[], signal?: AbortSignal): Promise<Work[]> {
+  const [first] = tasks;
+  if (!first) return [];
+  const { baseRef } = await baseOf(first);
+  const refs = await git(first.repoPath, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', baseRef], { signal });
+  signal?.throwIfAborted();
+  if (!refs.ok) return tasks.map(() => ({ work: null, merged: false }));
+  const tips = new Map(refs.out.split('\n').map((l) => l.split(' ') as [string, string]));
+  const out: Work[] = [];
+  for (const t of tasks) {
+    const at = { head: tips.get(`refs/heads/${t.branch}`) ?? '', base: tips.get(baseRef) ?? '' };
+    const key = `${t.repoPath} ${t.branch}`;
+    const before = workBefore.get(key);
+    const same = before?.at.head === at.head && before.at.base === at.base;
+    const found = same ? before.found : await workAt(t, at, signal);
+    workBefore.set(key, { at, found });
+    out.push(found);
+  }
+  return out;
+}
+
+async function workAt(t: TaskBranch, at: MergeCommits, signal?: AbortSignal): Promise<Work> {
   const repo = t.repoPath;
-  const { baseRef } = await baseOf(t);
-  const at = { head: await commitOf(repo, `refs/heads/${t.branch}`), base: await commitOf(repo, baseRef) };
   if (!at.head || !at.base) return { work: null, merged: false };
   const log = (await git(repo, ['log', '-g', '--no-show-signature', '--format=%H%x09%T%x09%P%x09%gs', `refs/heads/${t.branch}`], { signal })).out;
   signal?.throwIfAborted();
@@ -211,7 +243,7 @@ export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<{
 }
 
 // The base as it counts here: with a remote it is the remote's, as last fetched.
-async function baseOf(t: TaskBranch): Promise<{ remote: string | null; base: string; baseRef: string }> {
+async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Promise<{ remote: string | null; base: string; baseRef: string }> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
   const base = remote ? `${remote}/${t.baseBranch}` : t.baseBranch;
   return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };

@@ -145,7 +145,7 @@ import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -6157,12 +6157,12 @@ export class Engine {
 
   // Asks git again whether the base has the task's work, as far as it is known here, and tells who has to know. True: there
   // is work of its own that the base does not have. Throws when `signal` ends it.
-  private async noteMerge(task: Task, signal?: AbortSignal): Promise<boolean> {
+  private async noteMerge(task: Task, signal?: AbortSignal, found?: Work): Promise<boolean> {
     if (task.status !== 'open' || !task.worktreePath || !task.branch) return false;
     const branch = this.branchOf(task);
-    const { work, merged } = await mergedWork(branch, signal);
+    const { work, merged } = found ?? (await mergedWork(branch, signal));
     const { merged: was, toldMerge } = task;
-    const told = !!work && !!toldMerge && (await holds(branch.repoPath, toldMerge, work));
+    const told = !!work && !!toldMerge && (toldMerge === work || (await holds(branch.repoPath, toldMerge, work)));
     if (!work || this.closing || this.tasks.get(task.id) !== task || task.merged !== was) return false;
     if (merged && !told) this.store.atomic(() => this.tellMerged(task, work));
     else if (merged && !was) {
@@ -6241,8 +6241,14 @@ export class Engine {
       const due = last.at + Math.max(every, Math.min(MERGE_LOOK_MAX_MS, every * 2 ** last.fails));
       if (this.now() < due - this.mergeLook.waitingMs / 2) continue; // the timer is never quite on time
 
-      const open: Task[] = []; // only with such a task is the remote asked
-      for (const t of tasks) if (await this.noteMerge(t, signal)) open.push(t);
+      const look = async (of: Task[]): Promise<Task[]> => {
+        const here = of.filter((t) => t.status === 'open' && t.worktreePath && t.branch);
+        const works = await mergedWorks(here.map((t) => this.branchOf(t)), signal);
+        const open: Task[] = [];
+        for (const [i, t] of here.entries()) if (await this.noteMerge(t, signal, works[i])) open.push(t);
+        return open;
+      };
+      const open = await look(tasks); // only with such a task is the remote asked
       let { fails } = last;
       if (open.length && (await remoteOf(repo, baseBranch))) {
         try {
@@ -6255,7 +6261,7 @@ export class Engine {
           }
         }
         signal.throwIfAborted();
-        if (!fails) for (const t of open) await this.noteMerge(t, signal);
+        if (!fails) await look(open);
       }
       this.looks.set(key, { at: this.now(), fails });
     }
