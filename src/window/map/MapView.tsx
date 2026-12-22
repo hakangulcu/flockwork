@@ -280,8 +280,8 @@ export function MapView(props: MapProps) {
   const hold = (to: View, b: Board = board): View => (project ? keepInSight(to, [...b.areas, ...b.groups], area) : within(to, size, area));
   const before = useRef<{ view: string; fitKey: number; sel: string | null; showKey: number; foldSeq: number; area: Room; seq: string }>(undefined);
   useLayoutEffect(() => {
-    if (!area.width || inHand.current) return;
     const was = before.current;
+    if (!area.width || (inHand.current && was?.view === view)) return;
     const v = t.current;
     before.current = { view, fitKey: props.fitKey, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq, area, seq };
     const anew = !was || was.view !== view;
@@ -321,7 +321,7 @@ export function MapView(props: MapProps) {
     if (!anew && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
     Object.assign(v, to);
     move(!anew);
-  }, [board, farBoard, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [board, farBoard, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq, drops]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The user moves it: it stays where they put it.
   const put = (to: View, ease: boolean) => {
@@ -360,10 +360,12 @@ export function MapView(props: MapProps) {
     return true;
   };
   const undo = (which?: Undo) => {
-    if (!project || inHand.current) return;
+    if (inHand.current) return;
     const was = mine.undo(which);
-    if (!was || !worldRef.current) return;
-    keepPlace(view, { kept: was.kept }); // also what the app had placed stands there again
+    if (!was) return;
+    keepPlace(was.projectId, { kept: was.kept }); // also what the app had placed stands there again
+    if (was.view) keepLook(was.projectId, { ...was.view, fitted: false }, area);
+    if (was.projectId !== view || !worldRef.current) return;
     glide(worldRef.current);
     if (was.view) put(was.view, true);
   };
@@ -696,7 +698,7 @@ export function MapView(props: MapProps) {
         </div>
       </div>
       {project && areas.length > 0 && area.width > 780 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
-      <MapTools percent={percent} covered={box.width - area.width} own={!!project && !project.found} onNewGroup={() => newGroup()} onTidy={tidyUp} onZoom={(by) => (by ? zoom(by) : fitAll())} onFull={() => zoom(1 / t.current.scale)} />
+      <MapTools percent={percent} covered={box.width - area.width} onNewGroup={project && !project.found ? () => newGroup() : undefined} onTidy={project && area.width > 360 ? tidyUp : undefined} onZoom={(by) => (by ? zoom(by) : fitAll())} onFull={() => zoom(1 / t.current.scale)} />
       {props.toast}
       {menu && (
         <Menu

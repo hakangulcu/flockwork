@@ -22,15 +22,17 @@ export function MapBar({ model, view, tree, log, overlay, onTree, onLog }: { mod
 }
 
 // percent: how large the map shows; the map itself writes it there with every step of a zoom. covered: by the side panel, at
-// the right. own: a project of the user's, which takes tasks and so groups of them.
-export function MapTools({ percent, covered, own, onNewGroup, onTidy, onZoom, onFull }: { percent: RefObject<HTMLButtonElement | null>; covered: number; own: boolean; onNewGroup(): void; onTidy(): void; onZoom(by: number | null): void; onFull(): void }) {
+// the right. Without onNewGroup and onTidy: nothing there can be grouped or moved.
+export function MapTools({ percent, covered, onNewGroup, onTidy, onZoom, onFull }: { percent: RefObject<HTMLButtonElement | null>; covered: number; onNewGroup?: () => void; onTidy?: () => void; onZoom(by: number | null): void; onFull(): void }) {
   return (
     <div className="map-tools" style={{ marginRight: covered }} onClick={(e) => e.stopPropagation()}>
-      {own && (
+      {onTidy && (
         <div role="group" aria-label="Arrange">
-          <Button title="An empty group: drag tasks into it by their titles" onClick={onNewGroup}>
-            New group
-          </Button>
+          {onNewGroup && (
+            <Button title="An empty group: drag tasks into it by their titles" onClick={onNewGroup}>
+              New group
+            </Button>
+          )}
           <Button title="Puts all of it in the order of the app again. Groups stay." onClick={onTidy}>
             Tidy up
           </Button>

@@ -22,7 +22,8 @@ const MOST = 50;
 const NONE = { groups: [], placed: {} };
 
 export function useArranged(model: Model, project: Project | undefined, run: Run) {
-  const tasks = useMemo(() => model.tasks.filter((t) => t.projectId === project?.id && (t.status === 'open' || t.status === 'suggested')), [model.tasks, project?.id]);
+  const tasksOf = (id: Id | undefined) => model.tasks.filter((t) => t.projectId === id && (t.status === 'open' || t.status === 'suggested'));
+  const tasks = useMemo(() => tasksOf(project?.id), [model.tasks, project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ahead, setAhead] = useState<{ project: Project; tasks: Task[] } | null>(null);
   const undos = useRef<Undo[]>([]);
   const sent = useRef(0);
@@ -50,7 +51,9 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
   const key = JSON.stringify(now && [now.project.groups, now.project.places, now.tasks.map((t) => [t.id, t.groupId])]);
   return {
     arranged: useMemo(() => (now ? arrangedOf(now.project, now.tasks) : NONE), [key]), // eslint-disable-line react-hooks/exhaustive-deps
-    act(act: Arrange, kept: Kept, said?: string) {
+    // Without what left the map while the user held something.
+    act(what: Arrange, kept: Kept, said?: string) {
+      const act = stillThere(latest.current!.project, latest.current!.tasks, what);
       remember(act, kept);
       put(act, said);
     },
@@ -63,12 +66,15 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
       send({ type: 'tidy_map', projectId: p.id }, tidy);
       return undo;
     },
-    // Takes back the last act on this map, or one with all that came after it. Null: there is none.
+    // Takes back the last act on this map, or one on any map with all that came after it. Null: there is none.
     undo(which = undos.current.findLast((u) => u.projectId === latest.current?.project.id)): Undo | null {
       const at = which ? undos.current.indexOf(which) : -1;
-      if (at < 0 || which!.projectId !== latest.current?.project.id) return null;
-      undos.current = undos.current.filter((u, i) => i < at || u.projectId !== which!.projectId);
-      put(stillThere(latest.current.project, latest.current.tasks, which!.act));
+      if (at < 0) return null;
+      const { projectId, act } = which!;
+      undos.current = undos.current.filter((u, i) => i < at || u.projectId !== projectId);
+      const there = model.projects.find((p) => p.id === projectId);
+      if (latest.current?.project.id === projectId) put(stillThere(latest.current.project, latest.current.tasks, act));
+      else if (there) run({ type: 'arrange_map', projectId, ...stillThere(there, tasksOf(projectId), act) }).catch(() => {});
       return which!;
     },
     make: () => {
