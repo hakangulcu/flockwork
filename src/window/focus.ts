@@ -1,0 +1,84 @@
+// Where the keyboard goes on. Nothing here opens or shuts anything: it only moves the focus.
+
+// Cmd+T leads out of a CLI's own screen, which gets every other key: to what is marked data-out, the nearest one around it.
+export const leavesScreen = (e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): boolean => e.key.toLowerCase() === 't' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+
+// The app's own shortcuts do not see the keys that go to the CLI. Returns how to end it.
+export function screenKeys(el: HTMLElement): () => void {
+  const out = (e: KeyboardEvent) => {
+    if (!leavesScreen(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const to = [...at.querySelectorAll<HTMLElement>('[data-out]')].find(canHave);
+      if (to) return to.focus();
+    }
+  };
+  const stays = (e: KeyboardEvent) => e.stopPropagation();
+  el.addEventListener('keydown', out, true); // before the terminal
+  el.addEventListener('keydown', stays);
+  return () => {
+    el.removeEventListener('keydown', out, true);
+    el.removeEventListener('keydown', stays);
+  };
+}
+
+const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true });
+
+export const onNothing = (): boolean => !document.activeElement || document.activeElement === document.body;
+
+// Back to where the keys were, unless something else has them by now.
+export function focusBack(to: Element | null | undefined): void {
+  setTimeout(() => {
+    if (onNothing() && to instanceof HTMLElement && canHave(to)) to.focus({ preventScroll: true });
+  });
+}
+
+// What had the focus may go away with the press: a request that was answered, a chat that was removed, an area that was folded.
+// The keys then go on beside it, and not from the top of the window: to the text field of the same chat, else to the nearest thing.
+const STOPS = 'button:enabled,a[href],input:enabled,select:enabled,textarea:enabled,[tabindex]';
+const CHAT = '.c-side,.side,.cv';
+const LATER = 60; // ms: whoever knows better where to go comes first
+
+export function nextTo(was: { x: number; y: number }, all: readonly { left: number; top: number; right: number; bottom: number }[]): number {
+  const far = all.map((r) => Math.hypot(Math.max(r.left - was.x, 0, was.x - r.right), Math.max(r.top - was.y, 0, was.y - r.bottom)));
+  return far.indexOf(Math.min(...far));
+}
+
+export function keepFocus(): () => void {
+  let last: { el: HTMLElement; around: HTMLElement[]; x: number; y: number } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const came = (e: FocusEvent) => {
+    const el = e.target as HTMLElement;
+    const around: HTMLElement[] = [];
+    for (let at = el.parentElement; at; at = at.parentElement) around.push(at);
+    const r = el.getBoundingClientRect();
+    last = { el, around, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+  const look = () => {
+    timer = undefined;
+    if (!last || !onNothing() || canHave(last.el)) return;
+    const { around, ...was } = last;
+    last = null;
+    for (const at of around) {
+      if (!canHave(at)) continue;
+      const all = [...at.querySelectorAll<HTMLElement>(STOPS)].filter((x) => x.tabIndex >= 0 && canHave(x));
+      const field = at.closest(CHAT) && all.find((x) => x.matches('textarea:not(.xterm-helper-textarea)'));
+      const to = field || all[nextTo(was, all.map((x) => x.getBoundingClientRect()))];
+      if (to) return to.focus({ preventScroll: true });
+    }
+  };
+  const later = () => {
+    if (last && onNothing()) timer ??= setTimeout(look, LATER);
+  };
+  const seen = new MutationObserver(later);
+  seen.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('focusin', came);
+  document.addEventListener('focusout', later);
+  return () => {
+    clearTimeout(timer);
+    seen.disconnect();
+    document.removeEventListener('focusin', came);
+    document.removeEventListener('focusout', later);
+  };
+}

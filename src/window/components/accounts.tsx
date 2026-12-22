@@ -15,6 +15,7 @@ import {
 import { usedAccount, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
 import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
+import { screenKeys } from '../focus';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { THEMES } from '../state/look';
@@ -339,7 +340,7 @@ export function AccountSignInRow({
                 {copiedLink ? 'Copied' : 'Copy sign-in link'}
               </Button>
             )}
-            <Button small type="button" onClick={() => setShowCli((s) => !s)}>
+            <Button small type="button" data-out="" onClick={() => setShowCli((s) => !s)}>
               {showCli ? 'Hide CLI' : 'Show CLI'}
             </Button>
             <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
@@ -347,6 +348,7 @@ export function AccountSignInRow({
             </Button>
           </Actions>
           {showCli && <AuthScreen accountId={a.id} run={run} />}
+          {showCli && <p className="note">All keys go to the CLI. ⌘T leads out of it.</p>}
         </div>
       )}
       {sameEmail.length > 0 && !signingIn && !signingOut && (
@@ -746,8 +748,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
     });
     term.onData((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
     term.onBinary((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
-    const keys = (e: KeyboardEvent) => e.stopPropagation();
-    el.addEventListener('keydown', keys);
+    const offKeys = screenKeys(el);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -760,7 +761,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       off();
       clearTimeout(timer);
       seen.disconnect();
-      el.removeEventListener('keydown', keys);
+      offKeys();
       term.dispose();
       send({ type: 'close_auth_screen', accountId });
     };
