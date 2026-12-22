@@ -108,8 +108,8 @@ describe('claude adapter', () => {
     const { events, waitFor } = recorder(chat);
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
-    const seen = events.flatMap((e) => (e.type === 'state' ? [e.state] : e.type === 'request_closed' ? [`${e.requestId} closed`] : e.type === 'turn_end' ? [e.open] : []));
-    expect(seen).toEqual(['working', 'needs_permission', ['agent'], 'agent closed', 'idle']);
+    const seen = events.flatMap((e) => (e.type === 'state' ? [e.state] : e.type === 'request_closed' ? [`${e.requestId} closed`] : e.type === 'turn_end' ? [`${e.open} stays`] : []));
+    expect(seen).toEqual(['working', 'needs_permission', 'agent stays', 'agent closed', 'idle']);
   });
 
   it('maps a turn of stream-json to transcript items and events', async () => {

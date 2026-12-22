@@ -38,6 +38,11 @@ describe('open permission requests', () => {
     expect(open(add(start(), { type: 'user_text', text: 'and keep it short', from: 'user' }))).toEqual(['perm-1']);
   });
 
+  it('keeps after the end of a turn only what the engine says stays open: the requests of agents that work on', () => {
+    const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, open: ['perm-2'] };
+    expect(open(add(start(), ask('perm-2'), end, { type: 'user_text', text: 'go on', from: 'user' }))).toEqual(['perm-2']);
+  });
+
   it('shows none on a chat that no longer needs permission, e.g. idle after an engine restart', () => {
     const idle = setState(start(), 'idle');
     expect(open(idle)).toEqual([]);

@@ -11,8 +11,7 @@ import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-c
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { GIVE_WORK, GO_ON, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
-import { Model } from '../../src/window/model.js';
+import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -1780,33 +1779,26 @@ describe('permission requests', () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });
     const chatId = h.chat('Chat').id;
-    const holds = [gate(), gate()];
-    let turn = 0;
-    h.scripts.set('Chat', async () => (await holds[turn++]!.promise, 'done'));
-    // What the window shows of it.
-    const shown = async () => {
-      const events = (await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as TranscriptEvent[];
-      const model = new Model(h.engine.snapshot() as never, { [chatId]: events }, new Set(), Date.now(), {});
-      return [h.chat('Chat').state, ...model.infoOf(h.chat('Chat')).open.map((p) => p.requestId)];
-    };
+    const hold = gate();
+    h.scripts.set('Chat', async () => (await hold.promise, 'done'));
     await say('Chat', 'go');
-    const emit = (e: ChatProcessEvent) => h.proc('Chat').emit(e);
-    emit({ type: 'item', item: { type: 'tool_call', callId: 'a1', name: 'Agent', input: { description: 'the tests' }, subagentOf: null } });
-    emit({ type: 'item', item: { type: 'subagent', callId: 'a1', status: 'started', description: 'the tests', agentId: 'A', kind: 'Explore' } });
-    for (const requestId of ['of the agent', 'of the chat']) emit({ type: 'item', item: { type: 'permission_request', requestId, tool: 'Bash', input: {} } });
-    emit({ type: 'turn_end', resultText: 'done', open: ['of the agent'], usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
-    expect(await shown()).toEqual(['needs_permission', 'of the agent']);
-    holds[0]!.open();
-    await new Promise((r) => setTimeout(r, 20));
+    const proc = h.proc('Chat');
+    proc.emit({ type: 'item', item: { type: 'subagent', callId: 'a1', status: 'started', description: 'the tests', agentId: 'A', kind: 'Explore' } });
+    for (const requestId of ['of the agent', 'of the chat']) proc.emit({ type: 'item', item: { type: 'permission_request', requestId, tool: 'Bash', input: {} } });
+    proc.emit({ type: 'turn_end', resultText: 'done', open: ['of the agent'], usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+    expect(h.chat('Chat').state).toBe('needs_permission');
+    await expect(h.cmd({ type: 'answer_permission', chatId, requestId: 'of the chat', allow: true })).rejects.toThrow('not open any more');
+    hold.open();
+    await new Promise((r) => setTimeout(r, 20)); // the fake's own turn is over too
+    const next = gate();
+    h.scripts.set('Chat', async () => (await next.promise, 'done'));
     await say('Chat', 'and now this');
-    expect(await shown()).toEqual(['needs_permission', 'of the agent']);
+    await h.waitFor(() => h.turns.length === 2, 'the next turn');
+    expect(h.chat('Chat').state).toBe('needs_permission');
     await h.cmd({ type: 'stop_chat', chatId });
-    holds[1]!.open();
-    h.scripts.set('Chat', () => 'done');
-    await say('Chat', 'again');
-    await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'the end');
-    emit({ type: 'item', item: { type: 'permission_request', requestId: 'later', tool: 'Bash', input: {} } });
-    expect(await shown()).toEqual(['needs_permission', 'later']);
+    next.open();
+    const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
+    expect(items.flatMap((i) => (i.type === 'turn_end' ? [i.open ?? []] : i.type === 'permission_closed' ? [i.requestId] : []))).toEqual([['of the agent'], [], 'of the agent']);
   });
 
   it('a question to the user shows as asked_you with a notification, and the answer goes back to the chat', async () => {

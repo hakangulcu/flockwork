@@ -807,7 +807,7 @@ class GeminiChat implements ChatProcess {
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) {
         this.answerPermission(id, true);
-        this.emit({ type: 'request_closed', requestId: id, allow: true });
+        this.hub.emit({ type: 'request_closed', requestId: id, allow: true });
       }
     }
   }
