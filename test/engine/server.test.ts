@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { createClaudeAccountFolder, createGeminiAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { HookServer } from '../../src/engine/adapters/claude-hooks.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
 import { CHAT_TOOLS } from '../../src/shared/protocol.js';
@@ -144,10 +146,51 @@ const raw = (path: string, headers: Record<string, string> = {}): Promise<number
     req.end();
   });
 
+const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+
+describe('from outside', () => {
+  // Where the servers listen is written down, and they are kept on 127.0.0.1 whatever they ask for: a red run opens nothing.
+  const listensOn = () => {
+    const hosts: unknown[] = [];
+    const listen = net.Server.prototype.listen as (...a: unknown[]) => net.Server;
+    vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (this: net.Server, port: unknown, host: unknown, ...rest: unknown[]) {
+      hosts.push(host);
+      return listen.call(this, port, '127.0.0.1', ...rest);
+    } as never);
+    return hosts;
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("nobody reaches the engine: it listens on 127.0.0.1 only, and refuses another host name and a web page, also with the right key", async () => {
+    const hosts = listensOn();
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    expect(hosts).toEqual(['127.0.0.1']);
+    const evil = { host: `evil.test:${h.server.port}` };
+    const window = `/?token=${h.token}`;
+    expect([await raw(window, upgrade), await raw(window, { ...upgrade, ...evil })]).toEqual([101, 403]);
+    const { url, headers } = h.proc('A').options.mcp;
+    const mcp = new URL(url).pathname;
+    expect(await raw(mcp, headers)).not.toBe(403);
+    expect([await raw(mcp, { ...headers, ...evil }), await raw(mcp, { ...headers, origin: 'http://evil.test' })]).toEqual([403, 403]);
+  });
+
+  it("nobody calls Claude's hooks: they listen on 127.0.0.1 only, and take nothing without the secret of a chat", async () => {
+    const hosts = listensOn();
+    const server = new HookServer();
+    const events: string[] = [];
+    const { secret } = server.add((call) => (events.push(call.event), call.reply()));
+    const url = await server.url();
+    expect(hosts).toEqual(['127.0.0.1']);
+    const post = async (headers: Record<string, string>) => (await fetch(`${url}/hook`, { method: 'POST', headers: { ...headers, connection: 'close' }, body: '{"hook_event_name":"Stop"}' })).status;
+    expect([await post({}), await post({ authorization: 'Bearer 00' }), await post({ authorization: `Bearer ${secret}` })]).toEqual([403, 403, 200]);
+    expect(events).toEqual(['Stop']);
+  });
+});
+
 describe('bad requests', () => {
   it('get a 400 and leave the engine running, on the MCP and WebSocket paths', async () => {
     h = await startHarness();
-    const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
     expect(await raw('/mcp/%E0')).toBe(400);
     expect(await raw('//')).toBe(400);
     expect(await raw('//', upgrade)).toBe(400);

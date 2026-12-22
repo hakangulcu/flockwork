@@ -571,10 +571,11 @@ it('settings of the map take effect by continuing the session, and those of the 
   await h.waitFor(() => h.chat('A').state === 'finished_unread', 'back to what it was');
 });
 
-it('at the account\'s limit the card says so, and the next message closes the CLI\'s own menu', async () => {
+it('at the account\'s limit the card says so, Claude does not go on by itself at the reset, and the next message closes the CLI\'s own menu', async () => {
   await begin();
   await send('LIMIT');
   await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+  expect(starts()[0]!.settings.autoContinueAtUsageLimit).toBe(false);
   await send('works');
   await answered('done: LIMIT\n\nworks'); // what met the limit goes with it: the model never had it
 });
