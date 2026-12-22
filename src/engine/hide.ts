@@ -80,27 +80,37 @@ const TERM = /(?:pass(?:word|wort|phrase|code|wd)?|pwd|secret|token|api[-_ ]?key
 const AFTER = /[\p{L}\p{N}_-]{0,40}/uy; // the rest of the name: passwordHash, token_2, şifresi
 const SEPARATOR = /\\{0,8}["'`*\]]{0,3}[ \t]{0,40}(=>|:=|={1,3}|:)([ \t]{0,40})/y;
 const IS = /["'`*]{0,3}[ \t]{1,4}(?:is|was|are|ist|est|es|olarak)[ \t:]{1,4}/iy;
+const TAG = /(?:\s[^<>\n]{0,200})?>/y; // <password>…</password>
 const NEXT = /["'`*]{0,3}[ \t]{1,4}/y;
 
 const at = (re: RegExp, text: string, i: number): RegExpExecArray | null => {
   re.lastIndex = i;
   return re.exec(text);
 };
+// password, passwords, DB_PASS and passwordHash name a secret; compass and tokenizer do not.
+const isTerm = (term: string, rest: string): boolean => !rest || /[sş]ifre|parola/iu.test(term) || /^(?:s(?![\p{Ll}])|[-_\d\p{Lu}])/u.test(rest);
+const isNamed = (name: string): boolean =>
+  /(?<![A-Za-z])[A-Z][A-Z0-9]*_[A-Z0-9_]+/.test(name) || [...name.matchAll(TERM)].some((m) => isTerm(m[0], at(AFTER, name, m.index + m[0].length)![0]));
 // The quote that a name stands behind, as in "x-api-key: …"; and whether the name is a flag, as in --db-password.
-function before(text: string, i: number): { quote: string; flag: boolean } {
+function before(text: string, i: number): { quote: string; flag: boolean; tag: boolean } {
   let b = i;
   while (b > 0 && i - b < 60 && /[\w-]/.test(text[b - 1]!)) b--;
-  return { quote: /["'`]/.test(text[b - 1] ?? '') ? text[b - 1]! : '', flag: text[b] === '-' };
+  return { quote: /["'`]/.test(text[b - 1] ?? '') ? text[b - 1]! : '', flag: text[b] === '-', tag: text[b - 1] === '<' };
 }
 
 const named = (text: string): string =>
   replaced(text, TERM, SECRET, (m) => {
     const behind = m.index + m[0].length;
     const rest = at(AFTER, text, behind)![0];
-    const turkish = /[sş]ifre|parola/iu.test(m[0]);
-    if (rest && !turkish && !/^(?:s(?![\p{Ll}])|[-_\d\p{Lu}])/u.test(rest)) return behind;
+    if (!isTerm(m[0], rest)) return behind;
     const end = behind + rest.length;
-    const { quote, flag } = before(text, m.index);
+    const { quote, flag, tag } = before(text, m.index);
+    const inTag = tag ? at(TAG, text, end) : null;
+    if (inTag) {
+      const from = end + inTag[0].length;
+      const to = text.slice(from, from + 1_000).indexOf('</');
+      return to < 0 ? from : { from, to: from + to };
+    }
     const sep = at(SEPARATOR, text, end);
     if (sep) {
       const from = end + sep[0].length;
@@ -115,6 +125,49 @@ const named = (text: string): string =>
     const says = text.slice(word.from, Math.min(word.to, word.from + 200)).replace(/[.,;:!?)]+$/, '');
     return /\p{L}/u.test(says) && /[\d!@#$%^&*+=]/.test(says) ? word : end;
   });
+
+// { "name": "password", "value": "…" } in either order, also in YAML and as attributes.
+const QUOTE = String.raw`\\{0,8}["'\x60]?`;
+const IS_SET = String.raw`${QUOTE}[ \t]{0,10}[:=][ \t]{0,10}`;
+const NAME = String.raw`(?<!\w)(?:name|key|field|header|title|label)${IS_SET}${QUOTE}([\p{L}\p{N}_ .-]{1,80})${QUOTE}`;
+const NAME_VALUE = new RegExp(String.raw`${NAME}[,\s]{1,40}${QUOTE}(?:value|val|default)${IS_SET}`, 'giu');
+const VALUE_OF = new RegExp(String.raw`(?<!\w)(?:value|val)${IS_SET}`, 'gi');
+const NAME_BEHIND = new RegExp(String.raw`${QUOTE}[,\s]{1,40}${QUOTE}${NAME}`, 'iuy');
+const pairs = (text: string): string => {
+  const out = replaced(text, NAME_VALUE, SECRET, (m) => (isNamed(m[1]!) ? valueAt(text, m.index + m[0].length, true) : m.index + 1));
+  return replaced(out, VALUE_OF, SECRET, (m) => {
+    const v = valueAt(out, m.index + m[0].length, true);
+    const name = at(NAME_BEHIND, out, v.to)?.[1];
+    return name && isNamed(name) ? v : null;
+  });
+};
+
+// A table: what stands behind a password in its row, and what stands below one in its column.
+const RULE = /^[\s|│:+-]{3,}$/;
+function tables(text: string): string {
+  if (!/[|│]/.test(text)) return text;
+  const rows = text.split('\n');
+  const isRule = (row: string | undefined): boolean => !!row && row.length < LOOK && row.includes('--') && RULE.test(row);
+  let secret: boolean[] = [];
+  return rows
+    .map((row, n) => {
+      if (isRule(row)) return row;
+      if (row.length > LOOK || !/[|│]/.test(row)) {
+        secret = [];
+        return row;
+      }
+      const parts = row.split(/([|│])/); // every other one is the line between two cells
+      const says = parts.map((p, i) => (i % 2 ? '' : p.replace(/[*`"']/g, '').trim()));
+      const names = says.map((p) => !!p && p.length <= 80 && isNamed(p));
+      const isHead = isRule(rows[n + 1]);
+      // A line of a shell has these signs too: there a name is one word at most.
+      const from = says[0] ? (names[0] && !/\s/.test(says[0]) ? 0 : -1) : names.indexOf(true);
+      const out = parts.map((p, i) => (says[i] && (secret[i] || (from >= 0 && i > from && (!isHead || /[\d!@#$%^&*+=]/.test(says[i]!)))) ? ` ${SECRET} ` : p));
+      if (isHead) secret = names;
+      return out.join('');
+    })
+    .join('\n');
+}
 
 // Headers whose whole line counts.
 const headers = (text: string): string =>
@@ -224,15 +277,41 @@ export function hide(text: string, known: readonly string[] = []): string {
   let out = text;
   for (const v of known) out = out.replaceAll(v, SECRET);
   out = out.replace(/-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g, SECRET);
-  out = out.replace(HOOKS, SECRET).replace(FORMS, SECRET);
-  out = addresses(commands(headers(blocks(out))));
-  out = named(printed(otherShells(assignments(out))));
+  // By name first: the name of a value can begin like a key, as secret_access_key and npm_config_password do.
+  out = addresses(commands(headers(blocks(out.replace(HOOKS, SECRET)))));
+  out = named(tables(pairs(printed(otherShells(assignments(out))))));
+  out = out.replace(FORMS, (s) => (/^(?:secret|npm|hf|gsk|lin_api)_[a-z_]+=?$/.test(s) ? s : SECRET));
   out = out
     .replace(/(?<!\w)(bearer|basic)[ \t]{1,4}[\w.~+/=-]{6,}/gi, `$1 ${SECRET}`)
     .replace(/(?<![\w/+.-])[A-Za-z0-9/+]{40}(?![\w/+.-])/g, (s) => (random(s, 0.37) ? SECRET : s)) // AWS
     .replace(/[A-Za-z0-9_+-]{24,}/g, (s) => (random(s) ? SECRET : s))
     .replace(/(?<!\w)[0-9a-f]{32,39}(?!\w)/gi, SECRET);
   return withoutSecrets(out);
+}
+
+// Takes these names out of a text, where they stand as whole words. It looks each word up, so thousands of names cost no
+// more than one.
+export function leaveOut(names: readonly string[]): (text: string) => string {
+  const WORD = /[\p{L}\p{N}]+/gu;
+  const by = new Map<string, Map<number, Set<string>>>(); // by the first word, then by length
+  for (const n of new Set(names)) {
+    const name = n.slice(Math.max(0, n.search(/[\p{L}\p{N}]/u)));
+    const first = name.match(WORD)?.[0].toLowerCase();
+    if (!first) continue;
+    const lengths = by.get(first) ?? new Map<number, Set<string>>();
+    by.set(first, lengths.set(name.length, (lengths.get(name.length) ?? new Set()).add(name.toLowerCase())));
+  }
+  const sizes = new Map([...by].map(([first, l]) => [first, [...l.keys()].sort((a, b) => b - a)]));
+  if (!by.size) return (text) => text;
+  return (text) =>
+    replaced(text, WORD, '[left out]', (m) => {
+      const first = m[0].toLowerCase();
+      for (const size of sizes.get(first) ?? []) {
+        const to = m.index + size;
+        if (to <= text.length && by.get(first)!.get(size)!.has(text.slice(m.index, to).toLowerCase()) && !/^[\p{L}\p{N}]/u.test(text.slice(to, to + 2))) return { from: m.index, to };
+      }
+      return null;
+    });
 }
 
 // Of a text that was cut, the last word can be the beginning of a key, which nobody would know as one: it goes.

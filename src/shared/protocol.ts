@@ -651,7 +651,7 @@ export type TranscriptItem =
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
-  // ranOn: the account and model the chat was on when it ended. Missing: from before 43, or cut by the quit of the app.
+  // ranOn: the account and model the chat was on when it ended. Missing: from before 45, or cut by the quit of the app.
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string } }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
@@ -818,6 +818,7 @@ export interface TrailStep {
   lines?: { added: number; removed: number }; // of 'file'
   tokens?: { input: number; output: number }; // of its turns, when the CLI says
   fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  background?: true; // of a command: it went on when its call had its result, so 'done' only says that it was started
   guess?: true; // of 'started': the app is not sure who started it, or for which order; `notes` say which
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed

@@ -1543,13 +1543,14 @@ const keepSeparate = async (name: string) => {
 const signIns = async (orgs: Record<string, string>) => {
   const cli = path.join(home, 'claude');
   const says = (orgId: string, subscriptionType: string) => `echo '${JSON.stringify({ loggedIn: true, orgId, subscriptionType })}'`;
-  const cases = Object.entries(orgs).map(([name, org]) => `*/${name}) ${says(org, 'max')} ;;`);
+  const cases = Object.entries(orgs).map(([name, org]) => `${name ? `*/${name}` : '""'}) ${says(org, 'max')} ;;`);
   fs.writeFileSync(cli, `#!/bin/sh\n[ "$1 $2" = "auth status" ] || exit 1\ncase "$CLAUDE_CONFIG_DIR" in\n${cases.join('\n')}\n*) ${says('org-team', 'team')} ;;\nesac\n`, { mode: 0o755 });
   const real = createClaudeAdapter({ home, command: cli });
   for (const a of h.engine.snapshot().accounts.filter((x) => x.provider === 'claude')) expect(await real.probe(a)).toMatchObject({ signedIn: true });
   Object.assign(h.claude, { openSessions: real.openSessions, ranOn: real.ranOn });
 };
 const uses = (sid: string, cwd: string, organizationUuid: string, entrypoint = 'claude-desktop') => write(fileOf(sid, cwd), { type: 'attachment', sessionId: sid, entrypoint, attachment: { type: 'credential_org', organizationUuid } });
+const answeredIn = (sid: string, cwd: string, entrypoint: string, text = 'Yes.') => write(fileOf(sid, cwd), said(cwd, `${sid}-${text}-q`, 'And?'), { ...answered(`${sid}-${text}`, text), entrypoint }, { type: 'system', uuid: `${sid}-${text}-e`, subtype: 'turn_duration', durationMs: 5 });
 const openInApp = async (sid: string, cwd: string, args = '') => {
   const cli = await open(sid, cwd, args, { entrypoint: 'claude-desktop' });
   processes.at(-1)!.tty = null;
@@ -1632,11 +1633,14 @@ it('takes no chat of the Claude app over when it runs, or may run, on an account
   // One that the app never showed: its file says that the Claude app wrote it.
   session('s-old', dir, 'Older');
   uses('s-old', dir, 'org-max');
+  answeredIn('s-old', dir, 'claude-desktop');
+  write(fileOf('s-old', dir), { type: 'attachment', sessionId: 's-old', entrypoint: 'cli', attachment: { type: 'hook_success' } }); // only opened in a terminal
   expect(await adds('s-old')).toContain('is kept separate');
   // What a terminal wrote is on the account of its folder.
   session('s-term', dir, 'By terminal');
   uses('s-term', dir, 'org-max');
   uses('s-term', dir, 'org-team', 'cli');
+  answeredIn('s-term', dir, 'cli');
   expect(await adds('s-term')).not.toContain('is kept separate');
   expect(h.chat('By terminal').found).toBeFalsy();
 
@@ -1644,6 +1648,46 @@ it('takes no chat of the Claude app over when it runs, or may run, on an account
   await h.cmd({ type: 'remove_account', accountId: personal.id });
   await expect(h.cmd({ type: 'take_over_chat', chatId: k! })).rejects.toThrow('add Claude Personal back');
   expect(h.chat('Known').found).toBe('claude_app');
+});
+
+it('starts no chat of the app again that went on in the Claude app on an account behind a wall, moves it nowhere and sums it up for none', async () => {
+  const dir = repo('code/app');
+  await start();
+  const { projectId } = await h.setup({});
+  await signIns({ '': 'org-work', '.claude-personal': 'org-max' });
+  await keepSeparate('Claude Personal');
+  session('s-own', dir, 'Own');
+  await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: h.account('Claude Work').id, sessionId: 's-own', name: 'Own' }] });
+  const chatId = h.chat('Own').id;
+  const cli = await openInApp('s-own', dir);
+  uses('s-own', dir, 'org-max');
+  answeredIn('s-own', dir, 'claude-desktop', 'SECRET');
+  await h.waitFor(() => h.chat('Own').openElsewhere, 'open there');
+  cli.close();
+  await h.waitFor(() => !h.chat('Own').openElsewhere, 'closed there');
+  const why = '"Own" runs on Claude Personal in the Claude app, and Claude Personal is kept separate';
+  await h.cmd({ type: 'send', chatId, text: 'go on' });
+  await until(async () => h.claude.started.length > 0 || (await lines('Own')).some((l) => l?.includes(why)), 'a start, or why there is none');
+  expect(h.claude.started).toEqual([]);
+  expect(h.engine.snapshot().messages.find((m) => m.text === 'go on')).toMatchObject({ status: 'queued' });
+  await expect(h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id })).rejects.toThrow(why);
+  await expect(h.cmd({ type: 'start_fresh_chat', chatId })).rejects.toThrow(why);
+});
+
+it('goes on with a chat that was closed before its account was known, once its file says that it is that of its folder', async () => {
+  const dir = repo('code/app');
+  await start();
+  session('s-app', dir, 'In the app');
+  uses('s-app', dir, 'org-work');
+  answeredIn('s-app', dir, 'claude-desktop');
+  const cli = await openInApp('s-app', dir);
+  await h.waitFor(() => h.chat('In the app'), 'the chat');
+  cli.close();
+  await h.waitFor(() => h.chat('In the app').closedAt, 'closed');
+  await signIns({ '': 'org-work', '.claude-personal': 'org-max' });
+  await keepSeparate('Claude Personal');
+  expect(h.chat('In the app').runsOn).toBeNull();
+  expect(await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: h.chat('In the app').id })).toMatchObject({ chat: { found: null } });
 });
 
 it('names neither of two accounts that have the same sign-in', async () => {

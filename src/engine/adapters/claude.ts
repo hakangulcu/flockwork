@@ -37,7 +37,7 @@ import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { ClaudeAppAccounts } from './claude-app-account.js';
 import { wholeJson } from '../../shared/text.js';
-import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, writeMcpConfig } from './claude-common.js';
+import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, usedBy, writeMcpConfig } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
@@ -815,6 +815,8 @@ export class ClaudeChat implements ChatProcess {
       if (typeof message.model === 'string' && !synthetic) this.lastModel = message.model;
       const u = message.usage;
       if (u && message.id) this.turn.replies.add(String(message.id));
+      const used = this.turnOpen && usedBy(message, new Date().toISOString());
+      if (used) this.emit({ type: 'used', by: [used] });
       if (u) {
         this.lastContextTokens =
           (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);

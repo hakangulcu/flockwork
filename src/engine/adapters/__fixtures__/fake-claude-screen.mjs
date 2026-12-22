@@ -59,7 +59,7 @@ async function screen() {
   let limited = '';
   let running = []; // agents that outlive the turn
   let crons = []; // prompts for later
-  let folder = process.cwd(); // of its shell
+  let shellAt = process.cwd(); // the folder that its shell stands in
   let bridge = null; // Remote Control
   let afterStop = null;
   let cutHook = null; // while the user's own Stop hook runs: Esc ends it
@@ -69,8 +69,8 @@ async function screen() {
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   // Encode cwd under <root>/projects/ the same way Claude Code and prepareFork do.
-  const folder = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
-  const transcript = () => path.join(root, 'projects', folder, `${session}.jsonl`);
+  const inProjects = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
+  const transcript = () => path.join(root, 'projects', inProjects, `${session}.jsonl`);
   const flushFork = () => {
     if (!pendingForkLines) return;
     const lines = pendingForkLines;
@@ -119,7 +119,7 @@ async function screen() {
   };
   const hook = async (event, body = {}) => {
     if (scenario.noHooks || !settings.hooks) return '';
-    const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), cwd: folder, permission_mode: mode, hook_event_name: event, ...body });
+    const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), cwd: shellAt, permission_mode: mode, hook_event_name: event, ...body });
     const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
     if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(command(also.command, payload)).hookSpecificOutput });
     if (h?.type === 'command') command(h.command, payload);
@@ -445,7 +445,7 @@ async function screen() {
       await (behind ? until('started') : null);
     }
     if (word === 'WAKE') await wake();
-    if (word === 'CD') folder = path.join(folder, prompt.slice(3));
+    if (word === 'CD') shellAt = path.join(shellAt, prompt.slice(3));
     if (word === 'CRON') crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt }];
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);

@@ -50,6 +50,7 @@ async function main(): Promise<void> {
   }
   process.on('exit', () => lock.release());
   const store = new Store(dataDir);
+  if (store.updated) log(store.updated);
   const home = os.homedir();
   const initialHidden = new Set([
     ...parseHiddenAccounts(store.setting('hiddenAccounts')),

@@ -1,6 +1,7 @@
 // Finds a place in any chat by what was said or done there. Each result is a sentence; it opens its chat at that line.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatSearch, FoundPlace, Id } from '../../shared/protocol';
+import { canFind, someLeftOut, wordsOf } from '../../shared/search';
 import { Model, ago } from '../model';
 import { resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { toolName } from '../rows';
@@ -9,6 +10,7 @@ import { AccountIcon, Dialog, Input } from './parts';
 
 const TYPING_MS = 120;
 const AGAIN_MS = 1_000; // while the engine still reads chats
+const LONG_MS = 600; // it found nothing in the newest chats
 
 export function SearchChats({ model, conn, first, onOpen, onClose }: {
   model: Model;
@@ -22,11 +24,14 @@ export function SearchChats({ model, conn, first, onOpen, onClose }: {
   const [typed, setTyped] = useState(first);
   const [got, setGot] = useState<{ typed: string; found?: ChatSearch; error?: string } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     if (!typed.trim()) return setGot(null);
     let gone = false;
     let timer: ReturnType<typeof setTimeout>;
+    setSlow(false);
+    const long = setTimeout(() => setSlow(true), LONG_MS);
     const look = () =>
       conn.send({ type: 'search_chats', text: typed }).then(
         (data) => {
@@ -41,6 +46,7 @@ export function SearchChats({ model, conn, first, onOpen, onClose }: {
     return () => {
       gone = true;
       clearTimeout(timer);
+      clearTimeout(long);
     };
   }, [conn, typed]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -68,11 +74,13 @@ export function SearchChats({ model, conn, first, onOpen, onClose }: {
     const found = got?.found;
     if (!typed.trim()) return 'An order, an answer, a command or the name of a file.';
     if (got?.error) return got.error;
-    if (!found) return 'Searching…';
+    if (!found || got.typed !== typed) return slow ? 'Still looking in older chats…' : 'Searching…';
     const reads = found.unread ? ` ${found.unread} ${found.unread === 1 ? 'chat is' : 'chats are'} still being read.` : '';
-    if (chats.length) return `${found.more ? 'These are the best and newest. Add a word to find the others.' : `${rows.length} ${rows.length === 1 ? 'place' : 'places'}.`}${reads}`;
-    if (!/[^\s"“”]{3}/.test(got.typed)) return 'Type at least three letters of a word.';
-    return `No chat has “${got.typed.trim()}” in one message.${reads}`;
+    const words = someLeftOut(typed) ? ' Only the first 12 words count.' : '';
+    if (chats.length) return `${found.more ? 'These are the best and newest. Add a word to find the others.' : `${rows.length} ${rows.length === 1 ? 'place' : 'places'}.`}${words}${reads}`;
+    if (!canFind(wordsOf(typed))) return 'Type at least three letters of a word.';
+    if (found.more) return `Nothing so far. Add a word to look further.${words}${reads}`;
+    return `No chat has ${words ? 'these words' : `“${typed.trim()}”`} in one message.${words}${reads}`;
   };
 
   return (

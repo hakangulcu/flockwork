@@ -80,6 +80,8 @@ const GOES_THERE = /^(?:cd\s+(?:"[^"]*"|\S+?)\s*(?:;|&&|\n)\s*)+/; // where a co
 const WRITES: Partial<Record<string, RegExp>> = { sed: /\s-(?:[a-z]*i|-in-place)/i, sort: /\s-(?:[a-z]*o|-output)/i, tree: /\s-o/, find: /\s-(?:delete|exec|ok|fprint|fls)/, git: /\s--output[=\s]/ };
 const COMMITS = /\bgit(?:\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|-\S+))*\s+(?:commit|merge|push|rebase|cherry-pick|revert|am)(?![-\w])|\bgh pr (?:create|merge)\b/;
 const COMMITS_FIRST = new RegExp(`(?:${COMMITS.source})[^;\\n]*?(?:&&|[;\\n])\\s*\\S`); // and does more behind it
+// What the CLIs write into the result of a command that goes on by itself.
+const GOES_ON = /\bCommand (?:was moved to the background|(?:is )?running in (?:the )?background|was manually backgrounded)|\bBackground command ID\b/i;
 const RUNS_CLI = /(?:^|[\s/;&|("'])(?:claude|agy)(?:\s|$)/;
 const REFUSED = /^(?:Refused|Not sent)\b/; // the app's own words in the reply of its own tools
 const NO_START = /^Could not start: /;
@@ -126,6 +128,8 @@ export function callKind(name: string, input: unknown): CallKind {
   if (SEARCHES.test(name)) return 'search';
   return name.includes('__') && ONLY_LOOKS.test(name.split('__').at(-1)!) ? 'look' : 'tool';
 }
+
+const inBackground = (c: Call): boolean => ['command', 'commit'].includes(c.kind) && !!c.end?.ok && (toolArgs(c.input).run_in_background === true || GOES_ON.test(c.end.text));
 
 export const isReading = (kind: CallKind): boolean => ['read', 'search', 'page', 'look'].includes(kind);
 
@@ -1634,7 +1638,7 @@ class Builder {
       const state: TrailState = running ? 'working' : !end.end ? 'stopped' : bad.has(end) ? 'failed' : 'done';
       const partly = first.kind === 'commit' && !g.some((c) => c.end?.ok) && g.some((c) => c.end) && mayHaveCommitted(commandOf(first.input));
       const change = partly || (['commit', 'file'].includes(first.kind) && g.some((c) => c.end?.ok));
-      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(bad.size ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}) };
+      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(bad.size ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}), ...(g.some(inBackground) ? { background: true as const } : {}) };
       const notes = [...(kept.length < g.length ? [`Only the last ${MANY_CALLS} are shown here.`] : []), ...(end.end?.ok && bad.has(end) ? ['Its output says that it failed. The command around it ended without an error.'] : []), ...(partly ? ['It failed, but a part of it may be done: a commit, merge or push came before its end.'] : [])];
       if (notes.length) x.notes = notes;
       if (first.kind === 'file') {
