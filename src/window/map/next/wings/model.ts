@@ -236,7 +236,7 @@ export type Colour = (typeof COLOURS)[number];
 export const NUMBERS = [
   'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
-  'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
+  'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
 ] as const;
 export type Values = Record<(typeof NUMBERS)[number], number[]>;
 export function valuesOf(get: (name: string) => string): Values {
