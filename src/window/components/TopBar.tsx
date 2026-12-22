@@ -30,6 +30,8 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
   });
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
+// A tab in words: what its sign and its number say to the eye.
+const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), { working: 'working', problem: p.says ?? 'a problem', done: 'done', offline: 'not connected', waiting: '', new: '' }[p.is]].filter(Boolean).join(', ');
 const Count = ({ n }: { n: number }) => (
   <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
     {n}
@@ -173,6 +175,7 @@ export function TopBar(props: {
       aria-selected={at === id}
       tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
       title={title}
+      aria-label={p && saidOf(p)}
       onClick={() => skip.current || props.onGo(id)}
       onPointerDown={p && ((e) => onPointerDown(e, id))}
       onContextMenu={

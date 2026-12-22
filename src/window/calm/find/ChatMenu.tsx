@@ -149,7 +149,7 @@ function All(p: Inside) {
         data-page={page}
         disabled={!x}
         title={e.key === 'remove' ? `Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.` : x ? HINT[e.key] : 'Not now'}
-        onClick={() => (page ? p.onPage(page) : (p.onShut(false), p.onRemove(c.id)))}
+        onClick={() => (page ? p.onPage(page) : (p.onShut(true), p.onRemove(c.id)))}
       >
         <span>{e.label}</span>
         <span className="v">
@@ -176,7 +176,7 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
   const { model, c, run, page, onBack, onShut } = p;
   const send = (...a: Parameters<Run>) => void run(...a).catch(() => {}); // said by run
   const once = (f: () => void) => () => {
-    onShut(false);
+    onShut(true); // the entry goes away, and its button has the keys
     f();
   };
   let [title, note, off]: [string, string | null, string | null] = [page, null, null];

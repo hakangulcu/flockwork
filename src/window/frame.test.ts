@@ -23,11 +23,17 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
+  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing }));
   const tabs = (at: string | null) =>
-    [...renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing })).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
+    [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
   it('mark the one that shows, and count what needs the user in each project', () => {
     expect(tabs('p1')).toEqual([['Home', 'false', '-1'], ['All projects', 'false', '-1'], ['Shop 2', 'true', '0'], ['Scripts', 'false', '-1']]);
+  });
+
+  it('say their state and their number in words to who does not see the sign', () => {
+    const said = [...bar('p1').matchAll(/<button[^>]*role="tab"[^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(said).toEqual(['Shop, 2 need you, working', 'Scripts, done']);
   });
 
   it('are green where a chat works, and nowhere while the engine is not connected', () => {

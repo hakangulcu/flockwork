@@ -325,6 +325,9 @@ function main() {
     win?.webContents.send(CHANNELS.notesOff, next);
   }
   ipcMain.handle(CHANNELS.notesOff, (e) => (fromWindow(e) ? notesOff : null));
+  // The real screens of the chats write their words out for it. Only while it is on: that costs time at every line drawn.
+  app.on('accessibility-support-changed', (_e, on) => win?.webContents.send(CHANNELS.reader, on));
+  ipcMain.handle(CHANNELS.reader, (e) => fromWindow(e) && app.isAccessibilitySupportEnabled());
   ipcMain.handle(CHANNELS.lastRun, (e) => {
     if (!fromWindow(e)) return null;
     const text = lastRun;

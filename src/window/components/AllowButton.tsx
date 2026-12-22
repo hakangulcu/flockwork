@@ -81,6 +81,7 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
     <Button
       ref={ref}
       type="button"
+      data-acts=""
       kind={kind}
       small={small}
       disabled={disabled}
