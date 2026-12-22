@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { StderrTail, parseLine, removeDir, stopProcess, withTimeout } from './common.js';
+import { watchGroup } from './own-group.js';
 
 type Json = Record<string, any>;
 
@@ -136,6 +137,7 @@ export async function startCodexServer(command: string, args: string[], cwd: str
   let child: ChildProcess;
   try {
     child = spawn(command, [...args, 'app-server', '--listen', `unix://${file}`], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+    void watchGroup(child);
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve);
       child.once('error', reject);
