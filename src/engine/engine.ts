@@ -452,6 +452,7 @@ export interface EngineOptions {
   removeAccountEntry?: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void; // removes an account from accounts.json
   // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
   rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
+  beforeRescan?: () => Promise<void>; // what the user installed since the start becomes findable
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
   grokFile?: string | null; // where the user switches Grok on (grok-gate.ts); without it Grok is off
@@ -584,6 +585,7 @@ export class Engine {
   private readonly saveAccount: (entry: AccountEntry) => void;
   private readonly addAccountFile: (entry: AccountEntry) => void;
   private readonly removeAccountFile: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void;
+  private readonly beforeRescan: (() => Promise<void>) | undefined;
   private readonly rescan: ((hiddenKeys: ReadonlySet<string>) => AccountEntry[]) | null;
   private readonly hiddenAccounts: Set<string>;
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
@@ -642,6 +644,7 @@ export class Engine {
     this.saveAccount = options.saveAccount ?? (() => {});
     this.addAccountFile = options.addAccountEntry ?? (() => {});
     this.removeAccountFile = options.removeAccountEntry ?? (() => {});
+    this.beforeRescan = options.beforeRescan;
     this.rescan = options.rescanAccounts ?? null;
     this.hiddenAccounts = parseHiddenAccounts(this.store.setting('hiddenAccounts'));
     for (const r of parseRemovedAccounts(this.store.setting('removedAccounts'))) this.removedAccounts.set(r.id, r);
@@ -1426,6 +1429,7 @@ export class Engine {
 
   // Setup's Rescan: accounts found since the start join, and every account is checked again.
   async rescanAccounts(): Promise<Account[]> {
+    if (this.beforeRescan) await this.beforeRescan();
     if (this.rescan) {
       for (const entry of this.rescan(this.hiddenAccountKeys())) {
         const added = this.addAccount(entry);

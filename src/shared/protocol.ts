@@ -680,7 +680,7 @@ export type TranscriptItem =
   // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
   // somebody ended it. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
-  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 57.
+  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 58.
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
   | { type: 'permission_about'; requestId: string; about: RequestAbout } // in place of the one the open request came with: git has answered
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI

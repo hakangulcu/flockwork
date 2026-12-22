@@ -180,6 +180,7 @@ export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
   const matchesDst =
     !options.dstCwd ||
     found.folder === encodeClaudeFolder(options.dstCwd) ||
+    found.folder === encodeClaudeFolder(options.dstCwd.normalize('NFC')) || // Finder splits an accented letter in two
     found.folder === encodeRealFolder(options.dstCwd);
   const dstFolder = matchesDst ? found.folder : encodeRealFolder(options.dstCwd!);
   const dstDir = path.join(options.dstConfigRoot, 'projects', dstFolder);

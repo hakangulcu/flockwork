@@ -3,6 +3,7 @@
 
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
+import { ask } from '../main/shell-lines.js';
 import { chatEnv, killTree } from './adapters/common.js';
 import { quoteMarkers } from './letters.js';
 
@@ -34,6 +35,15 @@ export function userEnv(): NodeJS.ProcessEnv {
   const env = chatEnv();
   for (const key of Object.keys(env)) if (key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('ORCHESTRATOR_')) delete env[key];
   return env;
+}
+
+// Adds the folders that the user's shell has on its PATH now and `env` has not: Homebrew or a Node version can be newer than
+// the terminal the app was started from. As in a new terminal window: login and interactive, since nvm stands in .zshrc.
+export async function addShellPath(env: NodeJS.ProcessEnv): Promise<void> {
+  const said = await ask(env.SHELL || '/bin/zsh', ['-ilc', 'echo; echo its-path; /usr/bin/printenv PATH'], userEnv());
+  const now = /^its-path\n(\/.*)$/m.exec(said ?? '')?.[1]?.split(':') ?? [];
+  const has = (env.PATH ?? '').split(':').filter(Boolean);
+  env.PATH = [...has, ...now.filter((dir) => dir.startsWith('/') && !has.includes(dir))].join(':');
 }
 
 export function runShell(command: string, cwd: string, onOutput: (text: string) => void): ShellRun {
