@@ -57,7 +57,7 @@ export interface Lettering {
 }
 // own: in a room of its own, u px along it.
 interface Place {
-  form: number; // 0: all its words, 1: in a narrower block, 2: only how many messages
+  form: number; // 0: all its words, 1: in a narrower block, COUNT and NUMBER: less than the words
   side: Side | 'own';
   u: number;
 }
@@ -100,7 +100,8 @@ interface Item {
 
 const STILL = 6; // px a second: slower than this it stands, for the eye
 const CHANGED = 1.5; // px that something stands elsewhere than when places were looked for
-const COUNT = 2; // the form that says only how many messages
+const COUNT = 2; // the form that says only how many messages; along the line of a lead: only whom and when
+const NUMBER = 3; // there: only how many messages
 const [ROOM, WIRE] = [8, 6]; // px from words in their own room to cards and to lines
 const [OUT, IN] = [8, 4.2]; // how fast words go and come: 0.13 s and 0.24 s
 
@@ -366,10 +367,18 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
     const newer = t.now && msg === last;
     const its = msg.from === p ? `to ${short(msg.to, p)}` : `from ${short(msg.from, p)}`;
     const who = known.outs.has(p.id) ? (lies(known, msg) ?? its) : its;
-    const time = `${who}, ${since(m, t, msg)}`;
+    // Whom and when, both whole: in two rows where one has no room, and never broken inside the time. Without its time an old answer
+    // below a new order reads as the answer to that one.
+    const at = since(m, t, msg);
+    const title = [...wrap(m, `${who},`, one(m, 'type-small'), 500, w / 1.09, 2)];
+    if (small(m, `${title.at(-1)} ${at}`, 500) <= w) title.push(`${title.pop()} ${at}`);
+    else title.push(at);
+    const long = Math.max(...title.map((s) => small(m, s, 500)));
+    const fits = title.length < 3 && long <= w && title.join(' ') === `${who}, ${at}`;
+    const more = (title.length - 1) * 17 * Z;
+    const head = (colour: Colour, weight: number) => title.map((s, i) => oneRow(m, s, colour, weight, 13 + i * 17 * Z));
     for (const [form, room] of [w, 140].entries()) {
-      // Without its time an old answer below a new order reads as the answer to that one.
-      if (room > w || (!form && w < 130) || !msg.text || small(m, time, 500) > w) continue;
+      if (room > w || (!form && w < 130) || !msg.text || !fits) continue;
       let o = saying(m, msg, room, large && msg === last && !form, newer);
       if (form) {
         const lines = wrap(m, msg.text, words, o.weight, room, 4);
@@ -377,13 +386,16 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
         o = { ...o, lines };
       }
       const n = (o.lines.length - 1) * o.lh;
-      const y = above ? p.y - 16 * Z - n : low + 22 * Z + o.size * 0.2;
-      const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : low;
+      const y = above ? p.y - 16 * Z - n : low + more + 22 * Z + o.size * 0.2;
+      const yt = above ? y - o.lh - more - (o.size > words ? 1 : 0) : low;
       const colour: Colour = o.large || newer ? 'ink' : 'ink2';
-      const rows = [oneRow(m, time, newer ? ((msg.from.vendor ?? 'ink2') as Colour) : 'ink3', newer ? 500 : 400), ...o.lines.map((s, i): Row => ({ s, y: y - yt + 13 + i * o.lh, size: o.size, weight: o.weight, colour }))];
-      yield* steps(`${o.key}|${who}`, form, Math.max(small(m, time, 500), ...o.lines.map((l) => width(m, l, o.size, o.weight))), yt - 13, y + n + 6, rows);
+      const rows = [...head(newer ? ((msg.from.vendor ?? 'ink2') as Colour) : 'ink3', newer ? 500 : 400), ...o.lines.map((s, i): Row => ({ s, y: y - yt + 13 + i * o.lh, size: o.size, weight: o.weight, colour }))];
+      yield* steps(`${o.key}|${who}`, form, Math.max(long, ...o.lines.map((l) => width(m, l, o.size, o.weight))), yt - 13, y + n + 6, rows);
     }
-    if (msg === last) yield* steps(String(last.at), COUNT, small(m, count), p.y - 28 * Z, p.y - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
+    if (msg !== last) return;
+    if (fits) yield* steps(`${last.at}|${who}`, COUNT, long, p.y - 28 * Z - more, p.y - 11 * Z, head('ink3', 400));
+    // A number names nobody: only on the line to one chat.
+    if (p.kids.length === 1) yield* steps(String(last.at), NUMBER, small(m, count), p.y - 28 * Z, p.y - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
   }
   const [up, dn] = winged(m, p, 'R') ? [last, null] : [lastOf(t, p), lastOf(t, c)];
   // The newest chooses first. Alone the older one would read as the last word.

@@ -1724,7 +1724,7 @@ it('words along the line of a lead always say when: else an answer below a newer
     for (const b of m.lettering!.now!.blocks) {
       if (!/:(up|dn)$/.test(b.id) || b.id.includes('|') || !b.whole) continue;
       titles++;
-      if (!/, (\d+:\d\d|.*ago|now|not answered)/.test(b.rows[0]!.s)) without.push(`${n}: ${b.rows.map((q) => q.s).join(' / ')}`);
+      if (!/, (\d+:\d\d|.*ago|now|not answered)/.test(b.rows.map((q) => q.s).join(' '))) without.push(`${n}: ${b.rows.map((q) => q.s).join(' / ')}`);
     }
   }
   expect(titles).toBeGreaterThan(40);
@@ -1797,10 +1797,45 @@ it('along the line of a lead the newest message stands first: an older one never
     const mine = m.lettering!.now!.blocks.filter((b) => /^b:(up|dn)$/.test(b.id));
     if (mine.length > 1) both++;
     const newest = mine[0] && latest(m.talks.get(mine[0].of)!)!.text.slice(0, 4);
-    if (mine.some((b) => b.whole) && !mine.some((b) => b.whole && b.rows[1]!.s.startsWith(newest!))) alone.push(`${n}: ${mine.map((b) => b.rows.map((q) => q.s).join(' ')).join(' / ')}`);
+    if (mine.some((b) => b.whole) && !mine.some((b) => b.whole && b.rows.some((q) => q.s.startsWith(newest!)))) alone.push(`${n}: ${mine.map((b) => b.rows.map((q) => q.s).join(' ')).join(' / ')}`);
   }
   expect(alone).toEqual([]);
   expect(both).toBeGreaterThan(10);
+});
+
+it('along the line of a lead a long name and the time stand whole, in two rows if one has no room; without room for the words that title stands alone, and a plain number only when the lead leads one chat', () => {
+  const long: Record<string, string> = { s: 'Stock list for small shops', d: 'Page design of the shop', p: 'Photo sizes of the old shop', r: 'Return labels of the winter' };
+  const seen = { two: 0, alone: 0 };
+  const bad: string[] = [];
+  const check = (n: number, m: Model, his: string, led: string, said: Said[], places: Places) => {
+    const day = spoken(his, led, said);
+    put(m, { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, name: long[c.id] ?? c.name })) } }, places);
+    const now = () => (drawn(m), m.lettering!.now!.blocks.filter((b) => /^b:(up|dn)$/.test(b.id)).map((b) => ({ ...b, all: b.rows.map((q) => q.s).join(' ') })));
+    const blocks = now();
+    for (const b of blocks) {
+      const name = short(b.who[0]!.id === 'b' ? b.who[1]! : b.who[0]!);
+      const title = [`to ${name}, `, `from ${name}, `].find((t) => b.all.startsWith(t));
+      const number = /^\d+ messages?, /.test(b.all);
+      if (!number && (!title || !/^(\d+:\d\d|now|not answered)/.test(b.all.slice(title.length)))) bad.push(`${n}: ${b.all}`);
+      else if (!number && !b.whole) seen.alone++;
+      if (number && led.length > 1) bad.push(`${n}: ${b.all}, and nobody knows with whom`);
+      if (title && !b.rows[0]!.s.startsWith(title.trim())) seen.two++;
+      if (b.whole === (number || b.rows.every((q) => q.colour === 'ink3'))) bad.push(`${n}: ${b.all} counts as the words themselves: ${b.whole}`);
+    }
+    m.now += 1; // something else is drawn: what stands there stays
+    if (now().map((b) => b.all).join() !== blocks.map((b) => b.all).join()) bad.push(`${n}: ${blocks.map((b) => b.all)} became ${now().map((b) => b.all)}`);
+  };
+  const r = random(12);
+  for (let n = 0; n < 160; n++) {
+    const { m, his, led, said, places } = invented(r, n);
+    check(n, m, his, led, [...said, ['b', led[0]!, 158, TOLD[n % 5]!], [led[0]!, 'b', 1, TOLD[(n + 1) % 5]!]], places);
+  }
+  // Leads one chat: there both the title and the number may stand, and it is the title.
+  const one: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!], ['d', 'a', 4, TOLD[0]!], ['b', 'd', 158, TOLD[1]!], ['d', 'b', 1, TOLD[2]!]];
+  check(-1, open(spoken('ab', 'd', one), 1440, 900), 'ab', 'd', one, { b: { x: 939, y: -248 } });
+  expect(bad).toEqual([]);
+  expect(seen.two).toBeGreaterThan(0);
+  expect(seen.alone).toBeGreaterThan(0);
 });
 
 // Only what is wrong with the words on its lines: what he holds lies over cards, and lines go on behind them.
