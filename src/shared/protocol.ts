@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 53;
+export const PROTOCOL_VERSION = 56;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -440,6 +440,11 @@ export interface TaskTime {
   cwd?: string; // with "to": the folder that it worked in then
 }
 
+// Text from outside this Mac that came into a chat's work: a web page, a mail, what a command fetched.
+export interface OutsideText {
+  what: string; // what brought it, in the app's words: "the web", "a command with curl", "the MCP server gmail"
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -460,6 +465,10 @@ export interface Chat {
   effortByUser?: boolean; // the user set it, in the app or on its screen: a lower default in the rules leaves it alone
   permissionMode: PermissionMode;
   givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
+  // Text from outside that it or an agent of its read, or that came with another chat's message, since the last order of the user
+  // or of another chat that began a turn of it. Missing: none.
+  readOutside?: OutsideText | null;
+  givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
@@ -603,6 +612,7 @@ export interface Message {
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
+  readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
@@ -612,7 +622,9 @@ export interface Message {
 export const GIVE_WORK = 'give_work';
 // Another one: may two chats go on that wrote to each other LOOP_MESSAGES times without a word from the user?
 export const GO_ON = 'go_on';
-export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON];
+// And one: may a chat that has read text from outside give another one work? Only where a rule asks for it (RuleSet.askOutside).
+export const OUTSIDE_WORK = 'outside_work';
+export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK];
 export const LOOP_MESSAGES = 20;
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
@@ -916,6 +928,9 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   localFirst?: boolean | null; // small bounded jobs try a local model first; null/missing = not set here, nowhere = off
+  // The user is asked before a chat that has read text from outside gives another one work: where either of the two is. null/missing
+  // = not set here, nowhere = off
+  askOutside?: boolean | null;
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
