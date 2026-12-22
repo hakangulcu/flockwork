@@ -140,6 +140,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.alive = true;
     setFree(!m.auto || m.over);
+    // Also while something on the map still moves: with chats at work it seldom comes to rest.
+    const out = outside(m);
+    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     if (goes || m.moving || m.still < 11) return wake();
     r.last = 0;
     // At rest: what the keyboard can go to stands where it is drawn.
@@ -149,8 +152,6 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
-    const out = outside(m);
-    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {

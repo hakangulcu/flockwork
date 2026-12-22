@@ -84,7 +84,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}` };
   }
-  return { k: 'rests', text: `${c.now.state === 'stopped' ? 'Stopped' : 'Quiet since'} ${when(m, c.last)}` };
+  return { k: 'rests', text: `${c.now.state === 'stopped' ? 'Stopped' : 'Finished'} ${when(m, c.last)}` };
 }
 
 const said = new WeakMap<readonly TranscriptEvent[], Say[]>();
@@ -268,7 +268,7 @@ function shorter(name: string, team: string | undefined): string {
 
 function newAgent(now: MapAgent, chat: Chat, app: number): Agent {
   return {
-    is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, head: null,
+    is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, listed: false, head: null,
     x: 0, y: 0, fx: 0, fy: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false, spot: null, slot: 0, note: null,
   };
 }

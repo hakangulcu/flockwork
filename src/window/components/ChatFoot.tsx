@@ -5,6 +5,7 @@ import type { Chat, Id } from '../../shared/protocol';
 import { doingNow, stopOf } from '../chatNow';
 import { Model, awaitsAnswer } from '../model';
 import { duration } from '../rows';
+import { readWith } from '../requestAbout';
 import { signOf } from '../map/scene';
 import { taken } from '../allowGuard';
 import { RequestButton } from './AllowButton';
@@ -50,7 +51,7 @@ export function Asks({ model, c, run, onAnswered, whole }: ChatFootProps & { who
   const answered = (requestId: string) => () => onAnswered(c.id, requestId);
   if (p) {
     const { requestId, tool, input } = p;
-    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void taken(run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId)))} />;
+    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} about={readWith(model, c, p)} of={open.length + asks.length} onAnswer={(allow) => void taken(run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId)))} />;
   }
   if (!q) return null;
   const { requestId, questions, raw } = q;

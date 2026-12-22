@@ -18,11 +18,11 @@ function cardOf(m: Model, c: Chat): Card {
   const most = level(m, 'say');
   const lines = (i: number) => (c.says[i] ? whole(m, c.says[i].text, room) : []);
   const [name, about] = parts(c);
-  const nm = wrap(m, name, one(m, 'type-name'), 600, room, 4);
-  const ab = about ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
+  let nm = wrap(m, name, one(m, 'type-name'), 600, room, 4);
+  let ab = about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
-  const say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : lines(last);
+  let say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : lines(last);
 
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -31,7 +31,7 @@ function cardOf(m: Model, c: Chat): Card {
     c.room = Math.max(0, ...c.says.map((_, i) => lines(i).length));
   }
   c.room = Math.max(c.room, c.asks === null && !c.askH ? say.length : 0);
-  const rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
+  let rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
   const foot: Card['foot'] = [];
   if (close || level(m, 'foot') || c.kids.length || c.big) {
     const leads = c.kids.length;
@@ -45,14 +45,23 @@ function cardOf(m: Model, c: Chat): Card {
   }
   const [other, ...rest] = c.ends;
   const tail = other ? `${rest.length ? ` and ${rest.length} more` : ''}, ${when(m, other.at)}` : '';
-  const end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
-  const endH = end ? 24 * Z : 0;
+  let end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
   if (close) {
     const line = foot.length ? [] : c.says[last] ? wrap(m, c.says[last].text, size, 400, room, 1) : [];
-    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + endH, st, n, name: nm, about: [], say: line, end, foot };
+    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0), st, n, name: nm, about: [], say: line, end, foot };
   }
-  const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + endH;
-  return { h, st, n, name: nm, about: ab, say, end, foot };
+  const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
+  // What can also be read in the side goes first; what he must answer never does.
+  const less = [
+    () => (ab = ab.length ? wrap(m, about, size, 400, room, 1) : ab),
+    () => (end = ''),
+    () => (ab = []),
+    () => (nm = wrap(m, name, one(m, 'type-name'), 600, room, 2)),
+    () => rows > most && ([rows, say] = [most, say.length > most ? wrap(m, say.join(' '), size, 400, room, most) : say]),
+    () => (nm = wrap(m, name, one(m, 'type-name'), 600, room, 1)),
+  ];
+  for (const go of less) if (high() > one(m, 'card-h') * Z) go();
+  return { h: high(), st, n, name: nm, about: ab, say, end, foot };
 }
 
 // Among many chats, one that needs nothing from him and is not looked at is shown in few lines.
@@ -112,13 +121,16 @@ export function layout(m: Model): void {
   m.moving = false;
   newest(m);
   pick(m);
-  for (const a of m.agents) ease(m, a, 'app', 1, 5);
   for (const c of m.chats) {
     const row = c.parent ? c.parent.kids : m.roots;
     const next = row[row.indexOf(c) + 1];
     ease(m, c, 'vis', 1, 5);
     c.lone = m.chats.length === 1 && !c.big;
-    c.listOn = c.done.length > 0 && c.big && m.unfolded === c.id && !(next && talkOf(m, c, next));
+    c.listOn = c.done.length > 0 && (c.big || c.kids.length > 0) && m.unfolded === c.id && !(next && talkOf(m, c, next));
+    for (const a of c.agents) {
+      a.listed = c.listOn && !c.big && a.st === 'done'; // it stands under the card, not in the wing
+      ease(m, a, 'app', a.listed ? 0 : 1, 5);
+    }
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     c.t = cardOf(m, c);
@@ -227,7 +239,7 @@ function wings(m: Model, c: Chat): void {
     const long = (a: Agent) => !quiet && m.now - (a.end ?? m.now) > one(m, 'stay', a.st === 'done' ? 0 : 1) * MIN;
     const start = (hf: Half) => (sd === 'L' || kids ? (hf === 'up' ? level(m, 'lane') * Z : bottom) : 4) + (hf === 'up' && teams ? 38 : 0);
     const need = (hf: Half) =>
-      c[hf][sd].reduce((f, a) => f + (a.head ? 62 : 0) + (isLive(a) ? pitch() + extra(a) : a.indent ? (a.up!.st === 'work' ? mark : 0) : a.fold ? mark : rest() + extra(a)), start(hf));
+      c[hf][sd].filter((a) => !a.listed).reduce((f, a) => f + (a.head ? 62 : 0) + (isLive(a) ? pitch() + extra(a) : a.indent ? (a.up!.st === 'work' ? mark : 0) : a.fold ? mark : rest() + extra(a)), start(hf));
     const all = HALVES.flatMap((hf) => c[hf][sd]);
     for (const a of all) {
       a.nw = nameW;

@@ -21,7 +21,8 @@ import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
-import { About, AllowRead, WholeRequest, askedText, useRead, type ReadWith } from './WholeRequest';
+import type { ReadWith } from '../requestAbout';
+import { About, AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
 

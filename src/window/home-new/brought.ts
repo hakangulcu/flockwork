@@ -5,9 +5,10 @@ import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuesti
 import { toolArgs } from '../../shared/describe';
 import { teams, type Team } from '../../shared/map-data';
 import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
-import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
+import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { dayOf } from '../projects/columns';
+import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
 
 /* ---------- the parts ---------- */
@@ -37,7 +38,7 @@ export interface Waiting {
   at: IsoTime | null; // when it asked, if known
   question: string; // the whole of it
   choices: UserQuestion[]; // of a question that is answered elsewhere: only to be read
-  folder: string; // where the command would run; ''
+  about: ReadWith | null; // where the command would run, and what the app knows that it does
   where: string; // "your terminal" when it can be answered only there; ''
 }
 
@@ -196,7 +197,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
     at: says?.at ?? (there ? (c.step?.since ?? null) : null),
     question,
     choices: there ? choicesOf(model, c) : [],
-    folder: card.pending ? shortPath(c.cwd) : '',
+    about: card.pending && readWith(model, c, card.pending),
     where: there ? foundPlace(c, 'your') : '',
   };
 }
