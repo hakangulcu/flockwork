@@ -1,102 +1,68 @@
 import { describe, expect, it } from 'vitest';
-import type { Chat, ChatAgent } from '../../shared/protocol';
-import { AGENTS_FOOT, FOLD_H, FOLD_W, W, chooseLayout, crosses, ends, fitTransform, pairs, placeMap, reveal, routeMap, type Board, type Box, type Layout, type MapChat, type MapInput, type MapMsg, type Pt } from './layout';
-import { trayOf, type Tray } from './tray';
+import { GAP, START, bandOf, columnsIn, crosses, farScene, fit, fitsIn, placeFar, placeMap, reveal, route, sceneOf, type AreaBox, type Board, type FarBand, type FarItem, type MapArea, type MapChat, type Pt, type Rect, type Scene } from './layout';
 
-// The map area of a 1440 x 900 window with the tree on the left and the Messages log open.
-const AREA = { width: 1194, height: 676 };
+const WIDE = 1440;
+const chat = (id: string, parent: string | null = null, feet: number[] = [], quiet = false): MapChat => ({ id, parent, feet, quiet });
+const area = (key: string, chats: MapChat[], more: Partial<MapArea> = {}): MapArea => ({ key, kind: 'task', slim: false, chats, ...more });
+const task = (key: string, kids = 2): MapArea => area(key, [chat(`${key}-lead`), ...Array.from({ length: kids }, (_, i) => chat(`${key}-${i}`, `${key}-lead`))]);
 
-const chat = (id: string, parent: string | null = null, task: string | null = null): MapChat => ({ id, project: 'p', task, parent, foot: 0 });
-const input = (chats: MapChat[], tasks: string[] = []): MapInput => ({
-  view: 'p',
-  projects: [{ id: 'p' }],
-  tasks: tasks.map((id) => ({ id, project: 'p' })),
-  chats,
-  suggested: [],
-});
-let order = 0;
-const msg = (a: string, b: string, lw = 160): MapMsg => ({
-  id: `m${++order}`,
-  a,
-  b,
-  order,
-  lw,
-});
-const lay = (i: MapInput, msgs: MapMsg[] = []) => chooseLayout(i, pairs(i, msgs), AREA);
+const apart = (a: Rect, b: Rect, by = 0) => a.x + a.w + by <= b.x + 0.01 || b.x + b.w + by <= a.x + 0.01 || a.y + a.h + by <= b.y + 0.01 || b.y + b.h + by <= a.y + 0.01;
+const within = (a: Rect, b: Rect) => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01;
+const inner = (r: Rect, by = 0.5): Rect => ({ x: r.x + by, y: r.y + by, w: r.w - 2 * by, h: r.h - 2 * by });
+const headOf = (a: Rect): Rect => ({ x: a.x + 20, y: a.y + 20, w: a.w - 40, h: 24 });
 
-const inside = (r: { x: number; y: number; w: number; h: number }, p: Pt) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
-const cuts = (p: Pt, q: Pt, r: Box) => Math.min(p[0], q[0]) < r.x + r.w && Math.max(p[0], q[0]) > r.x && Math.min(p[1], q[1]) < r.y + r.h && Math.max(p[1], q[1]) > r.y;
-const onLine = (pts: Pt[], c: Pt) =>
-  pts.slice(1).some((q, i) => {
-    const p = pts[i]!;
-    return c[0] >= Math.min(p[0], q[0]) - 1 && c[0] <= Math.max(p[0], q[0]) + 1 && c[1] >= Math.min(p[1], q[1]) - 1 && c[1] <= Math.max(p[1], q[1]) + 1;
-  });
-
-// What the map must never draw: overlapping cards, a line through a card it does not connect,
-// a label off its own line or over a card, a task header or another label.
-function expectClean(L: Layout, i: MapInput) {
-  const boxes = Object.entries(L.pos);
-  for (const [n, [ka, a]] of boxes.entries())
-    for (const [kb, b] of boxes.slice(n + 1)) {
-      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h + (a.foot ?? 0) <= b.y || b.y + b.h + (b.foot ?? 0) <= a.y;
-      expect(apart, `${ka} and ${kb} overlap`).toBe(true);
+// What the map must never draw: areas or cards over each other, anything outside its area, a line through a card, the agents
+// under it or a text.
+function expectClean(b: Board, areas: readonly MapArea[]) {
+  for (const [i, a] of b.areas.entries()) {
+    expect(within(a, { x: 0, y: 0, w: b.w, h: b.h }), `${a.key} on the map`).toBe(true);
+    for (const o of b.areas.slice(i + 1)) expect(apart(a, o, GAP), `${a.key} and ${o.key}`).toBe(true);
+    const things = thingsOf(a);
+    for (const [n, [k, r]] of things.entries()) {
+      expect(within(r, { x: a.x + 20, y: a.y + 20, w: a.w - 40, h: a.h - 36 }), `${k} in ${a.key}`).toBe(true);
+      for (const [k2, r2] of things.slice(n + 1)) expect(apart(r, r2, 8), `${k} and ${k2}`).toBe(true);
     }
-  const crossed = (pts: Pt[], own: string[]) =>
-    boxes.filter(([k, b]) => !own.includes(k) && pts.slice(1).some((q, n) => cuts(pts[n]!, q, { ...b, h: b.h + (b.foot ?? 0) }))).map(([k]) => k);
-  const folded = new Set(i.folded ?? []);
-  const endOf = (c: MapChat) => (c.task && folded.has(c.task) ? 'task:' + c.task : c.id);
-  const byId = new Map(i.chats.map((c) => [c.id, c]));
-  const seenBoss = new Set<string>();
-  let n = 0;
-  for (const c of i.chats) {
-    const p = c.parent ? byId.get(c.parent) : undefined;
-    if (!p) continue;
-    const from = endOf(p);
-    const to = endOf(c);
-    if (from === to || seenBoss.has(`${from}>${to}`) || !L.pos[from] || !L.pos[to]) continue;
-    seenBoss.add(`${from}>${to}`);
-    const boss = L.boss[n++]!;
-    expect(crossed(boss, [to, from]), `line ${from} to ${to}`).toEqual([]);
-    const { x, y, w, h, foot = 0 } = L.pos[from]!;
-    expect(crosses(boss, [{ x: x + 1, y: y + h, w: w - 2, h: foot - 1 }]), `line ${from} to ${to} over the agents of ${from}`).toBe(false);
   }
-  expect(L.boss).toHaveLength(n);
-  const labels: { k: string; x: number; y: number; w: number; h: number }[] = [];
-  for (const r of L.rs) {
-    expect(crossed(r.pts, [r.p.from, r.p.to]), `line ${r.p.k}`).toEqual([]);
-    for (const k of [r.p.from, r.p.to])
-      expect(
-        r.pts.slice(1).some((q, n) =>
-          cuts(r.pts[n]!, q, {
-            x: L.pos[k]!.x + 1,
-            y: L.pos[k]!.y + 1,
-            w: L.pos[k]!.w - 2,
-            h: L.pos[k]!.h + (L.pos[k]!.foot ?? 0) - 2,
-          }),
-        ),
-        `line ${r.p.k} back through ${k}`,
-      ).toBe(false);
-    expect(onLine(r.pts, [r.px, r.py]), `label of ${r.p.k} sits on its line`).toBe(true);
-    const box = {
-      k: r.p.k,
-      x: r.px - r.lw / 2,
-      y: r.py - 10.5,
-      w: r.lw,
-      h: 21,
-    };
-    const heads = L.regs.filter((g) => !g.folded).map((g) => ({ ...g, h: 34 }));
-    for (const [k, b] of [...boxes, ...heads.map((h) => [h.t, h] as const)])
-      expect(
-        cuts([box.x, box.y], [box.x + box.w, box.y + box.h], {
-          ...b,
-          h: b.h + ((b as Box).foot ?? 0),
-        }),
-        `label of ${r.p.k} over ${k}`,
-      ).toBe(false);
-    for (const o of labels) expect(cuts([box.x, box.y], [box.x + box.w, box.y + box.h], o), `labels ${r.p.k} and ${o.k}`).toBe(false);
-    labels.push(box);
+  const things = b.areas.flatMap(thingsOf);
+  for (const l of [...b.areas.flatMap((a) => a.boss), ...b.links]) expect(things.filter(([, r]) => crosses(l.pts, [inner(r)])).map(([k]) => k), `line ${l.from} to ${l.to}`).toEqual([]);
+  // Every chat has a card, or is told as one without; every manager in the same area has its line.
+  for (const a of areas) {
+    const box = b.areas.find((x) => x.key === a.key)!;
+    expect(new Set([...Object.keys(box.cards), ...box.hidden])).toEqual(new Set(a.chats.map((c) => c.id)));
+    if (a.kind === 'task' && !a.slim) expect(box.hidden).toEqual([]);
+    for (const c of a.chats) if (c.parent && c.parent !== c.id && box.cards[c.id] && box.cards[c.parent] && !looped(a.chats, c)) expect(box.boss.some((l) => l.from === c.parent && l.to === c.id), `${c.parent} manages ${c.id}`).toBe(true);
   }
-  expect(byId.size).toBe(i.chats.length);
+}
+const looped = (chats: MapChat[], c: MapChat) => {
+  const seen = new Set<string>();
+  for (let at: MapChat | undefined = c; at; at = chats.find((x) => x.id === at!.parent)) {
+    if (seen.has(at.id)) return true;
+    seen.add(at.id);
+  }
+  return false;
+};
+function thingsOf(a: AreaBox): [string, Rect][] {
+  if (a.slim || a.kind === 'offer') return [];
+  return [
+    ['title of ' + a.key, headOf(a)],
+    ['last line of ' + a.key, bandOf(a)],
+    ...Object.entries(a.trees).map(([k, r]): [string, Rect] => ['tree of ' + k, r]),
+    ...Object.entries(a.cards).flatMap(([k, c]): [string, Rect][] => [[k, c], ...(c.foot > 8 ? [['agents of ' + k, { x: c.fx, y: c.y + c.h + 8, w: c.fw, h: c.foot - 8 }] as [string, Rect]] : [])]),
+  ];
+}
+function expectTalks(s: Scene, pairs: [string, string][]) {
+  const lines = route(s, pairs);
+  for (const [i, pts] of lines.entries()) {
+    const [a, b] = pairs[i]!;
+    if (!s.cards[a] || !s.cards[b]) {
+      expect(pts).toBeNull();
+      continue;
+    }
+    expect(pts, `${a} to ${b}`).not.toBeNull();
+    expect(crosses(pts!, s.solids.map((r) => inner(r))), `${a} to ${b} through something`).toBe(false);
+    const on = (p: Pt, r: Rect) => within({ x: p[0], y: p[1], w: 0, h: 0 }, r);
+    expect([on(pts![0]!, s.cards[a]!), on(pts!.at(-1)!, s.cards[b]!)]).toEqual([true, true]);
+  }
 }
 
 // A small, seeded random number source, so a failing map can be drawn again.
@@ -111,426 +77,269 @@ function rng(seed: number) {
     return s / 4294967296;
   };
 }
-
-const agent = (id: string, parentId: string | null = null, state: ChatAgent['state'] = 'working'): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state, step: null, startedAt: '', endedAt: null });
-const withAgents = (agents: ChatAgent[], state: Chat['state'] = 'working') => ({ id: 'c', state, agents }) as Chat;
-const many = (n: number, parentId: string | null = null, state?: ChatAgent['state']) => Array.from({ length: n }, (_, k) => agent(`${parentId ?? 'a'}.${k}`, parentId, state));
-
-// A chat with 1 to 50 agents, each started by the chat or by one before it.
-function randomChat(r: () => number): Chat {
-  const agents: ChatAgent[] = [];
-  const n = 1 + Math.floor(r() * (r() < 0.6 ? 6 : 50));
-  for (let k = 0; k < n; k++) agents.push(agent(`s${k}`, k && r() < 0.6 ? `s${Math.floor(r() * k)}` : null, (['working', 'done', 'failed'] as const)[Math.floor(r() * 3)]));
-  return withAgents(agents, r() < 0.7 ? 'working' : 'idle');
-}
-
-// A map like the ones people make: shared chats and tasks, masters with helpers, masters that staff a task,
-// asks between peers, a loop of masters after a hand-over, a chat in another project, a suggested task.
-function randomMap(seed: number, size?: number): { i: MapInput; msgs: MapMsg[] } {
-  const r = rng(seed);
-  const pick = <T>(l: T[]): T => l[Math.floor(r() * l.length)]!;
-  const n = size ?? 2 + Math.floor(r() * 39);
-  const tasks = Array.from({ length: size ? 3 + Math.floor(r() * 6) : Math.floor(r() * 4) }, (_, k) => `t${k}`);
-  const chats: MapChat[] = [];
-  for (let k = 0; k < n; k++) {
-    const task = tasks.length && r() < 0.5 ? pick(tasks) : null;
-    let parent: string | null = null;
-    if (chats.length && r() < 0.65) {
-      const same = chats.filter((c) => c.task === task);
-      parent = (same.length && r() < 0.75 ? pick(same) : pick(chats)).id;
+type R = () => number;
+const int = (r: R, n: number) => Math.floor(r() * n);
+const feet = (r: R) => (r() < 0.6 ? [] : [[176, 36], [148, 124, 36], [92, 36], [36]][int(r, 4)]!);
+function randomAreas(r: R): MapArea[] {
+  const all: string[] = [];
+  return Array.from({ length: 1 + int(r, 12) }, (_, k) => {
+    const kind = r() < 0.15 ? 'loose' : r() < 0.08 ? 'offer' : 'task';
+    const chats: MapChat[] = [];
+    for (let i = kind === 'offer' ? 0 : int(r, r() < 0.1 ? 30 : 7); i > 0; i--) {
+      const own = chats.map((c) => c.id);
+      const parent = r() < 0.75 && own.length ? own[r() < 0.6 ? 0 : int(r, own.length)]! : r() < 0.05 && all.length ? all[int(r, all.length)]! : null;
+      chats.push(chat(`c${k}.${i}`, parent, feet(r), r() < 0.4));
     }
-    chats.push({
-      id: `c${k}`,
-      project: 'p',
-      task,
-      parent,
-      foot: r() < 0.35 ? trayOf(randomChat(r))!.room : 0,
-    });
-  }
-  if (n > 2 && r() < 0.2) {
-    const a = pick(chats);
-    const b = pick(chats.filter((c) => c !== a));
-    a.parent = b.id;
-    b.parent = a.id;
-  }
-  if (r() < 0.2)
-    chats.push({
-      id: 'q1',
-      project: 'q',
-      task: null,
-      parent: null,
-      foot: 0,
-    });
-  const msgs: MapMsg[] = [];
-  for (let k = Math.floor(r() * 14); k > 0; k--) {
-    const a = pick(chats);
-    const x = r();
-    const sibs = chats.filter((c) => c !== a && c.parent && c.parent === a.parent);
-    const b = x < 0.35 && a.parent ? chats.find((c) => c.id === a.parent)! : x < 0.6 && sibs.length ? pick(sibs) : pick(chats.filter((c) => c !== a));
-    msgs.push(msg(a.id, b.id, 60 + Math.floor(r() * 170)));
-  }
-  const i: MapInput = {
-    view: 'p',
-    projects: [{ id: 'p' }, { id: 'q' }],
-    tasks: tasks.map((id) => ({ id, project: 'p' })),
-    chats,
-    suggested: r() < 0.15 ? [{ id: 's1', project: 'p' }] : [],
-  };
-  return { i, msgs };
+    if (chats.length > 1 && r() < 0.05) chats[0] = { ...chats[0]!, parent: chats.at(-1)!.id }; // a loop
+    all.push(...chats.map((c) => c.id));
+    return area(`a${k}`, chats, { kind, slim: kind !== 'offer' && r() < 0.25, all: r() < 0.3, ...(chats.length && r() < 0.1 ? { trees: [{ id: chats[0]!.id, depths: Array.from({ length: 8 + int(r, 60) }, (_, i) => (i ? int(r, 3) : 0)) }] } : {}) });
+  });
 }
+const pairsOf = (areas: MapArea[], r: R): [string, string][] => {
+  const ids = areas.flatMap((a) => a.chats.map((c) => c.id));
+  return ids.length < 2 ? [] : Array.from({ length: int(r, 7) }, (): [string, string] => [ids[int(r, ids.length)]!, ids[int(r, ids.length)]!]).filter(([a, b]) => a !== b);
+};
+const wheres = (b: Board, but?: string) => Object.fromEntries(b.areas.filter((a) => a.key !== but).map((a) => [a.key, [a.x, a.y, a.w, a.h]]));
+const tell = (seed: number, f: () => void) => {
+  try {
+    f();
+  } catch (e) {
+    throw new Error(`seed ${seed}: ${(e as Error).message}`);
+  }
+};
 
-const fit = (L: Layout) => Math.min(1, (AREA.width - 48) / L.w, (AREA.height - 76) / L.h);
-
-describe('map layout', () => {
-  it('draws one chat on its own', () => {
-    const i = input([chat('a')]);
-    const L = lay(i);
-    expect(Object.keys(L.pos)).toEqual(['a']);
-    expect(L.boss).toEqual([]);
-    expect(fit(L)).toBe(1);
+describe('the map', () => {
+  it('has a column for every chat side by side, the master over the middle of its chats', () => {
+    const b = placeMap([task('a'), task('b'), task('c', 4)], WIDE);
+    const [a, bb, c] = b.areas;
+    expect([a!.x, a!.y, bb!.y]).toEqual([0, 0, 0]);
+    expect(bb!.x).toBe(a!.w + GAP);
+    expect(c!.w).toBeGreaterThan(a!.w * 1.5);
+    const [lead, k0, k1] = ['a-lead', 'a-0', 'a-1'].map((id) => a!.cards[id]!);
+    expect(k0!.y).toBe(k1!.y);
+    expect(lead!.x + lead!.w / 2).toBeCloseTo((k0!.x + k1!.x + k1!.w) / 2);
+    expect(b.areas.flatMap((x) => Object.values(x.cards)).every((x) => x.w >= 188 && x.w <= 260)).toBe(true);
   });
 
-  it("puts a master's chats side by side under it, not under each other", () => {
-    const i = input([chat('m'), chat('work', 'm'), chat('personal', 'm')]);
-    const L = lay(i, [msg('m', 'work'), msg('m', 'personal'), msg('personal', 'm')]);
-    const { m, work, personal } = L.pos as Record<string, Box>;
-    expect(work!.y).toBe(personal!.y);
-    expect(work!.y).toBeGreaterThan(m!.y + m!.h);
-    expect(m!.x + m!.w / 2).toBeCloseTo((work!.x + personal!.x + personal!.w) / 2);
-    expectClean(L, i);
+  it('draws nothing over anything else and no line through a card or a text, whatever the map', () => {
+    for (let seed = 1; seed <= 150; seed++) {
+      const r = rng(seed);
+      const areas = randomAreas(r);
+      const b = placeMap(areas, [900, 1100, 1440, 1920, 2560][seed % 5]!);
+      tell(seed, () => {
+        expectClean(b, areas);
+        expectTalks(sceneOf(b), pairsOf(areas, r));
+      });
+    }
   });
 
-  it('keeps chats that run their own helpers apart: every tree on its own, lone chats beside them', () => {
-    const i = input([chat('a'), chat('a1', 'a'), chat('a2', 'a'), chat('b'), chat('b1', 'b'), chat('lone')]);
-    const L = lay(i, [msg('a', 'a1'), msg('b1', 'b'), msg('a1', 'b1'), msg('lone', 'a2')]);
-    const span = (ids: string[]) => {
-      const bs = ids.map((id) => L.pos[id]!);
-      return {
-        x: Math.min(...bs.map((b) => b.x)),
-        y: Math.min(...bs.map((b) => b.y)),
-        w: 0,
-        h: 0,
-        x2: Math.max(...bs.map((b) => b.x + b.w)),
-        y2: Math.max(...bs.map((b) => b.y + b.h)),
-      };
+  it('puts the slim ones together after all others', () => {
+    const areas = [task('a'), { ...task('b'), slim: true }, task('c'), { ...task('d'), slim: true }, task('e')];
+    const b = placeMap(areas, WIDE);
+    const end = Math.max(...b.areas.filter((a) => !a.slim).map((a) => a.y + a.h));
+    expect(b.areas.filter((a) => a.slim).map((a) => a.y)).toEqual([end + GAP, end + GAP]);
+  });
+
+  it('counts the quiet chats outside tasks, and draws the others whole with what started them', () => {
+    const chats = [chat('old', null, [], true), chat('busy'), chat('starter', null, [], true), chat('started', 'starter')];
+    const [a] = placeMap([area('t', chats, { kind: 'loose' })], WIDE).areas;
+    expect([Object.keys(a!.cards), a!.hidden]).toEqual([['busy', 'starter', 'started'], ['old']]);
+    expect(placeMap([area('t', chats, { kind: 'loose', all: true })], WIDE).areas[0]!.hidden).toEqual([]);
+  });
+
+  it('has a card for the chosen one also when it is quiet and nothing is free, and takes no other away', () => {
+    const chats = [chat('old', null, [], true), ...Array.from({ length: 6 }, (_, i) => chat(`busy${i}`))];
+    const areas = [area('t', chats, { kind: 'loose' }), ...['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k))];
+    const b = placeMap(areas, WIDE);
+    expect(b.areas[0]!.hidden).toEqual(['old']);
+    const chosen = areas.map((a) => (a.key === 't' ? { ...a, chosen: 'old' } : a));
+    for (const after of [placeMap(chosen, WIDE, b.kept, true), placeMap(chosen, WIDE)]) {
+      expectClean(after, chosen);
+      expect(after.areas[0]!.hidden).toEqual([]);
+    }
+  });
+
+  it('keeps the buttons of a last line in it, however long their names, and puts none in the menu without need', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = rng(seed);
+      const widths = Array.from({ length: 1 + int(r, 4) }, () => 40 + int(r, 400));
+      const [room, name] = [150 + int(r, 500), r() < 0.5 ? 20 + int(r, 52) : 0];
+      const takes = (n: number) => [...widths.slice(0, n), ...(n < widths.length ? [32] : []), ...(name ? [name] : [])].reduce((sum, w) => sum + w + 8, -8);
+      const n = fitsIn(widths, room, name);
+      tell(seed, () => {
+        expect(n === 1 || takes(n) <= room).toBe(true);
+        expect(n === widths.length || takes(n + 1) > room).toBe(true);
+      });
+    }
+  });
+
+  it('lays out 200 chats in 20 ms, with the lines between them', () => {
+    const areas = Array.from({ length: 65 }, (_, i) => task(`t${i}`, 2 + (i % 3)));
+    const lines = Array.from({ length: 6 }, (_, i): [string, string] => [`t${i * 9}-0`, `t${i * 7 + 3}-1`]);
+    const once = () => {
+      const at = performance.now();
+      const b = placeMap(areas, WIDE);
+      placeMap(areas, WIDE, b.kept, true);
+      route(sceneOf(b), lines);
+      return performance.now() - at;
     };
-    const A = span(['a', 'a1', 'a2']);
-    const B = span(['b', 'b1']);
-    expect(A.x2 <= B.x || B.x2 <= A.x || A.y2 <= B.y || B.y2 <= A.y).toBe(true);
-    expectClean(L, i);
-  });
-
-  it('fits a master with 8 helpers among 15 chats in the window, shared or in a task, with no line through another card', () => {
-    const fits: number[] = [];
-    for (const task of [null, 't']) {
-      const helpers = Array.from({ length: 8 }, (_, n) => chat(`h${n}`, 'master', task));
-      const others = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].map((id) => chat(id, null, task));
-      const i = input([chat('master', null, task), ...helpers, ...others], task ? [task] : []);
-      const msgs = [
-        ...helpers.flatMap((h) => [msg('master', h.id), msg(h.id, 'master')]),
-        msg('x1', 'x2'),
-        msg('x2', 'x3'),
-        msg('x3', 'x1'),
-        msg('h6', 'master'),
-        msg('master', 'h7'),
-        msg('x4', 'h1'),
-      ];
-      const L = lay(i, msgs);
-      expect(Object.keys(L.pos)).toHaveLength(15);
-      expect(fit(L), task ? 'in a task' : 'shared').toBeGreaterThanOrEqual(0.74);
-      expect(fitTransform(L, AREA).scale).toBeCloseTo(fit(L));
-      // The Fit button with the side panel over the map: all of it in the area left.
-      const narrow = { width: AREA.width - 372, height: AREA.height };
-      const f = fitTransform(L, narrow, true);
-      expect(L.x0 * f.scale + f.tx).toBeGreaterThanOrEqual(0);
-      expect((L.x0 + L.w) * f.scale + f.tx).toBeLessThanOrEqual(narrow.width);
-      expectClean(L, i);
-      fits.push(fit(L));
-    }
-    expect(fits[1]).toBeGreaterThan(fits[0]! - 0.05);
-  });
-
-  it('keeps the label of an ask between two helpers off their cards', () => {
-    for (const lone of [false, true]) {
-      const i = input([chat('m'), chat('a', 'm'), chat('b', 'm'), ...(lone ? [chat('z')] : [])]);
-      const L = lay(i, [msg('m', 'a'), msg('m', 'b'), msg('a', 'b'), ...(lone ? [msg('b', 'z')] : [])]);
-      expectClean(L, i);
-    }
-  });
-
-  it('draws any realistic map without a line through another card or a label over a card', () => {
-    const bad: string[] = [];
-    for (let seed = 1; seed <= 500; seed++) {
-      const { i, msgs } = randomMap(seed);
-      try {
-        expectClean(lay(i, msgs), i);
-      } catch (e) {
-        bad.push(`seed ${seed}: ${(e as Error).message.split('\n')[0]}`);
-      }
-    }
-    expect(bad.slice(0, 8), `${bad.length} of 500 maps`).toEqual([]);
-  }, 120_000);
-
-  it('lays out 300 chats in 100 ms, and routes a new message in 16 ms', () => {
-    const times: string[] = [];
-    for (const n of [100, 200, 300]) {
-      const { i, msgs } = randomMap(n * 7, n);
-      // The best of some runs: the limit is for the code, not for how busy the machine is.
-      const best = (f: () => void) => Math.min(...Array.from({ length: 10 }, () => ((t) => (f(), performance.now() - t))(performance.now())));
-      const full = best(() => lay(i, msgs));
-      const board = placeMap(i, AREA);
-      const more = [...msgs, msg(i.chats[3]!.id, i.chats[n - 2]!.id)];
-      const ms = best(() => routeMap(i, board, pairs(i, more)));
-      times.push(`${n} chats (${Object.keys(board.pos).length} cards, ${board.regs.length} tasks): layout ${full.toFixed(1)} ms, new message ${ms.toFixed(1)} ms`);
-      if (n === 300) {
-        expect(full, times.join('; ')).toBeLessThan(100);
-        expect(ms, times.join('; ')).toBeLessThan(16);
-      }
-    }
-    console.log(times.join('\n'));
-  }, 60_000);
-
-  it('lays out a three-level tree in a task and as shared chats', () => {
-    for (const task of ['t', null]) {
-      const i = input(
-        [chat('lead', null, task), chat('ui', 'lead', task), chat('api', 'lead', task), chat('ui-tests', 'ui', task), chat('ui-copy', 'ui', task), chat('api-db', 'api', task)],
-        task ? [task] : [],
-      );
-      const L = lay(i, [msg('lead', 'ui'), msg('ui', 'ui-tests'), msg('ui-copy', 'ui'), msg('api-db', 'lead'), msg('ui-tests', 'api-db'), msg('ui', 'api')]);
-      const p = L.pos as Record<string, Box>;
-      expect(p.lead!.y).toBeLessThan(p.ui!.y);
-      expect(p.ui!.y).toBe(p.api!.y);
-      expect(p.ui!.y).toBeLessThan(p['ui-tests']!.y);
-      expect(p['ui-tests']!.y).toBe(p['ui-copy']!.y);
-      // ui's chats sit under ui, api's under api
-      const under = (k: string, b: string) => inside({ x: p[b]!.x - 200, y: 0, w: p[b]!.w + 400, h: 1e5 }, [p[k]!.x + p[k]!.w / 2, 1]);
-      expect(under('ui-tests', 'ui') && under('ui-copy', 'ui') && under('api-db', 'api')).toBe(true);
-      expect(p['ui-copy']!.x).toBeLessThan(p['api-db']!.x);
-      if (task) expect(L.regs).toHaveLength(1);
-      expectClean(L, i);
-    }
+    let best = Infinity; // other programs may slow down some of the tries
+    for (let n = 0; n < 30 && best >= 20; n++) best = Math.min(best, once());
+    expect(best).toBeLessThan(20);
   });
 });
 
 describe('a map laid out before', () => {
-  const moved = (a: Board, b: Board) => Object.keys(a.pos).filter((k) => b.pos[k] && (a.pos[k]!.x !== b.pos[k]!.x || a.pos[k]!.y !== b.pos[k]!.y));
-  const helpers = (n: number) => Array.from({ length: n }, (_, k) => chat(`h${k}`, 'lead'));
-  const lone = (n: number) => Array.from({ length: n }, (_, k) => chat(`x${k}`));
-  const before = input([chat('lead'), ...helpers(4), chat('boss'), chat('b1', 'boss'), ...lone(5)]);
-  const board = placeMap(before, AREA);
+  // One event: a chat gets agents or loses them, goes quiet or wakes up; an area folds or opens.
+  const event = (areas: MapArea[], r: R): [MapArea[], string] => {
+    const i = int(r, areas.length);
+    const a = areas[i]!;
+    const n = int(r, Math.max(1, a.chats.length));
+    const next = r() < 0.25 && a.kind !== 'offer' ? { ...a, slim: !a.slim } : { ...a, chats: a.chats.map((c, k) => (k === n ? { ...c, feet: r() < 0.7 ? feet(r) : c.feet, quiet: r() < 0.5 } : c)) };
+    return [areas.map((x, k) => (k === i ? next : x)), a.key];
+  };
 
-  it('moves no card when agents come and go under a chat, and none when a new chat stands on its own', () => {
-    const agents = { ...before, chats: before.chats.map((c, n) => ({ ...c, foot: n % 2 ? AGENTS_FOOT : 0 })) };
-    expect(moved(board, placeMap(agents, AREA))).toEqual([]);
-    expect(moved(board, placeMap(agents, AREA, board.kept))).toEqual([]);
-    const more = { ...before, chats: [...before.chats, chat('new')] };
-    const next = placeMap(more, AREA, board.kept);
-    expect(next.pos.new).toBeDefined();
-    expect(moved(board, next)).toEqual([]);
-  });
-
-  it('lets a chat with many agents only push down what is below it: no card changes its column, and all go back after', () => {
-    const bad: string[] = [];
-    for (let seed = 1; seed <= 200; seed++) {
-      const { i } = randomMap(seed);
-      const none = { ...i, chats: i.chats.map((c) => ({ ...c, foot: 0 })) };
-      const calm = placeMap(none, AREA);
-      const busy = placeMap(i, AREA, calm.kept);
-      const wrong = Object.keys(calm.pos).filter((k) => busy.pos[k]!.x !== calm.pos[k]!.x || busy.pos[k]!.y < calm.pos[k]!.y);
-      if (wrong.length || moved(calm, placeMap(none, AREA, busy.kept)).length) bad.push(`seed ${seed}: ${wrong.join(' ')}`);
-    }
-    expect(bad).toEqual([]);
-  });
-
-  it('gives a task its box before it has a chat, and the first chat moves nothing', () => {
-    const task = { ...before, tasks: [{ id: 't', project: 'p' }] };
-    const empty = placeMap(task, AREA, board.kept);
-    expect(empty.regs.map((r) => r.t)).toEqual(['t']);
-    expect(moved(board, empty)).toEqual([]);
-    const first = placeMap({ ...task, chats: [...task.chats, chat('coder', null, 't')] }, AREA, empty.kept);
-    expect(first.regs).toEqual(empty.regs);
-    expect(moved(empty, first)).toEqual([]);
-  });
-
-  it('moves only what a new helper pushes away, and a removed chat that comes back finds its place again', () => {
-    const helped = placeMap({ ...before, chats: [...before.chats, chat('b2', 'boss')] }, AREA, board.kept);
-    expect(moved(board, helped).filter((k) => k.startsWith('h') || k === 'lead')).toEqual([]);
-    const gone = placeMap({ ...before, chats: before.chats.filter((c) => c.id !== 'boss' && c.id !== 'b1') }, AREA, board.kept);
-    expect(moved(board, gone).filter((k) => k.startsWith('h') || k === 'lead')).toEqual([]);
-    expect(moved(board, placeMap(before, AREA, gone.kept))).toEqual([]);
-  });
-
-  it('stays in a smaller window until a new layout would show it clearly larger', () => {
-    expect(moved(board, placeMap(before, { width: AREA.width * 0.9, height: AREA.height * 0.9 }, board.kept))).toEqual([]);
-    const six = input(lone(6));
-    const wide = placeMap(six, AREA);
-    expect(moved(wide, placeMap(six, { width: 420, height: 1400 }, wide.kept))).not.toEqual([]);
-  });
-
-  it('draws as cleanly after chats came and went as on a first layout', () => {
-    const bad: string[] = [];
-    for (let seed = 1; seed <= 120; seed++) {
-      const { i, msgs } = randomMap(seed);
-      let kept: Board['kept'] | undefined;
-      for (const n of [0.4, 0.6, 0.8, 0.5, 1]) {
-        const ids = new Set(i.chats.slice(0, Math.max(1, Math.round(i.chats.length * n))).map((c) => c.id));
-        const part = { ...i, chats: i.chats.filter((c) => ids.has(c.id)).map((c) => ({ ...c, parent: c.parent && ids.has(c.parent) ? c.parent : null })) };
-        const b = placeMap(part, AREA, kept);
-        kept = b.kept;
-        try {
-          expectClean(routeMap(part, b, pairs(part, msgs.filter((m) => ids.has(m.a) && ids.has(m.b)))), part);
-        } catch (e) {
-          bad.push(`seed ${seed}, ${n}: ${(e as Error).message.split('\n')[0]}`);
-        }
+  it('moves no other area with an event, and stays as clean', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = rng(seed);
+      let areas = randomAreas(r);
+      let b = placeMap(areas, 1440);
+      for (let n = 0; n < 8; n++) {
+        const [next, key] = event(areas, r);
+        const after = placeMap(next, 1440, b.kept, true);
+        tell(seed, () => {
+          expect(wheres(after, key), `${key} changes`).toEqual(wheres(b, key));
+          expectClean(after, next);
+          expectTalks(sceneOf(after), pairsOf(next, r));
+        });
+        [areas, b] = [next, after];
       }
     }
-    expect(bad).toEqual([]);
-  }, 60_000);
-
-  it('pans only as far as it takes to show a card beside the panel', () => {
-    const v = { scale: 1, tx: 0, ty: 0 };
-    const card = { x: 700, y: 300, w: 252, h: 106 };
-    expect(reveal(v, card, AREA)).toEqual(v);
-    expect(reveal(v, card, { width: 822, height: AREA.height })).toEqual({ scale: 1, tx: -146, ty: 0 });
-    expect(reveal({ ...v, tx: -900 }, card, AREA)).toEqual({ scale: 1, tx: -684, ty: 0 });
   });
 
-  it('keeps rows and unaffected cards in place when a task folds, and restores every card on unfold', () => {
-    const base = input(
-      [
-        chat('lead1', null, 't1'),
-        chat('c1a', 'lead1', 't1'),
-        chat('c1b', 'lead1', 't1'),
-        chat('lead2', null, 't2'),
-        chat('c2a', 'lead2', 't2'),
-        chat('c2b', 'lead2', 't2'),
-        chat('shared'),
-      ],
-      ['t1', 't2'],
-    );
-    const open = placeMap(base, AREA);
-    // Folding the last task moves nothing else on the map and keeps row order intact.
-    const fold2 = placeMap({ ...base, folded: ['t2'] }, AREA, open.kept);
-    expect(fold2.kept.rows).toEqual(open.kept.rows);
-    expect(fold2.kept.grid).toBe(open.kept.grid);
-    expect(fold2.pos['task:t2']).toMatchObject({ w: FOLD_W, h: FOLD_H, folded: true });
-    expect(fold2.pos.lead2).toBeUndefined();
-    expect(moved(open, fold2)).toEqual([]);
-    // Folding t1 skips WORTH_IT reshuffling too, keeps every row/order, and unfolding brings every card back.
-    const fold1 = placeMap({ ...base, folded: ['t1'] }, { width: 700, height: 900 }, open.kept);
-    expect(fold1.kept.rows).toEqual(open.kept.rows);
-    expect(fold1.kept.grid).toBe(open.kept.grid);
-    const reopened = placeMap(base, AREA, fold1.kept);
-    expect(reopened.kept.rows).toEqual(open.kept.rows);
-    expect(moved(open, reopened)).toEqual([]);
+  it('lets a chat that comes in push down only what is below, and closes no gap when one goes', () => {
+    const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
+    const b = placeMap(areas, WIDE);
+    const more = areas.map((a) => (a.key === 'b' ? { ...a, chats: [...a.chats, ...['x', 'y', 'z'].map((i) => chat(`b-${i}`, 'b-0'))] } : a));
+    const after = placeMap(more, WIDE, b.kept, true);
+    expectClean(after, more);
+    const moved = after.areas.filter((a, i) => a.y !== b.areas[i]!.y).map((a) => a.key);
+    const under = b.areas.filter((a) => a.key !== 'b' && a.x < b.areas[1]!.x + b.areas[1]!.w && b.areas[1]!.x < a.x + a.w).map((a) => a.key);
+    expect(moved.every((k) => under.includes(k))).toBe(true);
+    expect(after.areas.every((a, i) => a.x === b.areas[i]!.x)).toBe(true);
+    const gone = more.filter((a) => a.key !== 'a');
+    expect(wheres(placeMap(gone, WIDE, after.kept, true))).toEqual(wheres(after, 'a'));
   });
 
-  it('routes lines of folded chats to the task box and hides internal ones', () => {
-    const base: MapInput = {
-      view: 'p',
-      projects: [{ id: 'p' }, { id: 'q' }],
-      tasks: [
-        { id: 't1', project: 'p' },
-        { id: 't2', project: 'p' },
-      ],
-      chats: [
-        chat('boss'),
-        chat('c1', 'boss', 't1'),
-        chat('c2', 'boss', 't1'),
-        chat('c3', 'c1', 't1'),
-        chat('other', null, 't2'),
-        { id: 'ext', project: 'q', task: null, parent: null, foot: 0 },
-      ],
-      suggested: [],
-      folded: ['t1'],
-    };
-    const byId = new Map(base.chats.map((c) => [c.id, c]));
-    const internal = msg('c1', 'c2');
-    const toShared1 = msg('c1', 'boss');
-    const toShared2 = msg('c2', 'boss');
-    const toOther = msg('c3', 'other');
-    const toExt = msg('c1', 'ext');
-    expect(ends(base, internal, (id) => byId.get(id))).toBeNull();
-    expect(ends(base, toShared1, (id) => byId.get(id))).toEqual(['task:t1', 'boss']);
-    expect(ends(base, toOther, (id) => byId.get(id))).toEqual(['task:t1', 'other']);
-    expect(ends(base, toExt, (id) => byId.get(id))).toEqual(['task:t1', 'port:q']);
-    const ps = pairs(base, [internal, toShared1, toShared2, toOther, toExt], true);
-    expect(ps).toHaveLength(3);
-    const merged = ps.find((p) => p.k === 'boss|task:t1');
-    expect(merged?.n).toBe(2);
-    expect(merged?.m.id).toBe(toShared2.id);
-    const L = chooseLayout(base, ps, AREA);
-    // boss manages two chats inside t1: deduplicated to one boss line; internal c1 -> c3 hidden.
-    expect(L.boss).toHaveLength(1);
-    expectClean(L, base);
+  it('opens an area where it stood, and in order puts everything back', () => {
+    const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
+    const b = placeMap(areas, WIDE);
+    const folded = areas.map((a) => (a.key === 'b' ? { ...a, slim: true } : a));
+    const quiet = placeMap(folded, WIDE, b.kept, true);
+    expect(wheres(placeMap(areas, WIDE, quiet.kept, true))).toEqual(wheres(b));
+    const byHand = placeMap(folded, WIDE, b.kept);
+    expect(wheres(placeMap(areas, WIDE, byHand.kept))).toEqual(wheres(b));
+  });
+
+  it('draws the agents of a chat in the room there is, and in all they want once it is in order again', () => {
+    const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
+    const b = placeMap(areas, WIDE);
+    const busy = areas.map((a) => (a.key === 'a' ? { ...a, chats: a.chats.map((c) => (c.id === 'a-0' ? { ...c, feet: [176, 36] } : c)) } : a));
+    const foot = (x: Board) => x.areas[0]!.cards['a-0']!.foot;
+    expect(foot(placeMap(busy, WIDE, b.kept, true))).toBe(0);
+    expect(foot(placeMap(busy, WIDE, b.kept))).toBe(176);
+    const last = areas.map((a) => (a.key === 'f' ? { ...a, chats: a.chats.map((c) => (c.id === 'f-0' ? { ...c, feet: [176, 36] } : c)) } : a));
+    expect(placeMap(last, WIDE, b.kept, true).areas[5]!.cards['f-0']!.foot).toBe(176); // nothing is below it
   });
 });
 
-const boxes = (t: Tray) => [...t.nodes, ...t.clusters, ...t.titles];
+describe('the map of all projects', () => {
+  const items = (key: string, n: number, more: (i: number) => Partial<FarItem> = () => ({})): FarItem[] => Array.from({ length: n }, (_, i) => ({ key: `${key}${i}`, quiet: false, ...more(i) }));
+  const band = (key: string, areas: FarItem[], chats: FarItem[] = [], more: Partial<FarBand> = {}): FarBand => ({ key, all: false, loose: false, areas, chats, ...more });
+  const bands = (quiet: string[]) => ['p', 'q'].map((key) => band(key, items(key, 7, (i) => ({ quiet: quiet.includes(key + i) }))));
 
-function expectCleanTray(t: Tray, c: Chat) {
-  const bs = boxes(t);
-  for (const [n, a] of bs.entries()) {
-    expect(a.x >= 0 && a.x + a.w <= W && a.y >= 0 && a.y + a.h <= t.room, `${a.key} in its tray`).toBe(true);
-    for (const b of bs.slice(n + 1)) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.key} and ${b.key}`).toBe(true);
-  }
-  for (const l of t.lines) expect(crosses(l, bs)).toBe(false);
-  // Every agent is somewhere, once.
-  expect(t.nodes.reduce((s, x) => s + 1 + x.under, 0) + t.clusters.reduce((s, x) => s + x.agents.length, 0)).toBe(c.agents!.length);
-}
-
-describe('the agents under a card', () => {
-  it('are nodes under the one that started them, three levels deep; what is deeper counts into its ancestor', () => {
-    const t = trayOf(withAgents([agent('a'), agent('b'), agent('a1', 'a'), agent('a2', 'a1'), agent('a3', 'a2'), agent('a4', 'a3'), agent('a5', 'a4')]))!;
-    expect(t.clusters).toEqual([]);
-    expect(t.nodes.map((x) => [x.key, x.under])).toEqual([['a', 0], ['a1', 0], ['a2', 3], ['b', 0]]);
-    const [a, a1, a2] = t.nodes;
-    expect(a!.x < a1!.x && a1!.x < a2!.x && a!.y < a1!.y && a1!.y < a2!.y).toBe(true);
-    // Two that started none stand beside each other.
-    const two = trayOf(withAgents(many(2)))!.nodes;
-    expect([two[0]!.y === two[1]!.y, two[0]!.x < two[1]!.x]).toEqual([true, true]);
+  it('has a card for every task that is not quiet, and moves none of them when one goes quiet or wakes up', () => {
+    const a = placeFar(bands(['p5', 'q0']), WIDE);
+    expect(a.bands.map((b) => b.hidden)).toEqual([['p5'], ['q0']]);
+    expectTalks(farScene(a), [['p0', 'q3'], ['p1', 'p4'], ['q5', 'p2']]);
+    const b = placeFar(bands(['p5', 'p0']), WIDE, a.shown, true);
+    const { q0, ...others } = b.cards;
+    expect(others).toEqual(a.cards);
+    expect(q0).toBeTruthy();
+    // One that wakes up takes the place of a quiet one before the band grows.
+    const five = placeFar(bands(['p4', 'p5', 'p6']).map((x) => ({ ...x, areas: [...x.areas, ...items(`${x.key}x`, 1)] })), WIDE);
+    const c = placeFar(bands(['p0', 'p1', 'p2']), WIDE, five.shown, true);
+    expect(Object.keys(c.cards)).toEqual(expect.arrayContaining(['p3', 'p4', 'p5', 'p6']));
   });
 
-  it('are a cluster from seven under one parent on, with those they started, and nodes again once the user unfolds it', () => {
-    expect(trayOf(withAgents(many(6)))!.clusters).toEqual([]);
-    const c = withAgents([...many(7), agent('x', 'a.2', 'failed')]);
-    const t = trayOf(c)!;
-    expect([t.nodes.length, t.clusters.map((g) => g.agents.map((a) => a.id))]).toEqual([0, [c.agents!.map((a) => a.id)]]);
-    const open = trayOf(c, [''])!;
-    expect([open.nodes.length, open.clusters.length, open.titles.map((g) => g.agents.length)]).toEqual([8, 0, [8]]);
-    // Unfolding fifty folds the groups below: one click opens one level.
-    const deep = trayOf(withAgents([...many(8), ...many(6, 'a.1'), ...many(6, 'a.2'), ...many(30, 'a.3')]), [''])!;
-    expect([deep.nodes.length, deep.clusters.map((g) => g.key)]).toEqual([8, ['a.1', 'a.2', 'a.3']]);
+  it('has a card for every chat where the tasks leave room, up to two rows, and starts none for chats at rest', () => {
+    const rests = (from: number) => (i: number) => ({ rests: i >= from });
+    const cards = (b: FarBand) => Object.keys(placeFar([b], WIDE).cards).length;
+    expect(cards(band('few', items('t', 4), items('c', 12)))).toBe(8);
+    expect(cards(band('many', items('t', 5), items('c', 12)))).toBe(5);
+    expect(cards(band('outside', items('t', 1), items('c', 10, rests(1)), { loose: true }))).toBe(4);
+    expect(cards(band('outside', items('t', 1), items('c', 10, rests(5)), { loose: true }))).toBe(8);
+    const quiet = band('quiet', items('t', 1, () => ({ quiet: true })), items('c', 9, () => ({ quiet: true, rests: true })), { loose: true });
+    expect(cards(quiet)).toBe(0);
+    const was = placeFar([quiet], WIDE);
+    expect(Object.keys(placeFar([{ ...quiet, all: true }], WIDE, was.shown, true).cards)).toHaveLength(9);
   });
 
-  it('take a room that only grows while the turn runs, in few steps, and give way after it', () => {
-    const all = Array.from({ length: 50 }, (_, k) => agent(`s${k}`, k > 5 ? `s${k % 6}` : null));
-    let t: Tray | undefined;
-    const rooms: number[] = [];
-    for (let n = 1; n <= 50; n++) {
-      const list = all.slice(0, n).map((a, k) => (k < n - 5 ? { ...a, state: 'done' as const } : a));
-      t = trayOf(withAgents(list), undefined, t)!;
-      rooms.push(t.room);
-      expectCleanTray(t, withAgents(list));
+  it('loses no chat, and moves no card and no other band with an event', () => {
+    for (let seed = 1; seed <= 150; seed++) {
+      const r = rng(seed);
+      const width = [480, 900, WIDE, 1920, 3400][int(r, 5)]!;
+      let id = 0;
+      const chatsOf = (n: number) => items(`c${id++}.`, n, () => ({ quiet: r() < 0.3, rests: r() < 0.4 }));
+      let all = Array.from({ length: 1 + int(r, 5) }, (_, k) => band(`b${k}`, items(`b${k}.`, 1 + int(r, 9), () => ({ quiet: r() < 0.3 })), chatsOf(int(r, 14)), { loose: r() < 0.4, all: r() < 0.1 }));
+      let was = placeFar(all, width);
+      for (let e = 0; e < 8; e++) {
+        const i = int(r, all.length);
+        const anew = r() < 0.2;
+        const change = (l: FarItem[]) => l.filter(() => r() > 0.1).map((c) => (r() < 0.3 ? { ...c, quiet: r() < 0.5, rests: r() < 0.5 } : c));
+        all = all.map((b, k) => (k === i ? { ...b, areas: change(b.areas), chats: [...change(b.chats), ...(anew ? chatsOf(1 + int(r, 3)) : [])] } : b));
+        const now = placeFar(all, width, was.shown, true);
+        tell(seed, () => {
+          const cards = Object.entries(now.cards);
+          for (const [n, [, c]] of cards.entries()) for (const [, o] of cards.slice(n + 1)) expect(apart(c, o, 16)).toBe(true);
+          for (const [k, b] of all.entries()) {
+            const box = now.bands[k]!;
+            const there = (was.shown[b.key]!.chats ? b.chats : b.areas).map((c) => c.key);
+            const shown = there.filter((c) => now.cards[c]);
+            expect([...shown, ...box.hidden].sort()).toEqual(there.sort());
+            expect(shown.every((c) => within(now.cards[c]!, box))).toBe(true);
+            expect(shown.every((c) => !was.cards[c] || (was.cards[c]!.x === now.cards[c]!.x && was.cards[c]!.y - was.bands[k]!.y === now.cards[c]!.y - box.y))).toBe(true);
+            if (!anew && !b.all) expect([k > i || box.y === was.bands[k]!.y, was.bands[k]!.h <= 64 || box.h === was.bands[k]!.h]).toEqual([true, true]);
+          }
+          const some = cards.map(([k]) => k);
+          expectTalks(farScene(now), some.length < 2 ? [] : Array.from({ length: 4 }, (): [string, string] => [some[int(r, some.length)]!, some[int(r, some.length)]!]).filter(([a, b]) => a !== b));
+        });
+        was = now;
+      }
     }
-    expect(rooms).toEqual([...rooms].sort((a, b) => a - b));
-    expect(rooms[0]).toBe(AGENTS_FOOT);
-    expect(new Set(rooms).size).toBeLessThanOrEqual(3);
-    const ended = all.map((a) => ({ ...a, state: 'done' as const }));
-    // The chat's own turn is over, its agents go on: nothing moves yet.
-    expect(trayOf(withAgents(all, 'idle'), undefined, t)!.room).toBe(t!.room);
-    const rest = trayOf(withAgents(ended, 'idle'), undefined, t)!;
-    expect(rest.room).toBe(AGENTS_FOOT);
-    expectCleanTray(rest, withAgents(ended));
   });
+});
 
-  it('never overlap, leave their tray or are crossed by a line, whatever the tree', () => {
-    let s = 7;
-    const r = () => (s = (s * 48271) % 2147483647) / 2147483647;
-    for (let k = 0; k < 500; k++) {
-      const c = randomChat(r);
-      const open = k % 3 ? undefined : ['', ...c.agents!.filter(() => r() < 0.3).map((a) => a.id)];
-      expectCleanTray(trayOf(c, open)!, c);
-    }
+describe('an unfolded tree of agents', () => {
+  it('stands in columns of about the same length, each from one that the chat started', () => {
+    const three = Array.from({ length: 50 }, (_, i) => i % 5 && (i % 5 > 2 ? 2 : 1));
+    const { starts, most } = columnsIn(three, 3);
+    expect([starts.length, starts.every((s) => !three[s]), most < 25]).toEqual([3, true, true]);
+    expect(columnsIn([0, ...Array(49).fill(1)], 3)).toEqual({ starts: [0, 17, 34], most: 17 }); // one started all
+  });
+});
+
+describe('the view', () => {
+  const room = { width: 800, height: 600 };
+  it('pans only as far as it takes to show a card', () => {
+    const v = START;
+    expect(reveal(v, { x: 100, y: 100, w: 200, h: 64 }, room)).toEqual(v);
+    const r = reveal(v, { x: 900, y: 700, w: 200, h: 64 }, room);
+    expect([900 + 200 + r.tx, 700 + 64 + r.ty]).toEqual([800 - 16, 600 - 16]);
+  });
+  it('shows all of the map with Fit, never larger than life', () => {
+    expect(fit({ w: 300, h: 200 }, room).scale).toBe(1);
+    const v = fit({ w: 1360, h: 1800 }, room);
+    expect(1800 * v.scale + v.ty).toBeLessThanOrEqual(600);
   });
 });

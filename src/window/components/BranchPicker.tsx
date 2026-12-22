@@ -1,7 +1,10 @@
 // The base branch, picked from the repository's own branches instead of typed.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BranchList, Id, WindowCommandBody } from '../../shared/protocol';
+import { useEscape } from '../escape';
 import { FilterList } from './FilterList';
+import { Icon } from './icons';
+import { Field, Input } from './parts';
 
 type Run = (body: WindowCommandBody) => Promise<unknown>;
 
@@ -28,12 +31,12 @@ function useBranches(run: Run, from: { projectId: Id } | { repoPath: string }): 
   return got?.key === key ? got.list : null;
 }
 
-export function BranchPicker({ run, from, value, onChange, wide }: {
+export function BranchPicker({ run, from, value, onChange, start }: {
   run: Run;
   from: { projectId: Id } | { repoPath: string };
   value: string; // '' until chosen: the repository's own base is filled in when it is known
   onChange(branch: string): void;
-  wide?: boolean;
+  start?: boolean; // the list opens to the right, from where the words start
 }) {
   const id = useId();
   const list = useBranches(run, from);
@@ -54,13 +57,14 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
     pop.current?.hidePopover();
     button.current?.focus();
   };
+  useEscape(open, pop, close);
 
   if (list && !list.branches.length)
     return (
-      <label className={wide ? 'w' : undefined}>
-        Base branch
-        <input
+      <Field>
+        <Input
           required
+          aria-label="Base branch"
           maxLength={100}
           value={value}
           onChange={(e) => {
@@ -69,16 +73,18 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
           }}
         />
         <small>{list.problem}</small>
-      </label>
+      </Field>
     );
   return (
-    <div className={wide ? 'field w' : 'field'}>
-      <span id={id + 'l'}>Base branch</span>
+    <div className="pick-branch">
+      <span id={id + 'l'} hidden>
+        Base branch
+      </span>
       <button
         ref={button}
         id={id + 'b'}
         type="button"
-        className="combo"
+        className="ui-button text pick"
         popoverTarget={id}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -90,20 +96,15 @@ export function BranchPicker({ run, from, value, onChange, wide }: {
           pop.current?.showPopover();
         }}
       >
-        {value || 'Reading the branches…'}
+        <span className="cut">{value || 'Reading the branches…'}</span>
+        <Icon name="down" />
       </button>
       <div
         ref={pop}
         id={id}
         popover="auto"
-        className="branches"
+        className={start ? 'pick-pop branches start' : 'pick-pop branches'}
         onToggle={(e) => setOpen(e.newState === 'open')}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
-          e.preventDefault(); // closes the list only, not the dialog or panel it is in
-          e.stopPropagation();
-          close();
-        }}
       >
         {open && (
           <FilterList

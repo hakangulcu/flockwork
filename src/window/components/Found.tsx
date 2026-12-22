@@ -1,10 +1,11 @@
-// The chats that the app shows because they were open on this Mac (Chat.found): how one goes on here, the list of the
-// closed ones, and what the window says on the first start.
+// The chats that the app shows because they were open on this Mac (Chat.found): how one goes on here, and the list of
+// the closed ones.
 import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
 import { chatsText } from '../taskFold';
-import { Own } from './icons';
+import { RequestButton } from './AllowButton';
+import { AccountIcon, Button, Input, MenuButton, MessageBar } from './parts';
 
 export interface GoOn {
   waits: boolean; // the open chat goes on here once it is closed where it is open
@@ -13,64 +14,48 @@ export interface GoOn {
   onContinue(chatId: Id, copy?: boolean): void;
 }
 
-// Above a found chat, in its panel and full size.
+// In the head of a found chat: go on with it here. One that is still open has two ways.
 export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
   const copies = model.account(c.accountId).provider === 'claude';
-  const runs = c.found === 'command'; // no window to close: it ends by itself
-  const reads = ' Here it reads only: code is written by the coder of a task.';
+  const reads = 'With all that was said, on its real screen. Here it reads only: code is written by the coder of a task.';
   if (c.closedAt) {
     return (
-      <div className="goon" role="status">
-        <p>
-          <b>
-            {model.whereFound(c)}.
-          </b>{' '}
-          Go on with it here, on its real screen and with all that was said.{reads}
-        </p>
-        <button className="btn main" disabled={goOn.busy} onClick={() => goOn.onContinue(c.id)}>
-          {goOn.busy ? 'Opening…' : 'Continue here'}
-        </button>
-      </div>
+      <RequestButton key="here" requestKey={`${c.id}:here`} kind="filled" disabled={goOn.busy} title={reads} onPress={() => goOn.onContinue(c.id)}>
+        {goOn.busy ? 'Opening…' : 'Continue here'}
+      </RequestButton>
     );
   }
-  const copy = copies && (
-    <button className="btn" disabled={goOn.busy} title="The one that is open stays as it is, and the two know nothing of each other" onClick={() => goOn.onContinue(c.id, true)}>
-      Continue in a copy
-    </button>
-  );
+  const once = c.found === 'command' ? 'Once its run ends' : 'Once it is closed there';
+  const copy = { label: 'In a copy, now', title: `The one that is open stays as it is, and the two know nothing of each other. ${reads}`, disabled: goOn.busy, onPick: () => goOn.onContinue(c.id, true) };
+  if (goOn.waits)
+    return copies ? (
+      <RequestButton key="copy" requestKey={`${c.id}:copy`} disabled={goOn.busy} title={copy.title} onPress={copy.onPick}>
+        Continue in a copy
+      </RequestButton>
+    ) : null;
+  if (!copies)
+    return (
+      <RequestButton key="wait" requestKey={`${c.id}:wait`} kind="filled" disabled={goOn.busy} title={`${once}. ${reads}`} onPress={() => goOn.onWait(true)}>
+        Continue here
+      </RequestButton>
+    );
+  return <MenuButton kind="filled" label="Continue here" title={reads} items={[{ label: once, title: reads, onPick: () => goOn.onWait(true) }, copy]} />;
+}
+
+// While it waits to go on here.
+export function Waiting({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
+  if (!goOn.waits || c.closedAt) return null;
+  const runs = c.found === 'command'; // no window to close: it ends by itself
   return (
-    <div className="goon" role="status">
-      {goOn.waits ? (
-        <>
-          <p>
-            <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
-          </p>
-          <button className="btn" onClick={() => goOn.onWait(false)}>
-            Do not wait
-          </button>
-          {copy}
-        </>
-      ) : (
-        <>
-          <p>
-            {runs ? (
-              <>
-                <b>{model.whereFound(c)}.</b> To go on here, wait until that run ends
-              </>
-            ) : (
-              <>
-                <b>Still open in {foundPlace(c)}</b>, with its real screen. To go on here, close it there first
-              </>
-            )}
-            {copies ? ', or go on in a copy' : ''}.{reads}
-          </p>
-          <button className="btn main" disabled={goOn.busy} onClick={() => goOn.onWait(true)}>
-            Continue here once {runs ? 'it ends' : 'closed'}
-          </button>
-          {copy}
-        </>
-      )}
-    </div>
+    <MessageBar
+      actions={
+        <RequestButton requestKey={`${c.id}:no-wait`} small onPress={() => goOn.onWait(false)}>
+          Do not wait
+        </RequestButton>
+      }
+    >
+      <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
+    </MessageBar>
   );
 }
 
@@ -96,16 +81,16 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
       <div>
         <strong title={c.name}>{c.name}</strong>
         <span>
-          <Own account={model.account(c.accountId)} all={model.accounts} />
+          <AccountIcon account={model.account(c.accountId)} />
           <i title={shortPath(c.cwd)}>closed {agoText(c.closedAt ?? c.leftAt!, model.now)}</i>
         </span>
       </div>
-      <button className="mini" disabled={busy} title="Opens it in the app on its real screen, with all that was said" onClick={() => onContinue(c.id)}>
+      <Button small disabled={busy} title="Opens it in the app on its real screen, with all that was said" onClick={() => onContinue(c.id)}>
         Continue here
-      </button>
-      <button className="mini" aria-label={`Remove ${c.name}`} title="It does not come back by itself. Its session stays on this Mac." onClick={() => onRemove(c.id)}>
+      </Button>
+      <Button small aria-label={`Remove ${c.name}`} title="It does not come back by itself. Its session stays on this Mac." onClick={() => onRemove(c.id)}>
         Remove
-      </button>
+      </Button>
     </div>
   );
   return (
@@ -117,7 +102,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
         </div>
         {close}
       </header>
-      {all.length > 0 && <input type="search" className="filter" autoFocus aria-label="Find a closed chat" placeholder="Find by name, project, folder or account" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+      {all.length > 0 && <Input type="search" className="filter" autoFocus aria-label="Find a closed chat" placeholder="Find by name, project, folder or account" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       <div className="scroll hist">
         {groups.map((g) => (
           <section key={g.key} aria-label={g.name}>
@@ -136,7 +121,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
         {!groups.length && <p className="note">{words.length ? `No closed chat matches “${filter.trim()}”.` : 'None yet. A chat that you close in a terminal is listed here for 14 days.'}</p>}
         <p className="note">
           Kept for 14 days.{' '}
-          <button className="link" onClick={onImport}>
+          <button className="lnk" onClick={onImport}>
             Import chats
           </button>{' '}
           has the older ones too, and can put several into a task at once.
@@ -147,21 +132,3 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
 }
 
 const agoText = (iso: string, now: number) => (ago(iso, now) === 'now' ? 'just now' : `${ago(iso, now)} ago`);
-
-// On the first start, above the map: what the app found, and the guided setup for who wants it.
-export function FirstStart({ chats, onGuide, onDismiss }: { chats: Chat[]; onGuide(): void; onDismiss(): void }) {
-  const accounts = new Set(chats.map((c) => c.accountId)).size;
-  return (
-    <div className="found-line" role="status">
-      <span>
-        Found {chatsText(chats.length)} on {accounts} {accounts === 1 ? 'account' : 'accounts'}.
-      </span>
-      <button className="mini" title="Sign in to more accounts and choose what they share. Nothing changes before you apply it." onClick={onGuide}>
-        Guided setup
-      </button>
-      <button className="x" aria-label="Dismiss" title="The guided setup stays in Setup" onClick={onDismiss}>
-        ×
-      </button>
-    </div>
-  );
-}

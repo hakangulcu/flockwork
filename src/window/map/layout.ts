@@ -1,586 +1,670 @@
-// The map's layout and line routing, ported from the approved prototype (design/prototype.html).
-// Pure: takes plain data, returns boxes and polylines.
+// Where everything on the map stands, and the lines between. Pure: takes plain data, returns boxes and lines.
 //
-// Chats sit by who opened whom: a chat's children under it, siblings side by side, every shared chat
-// that heads its own chats as a tree of its own. A chat with many helpers shows them in a grid.
-// Lines keep the prototype's shapes where those are clear of other cards; a line that would cross a
-// card it does not connect is routed around the cards instead, and each label sits on its own line
-// where it covers no card, header or other label: where no line has room for it, the label's place is
-// found first and the line drawn through it.
-// Which row and column a card has depends on chats and tasks only (placeMap), never on a chat's state, its agents or on
-// what else is open in the window; a card with much room for its agents only pushes down what is below it. Message lines
-// are drawn on top (routeMap). A map laid out before keeps its places (Kept).
+// The window's width makes a few equal columns, and the map is laid out for them at full size: a longer map scrolls, it
+// never shrinks. A task is an area with the tree of its chats; the chats outside tasks stand in areas of their own. An area
+// takes as many columns as its tree needs, and stands as high up and as far left as it fits, in the order the areas have.
+// Quiet and folded ones are slim lines, together at the end.
+//
+// The map stays put. An event never moves an area (`hold`): the one it is about uses the room it has, down to the next one
+// below, and what does not fit is told in its card or its last line. One that folds leaves its place empty. One that opens
+// goes back there, or to where it moves nothing. Only a chat that comes in anew, and what the user opens, may push down what
+// stands below the area. The map is put in order again, in the same order, when the user asks for all of it (Fit, fold all),
+// takes back what they opened, or was away for a while.
 
 export type Pt = [number, number];
 
-export interface MapChat {
-  id: string;
-  project: string;
-  task: string | null; // an open task, or null for a shared chat
-  parent: string | null;
-  foot: number; // the room its agents take under the card: up to AGENTS_FOOT hangs into the gap below it and moves nothing
-}
-
-export interface MapMsg {
-  id: string;
-  a: string; // from chat id
-  b: string; // to chat id
-  order: number; // newer is larger
-  lw?: number; // width of its label on the map, in px; the widest label when not given
-}
-
-export interface MapInput {
-  view: string; // 'all' or a project id
-  projects: { id: string }[];
-  tasks: { id: string; project: string }[]; // open tasks only, in display order
-  chats: MapChat[]; // live chats only (not in a done task)
-  suggested: { id: string; project: string }[]; // suggested tasks
-  folded?: readonly string[]; // open tasks folded into summary cards
-}
-
-export interface Box {
+export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
-  root?: boolean;
-  proj?: boolean;
-  port?: boolean;
-  suggest?: boolean;
-  folded?: boolean;
-  reg?: Box;
-  foot?: number; // room that what hangs under a card takes
 }
 
-export interface Region extends Box {
-  t: string; // task id
-  folded?: boolean;
+/* ---------- what goes in ---------- */
+
+export interface MapChat {
+  id: string;
+  parent: string | null;
+  feet: readonly number[]; // the heights its agents can be drawn in under the card, the best first; none: no agents
+  quiet: boolean; // nothing goes on in it: outside a task it has no card, and is only counted
 }
 
-export interface MapPair<M extends MapMsg = MapMsg> {
-  k: string;
-  from: string;
+export interface MapArea {
+  key: string;
+  kind: 'task' | 'loose' | 'offer'; // loose: chats outside tasks. offer: a suggested task
+  slim: boolean;
+  all?: boolean; // loose: the user wants to see its quiet chats too
+  chosen?: string; // loose: a chat that has a card whatever it does, because the user opened it
+  chats: MapChat[];
+  trees?: { id: string; depths: number[] }[]; // agents the user unfolded, below all cards: how deep each line stands
+}
+
+/* ---------- what comes out ---------- */
+
+export interface Card extends Rect {
+  foot: number; // the room its agents have under it
+  fx: number; // where that begins, and how wide it is
+  fw: number;
+}
+
+export interface Tree extends Rect {
+  starts: number[]; // the first line of each column
+}
+
+export interface Boss {
+  from: string; // the chat that manages, or started, the other
   to: string;
-  m: M; // the newest message of the pair
-  n: number;
-}
-
-export interface Route<M extends MapMsg = MapMsg> {
-  p: MapPair<M>;
   pts: Pt[];
-  px: number; // the label's centre, on the line
-  py: number;
-  lw: number; // the label's width
-  ar: string;
 }
 
-export interface Layout<M extends MapMsg = MapMsg> {
-  pos: Record<string, Box>; // chat ids, 'proj:<id>', 'port:<id>', 'sug:<id>'
-  regs: Region[];
-  rs: Route<M>[];
-  boss: Pt[][]; // a line from each master down to each chat it manages
-  x0: number;
-  y0: number;
-  w: number;
-  h: number;
-  n: number;
+export interface AreaBox extends Rect {
+  key: string;
+  kind: MapArea['kind'];
+  slim: boolean;
+  cards: Record<string, Card>;
+  boss: Boss[];
+  trees: Record<string, Tree>;
+  hidden: string[]; // its chats without a card
 }
 
-// Where a view's cards are: the boxes in each row, by key, and every card's place. Also remembers boxes that are gone,
-// so that an Undo brings them back where they were.
+// Where things were: a map is learned by heart.
 export interface Kept {
-  rows: string[][];
-  grid: string; // the sizes of its grids (gridOf)
-  at: Record<string, Pt>; // as if no chat had agents
-  folded?: string[]; // sorted folded task ids when this layout was kept
+  cols: number;
+  order: string[]; // of all areas
+  slots: Record<string, Slot>; // the areas drawn in full
+  slims: Record<string, { i: number; y: number }>;
+  gone: Record<string, Slot>; // where areas stood that are slim or away now
+  rooms: Record<string, number>; // what the agents of a chat got
+  shown: Record<string, string[]>; // of a loose area: the chats with a card, in their order
+  saw: Record<string, string>; // what each area was laid out for: without news it stays as it is
+}
+export interface Slot {
+  m: number; // its first column
+  s: number; // how many
+  y: number;
+  h: number;
 }
 
-// How a project is packed: the widest row of boxes, and the columns of a grid of helpers and of lone chats.
-export interface Shape {
-  wrap: number;
-  leaf: number;
-  single: number;
-  stack: boolean; // a task's lone chats under its trees, not beside them
-}
-
-export const W = 252;
-export const FOLD_W = 380;
-export const FOLD_H = 108;
-export const PROJ_W = 330;
-export const PORT_H = 44;
-export const SUGGEST_H = 128;
-export const SUGGEST_W = 300;
-export const LABEL_H = 21;
-export const LABEL_W = 224; // the widest label (CSS max-width)
-const GX = 40; // between sibling trees
-const GY = 88; // from a chat down to its chats
-const LGX = 40; // between columns of a grid
-const LGY = 60; // between rows of a grid of helpers
-const SGX = 96; // between lone chats: room for a label on a line between two of them
-const SGY = 56; // between rows of lone chats
-const PAD = 20;
-const LOW = 54; // under a task's cards: room for what hangs under the lowest
-const HEAD = 52; // a task region's header and the room under it
-const RHEAD = 34; // the drawn header: task name and branch
-export const AGENTS_FOOT = 50; // the room for agents that every gap under a card has
-const NODE_H = 106;
-const M = 6; // lines keep this far from cards they do not connect
-
-export const key = (a: string, b: string) => (a < b ? a + '|' + b : b + '|' + a);
-
-export function projH(input: MapInput, projectId: string): number {
-  const tasks = input.tasks.filter((t) => t.project === projectId).length;
-  const lone = input.chats.some((c) => c.project === projectId && !c.task) ? 1 : 0;
-  return 126 + 24 * Math.max(1, tasks + lone);
-}
-
-// Which two boxes a message connects in this view, or null when it is not drawn.
-export function ends(input: MapInput, m: MapMsg, chat: (id: string) => MapChat | undefined): [string, string] | null {
-  const a = chat(m.a);
-  const b = chat(m.b);
-  if (!a || !b) return null;
-  if (input.view === 'all') return a.project === b.project ? null : ['proj:' + a.project, 'proj:' + b.project];
-  if (a.project !== input.view && b.project !== input.view) return null;
-  const folded = input.folded?.length ? new Set(input.folded) : null;
-  const end = (c: MapChat) => (c.project !== input.view ? 'port:' + c.project : c.task && folded?.has(c.task) ? 'task:' + c.task : c.id);
-  const ea = end(a);
-  const eb = end(b);
-  return ea === eb ? null : [ea, eb];
-}
-
-// One line per pair of boxes, newest first; only the six newest unless `all`.
-export function pairs<M extends MapMsg>(input: MapInput, msgs: M[], all = false): MapPair<M>[] {
-  const byId = new Map(input.chats.map((c) => [c.id, c]));
-  const chat = (id: string) => byId.get(id);
-  const map = new Map<string, MapPair<M>>();
-  for (const m of [...msgs].sort((x, y) => x.order - y.order)) {
-    const e = ends(input, m, chat);
-    if (!e) continue;
-    const k = key(e[0], e[1]);
-    const o = map.get(k);
-    map.set(k, { k, from: e[0], to: e[1], m, n: (o?.n ?? 0) + 1 });
-  }
-  const l = [...map.values()].sort((x, y) => y.m.order - x.m.order);
-  return all ? l : l.slice(0, 6);
-}
-
-/* ---------- boxes ---------- */
-
-interface Item {
+export interface Board {
+  areas: AreaBox[];
+  links: Boss[]; // from a chat to one it manages in another area
   w: number;
   h: number;
-  key: string; // the same box in the next layout
-  put: (x: number, y: number) => void;
+  kept: Kept; // for the next layout of this view
 }
 
-interface Placed {
-  pos: Record<string, Box>;
-  regs: Region[];
-  n: number;
-}
+export const EDGE = 40; // between the map and the edge of the window
+export const GAP = 24; // between areas
+const PAD = 20;
+export const CARD_H = 64;
+const HEAD_H = 24;
+const TREE_Y = PAD + HEAD_H + 20;
+const BAND_H = 32; // the last line of an area: what can be done, or what its chats write to others
+const TAIL = 16 + BAND_H + 16;
+const SLIM_H = 56;
+const OFFER_H = 156;
+const COL = 172; // about how wide a column is, with the gap after it
+const LEAST = 188; // the narrowest card
+const MOST = 4; // cards side by side in one tree; more go in a second row
+const G = 16; // between cards
+const GY = 32; // from a card down to the ones it manages
+const CHAIN = 24; // the same, where they stand under each other
+const INDENT = 24;
+export const LINE = 28; // an agent
+const TREE_HEAD = 48; // the title of an unfolded tree of agents, and the room around it
+const TREE_COL = 240;
+const BUS = 12; // the line to a card comes from this far above it
+const STRETCH = 96; // an area reaches down to the one below when that is no further than this
+const DENSE = 2 * LEAST + G + 2 * PAD + GAP; // the least room for two cards side by side in an area
+const FAR_W = 290;
+const FAR_H = 68;
 
-const chunk = <T>(l: T[], n: number): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < l.length; i += n) out.push(l.slice(i, i + n));
-  return out;
+// Most tasks take three columns and the chats outside tasks two: one left over would stay empty.
+export const columnsOf = (width: number) => {
+  const n = Math.max(3, Math.round((width - 2 * EDGE + GAP) / COL));
+  return n % 3 === 1 ? n - 1 : n;
 };
+const slimsOf = (cols: number) => Math.max(1, Math.round((cols * COL) / 460));
 
+/* ---------- an area ---------- */
 
-// The height a card takes: more than its own once its agents need more than the gap below it.
-const tall = (c: MapChat) => NODE_H + Math.max(0, c.foot - AGENTS_FOOT);
-const tallest = (l: MapChat[]) => Math.max(...l.map(tall));
-
-interface Forest {
-  roots: MapChat[];
-  kids: (id: string) => MapChat[];
-  size: (c: MapChat) => { w: number; h: number };
-  place: (c: MapChat, x: number, y: number, put: (c: MapChat, x: number, y: number, top: boolean) => void) => void;
+interface Node {
+  c: MapChat;
+  kids: Node[];
 }
 
-// One group of chats (a task, or the shared chats) as trees: children under their chat, side by side;
-// more than `leaf` children that head no chats of their own go in a grid of `leaf` columns.
-function forest(group: MapChat[], leaf: number): Forest {
-  const ids = new Set(group.map((c) => c.id));
-  const kidsOf = new Map<string, MapChat[]>();
-  for (const c of group)
-    if (c.parent && ids.has(c.parent) && c.parent !== c.id) {
-      const l = kidsOf.get(c.parent);
-      if (l) l.push(c);
-      else kidsOf.set(c.parent, [c]);
-    }
-  const none: MapChat[] = [];
-  const kids = (id: string) => kidsOf.get(id) ?? none;
-  // Chats whose master is not in the group, and any left in a loop of masters, head a tree.
-  const reach = new Set<string>();
-  const walk = (c: MapChat) => {
-    const stack = [c];
-    while (stack.length) {
-      const x = stack.pop()!;
-      if (reach.has(x.id)) continue;
-      reach.add(x.id);
-      stack.push(...kids(x.id));
-    }
-  };
-  const roots = group.filter((c) => !c.parent || !ids.has(c.parent));
-  roots.forEach(walk);
-  for (const c of group) if (!reach.has(c.id)) (roots.push(c), walk(c));
-  const grid = (c: MapChat) => {
-    const k = kids(c.id);
-    return k.length > leaf && k.every((x) => !kids(x.id).length) ? leaf : 0;
-  };
-  const memo = new Map<string, { w: number; h: number }>();
-  const size = (c: MapChat, seen = new Set<string>()): { w: number; h: number } => {
-    const hit = memo.get(c.id);
-    if (hit) return hit;
-    seen.add(c.id);
-    const k = kids(c.id).filter((x) => !seen.has(x.id));
-    let s: { w: number; h: number };
-    if (!k.length) s = { w: W, h: tall(c) };
-    else if (grid(c)) {
-      const g = grid(c);
-      const rows = chunk(k, g);
-      s = { w: g * W + (g - 1) * LGX, h: tall(c) + GY + rows.reduce((t, x) => t + tallest(x), 0) + LGY * (rows.length - 1) };
-    } else {
-      const ks = k.map((x) => size(x, seen));
-      s = {
-        w: Math.max(W, ks.reduce((t, x) => t + x.w, 0) + GX * (k.length - 1)),
-        h: tall(c) + GY + Math.max(...ks.map((x) => x.h)),
-      };
-    }
-    memo.set(c.id, s);
-    return s;
-  };
-  const place = (root: MapChat, x0: number, y0: number, put: (c: MapChat, x: number, y: number, top: boolean) => void) => {
-    const done = new Set<string>(); // each chat is placed once, also in a loop of masters
-    const go = (c: MapChat, x: number, y: number, top: boolean) => {
-      if (done.has(c.id)) return;
-      done.add(c.id);
-      const s = size(c);
-      put(c, x + (s.w - W) / 2, y, top);
-      const k = kids(c.id).filter((x1) => !done.has(x1.id));
-      const ky = y + tall(c) + GY;
-      const g = grid(c);
-      if (g) {
-        const n = Math.min(k.length, g);
-        const gx0 = x + (s.w - (n * W + (n - 1) * LGX)) / 2;
-        let ry = ky;
-        for (const row of chunk(k, g)) {
-          row.forEach((x1, j) => {
-            done.add(x1.id);
-            put(x1, gx0 + j * (W + LGX), ry, false);
-          });
-          ry += tallest(row) + LGY;
-        }
-        return;
+// The chats of an area as trees. One whose master is not in it heads a tree, and so does one left in a loop of masters.
+function forest(chats: readonly MapChat[]): Node[] {
+  const byId = new Map(chats.map((c): [string, Node] => [c.id, { c, kids: [] }]));
+  const roots: Node[] = [];
+  const top = new Map<string, boolean>(); // whether going up from it ends at a root
+  const ends = (n: Node): boolean => {
+    const path: Node[] = [];
+    const on = new Set<string>();
+    let at: Node | undefined = n;
+    let ok = true;
+    while (at && !top.has(at.c.id)) {
+      if (on.has(at.c.id)) {
+        ok = false;
+        break;
       }
-      const kw = k.reduce((t, x1) => t + size(x1).w, 0) + GX * (k.length - 1);
-      let kx = x + (s.w - kw) / 2;
-      for (const x1 of k) {
-        go(x1, kx, ky, false);
-        kx += size(x1).w + GX;
+      on.add(at.c.id);
+      path.push(at);
+      at = at.c.parent === null ? undefined : byId.get(at.c.parent);
+    }
+    if (at && top.has(at.c.id)) ok = true;
+    for (const p of path) top.set(p.c.id, ok);
+    if (!ok) roots.push(n); // the first of a loop heads it
+    return ok;
+  };
+  const looped = new Set<string>();
+  for (const n of byId.values()) if (!ends(n)) looped.add(n.c.id);
+  for (const n of byId.values()) {
+    const up = n.c.parent === null || looped.has(n.c.id) ? undefined : byId.get(n.c.parent);
+    if (up && up !== n) up.kids.push(n);
+    else if (!roots.includes(n)) roots.push(n);
+  }
+  const at = new Map(chats.map((c, i) => [c.id, i]));
+  return roots.sort((a, b) => at.get(a.c.id)! - at.get(b.c.id)!);
+}
+
+// Where the cards of a row stand, in columns from its left edge, and where what hangs under each. A chat without anything
+// under it may stand over what hangs under its neighbour, so a row is no wider than it must be.
+interface Spread {
+  at: number[]; // the cards
+  under: number[]; // the left edge of what is under each
+  w: number;
+}
+interface Hang {
+  w: number; // the columns that the chats under it take; 0: there are none
+  foot: boolean; // its agents are right under it: it stands over the middle of what it has, and nothing of others under it
+}
+
+function spread(row: readonly Hang[]): Spread {
+  const at: number[] = [];
+  const under: number[] = [];
+  let card = 0; // how far the cards go, and what is under them
+  let low = 0;
+  for (const k of row) {
+    const w = Math.max(1, k.w);
+    let x = card;
+    let u = x;
+    if (k.foot) {
+      u = Math.max(low, card + 0.5 - w / 2);
+      x = u + w / 2 - 0.5;
+    } else if (k.w) {
+      u = Math.max(low, x + 0.5 - w / 2);
+      x = Math.max(x, u);
+    }
+    at.push(x);
+    under.push(u);
+    card = x + 1;
+    if (k.w || k.foot) low = u + w;
+  }
+  const last = row.length - 1;
+  const over = low - card;
+  if (over > 0 && row[last]!.w && !row[last]!.foot) {
+    // The last one's chats move to the left, under the cards before it, as far as nothing is there.
+    const free = under[last]! - Math.max(0, ...row.map((k, i) => (i < last && (k.w || k.foot) ? under[i]! + Math.max(1, k.w) : 0)));
+    const by = Math.min(over, free);
+    under[last]! -= by;
+    low -= by;
+  }
+  const w = Math.max(card, low);
+  // And each over the middle of its own, where the next one leaves room.
+  for (let i = last; i >= 0; i--) if (row[i]!.w && !row[i]!.foot) at[i] = Math.max(at[i]!, Math.min(under[i]! + row[i]!.w / 2 - 0.5, (at[i + 1] ?? w) - 1));
+  return { at, under, w };
+}
+
+// The chats under one in rows of at most `most` columns. Single cards alone make even rows: five are three and two.
+class Rows {
+  private readonly memo = new Map<Node, Hang>();
+  constructor(
+    private readonly cap: number,
+    private readonly foot: (id: string) => boolean,
+  ) {}
+  hang(n: Node): Hang {
+    let h = this.memo.get(n);
+    if (!h) this.memo.set(n, (h = { w: n.kids.length ? this.width(n.kids) : 0, foot: this.foot(n.c.id) }));
+    return h;
+  }
+  width(kids: readonly Node[]): number {
+    return Math.max(1, ...this.of(kids).map((r) => r.w));
+  }
+  of(kids: readonly Node[]): (Spread & { row: Node[] })[] {
+    const single = kids.every((k) => !k.kids.length);
+    const most = single && kids.length > this.cap ? Math.ceil(kids.length / Math.ceil(kids.length / this.cap)) : this.cap;
+    const rows: (Spread & { row: Node[] })[] = [];
+    for (const k of kids) {
+      const last = rows.at(-1);
+      const more = last && spread([...last.row, k].map((x) => this.hang(x)));
+      if (last && more!.w <= most) rows[rows.length - 1] = { ...more!, row: [...last.row, k] };
+      else rows.push({ ...spread([this.hang(k)]), row: [k] });
+    }
+    return rows;
+  }
+}
+
+type Inside = Pick<AreaBox, 'cards' | 'boss' | 'trees' | 'h'>;
+
+const innerOf = (w: number) => w - 2 * PAD;
+const fitting = (w: number) => Math.max(1, Math.floor((innerOf(w) + G) / (LEAST + G)));
+
+// The cards of an area that is `w` wide, at its own corner (0, 0).
+function inside(a: MapArea, chats: readonly MapChat[], w: number, room: (id: string) => number): Inside {
+  const cards: Inside['cards'] = {};
+  const trees: Inside['trees'] = {};
+  const boss: Boss[] = [];
+  if (a.kind === 'offer') return { cards, boss, trees, h: OFFER_H };
+  const roots = forest(chats);
+  // `left`, `fw`: where its agents stand, which leave room for the line down to the chats it manages.
+  const put = (n: Node, x: number, y: number, cw: number, left = 0, fw = cw - left) => (cards[n.c.id] = { x, y, w: cw, h: CARD_H, foot: room(n.c.id), fx: x + left, fw });
+
+  // Under each other: a chat that manages one has it straight below, more stand a step to the right on a rail.
+  const down = (n: Node, x: number, y: number, cw: number): number => {
+    const c = put(n, x, y, cw, n.kids.length ? INDENT : 0);
+    let end = y + CARD_H + c.foot;
+    if (n.kids.length === 1 && !c.foot) {
+      const k = n.kids[0]!;
+      const mid = x + cw / 2;
+      boss.push({ from: n.c.id, to: k.c.id, pts: [[mid, y + CARD_H], [mid, end + CHAIN]] });
+      return down(k, x, end + CHAIN, cw);
+    }
+    const step = cw - INDENT >= 160 ? INDENT : 0;
+    for (const k of n.kids) {
+      const ky = end + G;
+      const rail = step ? x + INDENT / 2 : x - PAD / 2;
+      boss.push({ from: n.c.id, to: k.c.id, pts: [...(step ? [[rail, y + CARD_H] as Pt] : [[x, y + CARD_H / 2] as Pt, [rail, y + CARD_H / 2] as Pt]), [rail, ky + CARD_H / 2], [x + step, ky + CARD_H / 2]] });
+      end = down(k, x + step, ky, cw - step);
+    }
+    return end;
+  };
+
+  const most = Math.min(MOST, fitting(w));
+  const rows = new Rows(most, (id) => room(id) > 0);
+  const units = a.kind === 'loose' ? Math.min(fitting(w), Math.max(1, roots.length)) : Math.min(most, rows.width(roots));
+  const cw = (innerOf(w) + G) / units - G;
+  let bottom = TREE_Y;
+  if (a.kind === 'loose' || units === 1) {
+    const ends = Array.from({ length: units }, () => TREE_Y - G);
+    roots.forEach((n, i) => (ends[i % units] = down(n, PAD + (i % units) * (cw + G), ends[i % units]! + G, cw)));
+    bottom = Math.max(...ends);
+  } else {
+    const X = (u: number) => PAD + u * (cw + G);
+    // The rows of what one chat manages, in `width` columns from `u`. Returns where they end.
+    const hangUnder = (kids: Node[], u: number, width: number, y: number, by?: { id: string; from: Pt }): number => {
+      const all = rows.of(kids);
+      const sides: [number, number][] = []; // what the rows so far cover, from left to right
+      let top = y;
+      for (const { row, at, under, w: used } of all) {
+        const left = u + (all.length === 1 ? (width - used) / 2 : 0);
+        const covers: [number, number][] = [];
+        let low = top;
+        row.forEach((k, i) => {
+          const { w: kw } = rows.hang(k);
+          // The line goes down from its middle, and its agents hang at the right of that, over the half column that is free
+          // there. Over one chat only there is none: then the line goes down at the right of them.
+          const c = kw >= 2 ? put(k, X(left + at[i]!), top, cw, cw / 2 + G, cw - G / 2) : put(k, X(left + at[i]!), top, cw, 0, kw ? cw - 2 * G : cw);
+          const end = top + CARD_H + c.foot;
+          covers.push([c.x, c.x + cw]);
+          low = Math.max(low, end);
+          if (kw) {
+            const from: Pt = [c.foot && kw < 2 ? c.x + cw - G : c.x + cw / 2, top + CARD_H];
+            low = Math.max(low, hangUnder(k.kids, left + under[i]!, kw, end + GY, { id: k.c.id, from }));
+            covers.push([X(left + under[i]!), X(left + under[i]! + kw) - G]);
+          }
+          if (by) {
+            const x = c.x + cw / 2;
+            const pts: Pt[] = [by.from, [by.from[0], y - BUS]];
+            if (sides.length) {
+              // To a lower row through the nearest gap in the rows above it.
+              const gaps = [by.from[0], ...sides.flatMap(([l, e]) => [l - G / 2, e + G / 2])].filter((g) => sides.every(([l, e]) => g < l || g > e));
+              const g = gaps.reduce((b, v) => (Math.abs(v - by.from[0]) < Math.abs(b - by.from[0]) ? v : b));
+              pts.push([g, y - BUS], [g, top - BUS]);
+            }
+            boss.push({ from: by.id, to: k.c.id, pts: simplify([...pts, [x, top - BUS], [x, top]]) });
+          }
+        });
+        sides.push(...covers);
+        top = low + GY;
       }
+      return top - GY;
     };
-    go(root, x0, y0, true);
-  };
-  return { roots, kids, size: (c) => size(c), place };
-}
-
-// Chats that head no chats, in rows of `single`.
-function loneGrid(lone: MapChat[], single: number) {
-  const rows = chunk(lone, Math.max(1, single));
-  const cols = Math.min(lone.length, Math.max(1, single));
-  return {
-    w: cols * W + (cols - 1) * SGX,
-    h: rows.reduce((t, x) => t + tallest(x), 0) + SGY * (rows.length - 1),
-    put: (x: number, y: number, node: (c: MapChat, x: number, y: number) => void) => {
-      for (const row of rows) {
-        row.forEach((c, j) => node(c, x + j * (W + SGX), y));
-        y += tallest(row) + SGY;
-      }
-    },
-  };
-}
-
-interface Prep {
-  input: MapInput;
-  groups: { task: string | null; chats: MapChat[] }[];
-  forests: (leaf: number) => Forest[];
-}
-
-function prepare(input: MapInput): Prep {
-  const groups: Prep['groups'] = [];
-  if (input.view !== 'all') {
-    const byTask = new Map<string | null, MapChat[]>();
-    for (const c of input.chats) {
-      if (c.project !== input.view) continue;
-      const l = byTask.get(c.task);
-      if (l) l.push(c);
-      else byTask.set(c.task, [c]);
-    }
-    for (const t of input.tasks) if (t.project === input.view) groups.push({ task: t.id, chats: byTask.get(t.id) ?? [] });
-    groups.push({ task: null, chats: byTask.get(null) ?? [] });
+    bottom = hangUnder(roots, 0, units, TREE_Y);
   }
-  const cache = new Map<number, Forest[]>();
-  const forests = (leaf: number) => {
-    let f = cache.get(leaf);
-    if (!f) cache.set(leaf, (f = groups.map((g) => forest(g.chats, leaf))));
-    return f;
-  };
-  return { input, groups, forests };
+  bottom = Math.max(bottom, TREE_Y + CARD_H);
+  for (const t of a.trees ?? []) {
+    const cols = Math.max(1, Math.floor((innerOf(w) - 2 * G + G) / (TREE_COL + G)));
+    const { starts, most: rows } = columnsIn(t.depths, cols);
+    const h = TREE_HEAD + rows * LINE + 12;
+    trees[t.id] = { x: PAD, y: bottom + G, w: innerOf(w), h, starts };
+    bottom += G + h;
+  }
+  return { cards, boss, trees, h: bottom + TAIL };
 }
 
-// The boxes of a view as items to pack in rows. Chats only: lines and the ports for other projects
-// come later, so cards keep their places as messages come and go.
-function items(prep: Prep, shape: Shape): { items: Item[]; out: Placed } {
-  const { input } = prep;
-  const out: Placed = { pos: {}, regs: [], n: 0 };
-  const pos = out.pos;
-  const list: Item[] = [];
-  const node = (c: MapChat, x: number, y: number, root: boolean, reg?: Box): Box => (pos[c.id] = { x, y, w: W, h: NODE_H, root, reg, foot: c.foot });
-
-  if (input.view === 'all') {
-    for (const p of input.projects) {
-      const h = projH(input, p.id);
-      list.push({
-        key: 'proj:' + p.id,
-        w: PROJ_W,
-        h,
-        put: (x, y) => {
-          const o: Box = (pos['proj:' + p.id] = {
-            x,
-            y,
-            w: PROJ_W,
-            h,
-            root: true,
-            proj: true,
-          });
-          o.reg = o;
-        },
-      });
+// The lines of a tree in columns of about the same length: every column begins with one of the first level, unless that
+// makes them much longer.
+export function columnsIn(depths: readonly number[], cols: number): { starts: number[]; most: number } {
+  const n = depths.length;
+  const even = Math.ceil(n / cols);
+  for (let most = even; most <= even * 1.5; most++) {
+    const starts = [0];
+    while (n - starts.at(-1)! > most) {
+      let at = starts.at(-1)! + most;
+      while (at > starts.at(-1)! && depths[at]) at--;
+      if (at === starts.at(-1)) break;
+      starts.push(at);
     }
-    out.n = list.length;
-    return { items: list, out };
+    if (n - starts.at(-1)! <= most && starts.length <= cols) return { starts, most };
+  }
+  return { starts: Array.from({ length: Math.ceil(n / Math.max(1, even)) }, (_, i) => i * even), most: even };
+}
+
+/* ---------- the areas ---------- */
+
+interface Taken extends Slot {
+  key: string;
+  a: number; // from and to, as parts of the map's width
+  b: number;
+  slim: boolean;
+}
+
+const over = (a: { a: number; b: number }, b: { a: number; b: number }) => a.a < b.b - 1e-6 && b.a < a.b - 1e-6;
+
+class Plan {
+  readonly taken: Taken[] = [];
+  constructor(
+    readonly cols: number,
+    readonly width: number, // of the map, without its edges
+  ) {}
+  px(s: number): number {
+    return s * ((this.width + GAP) / this.cols) - GAP;
+  }
+  full(key: string, slot: Slot): Taken {
+    const t = { key, ...slot, a: slot.m / this.cols, b: (slot.m + slot.s) / this.cols, slim: false };
+    this.taken.push(t);
+    return t;
+  }
+  slim(key: string, i: number, y: number): Taken {
+    const n = slimsOf(this.cols);
+    const t = { key, m: i, s: 1, y, h: SLIM_H, a: i / n, b: (i + 1) / n, slim: true };
+    this.taken.push(t);
+    return t;
+  }
+  free(m: number, s: number, y: number, h: number): boolean {
+    const span = { a: m / this.cols, b: (m + s) / this.cols };
+    return this.taken.every((t) => !over(t, span) || t.y >= y + h + GAP || t.y + t.h + GAP <= y);
+  }
+  // As high up as it fits, and there as far left.
+  find(s: number, h: number): { m: number; y: number } {
+    const ys = [...new Set([0, ...this.taken.map((t) => t.y + t.h + GAP)])].sort((a, b) => a - b);
+    for (const y of ys) for (let m = 0; m + s <= this.cols; m++) if (this.free(m, s, y, h)) return { m, y };
+    return { m: 0, y: ys.at(-1)! };
+  }
+  // How far an area can reach down without touching another one.
+  reach(t: Taken): number {
+    return Math.min(Infinity, ...this.taken.filter((o) => o !== t && o.y >= t.y + t.h && over(o, t)).map((o) => o.y - GAP - t.y));
+  }
+  push(t: Taken): void {
+    for (const o of this.taken)
+      if (o !== t && over(o, t) && o.y >= t.y && o.y < t.y + t.h + GAP) {
+        o.y = t.y + t.h + GAP;
+        this.push(o);
+      }
+  }
+  get bottom(): number {
+    return Math.max(0, ...this.taken.map((t) => t.y + t.h));
+  }
+}
+
+// How many columns an area takes: those that its cards need side by side.
+function spanOf(a: MapArea, chats: readonly MapChat[], plan: Plan, room: (id: string) => number): number {
+  const least = Math.min(2, plan.cols);
+  if (a.kind === 'offer') return least;
+  const cap = Math.min(MOST, fitting(plan.px(plan.cols)));
+  const n = a.kind === 'loose' ? Math.min(cap, Math.ceil(chats.filter((c) => !chats.some((p) => p.id === c.parent)).length / 6)) : new Rows(cap, (id) => room(id) > 0).width(forest(chats));
+  for (let s = least; s < plan.cols; s++) if (fitting(plan.px(s)) >= n) return s;
+  return plan.cols;
+}
+
+// How many buttons, of these widths and in this order, stand on the last line of an area that has `room` for them: all, or as
+// many as leave place for "…". The first one always does, cut if it must. name: what the name after them takes at least, 0: none.
+const DOTS_W = 32;
+export const NAME_W = 72;
+export function fitsIn(widths: readonly number[], room: number, name: number): number {
+  let n = widths.length;
+  const takes = () => widths.slice(0, n).reduce((sum, w) => sum + w + 8, n < widths.length ? DOTS_W : -8) + (name && name + 8);
+  while (n > 1 && takes() > room) n--;
+  return n;
+}
+
+// The trees of a loose area in which something goes on, whole.
+function awake(a: MapArea): string[] {
+  if (a.all) return a.chats.map((c) => c.id);
+  const ids = (n: Node): string[] => [n.c.id, ...n.kids.flatMap(ids)];
+  const busy = (n: Node): boolean => !n.c.quiet || n.kids.some(busy);
+  const on = new Set([a.chosen, ...forest(a.chats).filter(busy).flatMap(ids)]);
+  return a.chats.filter((c) => on.has(c.id)).map((c) => c.id);
+}
+
+// What the user opened in an area.
+const byHand = (a: MapArea) => `${a.all ?? false} ${(a.trees ?? []).map((t) => t.id).join()}`;
+
+// Where that makes the map clearly shorter it has narrower columns, three to a task.
+export function placeMap(areas: readonly MapArea[], width: number, kept?: Kept, hold = false): Board {
+  const [wide, dense] = [columnsOf(width), Math.max(3, 3 * Math.floor((width - 2 * EDGE + GAP) / DENSE))];
+  if (kept && hold && (kept.cols === wide || kept.cols === dense)) return placeIn(kept.cols, areas, width, kept, true);
+  const [first, other] = kept?.cols === dense ? [dense, wide] : [wide, dense];
+  const a = placeIn(first, areas, width, kept, false);
+  if (first === other) return a;
+  const b = placeIn(other, areas, width, kept, false);
+  return b.h < 0.9 * a.h ? b : a;
+}
+
+function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: Kept | undefined, hold: boolean): Board {
+  const plan = new Plan(cols, Math.max(width - 2 * EDGE, cols * 140));
+  const was = hold ? kept : undefined;
+  const byKey = new Map(areas.map((a) => [a.key, a]));
+  const known = new Set(kept?.order);
+  const order = [...(kept?.order ?? []), ...areas.filter((a) => !known.has(a.key)).map((a) => a.key)].slice(-500);
+  const list = order.flatMap((k) => byKey.get(k) ?? []);
+  const got: Record<string, number> = { ...was?.rooms };
+  const shown: Record<string, string[]> = {};
+  const saw = Object.fromEntries(list.map((a) => [a.key, JSON.stringify([byHand(a), a.trees, a.chats])]));
+  const room = (id: string) => got[id] ?? 0;
+  const drawn = (a: MapArea) => (a.kind === 'loose' ? shown[a.key]!.flatMap((id) => a.chats.find((c) => c.id === id) ?? []) : a.chats);
+  const lay = (a: MapArea, s: number) => inside(a, drawn(a), plan.px(s), room);
+  const gone = { ...was?.gone };
+
+  const full = list.filter((a) => !a.slim);
+  // What was there stands where it was.
+  if (was) {
+    for (const [k, slot] of Object.entries(was.slots)) byKey.get(k)?.slim === false ? plan.full(k, slot) : (gone[k] = slot);
+    for (const [k, p] of Object.entries(was.slims)) if (byKey.get(k)?.slim) plan.slim(k, p.i, p.y);
+  }
+  for (const a of full) {
+    const t = plan.taken.find((x) => x.key === a.key);
+    if (!t) {
+      if (a.kind === 'loose') shown[a.key] = awake(a);
+      for (const c of a.chats) got[c.id] = c.feet[0] ?? 0;
+      const s = spanOf(a, drawn(a), plan, room);
+      const { h } = lay(a, s);
+      const old = gone[a.key];
+      if (old && old.h >= h && plan.free(old.m, old.s, old.y, old.h)) plan.full(a.key, old);
+      else plan.full(a.key, { ...plan.find(s, h), s, h });
+      delete gone[a.key];
+      continue;
+    }
+    const lacks = !!a.chosen && !was!.shown[a.key]!.includes(a.chosen);
+    if (was!.saw[a.key] === saw[a.key] && !lacks) {
+      if (a.kind === 'loose') shown[a.key] = was!.shown[a.key]!;
+      continue;
+    }
+    // It keeps the room it has, and uses what is free below it. What the user opens gets all it needs.
+    const opened = lacks || JSON.parse(was!.saw[a.key]!)[0] !== byHand(a);
+    const most = opened ? Infinity : Math.max(t.h, plan.reach(t));
+    const fits = () => lay(a, t.s).h <= most;
+    if (a.kind === 'loose') {
+      const ids = new Map(a.chats.map((c) => [c.id, c]));
+      const cards = (shown[a.key] = was!.shown[a.key]!.filter((id) => ids.has(id)));
+      for (const id of awake(a)) {
+        if (cards.includes(id)) continue;
+        // Where a quiet one stood, else after the others, else it is told in the last line.
+        const at = lacks || (ids.get(id)!.parent && ids.has(ids.get(id)!.parent!)) ? -1 : cards.findIndex((x) => ids.get(x)!.quiet && !a.all && !a.chats.some((c) => c.parent === x || (c.id === x && c.parent && ids.has(c.parent))));
+        const before = [...cards];
+        if (at < 0) cards.push(id);
+        else {
+          cards[at] = id;
+          got[id] = 0;
+        }
+        if (!fits()) cards.splice(0, Infinity, ...before);
+      }
+    }
+    // A new chat may take the room of agents: first of those that ended.
+    for (const c of a.chats) if (got[c.id] && !c.feet.length && !fits()) got[c.id] = 0;
+    for (const c of a.chats) if (got[c.id] && !fits()) got[c.id] = 0;
+    // Agents that come take room below their chat, but push no card to another column.
+    const sides = () => JSON.stringify(Object.values(lay(a, t.s).cards).map((c) => c.x));
+    const stood = sides();
+    for (const c of drawn(a)) {
+      const had = room(c.id);
+      for (const r of c.feet) {
+        if (r <= had) break;
+        got[c.id] = r;
+        if (fits() && sides() === stood) break;
+        got[c.id] = had;
+      }
+    }
+    t.h = Math.max(t.h, lay(a, t.s).h);
+    plan.push(t);
+  }
+  if (!was)
+    for (const t of [...plan.taken]) {
+      const reach = plan.reach(t);
+      const more = (reach < Infinity ? reach : plan.bottom - t.y) - t.h;
+      if (more > 0 && more <= STRETCH) t.h += more;
+    }
+  // The slim ones after everything else, in free places among those that are there first.
+  const n = slimsOf(cols);
+  for (const a of list) {
+    if (!a.slim || plan.taken.some((t) => t.key === a.key)) continue;
+    const slims = plan.taken.filter((t) => t.slim);
+    const last = Math.max(-1, ...slims.map((t) => t.y));
+    const row = [...new Set(slims.map((t) => t.y))].sort((x, y) => x - y);
+    const at = row.flatMap((y) => Array.from({ length: n }, (_, i) => ({ i, y }))).find((p) => !slims.some((t) => t.y === p.y && t.m === p.i) && plan.taken.every((t) => !over(t, { a: p.i / n, b: (p.i + 1) / n }) || t.y >= p.y + SLIM_H + GAP || t.y + t.h + GAP <= p.y));
+    plan.slim(a.key, at?.i ?? 0, at?.y ?? (plan.taken.length ? Math.max(plan.bottom, last + SLIM_H) + GAP : 0));
   }
 
-  const folded = input.folded?.length ? new Set(input.folded) : null;
-  const fs = prep.forests(shape.leaf);
-  prep.groups.forEach((g, gi) => {
-    const f = fs[gi]!;
-    const trees = f.roots.filter((c) => f.kids(c.id).length);
-    const lone = f.roots.filter((c) => !f.kids(c.id).length);
-    if (g.task === null) {
-      // Shared chats: a chat with chats under it is a tree of its own; the others sit together in a grid.
-      for (const c of trees) {
-        const s = f.size(c);
-        list.push({
-          key: 'tree:' + c.id,
-          w: s.w,
-          h: s.h,
-          put: (x, y) =>
-            f.place(c, x, y, (k, kx, ky, top) => {
-              const o = node(k, kx, ky, top);
-              if (top) o.reg = o;
-            }),
-        });
-      }
-      if (lone.length) {
-        const gr = loneGrid(lone, shape.single);
-        list.push({
-          key: 'lone',
-          w: gr.w,
-          h: gr.h,
-          put: (x, y) =>
-            gr.put(x, y, (c, cx1, cy1) => {
-              const o = node(c, cx1, cy1, true);
-              o.reg = o;
-            }),
-        });
-      }
-      return;
+  const slots: Kept['slots'] = {};
+  const slims: Kept['slims'] = {};
+  const boxes = list.map((a): AreaBox => {
+    const t = plan.taken.find((x) => x.key === a.key)!;
+    if (t.slim) {
+      slims[a.key] = { i: t.m, y: t.y };
+      const w = (plan.width + GAP) / n;
+      return { key: a.key, kind: a.kind, slim: true, x: t.m * w, y: t.y, w: w - GAP, h: SLIM_H, cards: {}, boss: [], trees: {}, hidden: a.chats.map((c) => c.id) };
     }
-    // A task: folded into a fixed-size summary card, or its trees side by side and its lone chats in a grid.
-    // Without chats it is as large as with one, so the first chat moves nothing.
-    const tid = g.task;
-    if (folded?.has(tid)) {
-      list.push({
-        key: 'task:' + tid,
-        w: FOLD_W,
-        h: FOLD_H,
-        put: (x, y) => {
-          const r: Region = { t: tid, x, y, w: FOLD_W, h: FOLD_H, folded: true };
-          out.regs.push(r);
-          const o: Box = (pos['task:' + tid] = { x, y, w: FOLD_W, h: FOLD_H, root: true, folded: true });
-          o.reg = o;
-        },
-      });
-      return;
-    }
-    const tw = trees.reduce((s, c) => s + f.size(c).w, 0) + GX * Math.max(0, trees.length - 1);
-    const th = trees.length ? Math.max(...trees.map((c) => f.size(c).h)) : 0;
-    const gr = lone.length ? loneGrid(lone, shape.single) : null;
-    const stack = !!gr && trees.length > 0 && shape.stack;
-    const cw = !gr ? tw || W : !trees.length ? gr.w : stack ? Math.max(tw, gr.w) : tw + GX + gr.w;
-    const ch = !gr ? th || NODE_H : !trees.length ? gr.h : stack ? th + SGY + gr.h : Math.max(th, gr.h);
-    const w = Math.max(FOLD_W, cw + PAD * 2);
-    const h = HEAD + ch + LOW;
-    list.push({
-      key: 'task:' + tid,
-      w,
-      h,
-      put: (x, y) => {
-        const r: Region = { t: tid, x, y, w, h };
-        out.regs.push(r);
-        let rx = x + PAD; // from the left, so that more chats move none of these
-        for (const c of trees) {
-          f.place(c, rx, y + HEAD, (k, kx, ky, top) => node(k, kx, ky, top, r));
-          rx += f.size(c).w + GX;
-        }
-        if (gr) {
-          const gx = x + PAD + (trees.length && !stack ? tw + GX : 0);
-          gr.put(gx, y + HEAD + (stack ? th + SGY : 0), (c, cx1, cy1) => node(c, cx1, cy1, true, r));
-        }
-      },
-    });
+    slots[a.key] = { m: t.m, s: t.s, y: t.y, h: t.h };
+    const x = t.m * ((plan.width + GAP) / cols);
+    const { cards, boss, trees } = lay(a, t.s);
+    for (const c of Object.values(cards)) (c.x += x), (c.fx += x), (c.y += t.y);
+    for (const c of Object.values(trees)) (c.x += x), (c.y += t.y);
+    return {
+      key: a.key,
+      kind: a.kind,
+      slim: false,
+      x,
+      y: t.y,
+      w: plan.px(t.s),
+      h: t.h,
+      cards,
+      trees,
+      boss: boss.map((l) => ({ ...l, pts: l.pts.map((p): Pt => [p[0] + x, p[1] + t.y]) })),
+      hidden: a.chats.filter((c) => !cards[c.id]).map((c) => c.id),
+    };
   });
-  // A suggested task waits for one click to start.
-  for (const s of input.suggested.filter((s) => s.project === input.view)) {
-    list.push({
-      key: 'sug:' + s.id,
-      w: SUGGEST_W,
-      h: SUGGEST_H,
-      put: (x, y) => {
-        const o: Box = (pos['sug:' + s.id] = {
-          x,
-          y,
-          w: SUGGEST_W,
-          h: SUGGEST_H,
-          root: true,
-          suggest: true,
-        });
-        o.reg = o;
-      },
-    });
-  }
-  out.n = list.length;
-  return { items: list, out };
+  const ids = new Set(areas.flatMap((a) => a.chats.map((c) => c.id)));
+  const board: Board = {
+    areas: boxes,
+    links: [],
+    w: plan.width,
+    h: plan.bottom,
+    kept: { cols, order, slots, slims, gone, rooms: Object.fromEntries(Object.entries(got).filter(([id, r]) => r && ids.has(id))), shown, saw },
+  };
+  board.links = linksOf(board, areas);
+  return board;
 }
 
-const gaps = (input: MapInput) => (input.view === 'all' ? { gx: 250, gy: 70 } : { gx: 72, gy: 56 });
+/* ---------- all projects ---------- */
 
-// Rows of boxes, each row as wide as `wrap` at most.
-function wrapped(input: MapInput, list: Item[], wrap: number): Item[][] {
-  const { gx } = gaps(input);
-  const rows: Item[][] = [];
-  let rw = 0;
-  for (const it of list) {
-    const row = rows.at(-1);
-    if (row && rw + gx + it.w <= wrap + 0.5) {
-      rw += gx + it.w;
-      row.push(it);
-    } else {
-      rw = it.w;
-      rows.push([it]);
-    }
-  }
-  return rows;
+export interface FarItem {
+  key: string;
+  quiet: boolean; // its area is quiet: shown only when the user asks
+  rests?: boolean; // a chat in which nothing goes on: shown beside others, and gives its place away
+}
+export interface FarBand {
+  key: string;
+  all: boolean; // the user wants to see the quiet ones too
+  loose: boolean; // no tasks
+  areas: FarItem[];
+  chats: FarItem[]; // the same as chats, the most pressing first; an area without any stands for itself
+}
+export type FarShown = Record<string, { chats: boolean; keys: string[]; hidden: string[] }>; // keys: '' is a free place
+export interface FarBoard {
+  bands: (Rect & { key: string; hidden: string[]; more: boolean })[]; // more: of its chats some show
+  cards: Record<string, Rect>;
+  w: number;
+  h: number;
+  shown: FarShown; // for the next layout
 }
 
-// The size of the rows under each other; places their boxes when `put`.
-function pack(input: MapInput, rows: Item[][], put = false): { w: number; h: number } {
-  const { gx, gy } = gaps(input);
+// Every project a band: with a card for each task, or, where these leave room, for each chat, in two rows at most. As on the
+// map of one project, an event moves no card and no other band; only what comes in anew may push down what stands below.
+export function placeFar(bands: readonly FarBand[], width: number, was?: FarShown, hold = false): FarBoard {
+  const w = Math.max(width - 2 * EDGE, 320);
+  const n = Math.max(1, Math.floor((innerOf(w) + G) / (FAR_W + G)));
+  const cw = (innerOf(w) + G) / n - G;
+  const out: FarBoard = { bands: [], cards: {}, w, h: 0, shown: {} };
   let y = 0;
-  let w = 0;
-  for (const row of rows) {
-    let x = 0;
-    for (const r of row) {
-      if (put) r.put(x, y);
-      x += r.w + gx;
+  for (const b of bands) {
+    const kept = hold ? was?.[b.key] : undefined;
+    const chats = kept ? kept.chats : b.loose || (b.areas.filter((c) => !c.quiet).length || b.areas.length) <= n;
+    const items = new Map((chats ? b.chats : b.areas).map((c) => [c.key, c]));
+    const keys = (kept?.keys ?? []).map((k) => (items.has(k) ? k : ''));
+    const had = new Set(keys);
+    const known = new Set(kept && [...kept.keys, ...kept.hidden]);
+    const most = b.all || !chats ? Infinity : 2 * n;
+    const full = b.all ? Infinity : keys.length ? Math.ceil(keys.length / n) * n : chats ? most : n;
+    for (const c of items.values()) {
+      if (had.has(c.key) || (c.quiet && !b.all)) continue;
+      let at = keys.includes('') ? keys.indexOf('') : keys.length;
+      const starts = at === keys.length && at > 0 && at % n === 0; // a row
+      if (at >= (known.has(c.key) ? full : most) || (starts && c.rests && !b.all)) at = c.rests ? -1 : keys.findIndex((k) => items.get(k)?.rests || items.get(k)?.quiet);
+      if (at >= 0) keys[at] = c.key;
     }
-    w = Math.max(w, x - gx);
-    y += Math.max(...row.map((r) => r.h)) + gy;
+    keys.forEach((k, i) => k && (out.cards[k] = { x: PAD + (i % n) * (cw + G), y: y + PAD + HEAD_H + G + Math.floor(i / n) * (FAR_H + G), w: cw, h: FAR_H }));
+    const h = PAD + HEAD_H + Math.ceil(keys.length / n) * (G + FAR_H) + PAD;
+    const shown = new Set(keys);
+    const hidden = [...items.keys()].filter((k) => !shown.has(k));
+    out.bands.push({ key: b.key, x: 0, y, w, h, hidden, more: chats && hidden.length < items.size });
+    out.shown[b.key] = { chats, keys, hidden };
+    y += h + GAP;
   }
-  return { w, h: Math.max(0, y - gy) };
-}
-
-function place(input: MapInput, out: Placed, rows: Item[][]): void {
-  out.regs.length = 0;
-  pack(input, rows, true);
-}
-
-// Every packing worth trying: grid widths for helpers and lone chats, lone chats of a task beside or
-// under its trees, and row widths.
-function shapesOf(prep: Prep): { shape: Shape; list: Item[]; out: Placed }[] {
-  const { input } = prep;
-  const out: { shape: Shape; list: Item[]; out: Placed }[] = [];
-  const base = prep.forests(Infinity);
-  let many = 0;
-  let lone = 0;
-  let both = false;
-  base.forEach((f, gi) => {
-    let l = 0;
-    let t = 0;
-    for (const c of f.roots)
-      if (f.kids(c.id).length) t++;
-      else l++;
-    lone = Math.max(lone, l);
-    if (prep.groups[gi]!.task !== null && l && t) both = true;
-  });
-  const kidCount = new Map<string, number>();
-  for (const g of prep.groups) for (const c of g.chats) if (c.parent) kidCount.set(c.parent, (kidCount.get(c.parent) ?? 0) + 1);
-  for (const v of kidCount.values()) many = Math.max(many, v);
-  const leafs = many > 3 ? [3, 4, 5, 6, Infinity] : [Infinity];
-  const singles = lone > 1 ? [1, 2, 3, 4, 6].filter((s) => s <= lone) : [1];
-  const stacks = both ? [false, true] : [false];
-  const { gx } = gaps(input);
-  for (const leaf of leafs)
-    for (const single of singles)
-      for (const stack of stacks) {
-        const { items: list, out: placed } = items(prep, {
-          wrap: 0,
-          leaf,
-          single,
-          stack,
-        });
-        const ws = new Set<number>();
-        let w = -gx;
-        for (const it of list.slice(0, 8)) {
-          w += gx + it.w;
-          ws.add(w);
-        }
-        if (!list.length) ws.add(0);
-        for (const wrap of ws) out.push({ shape: { wrap, leaf, single, stack }, list, out: placed });
-      }
+  out.h = Math.max(0, y - GAP);
   return out;
-}
-
-export function shapes(input: MapInput): Shape[] {
-  return shapesOf(prepare(input)).map((x) => x.shape);
 }
 
 /* ---------- lines ---------- */
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+const M = 5; // lines keep this far from what they do not connect
+const STUB = 8;
+const BEND = 40;
+const CROSS = 60; // what it costs a line to cross another one, or to run on it
 
-const cx = (n: Box) => n.x + n.w / 2;
-const bot = (n: Box) => n.y + n.h + (n.foot ?? 0); // lines leave a card below its agents
-const grow = (r: Rect, m: number): Rect => ({
-  x: r.x - m,
-  y: r.y - m,
-  w: r.w + 2 * m,
-  h: r.h + 2 * m,
-});
-// A card and what hangs under it.
-const solid = (b: Box): Rect => ({
-  x: b.x,
-  y: b.y,
-  w: b.w,
-  h: b.h + (b.foot ?? 0),
-});
+const grow = (r: Rect, m: number): Rect => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
+// A card, and its agents.
+const solid = (c: Card): Rect[] => [c, ...(c.foot ? [{ x: c.fx, y: c.y + c.h, w: c.fw, h: c.foot }] : [])];
 const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 // A straight segment that passes through the inside of a rectangle.
@@ -600,15 +684,13 @@ export function crosses(pts: Pt[], rs: Rect[]): boolean {
 // Rectangles in buckets, to find the few near a point or a line quickly.
 class Grid {
   readonly rs: Rect[] = [];
-  readonly tag: string[] = [];
   private readonly cells = new Map<number, number[]>();
   private readonly seen: number[] = [];
   private tick = 0;
   private static readonly S = 192;
-  add(r: Rect, tag: string): void {
+  add(r: Rect): void {
     const i = this.rs.length;
     this.rs.push(r);
-    this.tag.push(tag);
     this.seen.push(0);
     this.each(r, (k) => {
       const l = this.cells.get(k);
@@ -649,33 +731,14 @@ const segRect = (p: Pt, q: Pt): Rect => ({
   h: Math.abs(q[1] - p[1]),
 });
 
-// Whether the line runs through a box or header other than `own`, kept `m` away from them.
-function hitsAny(g: Grid, pts: Pt[], own: string[], m: number): boolean {
-  for (let i = 1; i < pts.length; i++) {
-    const p = pts[i - 1]!;
-    const q = pts[i]!;
-    if (g.some(grow(segRect(p, q), m + 1), (k) => !own.includes(g.tag[k]!) && cuts(p, q, grow(g.rs[k]!, m)))) return true;
-  }
-  return false;
-}
-
 interface Port {
   p: Pt;
   d: Pt; // outwards
 }
 
-const ports4 = (b: Box): Port[] => [
-  { p: [cx(b), bot(b)], d: [0, 1] },
-  { p: [cx(b), b.y], d: [0, -1] },
-  { p: [b.x + b.w, b.y + b.h / 2], d: [1, 0] },
-  { p: [b.x, b.y + b.h / 2], d: [-1, 0] },
-];
-
 const DX = [1, 0, -1, 0];
 const DY = [0, 1, 0, -1];
 const dirOf = (d: Pt) => (d[0] > 0 ? 0 : d[1] > 0 ? 1 : d[0] < 0 ? 2 : 3);
-const STUB = M + 10;
-const BEND = 40;
 const r2 = (v: number) => Math.round(v * 2) / 2;
 
 // Sorted lanes: one between every two neighbouring edges, the window's sides, and the given extras.
@@ -700,10 +763,10 @@ function above(l: number[], v: number): number {
   return a;
 }
 
-// The shortest line with few bends from one of `from` to one of `to` that keeps M clear of every box
-// and header in `g` and of `extra`, running in the middle of the gaps between them. It looks near the
-// ends first and further out only when it must. Null when there is none.
-function orth(from: Port[], to: Port[], g: Grid, extra: Rect[], world: Rect): Pt[] | null {
+// The shortest line with few bends from one of `from` to one of `to` that keeps M clear of everything in `g`, in the middle
+// of the gaps between, and that crosses few of `lines`. It looks near the ends first and further out only when it must.
+// Null when there is none.
+function orth(from: Port[], to: Port[], g: Grid, lines: Grid, world: Rect): Pt[] | null {
   const stub = (p: Port): Pt => [p.p[0] + p.d[0] * STUB, p.p[1] + p.d[1] * STUB];
   const ss = [...from, ...to].map(stub);
   const bx = Math.min(...ss.map((p) => p[0]));
@@ -730,25 +793,26 @@ function orth(from: Port[], to: Port[], g: Grid, extra: Rect[], world: Rect): Pt
     const near = grow(box, m);
     const last = !Number.isFinite(m) || (near.x <= outer.x && near.y <= outer.y && near.x + near.w >= outer.x + outer.w && near.y + near.h >= outer.y + outer.h);
     const win = last ? outer : near;
-    const r = search(from, to, stub, g, extra, win);
+    const r = search(from, to, stub, g, lines, win);
     if (r || last) return r;
   }
   return null;
 }
 
-function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, extra: Rect[], win: Rect): Pt[] | null {
+function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines: Grid, win: Rect): Pt[] | null {
   const obs: Rect[] = [];
   g.some(win, (k) => (obs.push(grow(g.rs[k]!, M)), false));
-  for (const r of extra) if (hits(r, win)) obs.push(grow(r, M));
+  const edges = [...obs];
+  lines.some(win, (k) => (edges.push(lines.rs[k]!), false)); // a lane on each side of every line, none on it
   const ss = [...from, ...to].map(stub);
   const xs = lanes(
-    obs.flatMap((r) => [r.x, r.x + r.w]),
+    edges.flatMap((r) => [r.x, r.x + r.w]),
     win.x,
     win.x + win.w,
     ss.map((p) => r2(p[0])),
   );
   const ys = lanes(
-    obs.flatMap((r) => [r.y, r.y + r.h]),
+    edges.flatMap((r) => [r.y, r.y + r.h]),
     win.y,
     win.y + win.h,
     ss.map((p) => r2(p[1])),
@@ -885,7 +949,8 @@ function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, extra:
       const ni = i + DX[nd]!;
       const nj = j + DY[nd]!;
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[ni * ny + nj]) continue;
-      const nc = c + Math.abs(xs[ni]! - xs[i]!) + Math.abs(ys[nj]! - ys[j]!) + (nd === d ? 0 : BEND);
+      const step = segRect([xs[i]!, ys[j]!], [xs[ni]!, ys[nj]!]);
+      const nc = c + step.w + step.h + (nd === d ? 0 : BEND) + (lines.some(step, (k) => hits(grow(step, 0.1), lines.rs[k]!)) ? CROSS : 0);
       const id = sid(ni, nj, nd);
       if (nc < cost[id]!) {
         cost[id] = nc;
@@ -924,618 +989,71 @@ function simplify(pts: Pt[]): Pt[] {
   return out;
 }
 
-const onLine = (pts: Pt[], c: Pt) =>
-  pts.slice(1).some((q, i) => {
-    const p = pts[i]!;
-    return c[0] >= Math.min(p[0], q[0]) - 0.5 && c[0] <= Math.max(p[0], q[0]) + 0.5 && c[1] >= Math.min(p[1], q[1]) - 0.5 && c[1] <= Math.max(p[1], q[1]) + 0.5;
-  });
-
-// Points along a line, nearest first to the point `at` (0 its start, 1 its end) of the way along it.
-function along(pts: Pt[], at: number): Pt[] {
-  const seg = pts.slice(1).map((q, i) => Math.abs(q[0] - pts[i]![0]) + Math.abs(q[1] - pts[i]![1]));
-  const total = seg.reduce((s, x) => s + x, 0);
-  const step = Math.max(6, total / 240);
-  const out: { c: Pt; d: number }[] = [];
-  let run = 0;
-  seg.forEach((len, i) => {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    for (let t = 0; t <= len; t += step) {
-      const f = len ? t / len : 0;
-      out.push({
-        c: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f],
-        d: Math.abs(run + t - total * at),
-      });
-    }
-    run += len;
-  });
-  return out.sort((x, y) => x.d - y.d).map((x) => x.c);
+export interface Scene {
+  cards: Record<string, Card>;
+  solids: Rect[]; // the cards and all text: no line goes through
+  lines: Pt[][]; // what is drawn already
+  borders: Rect[]; // of the areas: a line crosses as few as it can, so it runs between them
+  world: Rect;
 }
 
-const labelRect = (c: Pt, w: number): Rect => ({
-  x: c[0] - w / 2 - 3,
-  y: c[1] - LABEL_H / 2 - 3,
-  w: w + 6,
-  h: LABEL_H + 6,
-});
-const widths = (lw: number) => [...new Set([lw, Math.min(lw, 150), Math.min(lw, 110), Math.min(lw, 98), Math.min(lw, 72)])];
+const headOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y, w: a.w - 2 * PAD, h: PAD + HEAD_H });
+export const bandOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y + a.h - 16 - BAND_H, w: a.w - 2 * PAD, h: BAND_H });
 
-// The label's centre and width: on its own line, covering no card, header or other label. The preferred
-// point first, then the free point nearest `at` along the line; a narrower label (its text is cut short)
-// when the full one fits nowhere.
-function label(pts: Pt[], lw: number, free: (r: Rect) => boolean, prefer: Pt, at: number): { c: Pt; w: number; ok: boolean } {
-  const cands = [...(onLine(pts, prefer) ? [prefer] : []), ...along(pts, at)];
-  for (const w of widths(lw)) {
-    const c = cands.find((x) => free(labelRect(x, w)));
-    if (c) return { c, w, ok: true };
-  }
-  return { c: cands[0] ?? prefer, w: Math.min(lw, 72), ok: false };
+export function sceneOf(b: Board): Scene {
+  const cards = Object.assign({}, ...b.areas.map((a) => a.cards)) as Scene['cards'];
+  const texts = b.areas.flatMap((a) => (a.slim || a.kind === 'offer' ? [a] : [headOf(a), bandOf(a)]));
+  return { cards, solids: [...Object.values(cards).flatMap(solid), ...b.areas.flatMap((a) => Object.values(a.trees)), ...texts], lines: [...b.areas.flatMap((a) => a.boss), ...b.links].map((l) => l.pts), borders: b.areas.filter((a) => !a.slim), world: { x: 0, y: 0, w: b.w, h: b.h } };
 }
 
-// Free places for a label of width `w` near `near`, nearest first, with room for a line to run
-// straight through it from both sides.
-function spots(near: Pt, w: number, free: (r: Rect) => boolean, inside: Rect, max = 4, reach = 1500): Pt[] {
-  const S = 24;
-  const out: Pt[] = [];
-  const spare: Pt[] = []; // outside the boxes: the map grows for these, so only when there is no other
-  const room = (c: Pt): Rect => ({
-    x: c[0] - w / 2 - STUB - M - 1,
-    y: c[1] - LABEL_H / 2 - 3,
-    w: w + 2 * (STUB + M + 1),
-    h: LABEL_H + 6,
-  });
-  const x0 = Math.round(near[0]);
-  const y0 = Math.round(near[1]);
-  for (let k = 0; k * S <= reach && out.length < max; k++) {
-    const ring: Pt[] = [];
-    if (!k) ring.push([x0, y0]);
-    for (let t = -k; t <= k && k; t++) {
-      ring.push([x0 + t * S, y0 - k * S], [x0 + t * S, y0 + k * S]);
-      if (Math.abs(t) < k) ring.push([x0 - k * S, y0 + t * S], [x0 + k * S, y0 + t * S]);
-    }
-    ring.sort((p, q) => Math.hypot(p[0] - x0, p[1] - y0) - Math.hypot(q[0] - x0, q[1] - y0));
-    for (const c of ring) {
-      if (out.length >= max) break;
-      const r = room(c);
-      const within = r.x >= inside.x && r.y >= inside.y && r.x + r.w <= inside.x + inside.w && r.y + r.h <= inside.y + inside.h;
-      if (!within && (spare.length >= max || k * S > 3 * Math.max(inside.w, inside.h))) continue;
-      if (free(r)) (within ? out : spare).push(c);
-    }
-    if (!out.length && spare.length >= max && k * S > Math.max(inside.w, inside.h)) break;
-  }
-  return [...out, ...spare];
+export function farScene(b: FarBoard): Scene {
+  const cards = Object.fromEntries(Object.entries(b.cards).map(([k, r]) => [k, { ...r, foot: 0, fx: r.x, fw: r.w }]));
+  // Between the title of a project with its counts and the button at the end there is room for a line.
+  const heads = b.bands.map(headOf).flatMap((r) => [{ ...r, w: r.w / 2 }, { ...r, x: r.x + r.w - 88, w: 88 }]);
+  return { cards, solids: [...Object.values(cards), ...heads], lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } };
 }
 
-// The prototype's line for a pair, and where it put the label; null where it has no line for one.
-function classic<M extends MapMsg>(
-  pos: Record<string, Box>,
-  regs: Box[],
-  p: MapPair<M>,
-  chat: (id: string) => MapChat | undefined,
-  st: { trunk: Record<string, number>; lev: Record<string, number>; g: number },
-): { pts: Pt[]; px: number; py: number; ar: string } | null {
-  const a = pos[p.from]!;
-  const b = pos[p.to]!;
-  const ca = chat(p.from);
-  const cb = chat(p.to);
-  if (ca && cb && (ca.parent === cb.id || cb.parent === ca.id)) {
-    const down = cb.parent === ca.id;
-    const P = down ? a : b;
-    const K = down ? b : a;
-    if (P.foot) return null; // no room for its trunks between its agents and its chats: around the cards
-    const pid = down ? ca.id : cb.id;
-    const d = cx(K) - cx(P);
-    const s = Math.abs(d) < 4 ? 0 : Math.sign(d);
-    const k = (st.trunk[pid + s] = (st.trunk[pid + s] ?? -1) + 1);
-    const o = 8 + 7 * k;
-    const m = bot(P) + 38 - o;
-    const side = st.trunk[pid + 1] != null ? -10 : 10;
-    const pts: Pt[] = s
-      ? [
-          [cx(P) + s * o, bot(P)],
-          [cx(P) + s * o, m],
-          [cx(K) + s * 10, m],
-          [cx(K) + s * 10, K.y],
-        ]
-      : [
-          [cx(P) + side, bot(P)],
-          [cx(K) + side, K.y],
-        ];
-    return {
-      pts: down ? pts : pts.reverse(),
-      px: cx(K) + (s ? s * 10 : side),
-      py: K.y - 20,
-      ar: down ? '↓' : '↑',
-    };
-  }
-  const right = cx(b) > cx(a);
-  if (ca && cb && ca.task && ca.task === cb.task && ca.parent && ca.parent === cb.parent) {
-    const k = (st.lev[ca.task] = (st.lev[ca.task] ?? -1) + 1);
-    const y = Math.max(bot(a), bot(b)) + 46 + 32 * k;
-    return {
-      pts: [
-        [cx(a) + 64, bot(a)],
-        [cx(a) + 64, y],
-        [cx(b) + 64, y],
-        [cx(b) + 64, bot(b)],
-      ],
-      px: (cx(a) + cx(b)) / 2 + 64,
-      py: y,
-      ar: right ? '→' : '←',
-    };
-  }
-  const ra = a.reg;
-  const rb = b.reg;
-  if (!ra || !rb) return null;
-  const off = (st.g++ % 4) * 10;
-  if (a.proj && Math.abs(cx(a) - cx(b)) < 4) {
-    const dn = b.y > a.y;
-    const x = cx(a) + off;
-    const pts: Pt[] = dn
-      ? [
-          [x, bot(a)],
-          [x, b.y],
-        ]
-      : [
-          [x, a.y],
-          [x, bot(b)],
-        ];
-    return {
-      pts,
-      px: x,
-      py: (pts[0]![1] + pts[1]![1]) / 2,
-      ar: dn ? '↓' : '↑',
-    };
-  }
-  const exit = (n: Box, gx: number): Pt[] =>
-    n.root
-      ? [
-          [gx > cx(n) ? n.x + n.w : n.x, n.y + n.h / 2 + off],
-          [gx, n.y + n.h / 2 + off],
-        ]
-      : [
-          [cx(n) + (gx > cx(n) ? 84 : -84), bot(n)],
-          [cx(n) + (gx > cx(n) ? 84 : -84), n.reg!.y + n.reg!.h - 12],
-          [gx, n.reg!.y + n.reg!.h - 12],
-        ];
-  const L = ra.x + ra.w <= rb.x;
-  const R = rb.x + rb.w <= ra.x;
-  let pts: Pt[] | undefined;
-  if (L || R) {
-    const lo = L ? ra.x + ra.w : rb.x + rb.w;
-    const hi = L ? rb.x : ra.x;
-    const near = regs.filter((r) => r !== ra && r !== rb);
-    const via = (gx: number) => [...exit(a, gx), ...exit(b, gx).reverse()];
-    pts = [(lo + hi) / 2 + off - 10, hi - 40 - off, lo + 26 + off].map(via).find(
-      (q) =>
-        !crosses(
-          q,
-          near.map((r) => grow(r, 8)),
-        ),
-    );
-    if (!pts) {
-      const yb = Math.max(ra.y + ra.h, rb.y + rb.h, ...near.map((r) => r.y + r.h)) + 24 + off;
-      const ga = L ? ra.x + ra.w + 26 + off : ra.x - 26 - off;
-      const gb = L ? rb.x - 26 - off : rb.x + rb.w + 26 + off;
-      pts = [...exit(a, ga), [ga, yb], [gb, yb], ...exit(b, gb).reverse()];
-    }
-  } else {
-    const gx = Math.max(ra.x + ra.w, rb.x + rb.w) + 26 + off;
-    pts = [...exit(a, gx), ...exit(b, gx).reverse()];
-  }
-  const mid = longest(pts);
-  return { pts, px: mid[0], py: mid[1], ar: right ? '→' : '←' };
+// Where a line can leave a card: the middle of its sides first, then beside that; above and below clear of the line to
+// its master and of its agents.
+function ports(c: Card, used: Set<string>): Port[] {
+  const y = c.y + c.h / 2;
+  const all: [string, Pt, Pt][] = [];
+  for (const [i, d] of [0, 16, -16].entries()) all.push([`l${i}`, [c.x, y + d], [-1, 0]], [`r${i}`, [c.x + c.w, y + d], [1, 0]]);
+  for (const f of [0.25, 0.75]) all.push([`t${f}`, [c.x + c.w * f, c.y], [0, -1]], ...(c.foot ? [] : [[`b${f}`, [c.x + c.w * f, c.y + c.h], [0, 1]] as [string, Pt, Pt]]));
+  const free = all.filter(([, p]) => !used.has(`${r2(p[0])},${r2(p[1])}`));
+  // One middle at a time: a second line of this card starts beside the first.
+  return free.filter(([k]) => !/[12]$/.test(k) || !free.some(([m]) => m === k[0] + '0')).map(([, p, d]) => ({ p, d }));
 }
 
-// The middle of the longest segment, preferring short horizontal ones (the prototype's label spot).
-function longest(pts: Pt[]): Pt {
-  let best = -1;
-  let out: Pt = pts[0]!;
-  for (let i = 1; i < pts.length; i++) {
-    const w = Math.abs(pts[i]![0] - pts[i - 1]![0]);
-    const l = w + Math.abs(pts[i]![1] - pts[i - 1]![1]) + (w > 200 ? 1e4 : 0);
-    if (l > best) {
-      best = l;
-      out = [(pts[i]![0] + pts[i - 1]![0]) / 2, (pts[i]![1] + pts[i - 1]![1]) / 2];
-    }
-  }
-  return out;
-}
-
-// The boxes of a view and where they are, with the line from each master to each chat it manages.
-// It does not depend on messages: lines for those are drawn on top of it (routeMap).
-export interface Board {
-  pos: Record<string, Box>;
-  regs: Region[];
-  boss: Pt[][];
-  n: number;
-  kept: Kept; // for the next layout of this view
-}
-
-// Every box and task header, to keep lines and labels off them.
-function cardGrid(pos: Record<string, Box>, regs: Region[]): Grid {
+// A line between the two cards of every pair, in the gaps between everything. Null where there is no way.
+export function route(s: Scene, pairs: readonly (readonly [string, string])[]): (Pt[] | null)[] {
   const g = new Grid();
-  for (const [k, b] of Object.entries(pos)) g.add(solid(b), k);
-  // Folded tasks are already in `pos` as full solid cards under `task:<id>`, so do not double-add their header.
-  for (const r of regs) if (!r.folded) g.add({ x: r.x, y: r.y, w: r.w, h: RHEAD }, 'head:' + r.t);
-  return g;
-}
-
-function worldOf(pos: Record<string, Box>, regs: Region[]): Rect {
-  const rs = [...Object.values(pos).map(solid), ...regs];
-  if (!rs.length) return { x: 0, y: 0, w: 400, h: 200 };
-  const x = Math.min(...rs.map((r) => r.x));
-  const y = Math.min(...rs.map((r) => r.y));
-  return {
-    x,
-    y,
-    w: Math.max(...rs.map((r) => r.x + r.w)) - x,
-    h: Math.max(...rs.map((r) => r.y + r.h)) - y,
-  };
-}
-
-function bossLines(input: MapInput, pos: Record<string, Box>, g: Grid, world: Rect): Pt[][] {
-  const folded = input.folded?.length ? new Set(input.folded) : null;
-  const byId = new Map(input.chats.map((c) => [c.id, c]));
-  const endOf = (c: MapChat) => (c.task && folded?.has(c.task) ? 'task:' + c.task : c.id);
-  const seen = new Set<string>();
-  const boss: Pt[][] = [];
-  for (const c of input.chats) {
-    if (!c.parent) continue;
-    const p = byId.get(c.parent);
-    if (!p) continue;
-    const toKey = endOf(c);
-    const fromKey = endOf(p);
-    if (toKey === fromKey) continue; // internal to a folded task
-    const pairKey = `${fromKey}>${toKey}`;
-    if (seen.has(pairKey)) continue; // one line per (master, folded task)
-    const n = pos[toKey];
-    const b = pos[fromKey];
-    if (!n || !b || b.proj || b.port) continue;
-    seen.add(pairKey);
-    const x = cx(b);
-    const y = bot(b);
-    const X = cx(n);
-    const bus = y + (b.foot ? 8 : 38);
-    const pref: Pt[] =
-      Math.abs(X - x) < 2
-        ? [
-            [x, y],
-            [X, n.y],
-          ]
-        : [
-            [x, y],
-            [x, bus],
-            [X, bus],
-            [X, n.y],
-          ];
-    // The prototype's line where it is clear: a chat under its master, in the same tree.
-    if (n.y >= bus + 12 && !hitsAny(g, pref, [toKey, fromKey], M - 2)) {
-      boss.push(pref);
-      continue;
+  for (const r of s.solids) g.add(r);
+  const lines = new Grid();
+  const draw = (pts: Pt[]) => pts.slice(1).forEach((q, i) => lines.add(grow(segRect(pts[i]!, q), 1)));
+  s.lines.forEach(draw);
+  for (const { x, y, w, h } of s.borders) for (const r of [{ x, y, w, h: 0 }, { x, y: y + h, w, h: 0 }, { x, y, w: 0, h }, { x: x + w, y, w: 0, h }]) lines.add(r);
+  const used = new Set<string>();
+  return pairs.map(([a, b]) => {
+    const from = s.cards[a];
+    const to = s.cards[b];
+    const pts = from && to && from !== to ? orth(ports(from, used), ports(to, used), g, lines, s.world) : null;
+    if (pts) {
+      draw(pts);
+      for (const p of [pts[0]!, pts.at(-1)!]) used.add(`${r2(p[0])},${r2(p[1])}`);
     }
-    // A master that staffs a task, or a loop of masters after a hand-over: around the cards.
-    const side = (k: Box): Port[] => [
-      { p: [k.x + k.w, k.y + k.h / 2], d: [1, 0] },
-      { p: [k.x, k.y + k.h / 2], d: [-1, 0] },
-    ];
-    const r = orth([{ p: [x, y], d: [0, 1] }, ...side(b)], [{ p: [X, n.y], d: [0, -1] }, ...side(n)], g, [], world);
-    boss.push(r ?? pref);
-  }
-  return boss;
+    return pts;
+  });
 }
 
-const foldedKey = (folded?: readonly string[]) => (folded?.length ? [...new Set(folded)].sort().join('\0') : '');
-
-function boardOf(input: MapInput, placed: Placed, kept: Kept): Board {
-  return { ...placed, kept, boss: bossLines(input, placed.pos, cardGrid(placed.pos, placed.regs), worldOf(placed.pos, placed.regs)) };
+// A chat whose master has its card in another area: a line between the two.
+function linksOf(b: Board, areas: readonly MapArea[]): Boss[] {
+  const pairs = areas.flatMap((a) => a.chats.filter((c) => c.parent !== null && !a.chats.some((o) => o.id === c.parent)).map((c) => [c.parent!, c.id] as const));
+  if (!pairs.length) return [];
+  return route(sceneOf(b), pairs).flatMap((pts, i) => (pts ? [{ from: pairs[i]![0], to: pairs[i]![1], pts }] : []));
 }
 
-function keptOf(input: MapInput, placed: Placed, rows: string[][], grid: string, was?: Kept): Kept {
-  const folded = input.folded?.length ? [...new Set(input.folded)].sort() : undefined;
-  return {
-    rows,
-    grid,
-    at: { ...was?.at, ...Object.fromEntries(Object.entries(placed.pos).map(([k, b]): [string, Pt] => [k, [b.x, b.y]])) },
-    ...(folded ? { folded } : {}),
-  };
-}
-
-// Lines for the messages on a board, each with its label; boxes for chats of other projects that
-// message this one go in a column to the right.
-export function routeMap<M extends MapMsg>(input: MapInput, board: Board, ps: MapPair<M>[]): Layout<M> {
-  const pos: Record<string, Box> = { ...board.pos };
-  const { regs } = board;
-  const ports = [...new Set(ps.flatMap((p) => [p.from, p.to]).filter((e) => e.startsWith('port:')))];
-  if (ports.length) {
-    const w0 = worldOf(board.pos, regs);
-    let y = w0.y;
-    const x = Object.keys(board.pos).length ? w0.x + w0.w + gaps(input).gx : 0;
-    for (const k of ports) {
-      const o: Box = (pos[k] = {
-        x,
-        y,
-        w: W,
-        h: PORT_H,
-        root: true,
-        port: true,
-      });
-      o.reg = o;
-      y += PORT_H + 44;
-    }
-  }
-  const byId = new Map(input.chats.map((c) => [c.id, c]));
-  const chat = (id: string) => byId.get(id);
-  const g = cardGrid(pos, regs);
-  const world = worldOf(pos, regs);
-  const labels = new Grid();
-  const free = (r: Rect) => !g.some(r, (k) => hits(r, g.rs[k]!)) && !labels.some(r, (k) => hits(r, labels.rs[k]!));
-
-  const rs: Route<M>[] = [];
-  const st = {
-    trunk: {} as Record<string, number>,
-    lev: {} as Record<string, number>,
-    g: 0,
-  };
-  const obstacles = [...regs.filter((r) => !r.folded), ...Object.values(pos).filter((b) => b.suggest || b.folded)];
-  // Lines between a chat and its master first, nearest first, as the prototype stacks their trunks.
-  const order = ps
-    .map((p) => ({ p, a: pos[p.from], b: pos[p.to] }))
-    .filter((x): x is { p: MapPair<M>; a: Box; b: Box } => !!x.a && !!x.b)
-    .map((x) => {
-      const ca = chat(x.p.from);
-      const cb = chat(x.p.to);
-      const pc = !!ca && !!cb && (ca.parent === cb.id || cb.parent === ca.id);
-      return { ...x, pc, d: pc ? Math.abs(cx(x.a) - cx(x.b)) : Infinity };
-    })
-    .sort((x, y) => x.d - y.d);
-  for (const { p, a, b, pc } of order) {
-    const lw = Math.min(LABEL_W, p.m.lw ?? LABEL_W);
-    const own = [p.from, p.to];
-    const down = pc && chat(p.to)?.parent === p.from;
-    const up = pc && !down;
-    const K = down ? b : a; // the managed chat, for a line between a chat and its master
-    const at = pc ? (down ? 0.85 : 0.15) : 0.5;
-    const ar = pc ? (down ? '↓' : '↑') : cx(b) > cx(a) ? '→' : '←';
-    const routed = (exact: boolean) => {
-      const from: Port[] = exact && down ? [{ p: [cx(a) + 10, bot(a)], d: [0, 1] }] : exact && up ? [{ p: [cx(a) + 10, a.y], d: [0, -1] }] : ports4(a);
-      const to: Port[] = exact && down ? [{ p: [cx(b) + 10, b.y], d: [0, -1] }] : exact && up ? [{ p: [cx(b) + 10, bot(b)], d: [0, 1] }] : ports4(b);
-      const pts = orth(from, to, g, [], world);
-      if (!pts) return null;
-      const end = down ? pts[pts.length - 1]! : pts[0]!;
-      const prefer: Pt = pc ? [end[0], K.y - 20] : longest(pts);
-      return { pts, px: prefer[0], py: prefer[1], ar };
-    };
-    // The prototype's line if it is clear, else one around the cards.
-    const tries = [() => classic(pos, obstacles, p, chat, st), ...(pc ? [() => routed(true)] : []), () => routed(false)];
-    let pick: {
-      r: { pts: Pt[]; ar: string };
-      l: { c: Pt; w: number; ok: boolean };
-    } | null = null;
-    for (const t of tries) {
-      const r = t();
-      // not through another card, nor back through its own two
-      if (!r || hitsAny(g, r.pts, own, M - 2) || crosses(r.pts, [grow(solid(a), -1), grow(solid(b), -1)])) continue;
-      const l = label(r.pts, lw, free, [r.px, r.py], at);
-      if (!pick || (l.ok && !pick.l.ok)) pick = { r, l };
-      if (l.ok) break;
-    }
-    // No room for the label on those: find room for it first, and draw the line through it.
-    if (!pick?.l.ok) {
-      const mid: Pt = [(cx(a) + cx(b)) / 2, (a.y + a.h / 2 + b.y + b.h / 2) / 2];
-      search: for (const w of [...new Set([lw, Math.min(lw, 110), Math.min(lw, 72)])])
-        for (const c of spots(mid, w, free, world)) {
-          const box: Rect = {
-            x: c[0] - w / 2,
-            y: c[1] - LABEL_H / 2,
-            w,
-            h: LABEL_H,
-          };
-          const l: Port = { p: [box.x, c[1]], d: [-1, 0] };
-          const r: Port = { p: [box.x + w, c[1]], d: [1, 0] };
-          // Through the label from left to right or from right to left, whichever is shorter.
-          let best: { pts: Pt[]; len: number; ltr: boolean } | null = null;
-          for (const ltr of [true, false]) {
-            const h1 = orth(ports4(a), [ltr ? l : r], g, [box], world);
-            const h2 = h1 && orth([ltr ? r : l], ports4(b), g, [box], world);
-            if (!h1 || !h2) continue;
-            const pts = simplify([...h1, ...h2]);
-            const len = pts.slice(1).reduce((t, q, i) => t + Math.abs(q[0] - pts[i]![0]) + Math.abs(q[1] - pts[i]![1]), 0);
-            if (!best || len < best.len) best = { pts, len, ltr };
-          }
-          if (!best) continue;
-          pick = {
-            r: { pts: best.pts, ar: pc ? ar : best.ltr ? '→' : '←' },
-            l: { c, w, ok: true },
-          };
-          break search;
-        }
-    }
-    if (!pick) {
-      const q: Pt[] = [
-        [cx(a), a.y + a.h / 2],
-        [cx(b), b.y + b.h / 2],
-      ];
-      pick = {
-        r: { pts: q, ar },
-        l: label(q, lw, free, [(q[0]![0] + q[1]![0]) / 2, (q[0]![1] + q[1]![1]) / 2], 0.5),
-      };
-    }
-    const { r, l } = pick;
-    labels.add({ x: l.c[0] - l.w / 2, y: l.c[1] - LABEL_H / 2, w: l.w, h: LABEL_H }, p.k);
-    rs.push({ p, pts: r.pts, px: l.c[0], py: l.c[1], lw: l.w, ar: r.ar });
-  }
-
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const r of [...Object.values(pos).map(solid), ...regs]) {
-    xs.push(r.x, r.x + r.w);
-    ys.push(r.y, r.y + r.h);
-  }
-  for (const l of [...rs.map((r) => r.pts), ...board.boss])
-    for (const q of l) {
-      xs.push(q[0]);
-      ys.push(q[1]);
-    }
-  for (const r of rs) {
-    xs.push(r.px - r.lw / 2, r.px + r.lw / 2);
-    ys.push(r.py - LABEL_H, r.py + LABEL_H);
-  }
-  if (!xs.length) {
-    xs.push(0, 400);
-    ys.push(0, 200);
-  }
-  const lo = (l: number[]) => l.reduce((m, v) => (v < m ? v : m), Infinity);
-  const hi = (l: number[]) => l.reduce((m, v) => (v > m ? v : m), -Infinity);
-  const x0 = lo(xs);
-  const y0 = lo(ys);
-  return {
-    pos,
-    regs,
-    rs,
-    boss: board.boss,
-    x0,
-    y0,
-    w: hi(xs) - x0,
-    h: hi(ys) - y0,
-    n: board.n + (ports.length ? 1 : 0),
-  };
-}
-
-const gridOf = ({ leaf, single, stack }: Shape) => `${leaf}/${single}/${stack}`;
-const keysOf = (rows: Item[][]) => rows.map((r) => r.map((i) => i.key));
-
-function placeShape(input: MapInput, prep: Prep, shape: Shape): Board {
-  const { items: list, out } = items(prep, shape);
-  const rows = wrapped(input, list, shape.wrap);
-  place(input, out, rows);
-  return boardOf(input, out, keptOf(input, out, keysOf(rows), gridOf(shape)));
-}
-
-export interface Area {
-  width: number;
-  height: number;
-}
-
-const fitOf = (l: { w: number; h: number }, box: Area) => Math.min((box.width - 48) / l.w, (box.height - 76) / l.h);
-
-// How large a packing shows in the area, with room for labels on lines that leave the boxes.
-const fitsAt = (input: MapInput, rows: Item[][], box: Area) => {
-  const e = pack(input, rows);
-  return e.w ? fitOf({ w: e.w + 40, h: e.h + 24 }, box) : 1;
-};
-
-// A map the user knows is laid out anew only when that shows it clearly larger.
-const WORTH_IT = 0.7;
-
-// The places of every card. `box` is the room the window has for the map, whatever else is open in it. With `kept` the
-// cards stay where they were, as far as they can; otherwise it tries the packings and takes the one that shows the map
-// largest, and among those that all fit at full size the most compact one.
-export function placeMap(input: MapInput, box: Area, kept?: Kept): Board {
-  // Chosen as if no chat had agents, so that these never send a card to another row or column.
-  const bare = { ...input, chats: input.chats.map((c) => (c.foot ? { ...c, foot: 0 } : c)) };
-  const { shape, kept: next } = arrange(bare, box, kept);
-  const { items: list, out } = items(prepare(input), shape);
-  const byKey = new Map(list.map((i) => [i.key, i]));
-  place(input, out, next.rows.map((r) => r.flatMap((k) => byKey.get(k) ?? [])).filter((r) => r.length));
-  return boardOf(input, out, next);
-}
-
-type Arranged = { shape: Shape; kept: Kept };
-
-function arrange(input: MapInput, box: Area, kept?: Kept): Arranged {
-  const prep = prepare(input);
-  const all = shapesOf(prep);
-  let best: { shape: Shape; out: Placed; rows: Item[][] } | null = null;
-  let score: [number, number] = [-1, -1];
-  for (const x of all) {
-    const rows = wrapped(input, x.list, x.shape.wrap);
-    const f = fitsAt(input, rows, box);
-    const sc: [number, number] = [Math.min(1, f), f];
-    if (sc[0] > score[0] + 0.001 || (Math.abs(sc[0] - score[0]) <= 0.001 && sc[1] > score[1] + 0.001)) {
-      best = { ...x, rows };
-      score = sc;
-    }
-  }
-  // Folding/unfolding known tasks keeps every item in its exact row, order and grid instead of reshuffling.
-  const known = kept ? new Set(kept.rows.flat()) : null;
-  const foldOnly = !!kept && foldedKey(input.folded) !== foldedKey(kept.folded) && !!all[0]?.list.every((i) => known!.has(i.key));
-  const same = kept && stay(input, all, kept, box, foldOnly ? 0 : score[0] * WORTH_IT, foldOnly);
-  if (same) return same;
-  if (!best) {
-    const shape = { wrap: Infinity, leaf: Infinity, single: 1, stack: false };
-    return { shape, kept: placeShape(input, prep, shape).kept };
-  }
-  place(input, best.out, best.rows);
-  return { shape: best.shape, kept: keptOf(input, best.out, keysOf(best.rows), gridOf(best.shape)) };
-}
-
-// The layout that moves the fewest cards from where they were, and those the least: each box in the row it was in, new
-// ones where they push the fewest away. Undefined when no such layout shows at `min` or larger.
-function stay(input: MapInput, all: { shape: Shape; list: Item[]; out: Placed }[], kept: Kept, box: Area, min: number, foldOnly = false): Arranged | undefined {
-  type Try = { shape: Shape; grid: string; out: Placed; items: Map<string, Item>; rows: string[][] };
-  const boxesOf = (t: Try) => t.rows.map((r) => r.flatMap((k) => t.items.get(k) ?? [])).filter((r) => r.length);
-  // The cards that move, whether the grids change, how far the cards move in all, and how large the map shows; null
-  // when too small.
-  const costOf = (t: Try): number[] | null => {
-    const f = fitsAt(input, boxesOf(t), box);
-    if (Math.min(1, f) < min) return null;
-    place(input, t.out, boxesOf(t));
-    let moved = 0;
-    let far = 0;
-    for (const [k, b] of Object.entries(t.out.pos)) {
-      const was = kept.at[k];
-      const d = was ? Math.hypot(b.x - was[0], b.y - was[1]) : 0;
-      if (d > 0.5) moved++;
-      far += d;
-    }
-    const gridDiff = t.grid === kept.grid ? 0 : 1;
-    return foldOnly ? [gridDiff, moved, far, -f] : [moved, gridDiff, far, -f];
-  };
-  const bestOf = (tries: Try[]): Try | undefined => {
-    let best: { t: Try; cost: number[] } | undefined;
-    for (const t of tries) {
-      const cost = costOf(t);
-      if (!cost) continue;
-      const i = best ? cost.findIndex((v, n) => Math.abs(v - best!.cost[n]!) > 0.001) : 0;
-      if (!best || (i >= 0 && cost[i]! < best.cost[i]!)) best = { t, cost };
-    }
-    return best?.t;
-  };
-  const known = new Set(kept.rows.flat());
-  // The sizes of the grids first, with the new boxes at the end; then the best place for each new box.
-  let best = bestOf(
-    [...new Map(all.map((x) => [x.list, x])).values()].flatMap(({ shape, list, out }) => {
-      const grid = gridOf(shape);
-      const items = new Map(list.map((i) => [i.key, i]));
-      const fresh = list.filter((i) => !known.has(i.key)).map((i) => i.key);
-      return [
-        { shape, grid, out, items, rows: [...kept.rows, ...fresh.map((k) => [k])] },
-        { shape, grid, out, items, rows: [...kept.rows.slice(0, -1), [...(kept.rows.at(-1) ?? []), ...fresh]] },
-      ];
-    }),
-  );
-  if (!best) return;
-  for (const k of [...best.items.keys()].filter((k) => !known.has(k)).slice(0, 4)) {
-    const now: Try = best;
-    const rest = now.rows.map((r) => r.filter((x) => x !== k)).filter((r) => r.length);
-    const at: string[][][] = [
-      ...rest.map((_, i) => rest.map((r, j) => (j === i ? [...r, k] : r))), // at the end of a row
-      ...[...rest, null].map((_, i) => [...rest.slice(0, i), [k], ...rest.slice(i)]), // or in one of its own
-    ];
-    best = bestOf([now, ...at.map((rows) => ({ ...now, rows }))]) ?? now;
-  }
-  place(input, best.out, boxesOf(best)); // the boxes were last placed for another try
-  return { shape: best.shape, kept: keptOf(input, best.out, best.rows, best.grid, kept) };
-}
-
-export function build<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], shape: Shape): Layout<M> {
-  return routeMap(input, placeShape(input, prepare(input), shape), ps);
-}
-
-export function chooseLayout<M extends MapMsg>(input: MapInput, ps: MapPair<M>[], box: Area): Layout<M> {
-  return routeMap(input, placeMap(input, box), ps);
-}
+/* ---------- the view ---------- */
 
 // An SVG path through the points with rounded corners.
 export function round(input: Pt[], r = 8): string {
@@ -1558,32 +1076,54 @@ export interface View {
   tx: number;
   ty: number;
 }
-
-// Scale and offset that fit the map in the area. `whole` (the Fit button): everything, however small; otherwise cards
-// stay readable (74 % at least) and the map starts at its top left corner.
-export function fitTransform(L: Layout, box: Area, whole = false): View {
-  const scale = Math.max(whole ? 0.2 : 0.74, Math.min(1, (box.width - 48) / L.w, (box.height - 76) / L.h));
-  const w = L.w * scale;
-  const h = L.h * scale;
-  const tx = w > box.width - 32 ? 16 : (box.width - w) / 2;
-  const ty = h > box.height - 60 ? 16 : Math.max(16, (box.height - 36 - h) / 2);
-  return { scale, tx: tx - L.x0 * scale, ty: ty - L.y0 * scale };
+export interface Room {
+  width: number;
+  height: number;
 }
 
-const onScreen = (b: Rect, v: View): Rect => ({ x: b.x * v.scale + v.tx, y: b.y * v.scale + v.ty, w: b.w * v.scale, h: b.h * v.scale });
+const LEAST_ZOOM = 0.3; // smaller, not even the names of the tasks fit
+const TOP = 16;
 
-// Pans only as far as needed to show a box in the area, and not at all when it is in sight already.
-export function reveal(v: View, b: Rect, box: Area): View {
-  const r = onScreen(b, v);
-  const by = (at: number, size: number, room: number, end: number) =>
-    at >= 0 && at + size <= room ? 0 : at < 16 || size > room - 16 - end ? 16 - at : room - end - size - at;
-  return { ...v, tx: v.tx + by(r.x, r.w, box.width, 16), ty: v.ty + by(r.y, r.h, box.height, 48) }; // 48: clear of the zoom buttons
+// How the map shows at first: full size, from its top.
+export const START: View = { scale: 1, tx: EDGE, ty: TOP };
+
+// All of the map at once, or of a very long one as much as can still be read.
+export function fit(map: { w: number; h: number }, room: Room): View {
+  const scale = Math.max(LEAST_ZOOM, Math.min(1, (room.width - 2 * EDGE) / map.w, (room.height - 2 * TOP) / map.h));
+  return { scale, tx: Math.max(TOP, (room.width - map.w * scale) / 2), ty: TOP };
 }
 
-// Whether the view can stay as it is after the map changed: all of it is in sight, or zooming out would not show more
-// and some of it is.
-export function stillGood(L: Layout, box: Area, v: View, whole = false): boolean {
-  const all = onScreen({ x: L.x0, y: L.y0, w: L.w, h: L.h }, v);
-  if (all.x >= 0 && all.y >= 0 && all.x + all.w <= box.width && all.y + all.h <= box.height) return true;
-  return fitTransform(L, box, whole).scale > v.scale - 0.001 && Object.values(L.pos).some((b) => hits(onScreen(b, v), { x: 0, y: 0, w: box.width, h: box.height }));
+// Pans only as far as needed to show a box, and not at all when it is in sight already.
+export function reveal(v: View, b: Rect, room: Room): View {
+  const by = (at: number, size: number, all: number) => (at >= 0 && at + size <= all ? 0 : at < TOP || size > all - 2 * TOP ? TOP - at : all - TOP - size - at);
+  return { ...v, tx: v.tx + by(b.x * v.scale + v.tx, b.w * v.scale, room.width), ty: v.ty + by(b.y * v.scale + v.ty, b.h * v.scale, room.height) };
+}
+
+// As a page scrolls: no further than the end of the map, and what fits stays where it is, in the middle from side to side.
+export function within(v: View, map: { w: number; h: number }, room: Room): View {
+  const [w, h] = [map.w * v.scale, map.h * v.scale];
+  const by = (t: number, size: number, all: number, edge: number) => Math.min(edge, Math.max(all - size - edge, t));
+  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 : by(v.tx, w, room.width, EDGE), ty: h + 2 * TOP <= room.height ? TOP : by(v.ty, h, room.height, TOP) };
+}
+
+export type Dir = 'left' | 'right' | 'up' | 'down';
+
+// The next card in a direction: the nearest one, and of these the one most in line.
+export function near(cards: Record<string, Rect>, from: string, dir: Dir): string | null {
+  const at = cards[from];
+  if (!at) return null;
+  const flat = dir === 'left' || dir === 'right';
+  const sign = dir === 'left' || dir === 'up' ? -1 : 1;
+  const mid = (r: Rect): Pt => [r.x + r.w / 2, r.y + r.h / 2];
+  const [x, y] = mid(at);
+  let best: string | null = null;
+  let least = Infinity;
+  for (const [k, r] of Object.entries(cards)) {
+    const [cx, cy] = mid(r);
+    const ahead = sign * (flat ? cx - x : cy - y);
+    const aside = Math.abs(flat ? cy - y : cx - x);
+    if (k === from || ahead < 1 || (flat && aside > ahead)) continue;
+    if (ahead + 2 * aside < least) [best, least] = [k, ahead + 2 * aside];
+  }
+  return best;
 }

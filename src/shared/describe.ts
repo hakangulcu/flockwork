@@ -46,7 +46,7 @@ function describe(name: string, input: unknown, line: (text: string) => string):
 // How long something took, in words: "40 seconds", "4 min".
 export const span = (ms: number): string => {
   const s = Math.max(1, Math.round(ms / 1000));
-  return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+  return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.floor(s / 86_400)} days`;
 };
 
 // The step of a chat outside the app that asks the user something there.

@@ -1,7 +1,7 @@
-// Four-step guided setup with explicit consent and dry-run review, plus the per-account sharing editor reused in Setup > Edit.
-// Reuses AccountSignInRow and AddAccountForm from accounts.tsx instead of duplicating them.
+// What accounts share. For one account: its choices, then a review of what would change on disk, then Apply. For all of them at
+// once, with new ones: Set up accounts, four steps with one on the screen at a time. Nothing is written before Apply.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   Account,
   AccountSharingChoices,
@@ -16,9 +16,12 @@ import type {
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { claudeAccountSlug, geminiAccountSlug } from '../../shared/slug';
 import { Model, shortPath } from '../model';
-import { AccountSignInRow, AddAccountForm, AddLocalAccountForm } from './accounts';
+import { AccountSignInRow, AddAccountDialog, type Add } from './accounts';
 import type { Run } from './chat';
+import { Choose, Switch } from './choose';
 import { Own } from './icons';
+import { Line } from './line';
+import { Actions, Area, Button, Chip, MessageBar } from './parts';
 
 export interface QueuedAccount {
   key: string;
@@ -27,15 +30,15 @@ export interface QueuedAccount {
   folder: string;
 }
 
-const STEPS = ['Your accounts', 'Add or sign in', 'What accounts share', 'Review and apply'] as const;
+const STEPS = ['Your accounts', 'Add or sign in', 'What they share', 'Review and apply'] as const;
 
 const CAPABILITY_LABEL: Record<SharingCapability, string> = {
   settings: 'Settings and rules',
   tools: 'Skills, plugins and tools',
-  sessions: 'Terminal Claude sessions seeing each other',
-  chatsCrossAccount: 'Chats talking across accounts',
-  handover: 'Move chats at a limit',
-  otherChats: 'Terminal Claude chats work for each other',
+  sessions: 'Its chats in terminals and those of the main account see each other',
+  chatsCrossAccount: 'Chats may write to chats on another account',
+  handover: 'Chats of a full account may go on here',
+  otherChats: 'Claude chats in your terminals work for each other',
 };
 
 function defaultFolderFor(provider: Provider, name: string): string {
@@ -72,51 +75,129 @@ function initialChoicesForAccount(a: Account, model: Model): AccountSharingChoic
   };
 }
 
+interface ShareOf {
+  provider: Provider;
+  isSecondary: boolean;
+  sharing?: AccountSharingState;
+  isQueued?: boolean;
+}
+
+// What one account shares, a line each. The disk is as the engine found it; a switch changes nothing before Apply.
+function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choices: c, disabled, onChange }: { of: ShareOf; choices: AccountSharingChoices; disabled?: boolean; onChange(patch: Partial<AccountSharingChoices>): void }) {
+  const claude = provider === 'claude';
+  const main = claude ? '~/.claude' : '~/.gemini';
+  const already = (x?: { linkedAlready: boolean }) => x?.linkedAlready && <Chip small>Linked already</Chip>;
+  return (
+    <>
+      <Line
+        setting="separate"
+        words="Keep it separate from the other accounts"
+        about={
+          provider === 'local'
+            ? 'No messages to or from chats on other accounts, no chats moved here, and no small jobs for it.'
+            : 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
+        }
+      >
+        <Switch disabled={disabled} on={c.separate} onSwitch={(separate) => onChange({ separate })} />
+      </Line>
+      {isSecondary && !c.separate && (
+        <>
+          <Line
+            setting="settings"
+            words={`Use the settings and rules of ${main}`}
+            about={
+              claude
+                ? `Links settings.json, hooks and CLAUDE.md to ${main}.`
+                : `Syncs allow rules and AGENTS.md, and links rules folders from ${main}. Deny and ask rules, sandbox switches and hooks from ~/.gemini always stay on.`
+            }
+          >
+            {already(sharing?.settings)}
+            <Switch disabled={disabled} on={c.settings} onSwitch={(settings) => onChange({ settings })} />
+          </Line>
+          <Line
+            setting="tools"
+            words={`Use the skills, plugins and tools of ${main}`}
+            about={
+              claude
+                ? `Links skills, agents and plugins to ${main}. MCP servers in .claude.json stay separate.`
+                : `Writes mcp_config.json and links plugins, skills and workflows folders from ${main}.`
+            }
+          >
+            {already(sharing?.tools)}
+            <Switch disabled={disabled} on={c.tools} onSwitch={(tools) => onChange({ tools })} />
+          </Line>
+          {claude && (
+            <Line
+              setting="sessions"
+              words="Its chats in terminals and those of the main account see each other"
+              about="Links sessions to ~/.claude/sessions, so that Claude Code chats outside the app can write to each other across accounts. They then share local sockets and keys."
+            >
+              {already(sharing?.sessions)}
+              <Switch disabled={disabled} on={c.sessions} onSwitch={(sessions) => onChange({ sessions })} />
+            </Line>
+          )}
+        </>
+      )}
+      {provider !== 'local' && !c.separate && (
+        <Line setting="handover" words="Chats of a full account may go on here" about="With a copy of the session, or a summary where that is not possible. It turns this on for the whole app if it was off.">
+          <Switch disabled={disabled} on={c.handover === true} onSwitch={(handover) => onChange({ handover })} />
+        </Line>
+      )}
+      {claude && !isQueued && (
+        <OtherChatsLine state={sharing?.otherChats} isSecondary={isSecondary} settingsOn={!c.separate && c.settings} checked={c.otherChats === true} onChange={(otherChats) => onChange({ otherChats })} />
+      )}
+    </>
+  );
+}
+
 // The opt-in that writes the marked "My other chats" rule into the account's own CLAUDE.md, with its full text.
-function OtherChatsOption({
-  state,
-  isSecondary,
-  settingsOn,
-  checked,
-  onChange,
-  strong,
-}: {
+function OtherChatsLine({ state, isSecondary, settingsOn, checked, onChange }: {
   state: AccountSharingState['otherChats'];
   isSecondary: boolean;
   settingsOn: boolean;
   checked: boolean;
   onChange(on: boolean): void;
-  strong: boolean;
 }) {
   // As the engine plans it: linked to the main CLAUDE.md now, or about to be (Settings and rules ticked, and it is there).
   const fromPrimary = state?.status === 'from_primary' || (isSecondary && settingsOn && state?.mainFile === true);
   const blocked = fromPrimary || state?.status === 'user_rule' || state?.status === 'unreadable';
   const file = state?.file ?? 'CLAUDE.md';
-  const title = 'Terminal Claude chats work for each other';
+  const why = fromPrimary
+    ? 'This comes from ~/.claude/CLAUDE.md with the settings and rules. Set it on the main Claude account.'
+    : state?.status === 'unreadable'
+      ? `${state.message ?? `Cannot read ${file}.`} Left as it is.`
+      : state?.status === 'user_rule'
+        ? `You have your own rule: ${file} already has a "My other chats" heading, so nothing is written.`
+        : null;
   return (
-    <label className="sg-chk">
-      <input type="checkbox" disabled={!state || blocked} checked={!fromPrimary && checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        {strong ? <strong>{title}</strong> : title}
-        {state?.status === 'user_rule' && <span className="sg-badge">You have your own rule</span>}
-        <small className="note">
-          {fromPrimary
-            ? `Comes from ~/.claude/CLAUDE.md with Settings and rules: set it on the main Claude account.`
-            : state?.status === 'unreadable'
-              ? `${state.message ?? `Cannot read ${file}.`} Left as it is.`
-              : state?.status === 'user_rule'
-                ? `${file} already has a "My other chats" heading, so nothing is written.`
-                : `Adds a marked "My other chats" rule to ${file}: a terminal Claude chat does read-only work another of your chats asks for, without asking you, and still asks you for anything else. Unticking removes exactly that block. Terminal chats that are already open read it only after they restart.`}
-        </small>
-        {!blocked && (
-          <details>
-            <summary>Show the full text</summary>
-            <pre className="sg-rule-text">{OTHER_CHATS_RULE_BLOCK}</pre>
-          </details>
-        )}
-      </span>
-    </label>
+    <Line
+      setting="otherChats"
+      words="Claude chats in your terminals work for each other"
+      about={
+        blocked ? undefined : (
+          <>
+            Adds a marked "My other chats" rule to {file}. A Claude chat in a terminal then does read-only work that another of your chats asks for, without asking you, and still asks you for
+            anything else. Turning it off removes exactly that block. Chats that are already open in a terminal read it after they restart.
+            <details>
+              <summary>Show the full text</summary>
+              <pre className="sg-rule-text">{OTHER_CHATS_RULE_BLOCK}</pre>
+            </details>
+          </>
+        )
+      }
+      below={why && <p className="note">{why}</p>}
+    >
+      <Switch on={!fromPrimary && checked} disabled={!state || blocked} onSwitch={onChange} />
+    </Line>
   );
+}
+
+// What an account shares, in a few words.
+function sharesWords(of: ShareOf, c: AccountSharingChoices): string {
+  if (c.separate) return 'Kept separate';
+  const uses = [c.settings && 'settings', c.tools && 'tools', c.sessions && 'open sessions'].filter(Boolean);
+  if (of.isSecondary) return uses.length ? `Uses the ${uses.join(', ').replace(/, ([^,]*)$/, ' and $1')} of the main account` : 'Uses its own settings and tools';
+  return of.provider === 'local' ? 'Has a folder of the app, shares no files' : 'The main account, others can use its settings';
 }
 
 function initialChoicesForQueued(): AccountSharingChoices {
@@ -133,7 +214,7 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
   const shown = omitLocal ? plans.filter((p) => p.provider !== 'local') : plans;
   if (shown.length === 0) {
     return (
-      <p className="note" style={{ margin: '4px 0 0' }}>
+      <p className="note">
         No files on disk will change.
       </p>
     );
@@ -158,14 +239,12 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
               ))}
             </ul>
           ) : (
-            <p className="note" style={{ margin: '4px 0 0' }}>
+            <p className="note">
               No files on disk will change.
             </p>
           )}
           {p.warnings.map((w, i) => (
-            <p key={i} className="acct-warn" role="status" style={{ marginTop: 6 }}>
-              <span>{w.message}</span>
-            </p>
+            <MessageBar key={i} tone="needs">{w.message}</MessageBar>
           ))}
           {p.ruleNotes.length > 0 && (
             <ul className="sg-rules">
@@ -180,13 +259,13 @@ function PlanReviewList({ plans, omitLocal = false }: { plans: SharingPlan[]; om
   );
 }
 
-/* ---------- Four-step guided setup modal ---------- */
+/* ---------- Set up accounts ---------- */
 
 export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [scanning, setScanning] = useState(false);
-  const [adding, setAdding] = useState<'' | Provider>('');
+  const [adding, setAdding] = useState<Add>('');
+  const [openKey, setOpenKey] = useState<string | null | undefined>(undefined); // whose choices show; undefined: the first that has some
   const [queued, setQueued] = useState<QueuedAccount[]>([]);
   const [signingQueued, setSigningQueued] = useState<string | null>(null);
   const [chatsCrossAccount, setChatsCrossAccount] = useState<boolean>(model.app.setup?.chatsCrossAccount ?? true);
@@ -195,19 +274,13 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
     for (const a of model.accounts) out[a.id] = initialChoicesForAccount(a, model);
     return out;
   });
-  const [plans, setPlans] = useState<SharingPlan[] | null>(null);
+  // What the review shows, with what it was made from: Apply sends exactly that.
+  const [reviewed, setReviewed] = useState<{ targets: SharingPlanTarget[]; chatsCrossAccount: boolean; plans: SharingPlan[] } | null>(null);
+  const plans = reviewed?.plans;
   const [planLoading, setPlanLoading] = useState(false);
   const [applyBusy, setApplyBusy] = useState(false);
   const [error, setError] = useState('');
   const [staleNote, setStaleNote] = useState('');
-
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    const handleClose = () => onClose();
-    d.addEventListener('close', handleClose);
-    return () => d.removeEventListener('close', handleClose);
-  }, [onClose]);
 
   useEffect(() => {
     void run({ type: 'mark_setup_opened' }, false).catch(() => {});
@@ -255,12 +328,13 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
   const loadPlan = async () => {
     setPlanLoading(true);
+    setReviewed(null);
     setError('');
     setStaleNote('');
     try {
       const targets = buildTargets();
       const res = (await run({ type: 'plan_sharing', targets, chatsCrossAccount }, false)) as SharingPlan[] | null;
-      setPlans(res ?? []);
+      setReviewed(res && { targets, chatsCrossAccount, plans: res });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -274,24 +348,23 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
   };
 
   const handleApply = async () => {
-    if (!plans) return;
+    if (!reviewed) return;
     setApplyBusy(true);
     setError('');
     setStaleNote('');
     try {
-      const targets = buildTargets();
-      const payload = targets.map((target, i) => ({
+      const payload = reviewed.targets.map((target, i) => ({
         target,
-        fingerprint: plans[i]?.fingerprint ?? '',
+        fingerprint: reviewed.plans[i]?.fingerprint ?? '',
       }));
       const res = (await run(
-        { type: 'apply_sharing', plans: payload, chatsCrossAccount, completeSetup: true },
+        { type: 'apply_sharing', plans: payload, chatsCrossAccount: reviewed.chatsCrossAccount, completeSetup: true },
         false,
       )) as ApplySharingResult | null;
       if (!res) return;
       if (!res.ok) {
         if (res.stale) {
-          setPlans(res.plans);
+          setReviewed({ ...reviewed, plans: res.plans });
           setStaleNote(res.error ?? 'Files on disk changed since the preview. Review the updated list and apply again.');
         } else {
           setError(res.error ?? 'Could not apply sharing changes.');
@@ -329,7 +402,6 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
     const key = `queued:${draft.provider}:${folder}`;
     setQueued((prev) => (prev.some((q) => q.key === key) ? prev : [...prev, { key, ...draft, folder }]));
     setChoicesByKey((prev) => ({ ...prev, [key]: prev[key] ?? initialChoicesForQueued() }));
-    setAdding('');
   };
 
   // Pressing "Sign in" on a queued folder creates only a bare, unlinked folder first.
@@ -390,295 +462,111 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
     [model.accounts, model.app.setup, queued],
   );
 
-  return (
-    <dialog ref={ref} className="setup-guide" aria-labelledby="sg-title">
-      <div className="sg-head">
-        <div>
-          <h2 id="sg-title">{STEPS[step]}</h2>
-          <ol className="sg-steps" aria-label="Setup steps">
-            {STEPS.map((label, i) => (
-              <li key={label} className={i === step ? 'active' : i < step ? 'done' : ''}>
-                <button
-                  type="button"
-                  disabled={i === 3 && step < 3}
-                  onClick={() => (i === 3 ? goToReview() : setStep(i as 0 | 1 | 2))}
-                >
-                  {i + 1}. {label}
-                </button>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <button type="button" className="mini" onClick={() => void handleSkip()}>
-          Skip for now
-        </button>
-      </div>
+  const first = stepItems.find((x) => x.sharing?.needsReview) ?? stepItems.find((x) => x.isSecondary) ?? stepItems[0];
+  const shownKey = openKey === undefined ? first?.key : openKey;
+  const done = !!model.app.setup?.completedAt;
+  const geminiHint = (a: Account) =>
+    a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
+      <p className="note">Signed in from a terminal before? Sign in once here: the logins of further Gemini accounts live in this folder, not in your keychain.</p>
+    );
 
+  return (
+    <Area className="sg" title={STEPS[step]} end={<ol className="sg-steps" aria-label="Steps">
+      {STEPS.map((label, i) => (
+        <li key={label}>
+          <button type="button" title={label} aria-label={`Step ${i + 1}: ${label}`} aria-current={i === step ? 'step' : undefined} disabled={planLoading || applyBusy || (i === 3 && step < 3)} onClick={() => (i === 3 ? goToReview() : setStep(i as 0 | 1 | 2))}>
+            {i + 1}
+          </button>
+        </li>
+      ))}
+    </ol>}>
       <div className="sg-body">
         {step === 0 && (
           <>
-            <p className="note sg-intro">
-              Read-only check of the accounts and config folders found on this Mac. Nothing changes on disk until you press Apply and start.
-            </p>
+            <p className="note">These accounts and folders are on this Mac. Looking changes nothing.</p>
             {model.accounts.length === 0 && !model.app.setup?.unusableFolders?.length ? (
-              <p className="note">No Claude or Gemini accounts were found yet. You can install a CLI and rescan, or add one in the next step.</p>
+              <p>No Claude or Gemini account was found yet. Install a CLI and press Rescan, or add an account in the next step.</p>
             ) : (
               <div className="sg-list">
                 {model.accounts.map((a) => {
                   const warn = model.app.setup?.accounts[a.id]?.warning;
                   return (
-                    <div key={a.id} className="sg-card">
+                    <div key={a.id}>
                       <AccountSignInRow a={a} model={model} run={run} allowSignIn={false} showFolder />
-                      {warn && (
-                        <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                          <span>{warn}</span>
-                        </p>
-                      )}
-                      {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
-                        <p className="note" style={{ margin: '6px 0 0' }}>
-                          Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
-                        </p>
-                      )}
+                      {warn && <MessageBar tone="needs">{warn}</MessageBar>}
+                      {geminiHint(a)}
                     </div>
                   );
                 })}
                 {(model.app.setup?.unusableFolders ?? []).map((u) => (
-                  <div key={u.folder} className="sg-card">
-                    <div className="sg-card-head">
-                      <div>
-                        <strong>{u.provider === 'gemini' ? 'Gemini folder' : 'Claude folder'}</strong>{' '}
-                        <code>{u.folder}</code>
-                      </div>
-                    </div>
-                    <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                      <span>{u.reason}</span>
-                    </p>
-                  </div>
+                  <MessageBar key={u.folder} tone="needs">
+                    <b>{u.provider === 'gemini' ? 'Gemini folder' : 'Claude folder'}</b> <code>{u.folder}</code>: {u.reason}
+                  </MessageBar>
                 ))}
               </div>
             )}
-            <div style={{ marginTop: 10 }}>
-              <button type="button" className="btn" disabled={scanning || model.offline} onClick={() => void handleRescan()}>
-                {scanning ? 'Checking…' : 'Rescan'}
-              </button>
-            </div>
           </>
         )}
 
         {step === 1 && (
           <>
-            <p className="note sg-intro">
-              Sign into any signed-out account, queue a new Claude or Gemini folder, or add a local model. Queued folders wait for step 4 (pressing Sign in creates a bare, unlinked folder first); a local model is added right away because its folder is the app's own and holds none of your files.
-            </p>
+            <p className="note">Sign in, or add an account. The folder of a new one is made when you apply at the end, or when you press Sign in. A local model is added at once, in a folder of the app.</p>
             <div className="sg-list">
               {model.accounts.map((a) => (
-                <div key={a.id} className="sg-card">
+                <div key={a.id}>
                   <AccountSignInRow a={a} model={model} run={run} allowSignIn showFolder />
-                  {a.provider === 'gemini' && a.configDir !== null && a.signedIn !== true && (
-                    <p className="note" style={{ margin: '6px 0 0' }}>
-                      Signed in from a terminal before? Sign in once here—extra Gemini logins live in this folder, not your keychain.
-                    </p>
-                  )}
+                  {geminiHint(a)}
                 </div>
               ))}
               {queued.map((q) => (
-                <div key={q.key} className="sg-card sg-queued">
-                  <div className="sg-card-head">
-                    <div>
-                      <strong>{q.name}</strong>{' '}
-                      <span className="sg-badge">Queued</span>
-                      <div className="note">
-                        <code>{q.folder}</code> · folder will be created on Apply
-                      </div>
-                    </div>
-                    <div className="acct-acts">
-                      <button
-                        type="button"
-                        className="mini go"
-                        disabled={signingQueued === q.key || model.offline}
-                        onClick={() => void signInQueued(q)}
-                      >
-                        {signingQueued === q.key ? 'Creating…' : 'Sign in'}
-                      </button>
-                      <button
-                        type="button"
-                        className="mini"
-                        disabled={signingQueued === q.key}
-                        onClick={() => setQueued((prev) => prev.filter((item) => item.key !== q.key))}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
+                <div key={q.key} className="acct-row">
+                  <span className="acct-main">
+                    <span className="acct-top">
+                      <b>{q.name}</b> <Chip small>New</Chip>
+                    </span>
+                    <span className="acct-meta">
+                      <span className="acct-status">
+                        <code>{q.folder}</code>, not made yet
+                      </span>
+                    </span>
+                  </span>
+                  <Button type="button" disabled={signingQueued === q.key || model.offline} onClick={() => void signInQueued(q)}>
+                    {signingQueued === q.key ? 'Creating…' : 'Sign in'}
+                  </Button>
+                  <Button type="button" disabled={signingQueued === q.key} onClick={() => setQueued((prev) => prev.filter((item) => item.key !== q.key))}>
+                    Remove
+                  </Button>
                 </div>
               ))}
             </div>
-            <div className="acct-add" style={{ marginTop: 12 }}>
-              {adding === 'local' ? (
-                <AddLocalAccountForm model={model} run={run} onClose={() => setAdding('')} />
-              ) : adding ? (
-                <AddAccountForm provider={adding} model={model} run={run} onQueue={queueAccount} onClose={() => setAdding('')} />
-              ) : (
-                <div className="acct-acts">
-                  <button type="button" className="btn" onClick={() => setAdding('claude')}>
-                    + Add Claude account
-                  </button>
-                  <button type="button" className="btn" onClick={() => setAdding('gemini')}>
-                    + Add Gemini account
-                  </button>
-                  <button type="button" className="btn" onClick={() => setAdding('local')}>
-                    + Add local model
-                  </button>
-                </div>
-              )}
-            </div>
+            <AddAccountButton onAdd={setAdding} />
+            {adding && <AddAccountDialog what={adding} model={model} run={run} onQueue={queueAccount} onClose={() => setAdding('')} />}
           </>
         )}
 
         {step === 2 && (
           <>
-            <section className="sg-card sg-global">
-              <label className="sg-chk">
-                <input
-                  type="checkbox"
-                  checked={chatsCrossAccount}
-                  onChange={(e) => setChatsCrossAccount(e.target.checked)}
-                />
-                <span>
-                  <strong>Chats talking across accounts</strong>
-                  <small className="note">
-                    Chats in the app can message across accounts. Work chat text can reach a personal account.
-                  </small>
-                </span>
-              </label>
-            </section>
-
+            <p className="note">The switches show what is on disk now. Nothing changes before you have seen the list in the next step.</p>
+            <Line setting="chatsCrossAccount" words="Chats may write to chats on another account" about="This counts for the chats in the app. What a work chat writes can reach a personal account.">
+              <Switch on={chatsCrossAccount} onSwitch={setChatsCrossAccount} />
+            </Line>
             <div className="sg-list">
               {stepItems.map((item) => {
                 const c = choicesByKey[item.key] ?? (item.isQueued ? initialChoicesForQueued() : initialChoicesForAccount(item.account!, model));
-                const primaryLabel = item.provider === 'claude' ? '~/.claude' : '~/.gemini';
+                const open = shownKey === item.key;
                 return (
-                  <section key={item.key} className="sg-card">
-                    <div className="sg-card-head">
-                      <div>
-                        {item.account ? <Own account={item.account} full /> : <strong>{item.name}</strong>}
-                        <code title={item.account?.configDir ?? item.folder}>{item.folder}</code>
-                      </div>
-                      <label className="sg-sep">
-                        <input
-                          type="checkbox"
-                          checked={c.separate}
-                          onChange={(e) => setChoice(item.key, { separate: e.target.checked })}
-                        />
-                        Keep separate
-                      </label>
+                  <section key={item.key} className={open ? 'sg-one open' : 'sg-one'} aria-label={item.name}>
+                    <div className="st-line">
+                      {item.account ? <Own account={item.account} full /> : <b>{item.name}</b>}
+                      <span className="cut" title={item.folder}>
+                        {sharesWords(item, c)}
+                      </span>
+                      <Button type="button" aria-expanded={open} aria-label={open ? `Close ${item.name}` : `Change ${item.name}`} onClick={() => setOpenKey(open ? null : item.key)}>
+                        {open ? 'Close' : 'Change'}
+                      </Button>
                     </div>
-                    {item.sharing?.warning && (
-                      <p className="acct-warn" role="status" style={{ marginTop: 6 }}>
-                        <span>{item.sharing.warning}</span>
-                      </p>
-                    )}
-                    <p className="note" style={{ margin: '4px 0 8px' }}>
-                      {c.separate
-                        ? item.provider === 'local'
-                          ? 'Keep this local model apart from other accounts (no cross-account messages, moves or small-jobs suggestions).'
-                          : 'Keep this account\'s files, chats and handovers apart from other accounts.'
-                        : item.provider === 'local'
-                          ? 'Local accounts use their own app folder and share no files with ~/.claude or ~/.gemini.'
-                          : item.isSecondary
-                            ? `Current choices reflect what is on disk in ${item.folder}.`
-                            : item.provider === 'gemini'
-                              ? 'Main Gemini folder. Other Gemini folders can link or sync from it.'
-                              : 'Main Claude folder. Other Claude folders can link to it.'}
-                    </p>
-
-                    {item.isSecondary && (
-                      <div className="sg-opts">
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
-                            disabled={c.separate}
-                            checked={!c.separate && c.settings}
-                            onChange={(e) => setChoice(item.key, { settings: e.target.checked })}
-                          />
-                          <span>
-                            <strong>Settings and rules</strong>
-                            {item.sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
-                            <small className="note">
-                              {item.provider === 'claude'
-                                ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
-                                : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks from ~/.gemini always stay on.`}
-                            </small>
-                          </span>
-                        </label>
-
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
-                            disabled={c.separate}
-                            checked={!c.separate && c.tools}
-                            onChange={(e) => setChoice(item.key, { tools: e.target.checked })}
-                          />
-                          <span>
-                            <strong>Skills, plugins and tools</strong>
-                            {item.sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
-                            <small className="note">
-                              {item.provider === 'claude'
-                                ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
-                                : `Writes mcp_config.json and links plugins, skills and workflows folders from ${primaryLabel}.`}
-                            </small>
-                          </span>
-                        </label>
-
-                        {item.provider === 'claude' && (
-                          <label className="sg-chk">
-                            <input
-                              type="checkbox"
-                              disabled={c.separate}
-                              checked={!c.separate && c.sessions}
-                              onChange={(e) => setChoice(item.key, { sessions: e.target.checked })}
-                            />
-                            <span>
-                              <strong>Terminal Claude sessions seeing each other</strong>
-                              {item.sharing?.sessions.linkedAlready && <span className="sg-badge">Linked already</span>}
-                              <small className="note">
-                                Links sessions to ~/.claude/sessions so outside Claude Code chats can message across accounts (shares local sockets and keys).
-                              </small>
-                            </span>
-                          </label>
-                        )}
-                      </div>
-                    )}
-
-                    {item.provider !== 'local' && (
-                      <div className="sg-opts" style={{ marginTop: item.isSecondary ? 6 : 0 }}>
-                        <label className="sg-chk">
-                          <input
-                            type="checkbox"
-                            disabled={c.separate}
-                            checked={!c.separate && c.handover === true}
-                            onChange={(e) => setChoice(item.key, { handover: e.target.checked })}
-                          />
-                          <span>
-                            <strong>Move chats at a limit</strong>
-                            <small className="note">Continue a limited chat on another ticked account via session copy or summary.</small>
-                          </span>
-                        </label>
-                      </div>
-                    )}
-
-                    {item.provider === 'claude' && !item.isQueued && (
-                      <div className="sg-opts" style={{ marginTop: 6 }}>
-                        <OtherChatsOption
-                          state={item.sharing?.otherChats}
-                          isSecondary={item.isSecondary}
-                          settingsOn={!c.separate && c.settings}
-                          checked={c.otherChats === true}
-                          onChange={(on) => setChoice(item.key, { otherChats: on })}
-                          strong
-                        />
-                      </div>
-                    )}
+                    {item.sharing?.warning && <MessageBar tone="needs">{item.sharing.warning}</MessageBar>}
+                    {open && <SharingLines of={item} choices={c} onChange={(patch) => setChoice(item.key, patch)} />}
                   </section>
                 );
               })}
@@ -688,13 +576,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
         {step === 3 && (
           <>
-            <p className="note sg-intro">
-              Nothing has been written yet. Pressing Apply and start makes only the changes listed below.
-            </p>
+            <p className="note">Nothing has been written yet. Apply makes only the changes listed here. A file that is in the way is set aside, and comes back when you turn the choice off again.</p>
             {staleNote && (
-              <p className="acct-warn" role="alert">
-                <span>{staleNote}</span>
-              </p>
+              <MessageBar tone="needs" role="alert">{staleNote}</MessageBar>
             )}
             {planLoading ? (
               <p className="note">Checking folders…</p>
@@ -705,63 +589,80 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
         )}
 
         {error && (
-          <p className="err" role="alert" style={{ marginTop: 8 }}>
+          <p className="err" role="alert">
             {error}
           </p>
         )}
       </div>
 
-      <div className="sg-foot">
-        {step > 0 ? (
-          <button type="button" className="btn" disabled={applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
+      <Actions className="sg-foot">
+        {step > 0 && (
+          <Button type="button" disabled={planLoading || applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
             Back
-          </button>
-        ) : (
-          <span />
+          </Button>
         )}
-        <div className="acct-acts">
-          {step < 2 && (
-            <button type="button" className="btn main" onClick={() => setStep((s) => (s + 1) as 1 | 2)}>
-              Next
-            </button>
-          )}
-          {step === 2 && (
-            <button type="button" className="btn main" onClick={goToReview}>
-              Review changes
-            </button>
-          )}
-          {step === 3 && (
-            <button
-              type="button"
-              className="btn main"
-              disabled={planLoading || applyBusy || !plans || model.offline}
-              onClick={() => void handleApply()}
-            >
-              {applyBusy ? 'Applying…' : 'Apply and start'}
-            </button>
-          )}
-        </div>
-      </div>
-    </dialog>
+        {step === 0 && (
+          <Button type="button" disabled={scanning || model.offline} onClick={() => void handleRescan()}>
+            {scanning ? 'Checking…' : 'Rescan'}
+          </Button>
+        )}
+        <span className="at-start" />
+        {!done && (
+          <Button type="button" onClick={() => void handleSkip()}>
+            Skip for now
+          </Button>
+        )}
+        {step < 2 && (
+          <Button kind="filled" type="button" onClick={() => setStep((s) => (s + 1) as 1 | 2)}>
+            Next
+          </Button>
+        )}
+        {step === 2 && (
+          <Button kind="filled" type="button" onClick={goToReview}>
+            Review changes
+          </Button>
+        )}
+        {step === 3 && (
+          <Button kind="filled" type="button" disabled={planLoading || applyBusy || !plans || model.offline} onClick={() => void handleApply()}>
+            {applyBusy ? 'Applying…' : done ? 'Apply' : 'Apply and start'}
+          </Button>
+        )}
+      </Actions>
+    </Area>
   );
 }
 
-/* ---------- Per-account sharing editor reused inside Setup > Edit ---------- */
+export const AddAccountButton = ({ onAdd }: { onAdd(what: Provider): void }) => (
+  <Choose
+    menu="What to add"
+    value={undefined}
+    shown="Add account"
+    options={[
+      { value: 'claude', label: 'Claude account' },
+      { value: 'gemini', label: 'Gemini account' },
+      { value: 'local', label: 'Local model', note: 'Ollama or a server' },
+    ]}
+    onChoose={(what) => onAdd(what as Provider)}
+  />
+);
+
+/* ---------- one account ---------- */
+
 
 export function AccountSharingEditor({ a, model, run }: { a: Account; model: Model; run: Run }) {
   const sharing = model.app.setup?.accounts[a.id];
   const isLocal = a.provider === 'local';
   const isSecondary = !isLocal && (sharing ? sharing.isSecondary : a.configDir !== null);
-  const primaryLabel = a.provider === 'claude' ? '~/.claude' : '~/.gemini';
   const [choices, setChoices] = useState<AccountSharingChoices>(() => initialChoicesForAccount(a, model));
-  const [plan, setPlan] = useState<SharingPlan | null>(null);
+  const [reviewed, setReviewed] = useState<{ choices: AccountSharingChoices; plan: SharingPlan } | null>(null); // Apply sends exactly these choices
+  const plan = reviewed?.plan;
   const [busy, setBusy] = useState(false);
   const [staleNote, setStaleNote] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     setChoices(initialChoicesForAccount(a, model));
-    setPlan(null);
+    setReviewed(null);
     setStaleNote('');
     setError('');
   }, [
@@ -796,7 +697,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
       }
       return next;
     });
-    setPlan(null);
+    setReviewed(null);
     setStaleNote('');
     setError('');
   };
@@ -807,7 +708,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     setStaleNote('');
     try {
       const res = (await run({ type: 'plan_sharing', targets: [{ accountId: a.id, choices }] }, false)) as SharingPlan[] | null;
-      setPlan(res?.[0] ?? null);
+      setReviewed(res?.[0] ? { choices, plan: res[0] } : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -816,26 +717,26 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
   };
 
   const apply = async () => {
-    if (!plan) return;
+    if (!reviewed) return;
     setBusy(true);
     setError('');
     setStaleNote('');
     try {
       const res = (await run(
-        { type: 'apply_sharing', plans: [{ target: { accountId: a.id, choices }, fingerprint: plan.fingerprint }] },
+        { type: 'apply_sharing', plans: [{ target: { accountId: a.id, choices: reviewed.choices }, fingerprint: reviewed.plan.fingerprint }] },
         false,
       )) as ApplySharingResult | null;
       if (!res) return;
       if (!res.ok) {
         if (res.stale && res.plans[0]) {
-          setPlan(res.plans[0]);
+          setReviewed({ ...reviewed, plan: res.plans[0] });
           setStaleNote(res.error ?? 'Files on disk changed since the preview. Review the updated list and apply again.');
         } else {
           setError(res.error ?? 'Could not apply sharing changes.');
         }
         return;
       }
-      setPlan(null);
+      setReviewed(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -843,143 +744,50 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     }
   };
 
+  // One step at a time: the choices, then what they would change, with Apply.
   return (
-    <div className="sg-inline">
-      <div className="sg-inline-head">
-        <strong>Sharing and isolation</strong>
-        <label className="sg-sep">
-          <input type="checkbox" checked={choices.separate} onChange={(e) => update({ separate: e.target.checked })} />
-          Keep separate
-        </label>
-      </div>
-
-      {sharing && sharing.unansweredCapabilities.length > 0 && (
-        <p className="acct-handover" role="status">
-          <span>
-            New sharing option available: {sharing.unansweredCapabilities.map((c) => CAPABILITY_LABEL[c]).join(', ')}. Off until you review it.
-          </span>
-        </p>
+    <>
+      {sharing && sharing.unansweredCapabilities.length > 0 && !plan && (
+        <MessageBar>
+          New: {sharing.unansweredCapabilities.map((c) => CAPABILITY_LABEL[c]).join(', ')}. It is off until you review it.
+        </MessageBar>
       )}
-
-      {isSecondary && (
-        <div className="sg-opts">
-          <label className="sg-chk">
-            <input
-              type="checkbox"
-              disabled={choices.separate}
-              checked={!choices.separate && choices.settings}
-              onChange={(e) => update({ settings: e.target.checked })}
-            />
-            <span>
-              Settings and rules
-              {sharing?.settings.linkedAlready && <span className="sg-badge">Linked already</span>}
-              <small className="note">
-                {a.provider === 'claude'
-                  ? `Links settings.json, hooks and CLAUDE.md to ${primaryLabel}.`
-                  : `Syncs allow rules and AGENTS.md, and links rules folders from ${primaryLabel}. Deny/ask rules, sandbox switches and hooks stay on.`}
-              </small>
-            </span>
-          </label>
-
-          <label className="sg-chk">
-            <input
-              type="checkbox"
-              disabled={choices.separate}
-              checked={!choices.separate && choices.tools}
-              onChange={(e) => update({ tools: e.target.checked })}
-            />
-            <span>
-              Skills, plugins and tools
-              {sharing?.tools.linkedAlready && <span className="sg-badge">Linked already</span>}
-              <small className="note">
-                {a.provider === 'claude'
-                  ? `Links skills, agents and plugins to ${primaryLabel}. MCP servers in .claude.json stay separate.`
-                  : `Writes mcp_config.json and links plugins, skills and workflows from ${primaryLabel}.`}
-              </small>
-            </span>
-          </label>
-
-          {a.provider === 'claude' && (
-            <label className="sg-chk">
-              <input
-                type="checkbox"
-                disabled={choices.separate}
-                checked={!choices.separate && choices.sessions}
-                onChange={(e) => update({ sessions: e.target.checked })}
-              />
-              <span>
-                Terminal Claude sessions seeing each other
-                {sharing?.sessions.linkedAlready && <span className="sg-badge">Linked already</span>}
-                <small className="note">Links sessions to ~/.claude/sessions (shares local sockets and keys).</small>
-              </span>
-            </label>
-          )}
-        </div>
-      )}
-
-      {!isLocal && (
-        <div className="sg-opts" style={{ marginTop: isSecondary ? 4 : 0 }}>
-          <label className="sg-chk">
-            <input
-              type="checkbox"
-              disabled={choices.separate}
-              checked={!choices.separate && choices.handover === true}
-              onChange={(e) => update({ handover: e.target.checked })}
-            />
-            <span>
-              Move chats at a limit
-              <small className="note">Continue a limited chat on another ticked account.</small>
-            </span>
-          </label>
-        </div>
-      )}
-
-      {a.provider === 'claude' && (
-        <div className="sg-opts" style={{ marginTop: 4 }}>
-          <OtherChatsOption
-            state={sharing?.otherChats}
-            isSecondary={isSecondary}
-            settingsOn={!choices.separate && choices.settings}
-            checked={choices.otherChats === true}
-            onChange={(on) => update({ otherChats: on })}
-            strong={false}
-          />
-        </div>
-      )}
-
-      {plan && (
-        <div style={{ marginTop: 8 }}>
+      {plan ? (
+        <>
+          <p className="note">Nothing has been written yet. Apply makes only these changes. A file that is in the way is set aside, and comes back when you turn the choice off again.</p>
           {staleNote && (
-            <p className="acct-warn" role="alert">
-              <span>{staleNote}</span>
-            </p>
+            <MessageBar tone="needs" role="alert">{staleNote}</MessageBar>
           )}
           <PlanReviewList plans={[plan]} />
-        </div>
+        </>
+      ) : (
+        <SharingLines of={{ provider: a.provider, isSecondary, sharing }} choices={choices} disabled={busy} onChange={update} />
       )}
 
       {error && (
-        <p className="err" role="alert" style={{ marginTop: 6 }}>
+        <p className="err" role="alert">
           {error}
         </p>
       )}
 
-      <div className="acct-acts" style={{ marginTop: 8 }}>
-        {plan ? (
-          <>
-            <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void apply()}>
-              {busy ? 'Applying…' : 'Apply changes'}
-            </button>
-            <button type="button" className="mini" disabled={busy} onClick={() => setPlan(null)}>
-              Cancel
-            </button>
-          </>
-        ) : (
-          <button type="button" className="mini" disabled={!dirty || busy || model.offline} onClick={() => void review()}>
-            {busy ? 'Checking…' : 'Review changes'}
-          </button>
-        )}
-      </div>
-    </div>
+      {plan ? (
+        <Actions>
+          <Button kind="filled" type="button" disabled={busy || model.offline} onClick={() => void apply()}>
+            {busy ? 'Applying…' : 'Apply changes'}
+          </Button>
+          <Button type="button" disabled={busy} onClick={() => setReviewed(null)}>
+            Back
+          </Button>
+        </Actions>
+      ) : (
+        dirty && (
+          <Actions>
+            <Button kind="filled" type="button" disabled={busy || model.offline} onClick={() => void review()}>
+              {busy ? 'Checking…' : 'Review changes'}
+            </Button>
+          </Actions>
+        )
+      )}
+    </>
   );
 }
