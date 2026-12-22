@@ -8,6 +8,7 @@ export interface Word {
   known: string; // what of it is known up to the first part that is not
   glob: boolean; // `text` is a pattern of file names
   raw: string;
+  adds?: boolean; // a file that output goes to behind what is there
 }
 
 export interface Command {
@@ -218,7 +219,7 @@ class Reader {
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
-        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(to);
+        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
         continue;
       }
       const c = this.src[this.i];

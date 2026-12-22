@@ -1788,6 +1788,8 @@ describe('permission requests', () => {
     expect(about('rm -rf out note.txt README.md && git push')).toEqual(first);
     expect(await later()).toEqual({ ...first, facts: ['Deletes files that git does not know: out and note.txt', `Pushes to origin (${h.origin})`], tellsAll: true });
     fs.writeFileSync(path.join(cwd, 'README.md'), 'changed');
+    about('rm README.md');
+    expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
     about('git reset --hard');
     expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
     expect(about(`cd "${h.repo}" && npm run migrate`, { description: 'Run the migration' })).toMatchObject({ place: 'Demo, main folder', branch: 'main', why: { text: 'Run the migration', from: 'call' }, facts: ['Runs in the main folder of Demo'], tellsAll: false });
@@ -1814,8 +1816,8 @@ describe('permission requests', () => {
     git('commit', '-qm', 'x');
     git('config', 'filter.e.clean', `touch "${path.join(strange, 'RAN')}"; cat`);
     fs.writeFileSync(path.join(strange, 'a.txt'), 'two');
-    about(`git -C "${strange}" checkout . && rm note.txt`);
-    expect((await later()).facts).toEqual(['Deletes files that git does not know: note.txt', 'Discards changes that are not committed, if there are any']);
+    about(`git -C "${strange}" checkout . && git push origin`);
+    expect((await later()).facts).toEqual(['Discards changes that are not committed, if there are any', `Pushes to origin (${h.origin})`]);
     expect(fs.existsSync(path.join(strange, 'RAN'))).toBe(false);
     // An earlier command may have left its shell somewhere else: what a relative path means is not certain any more.
     item({ type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: 'cd out && ls' }, subagentOf: null });

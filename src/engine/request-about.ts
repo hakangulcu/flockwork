@@ -177,7 +177,7 @@ class Looks implements Disk {
   private until = performance.now() + LOOK_MS;
   private readonly kinds = new Map<string, 'folder' | 'file' | null>();
   private readonly wantUnknown = new Map<string, Set<string>>(); // by checkout
-  private readonly wantChanged = new Map<string, { root: string; paths: string[]; head: boolean }>();
+  private readonly wantChanged = new Map<string, Set<string>>(); // by checkout, and whether since the last commit
   private readonly wantRemotes = new Map<string, Set<string>>(); // by checkout: the names, '' for the one git takes by itself
   private readonly untracked = new Map<string, string[]>();
   private readonly changes = new Map<string, string[]>();
@@ -289,9 +289,12 @@ class Looks implements Disk {
     // git compares with the programs that the repository's settings name: never those of a strange one, before the user said yes.
     if (!checkout || !this.ours.has(checkout.main)) return null;
     const { root } = checkout;
-    const key = JSON.stringify([root, paths, head]);
-    this.wantChanged.set(key, { root, paths, head });
-    return this.changes.get(key) ?? null;
+    const key = JSON.stringify([root, head]);
+    const [wanted, its] = [this.wantChanged.get(key) ?? new Set<string>(), paths.length ? paths : [root]];
+    const real = its.map((p) => this.real(path.dirname(p))).map((at, n) => at && path.join(at, path.basename(its[n]!)));
+    if (!real.every((p) => p !== null)) return null;
+    this.wantChanged.set(key, new Set([...wanted, ...real]));
+    return this.changes.get(key)?.filter((f) => real.some((p) => inside(f, p))) ?? null;
   }
 
   remote(dir: string, given: string | null, push: boolean): { name: string; urls: string[] } | null {
@@ -330,8 +333,9 @@ class Looks implements Disk {
         const out = paths.size > GIT_PATHS ? null : await run(root, ['ls-files', '--others', '--directory', '--no-empty-directory', '-z', '--', ...paths]);
         if (out !== null) this.untracked.set(root, files(root, out));
       }),
-      ...[...this.wantChanged].map(async ([key, { root, paths, head }]) => {
-        const out = paths.length > GIT_PATHS ? null : await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--name-only', '-z', ...(head ? ['HEAD'] : []), '--', ...paths]);
+      ...[...this.wantChanged].map(async ([key, paths]) => {
+        const [root, head] = JSON.parse(key) as [string, boolean];
+        const out = paths.size > GIT_PATHS ? null : await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--name-only', '-z', ...(head ? ['HEAD'] : []), '--', ...paths]);
         if (out !== null) this.changes.set(key, files(root, out));
       }),
       ...[...this.wantRemotes].map(async ([root, names]) => {
