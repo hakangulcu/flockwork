@@ -1,6 +1,6 @@
 // A CLI in a pseudo-terminal: what it drew, so that a window can show it at once, and the keys that go to it.
 
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, openSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Terminal } from '@xterm/xterm';
@@ -31,19 +31,23 @@ export function loadPty(): typeof import('node-pty') {
 }
 
 // On a Mac node-pty (1.1.0) opens a second pseudo-terminal at each start, and never closes it. The Mac has 511 for all
-// programs: without this no terminal could be opened any more after so many starts. That one got the lowest free number,
-// and is closed only if it is a pseudo-terminal and not the one of the CLI: all this happens at one go, so it is no other's.
+// programs: without this no terminal could be opened any more after so many starts. Only node-pty opens them here, so each
+// that is not the one of a running CLI is such a spare.
+const inUse = new Set<number>();
 function withoutSpare(start: () => IPty): IPty {
-  const spare = openSync('/dev/null', 'r');
-  closeSync(spare);
   const term = start();
   const { fd } = term as IPty & { fd: number };
-  const kind = (n: number) => fstatSync(n).rdev >>> 24; // the major number of the device
-  try {
-    if (spare !== fd && kind(spare) === kind(fd)) closeSync(spare);
-  } catch {
-    // Nothing is open there: a node-pty that closes it itself.
-  }
+  inUse.add(fd);
+  term.onExit(() => inUse.delete(fd));
+  const kind = (n: number) => {
+    try {
+      return fstatSync(n).rdev >>> 24; // the major number of the device
+    } catch {
+      return null; // nothing is open there
+    }
+  };
+  const pty = kind(fd);
+  for (let n = 3; n <= fd + 8; n++) if (!inUse.has(n) && kind(n) === pty) closeSync(n);
   return term;
 }
 
