@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 52;
+export const PROTOCOL_VERSION = 53;
 
 /* ---------- basics ---------- */
 
@@ -409,13 +409,44 @@ export interface ChatMoved {
   mode: 'fork' | 'brief';
 }
 
+// The few words of a chat that the engine keeps for a page. Not to be shown as they are: chatSays, taskSays, nameOf and isNew
+// in says.ts read them.
+export interface ChatWords {
+  seq: number; // the line of its transcript up to which they go
+  name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
+  asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
+  orderAt?: IsoTime; // its newest order, whoever gave it
+  orderBy?: 'user' | 'chat';
+  // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
+  // verdict: its whole answer was "No." or "Done.". word: it was one other word.
+  said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
+  shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
+  answeredAt?: IsoTime; // when it last wrote anything
+  userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
+  asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
+  // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
+  // a call of one. An empty id: lines were left out, so there may be more.
+  calls?: { id: Id; text?: string }[];
+  failed?: { text: string; at: IsoTime }; // the error after which nothing came
+}
+
+export interface TaskTime {
+  id: Id;
+  from: IsoTime;
+  to?: IsoTime; // missing: it is still in it
+  cwd?: string; // with "to": the folder that it worked in then
+}
+
 export interface Chat {
   id: Id;
   name: string;
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
-  leftTask?: { id: Id; at: IsoTime }; // it runs in the user's terminal and went on without this task when that was finished
+  // The tasks that it is or was in, oldest first: only what it did in that time is work for the task. Missing: it was in none,
+  // or came into taskId before the app kept this (protocol 44).
+  tasks?: TaskTime[];
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
@@ -478,6 +509,8 @@ export interface Chat {
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
+  lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
   // minus the ones the app refuses. Empty until the chat has run once.
@@ -618,7 +651,7 @@ export type TranscriptItem =
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
-  // ranOn: the account and model the chat was on when it ended. Missing: from before 43, or cut by the quit of the app.
+  // ranOn: the account and model the chat was on when it ended. Missing: from before 45, or cut by the quit of the app.
   | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string } }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
@@ -785,6 +818,7 @@ export interface TrailStep {
   lines?: { added: number; removed: number }; // of 'file'
   tokens?: { input: number; output: number }; // of its turns, when the CLI says
   fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  background?: true; // of a command: it went on when its call had its result, so 'done' only says that it was started
   guess?: true; // of 'started': the app is not sure who started it, or for which order; `notes` say which
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed

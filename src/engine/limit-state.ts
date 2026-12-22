@@ -43,7 +43,8 @@
 //
 // waits: it stands at its limit. Work may wait in it: a turn that was cut, or messages.
 //   the user writes    The brake is off. The rules let the chat move: choosing. Else it goes in, as a try, after the messages
-//                      that waited. Of a cut turn it says nothing.
+//                      that waited. Of a cut turn it says nothing. The same when they start it again ("Start it") and another
+//                      chat's message waits. A CLI that starts here for any other reason changes nothing: it stands at its limit.
 //   a chat writes      The rules let the chat move: choosing, and a cut turn goes on before it. Else it is refused.
 //   the user moves it  It is at no limit there and starts nothing: messages go in front of the next one, and a cut turn does
 //                      not go on. Did the app look for room for what waits just then, the user hears that it did not go on.

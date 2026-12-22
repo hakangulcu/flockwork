@@ -47,11 +47,11 @@ export class ClaudeAppAccounts {
     return its.length === 1 && accounts.some((a) => a.id === its[0]) ? its[0]! : null;
   }
 
-  // Did the Claude app write the last lines of it?
+  // Did the last answer in it come in the Claude app? A terminal that only opened it writes lines too.
   async wroteLast(file: string): Promise<boolean> {
     const handle = await fs.open(file, 'r');
     try {
-      return (await lastOf(handle, 0, (await handle.stat()).size, WRITER, (m) => (typeof m.entrypoint === 'string' ? m.entrypoint === 'claude-desktop' : undefined))) ?? false;
+      return (await lastOf(handle, 0, (await handle.stat()).size, WRITER, (m) => (m.type === 'assistant' && typeof m.entrypoint === 'string' ? m.entrypoint === 'claude-desktop' : undefined))) ?? false;
     } finally {
       await handle.close();
     }

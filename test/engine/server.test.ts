@@ -103,7 +103,7 @@ describe('the window connection', () => {
     const told = h.events.length;
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'the job' });
     const ends = (events: EngineEvent[]) => events.some((e) => e.type === 'notify');
-    await h.waitFor(() => ends(h.events.slice(told)) && windows.every((w) => ends(w.got)), 'the end of the turn');
+    await h.waitFor(() => ends(h.events.slice(told)) && windows.every((w) => ends(w.got) && w.got.length > h.events.length - told), 'the end of the turn');
     // The engine's own are not copied: a later step can have changed them.
     const kept = (events: EngineEvent[]) => events.map((e) => (e.type === 'transcript' ? JSON.stringify(e) : e.type));
     const all = kept(h.events.slice(told));
@@ -117,6 +117,8 @@ describe('the window connection', () => {
     const { db } = h.engine['store'];
     const stored = () => Number((db.prepare("SELECT sum(length(item)) AS n FROM transcript WHERE json_extract(item, '$.type') = 'tool_result'").get() as { n: number }).n);
     await h.waitFor(() => stored() < 3_000, 'the very long one to be packed');
+    const older = db.prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE json_extract(item, '$.callId') = 't2' AND json_extract(item, '$.type') = 'tool_result'").get() as { text: string };
+    expect(older.text.slice(-60)).toMatch(/… \(the rest needs a newer version of the app\)$/);
     const { id: chatId } = h.chat('A');
     const { dataDir } = h;
     await h.close(true);

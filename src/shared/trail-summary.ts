@@ -1,7 +1,7 @@
 // The summary of a trail: checks, changes, problems and decisions, counted from the stored lines while trail.ts walks through
 // them, also where the tree has no room for their steps. One decides on a merge with it, so "passed" and "settled" are said
 // only where that is certain. Everything else says what the app does not know.
-import type { FileDiff, Id, IsoTime, TrailKind, TrailState, TrailStep, TrailSummary, TranscriptEvent } from './protocol.js';
+import type { FileDiff, Id, IsoTime, TaskTime, TrailKind, TrailState, TrailStep, TrailSummary, TranscriptEvent } from './protocol.js';
 import { HOOKED, endsOf, failLine, readCommand, wentOn, type End, type Reading, type Step } from './checks.js';
 import { toolArgs } from './describe.js';
 import type { TrailSource } from './trail.js';
@@ -63,6 +63,9 @@ export const linesOf = (diffs: readonly FileDiff[]): { added: number; removed: n
   return lines;
 };
 
+// A CLI can write times in whole seconds.
+export const isDuring = (t: TaskTime, ms: number): boolean => ms >= Math.floor(Date.parse(t.from) / 1000) * 1000 && (!t.to || ms <= Date.parse(t.to));
+
 function go(from: string | null, ...to: string[]): string | null {
   let at = from;
   for (const t of to) {
@@ -81,6 +84,8 @@ const SHELL_AT = /(?:cwd was reset to|cwd remains) (\/[^\n;]*)/;
 export class Facts {
   work: string[] = []; // where the code of this work is; empty: not known, and then nothing is left out
   partial = false; // something that belongs to it was not read
+  times: ReadonlyMap<Id, readonly TaskTime[]> = new Map(); // of the chats of a task: when they were in it
+  readonly homes = new Map<Id, string | null>(); // where a chat worked then, when that is not where it works now; null: not known
   private readonly ran: Ran[] = [];
   private readonly tries: Tried[] = [];
   private readonly edits: { path: string; ms: number; added: number; removed: number; step: string }[] = [];
@@ -101,7 +106,7 @@ export class Facts {
     const reading = readCommand(c.text, isCut(c.text));
     const ends = c.end ? (c.end.behind ? reading.steps.map((): End => 'unknown') : endsOf(reading, c.end.ok, c.end.text)) : reading.steps.map((): End => 'unknown');
     const r: Ran = { ...c, ms: Date.parse(c.at), reading, ends, bad: !!c.end && (!c.end.ok || ends.includes('failed')) };
-    this.ran.push(r);
+    if (this.counts(c.chatId, r.ms)) this.ran.push(r);
     return r;
   }
   turn(chatId: Id, seq: number): void {
@@ -109,13 +114,13 @@ export class Facts {
     list ? list.push(seq) : this.turns.set(chatId, [seq]);
   }
   try(t: Tried): void {
-    this.tries.push(t);
+    if (this.counts(t.chatId, t.ms)) this.tries.push(t);
   }
-  edit(path: string, ms: number, diffs: readonly FileDiff[], step: string): void {
-    this.edits.push({ path, ms, ...linesOf(diffs), step });
+  edit(chatId: Id, path: string, ms: number, diffs: readonly FileDiff[], step: string): void {
+    if (this.counts(chatId, ms)) this.edits.push({ path, ms, ...linesOf(diffs), step });
   }
   decide(d: TrailSummary['decisions'][number]): void {
-    this.decided.push(d);
+    if (this.counts(d.chatId, Date.parse(d.at))) this.decided.push(d);
   }
   // A tool of its CLI took the chat, or this agent of it, to another worktree.
   moves(chatId: Id, agent: string | null, seq: number): void {
@@ -136,11 +141,20 @@ export class Facts {
     this.alias.set(step, as);
   }
 
+  // Is what this chat did then work for the task that the trail is of?
+  counts(chatId: Id, ms: number): boolean {
+    return this.times.get(chatId)?.some((t) => isDuring(t, ms)) ?? true;
+  }
+
   /* ---------- where a command ran ---------- */
 
   private home(chatId: Id): string | null {
-    const cwd = this.src.chat(chatId)?.cwd;
-    return cwd ? plainPath(cwd) : null;
+    const then = this.homes.get(chatId);
+    if (then !== undefined) return then && plainPath(then);
+    const now = this.src.chat(chatId)?.cwd ?? '';
+    // In a task that it came into twice it can have worked in two folders.
+    const all = new Set((this.times.get(chatId) ?? [{ cwd: now }]).map((t) => plainPath(t.cwd ?? now)));
+    return (all.size === 1 && [...all][0]) || null;
   }
 
   // The shell of a chat goes on where the command before left it, as long as its turn lasts. An agent begins each time anew.

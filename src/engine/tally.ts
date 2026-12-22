@@ -3,14 +3,15 @@
 // the engine's own events. Nothing here reads a transcript.
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { setImmediate as breath } from 'node:timers/promises';
-import type { StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { usedAccount, type Chat, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
 import type { Store } from './store.js';
-import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Cell, type Mark, type UseRow } from './use.js';
+import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Mark, type UseRow } from './use.js';
 import { git } from './worktrees.js';
 
 const SEND_MS = 3_000;
@@ -18,6 +19,11 @@ const TICK_MS = 60_000;
 const AGENTS_MS = 15_000; // between two looks at the files of the agents
 const AGENTS_FOR_MS = 30 * 60_000; // for so long after the last sign of a chat or its agents
 const ASK_GIT_MS = 5 * 60_000; // whether a task that looks stalled changed a file after all
+const FEW = 500; // rows that are read or written at once; of more, each piece takes about WORK_MS, with a pause behind it
+const WORK_MS = 8;
+const PRUNE_MS = 86_400_000;
+const LATE = 'useLate '; // the settings with rows of a long past that are not written yet
+const CUT = 'useCut'; // the chats that the end of the app cut in a turn whose replies are known
 const MAX_FILES = 500; // of one worktree that are looked at
 
 export interface TallyDeps {
@@ -43,11 +49,12 @@ interface Source {
 }
 
 type Row = Record<string, unknown>;
-type Line = Omit<UseRow, 'chatId' | 'accountId'>;
+type Line = Omit<UseRow, 'chatId' | 'taskId' | 'accountId'>;
 const orNull = (v: unknown): number | null => (v === null ? null : Number(v));
 const rowOf = (r: Row): UseRow => ({
   id: String(r.id),
   chatId: String(r.chat_id),
+  taskId: r.task_id === null ? null : String(r.task_id),
   accountId: String(r.account_id),
   at: Number(r.at),
   input: orNull(r.input),
@@ -58,18 +65,9 @@ const rowOf = (r: Row): UseRow => ({
   agent: r.agent === null ? null : String(r.agent),
 });
 
-// What was kept, by the slots of use.ts. A reply that a turn has claimed says nothing of its own.
-function* cellsOf({ db }: Store): Generator<{ chatId: Id; accountId: Id; slot: number; used: Partial<Cell> }> {
-  const of = (r: Row) => ({ chatId: String(r.chat_id), accountId: String(r.account_id), slot: Number(r.slot) });
-  const none = 'input IS NULL AND output IS NULL';
-  const used = db.prepare(`SELECT chat_id, account_id, at / ${SLOT_MS} AS slot, sum(input) AS input, sum(output) AS output, sum(cached) AS cached, total(cost) AS cost,
-    max(NOT (${none})) AS told, max(${none}) AS gaps, max(cost IS NULL AND NOT (${none})) AS unpriced, group_concat(DISTINCT agent) AS agents
-    FROM used WHERE NOT (fixed = 1 AND input IS 0 AND output IS 0) GROUP BY 1, 2, 3`);
-  for (const r of used.iterate() as Iterable<Row>) {
-    yield { ...of(r), used: { told: !!r.told, input: Number(r.input ?? 0), output: Number(r.output ?? 0), cached: orNull(r.cached), cost: Number(r.cost), gaps: !!r.gaps, unpriced: !!r.unpriced, agents: r.agents ? new Set(String(r.agents).split(',')) : null } };
-  }
-  for (const r of db.prepare('SELECT * FROM worked').iterate() as Iterable<Row>) yield { ...of(r), used: { ms: Number(r.ms) } };
-}
+const rowOfUsed = (u: Used): Line => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false });
+// Something was used, and nobody says how much.
+const gap = (id: string, at: number): Line => ({ id, at, input: null, output: null, cached: null, cost: null, fixed: true });
 
 export class Tally {
   private readonly use: UseBook;
@@ -84,6 +82,11 @@ export class Tally {
   private readonly sources = new Map<string, Source>();
   private readonly looker: NodeJS.Timeout;
   private looking = false;
+  private readonly places = new Map<Id, { taskId: Id | null; since: number }[]>(); // the tasks of each chat, the last one last
+  private readonly live = new Map<Id, { accountId: Id | null; whole: boolean; by: Map<string, Used> }>(); // the replies of the turns that run. whole: with all of their output, which a CLI without a screen tells only at the end
+  private loaded = false;
+  private pruning = false;
+  private readonly late: { key: string; rows: UseRow[] }[] = [];
   private readonly began: number; // counting: what the app's own chats used before is not known, so neither is their agents' part told
   private readonly readTo: StatementSync;
   private readonly keepRead: StatementSync;
@@ -91,13 +94,10 @@ export class Tally {
   constructor(private readonly deps: TallyDeps) {
     const { db } = deps.store;
     const now = deps.now();
-    db.prepare('DELETE FROM used WHERE at < ?').run(now - KEPT_MS);
-    db.prepare('DELETE FROM agent_files WHERE at < ?').run(now - KEPT_MS);
-    db.prepare('DELETE FROM worked WHERE slot < ?').run(Math.floor((now - KEPT_MS) / SLOT_MS));
     const get = db.prepare('SELECT * FROM used WHERE id = ?');
-    const put = db.prepare('INSERT OR REPLACE INTO used (id, chat_id, account_id, at, input, output, cached, cost, fixed, agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const put = db.prepare('INSERT OR REPLACE INTO used (id, chat_id, account_id, at, input, output, cached, cost, fixed, agent, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const mark = db.prepare('INSERT OR REPLACE INTO limit_marks (account_id, period, data) VALUES (?, ?, ?)');
-    const work = db.prepare('INSERT INTO worked (chat_id, account_id, slot, ms) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET ms = ms + excluded.ms');
+    const work = db.prepare('INSERT INTO worked (chat_id, task_id, account_id, slot, ms) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET ms = ms + excluded.ms');
     this.keepLast = db.prepare('INSERT OR REPLACE INTO task_progress (task_id, data) VALUES (?, ?)');
     this.use = new UseBook(
       {
@@ -105,21 +105,23 @@ export class Tally {
           const r = get.get(id);
           return r && rowOf(r);
         },
-        put: (r) => void put.run(r.id, r.chatId, r.accountId, r.at, r.input, r.output, r.cached, r.cost, r.fixed ? 1 : 0, r.agent ?? null),
+        put: (r) => void put.run(r.id, r.chatId, r.accountId, r.at, r.input, r.output, r.cached, r.cost, r.fixed ? 1 : 0, r.agent ?? null, r.taskId),
         mark: (m) => void mark.run(m.accountId, m.window, JSON.stringify(m)),
-        work: (chatId, accountId, slot, ms) => void work.run(chatId, accountId, slot, ms),
+        work: (of, accountId, slot, ms) => void work.run(of.chatId, of.taskId ?? '', accountId, slot, ms),
       },
       now,
     );
-    const marks = (db.prepare('SELECT data FROM limit_marks').all() as Row[]).map((r) => JSON.parse(String(r.data)) as Mark);
-    this.use.load(cellsOf(deps.store), marks);
+    for (const r of db.prepare('SELECT data FROM limit_marks').all() as Row[]) this.use.loadMark(JSON.parse(String(r.data)) as Mark);
+    this.load();
+    for (const r of db.prepare(`SELECT key, value FROM settings WHERE key LIKE '${LATE}%'`).all() as Row[]) this.writeLate(String(r.key), JSON.parse(String(r.value)) as UseRow[]);
     const kept = (db.prepare('SELECT task_id, data FROM task_progress').all() as Row[]).map((r) => [String(r.task_id), JSON.parse(String(r.data)) as Kept] as const);
-    this.progress = new Progress((id) => deps.chat(id), kept.filter(([id]) => deps.tasks.has(id)) as [Id, Kept][]);
+    this.progress = new Progress((id) => deps.chat(id), kept.filter(([id]) => deps.tasks.has(id)) as [Id, Kept][], (taskId, chatId, since) => void this.askHead(taskId, chatId, since));
     this.readTo = db.prepare('SELECT read_to FROM agent_files WHERE file = ?');
     this.keepRead = db.prepare('INSERT OR REPLACE INTO agent_files (file, read_to, at) VALUES (?, ?, ?)');
     this.began = Number(deps.store.setting('useSince') ?? now);
     if (this.began === now) deps.store.putSetting('useSince', String(now));
     // What agents outside wrote while the app was closed.
+    for (const c of deps.chats()) this.placesOf(c);
     for (const c of deps.chats()) if (Date.parse(c.lastTurnAt ?? c.createdAt) > now - KEPT_MS) this.watch(c, now + 2 * AGENTS_MS);
     this.looker = setInterval(() => void this.look(), AGENTS_MS);
     this.looker.unref();
@@ -129,12 +131,12 @@ export class Tally {
 
   /* ---------- what the CLIs report ---------- */
 
-  // The end of a turn that the app ran. spoke: a model worked in it, so a CLI that reports what it uses would say so.
-  turn(chat: Chat, u: TurnUsage, spoke: boolean): void {
-    const none = u.inputTokens === null && u.outputTokens === null;
-    if (none && !spoke) return;
+  // The end of a turn that the app ran. how: a command that the CLI ran without a model uses nothing.
+  turn(chat: Chat, u: TurnUsage, how: 'model' | 'command' | 'limit'): void {
+    if (u.inputTokens === null && u.outputTokens === null) return how === 'command' ? void this.live.delete(chat.id) : this.cut(chat, how === 'limit');
+    this.live.delete(chat.id);
     const at = this.deps.now();
-    const of = { chatId: chat.id, accountId: bookedOn(usedAccount(chat)), at };
+    const of = { chatId: chat.id, taskId: this.taskAt(chat, at), accountId: bookedOn(usedAccount(chat)), at };
     this.deps.store.atomic(() => {
       this.use.add({ ...of, id: `turn ${chat.id} ${at}`, input: u.inputTokens, output: u.outputTokens, cached: u.cacheReadTokens, cost: u.costUsd, fixed: true }, at);
       this.use.claim(u.replies ?? [], of);
@@ -142,33 +144,173 @@ export class Tally {
     this.soon();
   }
 
-  // By the agents of a Gemini chat, in the app or outside.
-  used(chat: Chat, by: readonly Used[]): void {
-    this.add(chat, usedAccount(chat), by.map((u) => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false })));
+  // A turn that ended without a number: it was stopped, or its CLI ended, or does not report. The replies that the CLI told
+  // of count; without one the sum has a gap. At a limit a Claude chat without a reply was refused at once, and used nothing.
+  cut(chat: Chat, limit = false): void {
+    if (this.closed) return;
+    const told = this.live.get(chat.id);
+    this.live.delete(chat.id);
+    if (told) this.add(chat, told.accountId, [...told.by.values()].map(rowOfUsed));
+    if (told ? told.whole : limit && this.deps.provider(chat.accountId) !== 'gemini') return;
+    const at = this.deps.now();
+    this.add(chat, usedAccount(chat), [gap(`turn ${chat.id} ${at}`, at)]);
   }
 
-  // Read from the file of such a chat. accountId: whose limits it used; null: nobody knows.
-  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], accountId: Id | null = usedAccount(chat)): void {
+  // A chat whose turn was cut by the end of the app, or of its engine.
+  cutByEnd(chats: readonly Chat[]): void {
+    const { store } = this.deps;
+    const known = JSON.parse(store.setting(CUT) ?? '[]') as Id[];
+    for (const c of chats) if (!known.includes(c.id)) this.cut(c);
+    store.putSetting(CUT, '[]');
+  }
+
+  // Told while they work: by a chat, whose turn's end says it all again, or by the agents of a Gemini chat, in the app or outside.
+  used(chat: Chat, by: readonly Used[]): void {
+    for (const u of by) {
+      if (u.agent) continue;
+      const live = this.live.get(chat.id) ?? { accountId: usedAccount(chat), whole: chat.runs === 'screen', by: new Map<string, Used>() };
+      this.live.set(chat.id, live);
+      live.by.set(u.id, { ...u, at: live.by.get(u.id)?.at ?? u.at });
+    }
+    this.add(chat, usedAccount(chat), by.filter((u) => u.agent).map(rowOfUsed));
+  }
+
+  // Read from the file of such a chat. leftOut: there was more in front of it. accountId: whose limits it used; null: nobody knows.
+  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], leftOut = false, accountId: Id | null = usedAccount(chat)): void {
+    if (entries.length) this.watch(chat, this.deps.now() + 2 * AGENTS_MS); // its agents have files of their own, and it may never work again
     const rows = new Map<string, Line>();
     for (const [i, { at: when, item, key, use }] of entries.entries()) {
       const at = Date.parse(when);
       if (use) rows.set(use.id, { ...use, at, cost: null, fixed: false });
       else if (item.type === 'assistant_text') {
         const id = `line ${chat.sessionId} ${key ?? i} ${when}`;
-        rows.set(id, { id, at, input: null, output: null, cached: null, cost: null, fixed: true });
+        rows.set(id, gap(id, at));
       }
     }
+    const first = Date.parse(entries[0]?.at ?? '');
+    if (leftOut && first) rows.set('', gap(`left out ${chat.sessionId} ${first}`, first));
     this.add(chat, accountId, [...rows.values()]);
   }
 
   private add(chat: Chat, accountId: Id | null, rows: readonly Line[]): void {
     if (!rows.length) return;
+    const all = rows.map((r) => ({ ...r, chatId: chat.id, taskId: this.taskAt(chat, r.at), accountId: bookedOn(accountId) }));
+    if (all.length <= FEW) return this.write(all);
+    const key = `${LATE}${randomUUID()}`;
+    this.deps.store.putSetting(key, JSON.stringify(all)); // the caller goes on as if they were written
+    this.writeLate(key, all);
+  }
+
+  private write(rows: readonly UseRow[]): void {
     const now = this.deps.now();
     let news = false;
     this.deps.store.atomic(() => {
-      for (const r of rows) news = this.use.add({ ...r, chatId: chat.id, accountId: bookedOn(accountId) }, now) || news;
+      for (const r of rows) news = this.use.add(r, now) || news;
     });
     if (news) this.soon();
+  }
+
+  // The past of a chat can be ten thousand replies. What is written twice after a kill counts once, by its id.
+  private writeLate(key: string, rows: UseRow[]): void {
+    this.late.push({ key, rows });
+    if (this.late.length === 1) void this.writesLate();
+  }
+
+  private async writesLate(): Promise<void> {
+    for (let n = 0; this.late.length; ) {
+      await breath();
+      if (this.closed) return;
+      const { key, rows } = this.late[0]!;
+      for (const since = performance.now(); n < rows.length && performance.now() - since < WORK_MS; n += 50) this.write(rows.slice(n, n + 50));
+      if (n < rows.length) continue;
+      this.deps.store.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+      this.late.shift();
+      n = 0;
+    }
+  }
+
+  /* ---------- what was kept ---------- */
+
+  // Until all of it is here no sum is told: it would be too small.
+  private load(): void {
+    const db = this.deps.store.asItIs();
+    const oldest = this.deps.now() - KEPT_MS;
+    this.inPieces(db, this.kept(db, oldest), () => {
+      this.loaded = true;
+      this.soon();
+      void this.prune();
+    });
+  }
+
+  private *kept(db: DatabaseSync, oldest: number): Generator<void> {
+    for (const r of db.prepare('SELECT * FROM worked WHERE slot >= ?').iterate(Math.floor(oldest / SLOT_MS)) as Iterable<Row>)
+      yield this.use.loadWork({ chatId: String(r.chat_id), taskId: String(r.task_id) || null }, String(r.account_id), Number(r.slot), Number(r.ms));
+    for (const r of db.prepare('SELECT * FROM used').iterate() as Iterable<Row>) yield Number(r.at) < oldest ? undefined : this.use.load(rowOf(r));
+  }
+
+  // The first few at once: mostly that is all.
+  private inPieces(db: DatabaseSync, work: Iterator<void>, done: () => void): void {
+    const go = (more: (n: number) => boolean): void => {
+      for (let n = 0; !this.closed; n++) {
+        if (work.next().done) break;
+        if (!more(n)) return void setImmediate(piece);
+      }
+      db.close();
+      if (!this.closed) done();
+    };
+    const piece = () => {
+      const since = performance.now();
+      go((n) => n % 20 !== 19 || performance.now() - since < WORK_MS);
+    };
+    go((n) => n < FEW);
+  }
+
+  // Once a day, what is too old.
+  private async prune(): Promise<void> {
+    const { store } = this.deps;
+    const now = this.deps.now();
+    if (!this.loaded || this.pruning || now - Number(store.setting('usePruned') ?? 0) < PRUNE_MS) return;
+    this.pruning = true;
+    const [some, files, worked] = [
+      store.db.prepare('DELETE FROM used WHERE id = ?'),
+      store.db.prepare('DELETE FROM agent_files WHERE at < ?'),
+      store.db.prepare('DELETE FROM worked WHERE slot < ?'),
+    ];
+    files.run(now - KEPT_MS);
+    worked.run(Math.floor((now - KEPT_MS) / SLOT_MS));
+    const old: string[] = [];
+    const db = store.asItIs();
+    const look = function* (): Generator<void> {
+      for (const r of db.prepare('SELECT id, at FROM used').iterate() as Iterable<Row>) yield void (Number(r.at) < now - KEPT_MS && old.push(String(r.id)));
+    };
+    await new Promise<void>((resolve) => this.inPieces(db, look(), resolve));
+    for (let n = 0; n < old.length; n += 100) {
+      if (this.closed) return;
+      store.atomic(() => old.slice(n, n + 100).forEach((id) => some.run(id)));
+      await breath();
+    }
+    if (!this.closed) store.putSetting('usePruned', String(now));
+    this.pruning = false;
+  }
+
+  /* ---------- the task that it was for ---------- */
+
+  // What a chat did before it came into a task is not of that task, and what it did in it stays there. One that the app found
+  // at work in a task counts from the beginning of the task.
+  private taskAt(chat: Chat, at: number): Id | null {
+    return this.placesOf(chat).findLast((p) => p.since <= at)?.taskId ?? null;
+  }
+
+  private placesOf(chat: Chat): { taskId: Id | null; since: number }[] {
+    const places = this.places.get(chat.id);
+    if (!places) {
+      const since = Date.parse((chat.found && this.deps.tasks.get(chat.taskId ?? '')?.createdAt) || chat.createdAt);
+      const first = [{ taskId: chat.taskId, since: since || 0 }];
+      this.places.set(chat.id, first);
+      return first;
+    }
+    if (places.at(-1)!.taskId !== chat.taskId) places.push({ taskId: chat.taskId, since: this.deps.now() });
+    return places;
   }
 
   /* ---------- the agents of Claude chats ---------- */
@@ -221,10 +363,11 @@ export class Tally {
     if (this.closed || e.type === 'use') return;
     const now = this.deps.now();
     if (e.type === 'chat') {
-      const { id, state, removedAt, leftAt } = e.chat;
+      const { id, taskId, state, removedAt, leftAt } = e.chat;
+      this.placesOf(e.chat);
       if (removedAt || leftAt) this.progress.forget(id);
       if (state === 'working') this.watch(e.chat, now + AGENTS_FOR_MS);
-      if (this.use.sees(id, bookedOn(usedAccount(e.chat)), state === 'working' && !removedAt && !leftAt, now)) this.soon();
+      if (this.use.sees({ chatId: id, taskId }, bookedOn(usedAccount(e.chat)), state === 'working' && !removedAt && !leftAt, now)) this.soon();
     } else if (e.type === 'limits') {
       this.use.limits(e.limits, now);
       this.soon();
@@ -242,6 +385,7 @@ export class Tally {
   private tick(): void {
     const now = this.deps.now();
     this.deps.store.atomic(() => this.use.tick(now));
+    void this.prune();
     const working = new Map<Id, Chat[]>();
     for (const c of this.deps.chats()) if (c.taskId && c.state === 'working') working.set(c.taskId, [...(working.get(c.taskId) ?? []), c]);
     for (const taskId of new Set([...working.keys(), ...this.progress.known()])) {
@@ -279,11 +423,18 @@ export class Tally {
     }
   }
 
+  // A commit can be a quiet one: the head of the repository is newer than the command that may have made it.
+  private async askHead(taskId: Id, chatId: Id, since: number): Promise<void> {
+    const cwd = this.deps.chat(chatId)?.cwd;
+    const head = cwd ? await headOf(cwd).catch(() => null) : null;
+    if (!this.closed && head && head.at >= Math.floor(since / 1000) * 1000 && this.progress.made(taskId, head.at, head.kind, head.text)) this.moved(taskId);
+  }
+
   /* ---------- to the window ---------- */
 
-  state(): { use: UseState; progress: TaskProgress[] } {
+  state(): { use?: UseState; progress: TaskProgress[] } {
     return {
-      use: this.use.state(this.deps.now(), (id) => this.deps.chat(id)?.taskId ?? null),
+      ...(this.loaded ? { use: this.use.state(this.deps.now()) } : {}),
       progress: [...this.progress.known()].flatMap((id) => {
         const last = this.progress.last(id);
         const stall = this.stalls.get(id) ?? null;
@@ -300,7 +451,7 @@ export class Tally {
 
   private send(): void {
     this.sender = null;
-    const { use, progress } = this.state();
+    const { use = { chats: [], tasks: [], accounts: [] }, progress } = this.state();
     const fresh = <T>(kind: string, list: readonly T[], id: (x: T) => Id): T[] =>
       list.filter((x) => {
         const [key, text] = [`${kind} ${id(x)}`, JSON.stringify(x)];
@@ -327,7 +478,18 @@ export class Tally {
 
   shutdown(): void {
     if (this.closed) return;
-    this.deps.store.atomic(() => this.use.tick(this.deps.now()));
+    const { store } = this.deps;
+    store.atomic(() => {
+      this.use.tick(this.deps.now());
+      const cut: Id[] = [];
+      for (const [id, told] of this.live) {
+        const chat = this.deps.chat(id);
+        if (!chat) continue;
+        this.write([...told.by.values()].map(rowOfUsed).map((r) => ({ ...r, chatId: id, taskId: this.taskAt(chat, r.at), accountId: bookedOn(told.accountId) })));
+        if (told.whole) cut.push(id);
+      }
+      store.putSetting(CUT, JSON.stringify(cut));
+    });
     this.keep(this.state().progress);
     this.closed = true;
     clearInterval(this.ticker);
@@ -336,16 +498,20 @@ export class Tally {
   }
 }
 
+async function headOf(folder: string): Promise<Kept | null> {
+  const log = await git(folder, ['log', '-1', '--no-show-signature', '--format=%ct %s']);
+  const [, seconds, subject = ''] = /^(\d+) ?(.*)/.exec(log.out) ?? [];
+  return log.ok && seconds ? { at: Number(seconds) * 1000, kind: 'commit', text: subject } : null;
+}
+
 // The newest change in a folder's repository: its last commit, or a file that is not committed. Null: there is none.
 export async function lastChange(folder: string): Promise<Kept | null> {
-  const [log, status] = await Promise.all([
-    git(folder, ['log', '-1', '--no-show-signature', '--format=%ct %s']),
+  const [head, status] = await Promise.all([
+    headOf(folder),
     git(folder, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']),
   ]);
   if (!status.ok) throw new Error('git does not say');
-  let last: Kept | null = null;
-  const [, seconds, subject = ''] = /^(\d+) ?(.*)/.exec(log.out) ?? [];
-  if (log.ok && seconds) last = { at: Number(seconds) * 1000, kind: 'commit', text: subject };
+  let last = head;
   const top = (await git(folder, ['rev-parse', '--show-toplevel'])).out;
   const files = status.raw.split('\0').filter(Boolean).slice(0, MAX_FILES).map((l) => l.slice(3));
   const times = await Promise.all(

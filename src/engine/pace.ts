@@ -3,6 +3,7 @@
 import { span } from '../shared/describe.js';
 import { claudeModelKey, modelLimitLabel } from '../shared/models.js';
 import type { Account, AccountLimits, Chat, Id, LimitPace, LimitWindow } from '../shared/protocol.js';
+import { isMap, isNumber, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 
 const MIN = 60_000;
@@ -101,6 +102,8 @@ export const paceLine = (l: AccountLimits | undefined, now: number): string =>
     .join('; ');
 
 const KEPT = 'limitPace';
+const isReading = (v: unknown): v is Reading => isMap(v) && isNumber(v.at) && isNumber(v.used);
+const isTrack = (v: unknown): v is Track => isMap(v) && isNumber(v.resetsAt) && Array.isArray(v.seen) && v.seen.length > 0 && v.seen.every(isReading) && (v.lowerSince === null || isNumber(v.lowerSince));
 const trackKey = (window: LimitPace['window'], model: string | null): string => (model ? `model:${model}` : window);
 
 // The tracks of all accounts, kept over restarts: a week is not known anew within minutes.
@@ -108,7 +111,8 @@ export class Paces {
   private readonly all: Record<Id, Record<string, Track>>;
 
   constructor(private readonly store: Pick<Store, 'setting' | 'putSetting'>) {
-    this.all = JSON.parse(store.setting(KEPT) ?? '{}') as typeof this.all;
+    const all = Object.entries(mapOf(saved(store, KEPT), isMap));
+    this.all = Object.fromEntries(all.map(([id, tracks]) => [id, mapOf(tracks, isTrack)]));
   }
 
   // limits: with the new reading in it. models: those that it names itself; what limits has of the others is older.
@@ -160,8 +164,9 @@ export class Paces {
 const NEAR = 180 * MIN; // a chat at work now is hardly still at it later than that
 
 // A notification for a limit that will cut chats at work now. stops: this chat would stop there, as no rule takes it to another
-// account. others: there is another account to go to. The rest hear of it in the window only.
-export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Chat>, now: number, others: boolean, stops: (chat: Chat, model: string | null) => boolean): { p: LimitPace; chat: Chat; title: string; body: string }[] {
+// account. elsewhere: whether new work like its own has room on another account, and whether the user can move it to one. The
+// rest hear of it in the window only.
+export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Chat>, now: number, stops: (chat: Chat, model: string | null) => boolean, elsewhere: (chat: Chat, model: string | null) => { opens: boolean; moves: boolean }): { p: LimitPace; chat: Chat; title: string; body: string }[] {
   return paceNow(l, now).flatMap((p) => {
     if (Date.parse(p.fullAt) - now > NEAR) return [];
     const cut = [...chats].filter(
@@ -171,7 +176,9 @@ export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Cha
     const what = p.model ? `${modelLimitLabel(p.model)} on ${account.name}` : account.name;
     const at = new Date(p.fullAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const who = cut.length > 1 ? `${cut[0]!.name} and ${cut.length - 1} more work` : `${cut[0]!.name} works`;
+    const can = cut.map((c) => elsewhere(c, p.model));
+    const advice = !can.some((c) => c.opens) ? '' : ` Start new chats on another account${can.some((c) => c.moves) ? ', or move one between two turns' : ''}.`;
     const early = span(Date.parse(p.resetsAt) - Date.parse(p.fullAt));
-    return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${others ? ' Start new chats on another account, or move one between two turns.' : ''}` }];
+    return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${advice}` }];
   });
 }

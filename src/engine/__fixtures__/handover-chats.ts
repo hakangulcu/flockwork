@@ -5,7 +5,7 @@ import type { HandoverBriefInput } from '../handover.js';
 
 const START = Date.parse('2026-12-20T08:00:00Z');
 
-class Script {
+export class Script {
   readonly events: TranscriptEvent[] = [];
   private calls = 0;
 

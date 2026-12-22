@@ -237,6 +237,22 @@ it('an idle CLI is ended after a while, but not one that would lose something, a
   stays('a prompt is planned');
 });
 
+it('an idle CLI stays while its shell is in another folder, or Remote Control is on: a new one would know of neither', async () => {
+  let clock = Date.now();
+  await begin(['A', 'B', 'C'], {}, { now: () => clock });
+  h.claude.onSessionFile = createClaudeAdapter({ command: 'false' }).sessionFile;
+  await Promise.all([send('CD sub', 'A'), send('one', 'B'), send('one', 'C')]);
+  await answered('done: CD sub', 'A');
+  await Promise.all([answered('done: one', 'B'), answered('done: one', 'C')]);
+  await keys('/remote-control\r', 'B');
+  await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
+  const look = () => (h.engine as unknown as { checkQuiet(): void }).checkQuiet();
+  look();
+  clock += SLEEP_AFTER_MS;
+  for (let i = 0; i < 3; i++) look();
+  expect(['A', 'B', 'C'].map((chat) => h.chat(chat).runs)).toEqual(['screen', 'screen', null]);
+});
+
 it('a CLI that cannot start says why, without what only a terminal understands', async () => {
   await begin(['A'], { fails: true });
   await h.waitFor(() => h.chat('A').state === 'crashed', 'the end');
@@ -736,7 +752,7 @@ it('"No screen" in Setup starts the next chats without one', async () => {
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true, local: false });
+  expect(h.engine.snapshot().ownScreen).toMatchObject({ claude: false, gemini: true, local: false });
 });
 
 it('a permission that opens while the app types an image is not answered by that, and the message goes out once after it', async () => {

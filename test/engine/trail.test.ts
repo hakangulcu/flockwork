@@ -40,7 +40,7 @@ const message = (id: string, from: string, to: string, kind: Message['kind'], te
 let finished = ''; // when a task of these tests was
 const known = {
   chat: (id: string) => chats.get(id),
-  task: (id: string) => ({ id, status: id.startsWith('Done') ? 'done' : 'open', log: [{ at: finished, level: 'info', text: 'Removed the worktree.' }], createdAt: '' }) as unknown as Task,
+  task: (id: string) => ({ id, status: id.startsWith('Done') ? 'done' : 'open', log: [{ at: finished, level: 'info', text: 'Removed the worktree.' }], createdAt: id === 'U' ? '2026-12-16T09:00:00.000Z' : '2026-12-01T00:00:00.000Z' }) as unknown as Task,
   chats: () => chats.values(),
   leftOf: () => 0,
   worktreesOf: (t: Task) => (t.id === 'Done, no folder' ? [] : ['/r']),
@@ -589,9 +589,9 @@ it('shows every order in a task, whoever got it, or those of one chat, and sums 
   const at = (id: string) => t.steps.find((x) => x.id === id)?.text;
   expect(s.checks.map((c) => [c.kind, c.name, c.chatId, c.end, c.after, at(c.step)])).toEqual([
     ['build', '', 'Old', 'failed', { files: 1, commands: 0 }, 'npm run build'],
-    ['types', '', 'Coder', 'unknown', { files: 0, commands: 0 }, 'npx tsc --noEmit | head'],
-    ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'npx vitest run 2>&1 | tail -5'],
-    ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'npx vitest run login'],
+    ['types', '', 'Coder', 'unknown', { files: 0, commands: 0 }, 'tsc --noEmit | head'],
+    ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'vitest run 2>&1 | tail -5'],
+    ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'vitest run login'],
   ]);
   expect([s.checks[3]!.covered, s.counts, s.changed]).toEqual([true, { open: 2, maybe: 2, settled: 0 }, { files: 1, added: 4, removed: 2 }]);
   expect(s.files).toMatchObject([{ path: '/tmp/notes.md', away: true }, { path: '/r/a.ts', added: 4, removed: 2 }]);
@@ -616,7 +616,8 @@ it('shows every order in a task, whoever got it, or those of one chat, and sums 
 
 // One case each: what a chat of a task ran, and what the summary says of it.
 const FAILS = 'FAIL src/a.test.ts\n 3 failed';
-const bash = (command: string, out = 'ok', ok = true): TranscriptItem[] => {
+const PASS = '      Tests  9 passed (9)';
+const bash = (command: string, out = PASS, ok = true): TranscriptItem[] => {
   const id = `b${(now += 1)}`;
   return [call(id, 'Bash', { command }), back(id, out, ok)];
 };
@@ -661,6 +662,26 @@ it('counts neither the checks nor the files of a chat that works elsewhere, but 
   lines('L', says('x'), end);
   const { summary: s } = await read({ taskId: 'T' });
   expect([checked(s), s.changed.files, s.counts]).toEqual([['test failed, 1 files and 1 commands after it'], 0, { open: 1, maybe: 0, settled: 0 }]);
+});
+
+it('counts for a task only what a chat did while it was in it, in the folder that it had then', async () => {
+  const day = (n: number) => `2026-12-${n}T09:00:00.000Z`;
+  const does = (id: string, n: number, name: string, folder: string) => {
+    now = Date.parse(day(n));
+    lines(id, user(name), ...bash('npm test'), call(`e${n}`, 'Edit', { file_path: `${folder}/${name}.ts` }), back(`e${n}`, '', true, `${folder}/${name}.ts`), says('x'), end);
+  };
+  // In one task from the 12th to the 14th, in another one since the 16th.
+  chat('Mover', { taskId: 'T', cwd: '/r', tasks: [{ id: 'S', from: day(12), to: day(14), cwd: '/r' }, { id: 'T', from: day(16) }] });
+  for (const [n, name] of [[10, 'old'], [13, 'first'], [15, 'between'], [17, 'second']] as const) does('Mover', n, name, '/r');
+  // From before the app kept that: from the task's creation on.
+  chat('Early', { taskId: 'U', cwd: '/r' });
+  for (const [n, name] of [[10, 'old'], [17, 'second']] as const) does('Early', n, name, '/r');
+  // What came after a test in the same folder counts, whoever it was for.
+  for (const [taskId, order, after] of [['S', 'first', 3], ['T', 'second', 1], ['U', 'second', 1]] as const) {
+    const t = await read({ taskId });
+    expect([taskId, t.steps.filter((x) => x.kind === 'order').map((x) => x.text), checked(t.summary), t.summary.files.map((f) => f.path)]).toEqual([taskId, [order], [`test passed, ${after} files and 0 commands after it`], [`/r/${order}.ts`]]);
+    expect(t.notes).toEqual([expect.stringContaining('outside this task')]);
+  }
 });
 
 it('finds the chats that an older version let go at Finish by the folder they worked in, up to then, and else says that some may be missing', async () => {

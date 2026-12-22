@@ -7,8 +7,12 @@ export type TurnCut = NonNullable<Extract<TranscriptItem, { type: 'turn_end' }>[
 export const INTERRUPTED_THERE = 'Interrupted in its terminal.'; // from the CLI's session file
 export const INTERRUPTED_HERE = 'You interrupted it on its screen.';
 export const ENDED_HERE = 'You ended it on its screen.';
+export const OTHER_SESSION = 'You went to another session on its screen: what is above is not in its context any more.';
 export const APP_QUIT = 'Stopped when the app quit; your last message may not have been handled.';
 export const interruptedBy = (name: string, reason: string): string => `"${name}" interrupted this turn: ${reason}`;
+
+// What Claude Code writes where the user pressed Esc, also as the result of a call that waited.
+export const cutByUser = (text: string): boolean => text.startsWith('[Request interrupted by user');
 
 export function cutOf(note: string): TurnCut | null {
   if (note === APP_QUIT) return 'quit';
