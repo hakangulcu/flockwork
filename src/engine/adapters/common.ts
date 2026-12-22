@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatProcessEvent } from './types.js';
+import { shorten } from '../../shared/checks.js';
 import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
 
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
@@ -470,6 +471,9 @@ export function imageNote(base64: string): string {
 export function capText(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
 }
+
+// The same for what a tool printed: its end says how it went, and so do some lines before that.
+export const capOutput = (text: string, max: number): string => shorten(text, Math.round(max * 0.75), Math.round(max * 0.25), '… (truncated)');
 
 // Truncates oversized string fields inside imported tool_call inputs (bounded depth and array length).
 export function sanitizeValue(value: unknown, maxString = 4_000, depth = 0): unknown {

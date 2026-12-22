@@ -36,6 +36,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { exitCode } from '../../shared/checks.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
@@ -370,7 +371,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
 // agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
 function exitCodeOf(u: Json, text: string): number {
   const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
-  return typeof code === 'number' ? code : Number(/^Command exited with code (-?\d+)/.exec(text.trimStart())?.[1] ?? 0);
+  return typeof code === 'number' ? code : (exitCode(text) ?? 0);
 }
 
 // The subagents a chat starts, each in a session of its own: agy tells of them only in their logs, also after the turn.

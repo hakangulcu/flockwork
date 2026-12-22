@@ -23,6 +23,7 @@ import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
+import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
@@ -138,7 +139,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const trailOf = trail?.here === here ? trail.of : null;
   const treeOfAgents = useRef<{ shut: () => void; here: string } | null>(null); // unfolded on the map, and nothing opened since
   const closeTrail = () => setTrail((t) => t?.from ?? null);
-  const openTrail = useCallback((of: TrailOf, at?: string) => leaveSettings(() => setTrail({ of, here, at }), 'open what happened'), [here, leaveSettings]);
+  const latest = useRef<Model | null>(null);
+  const openTrail = useCallback((of: TrailOf, at?: string) => leaveSettings(() => setTrail({ of: latest.current ? wholeTask(latest.current, of) : of, here, at }), 'open what happened'), [here, leaveSettings]);
   useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
@@ -227,6 +229,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
+  latest.current = model;
   // Home is about all projects. The map is a project's; for all of them there is a page of its own.
   const shown = page === 'home' ? 'all' : (view ?? 'all');
   const [order, setOrder] = useTabOrder();
@@ -1223,7 +1226,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onStartTask={startSuggested}
             onNewChatIn={newChatIn}
           />
-          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
+          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
           {settings && (
             <Settings
               model={model}

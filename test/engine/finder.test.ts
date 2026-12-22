@@ -164,8 +164,13 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   await h.waitFor(() => h.chat('Look around'), 'the chat');
   expect(h.chat('Look around')).toMatchObject({ taskId, isCoder: false });
   expect(h.engine.snapshot().tasks[0]!.coderChatId).toBeNull();
+  await until(async () => (await lines('Look around')).length > 0, 'its lines');
+  clock = Date.now();
   await h.cmd({ type: 'finish_task', taskId: taskId! });
   expect(h.chat('Look around')).toMatchObject({ taskId: null, state: 'idle', openElsewhere: true });
+  // What it did for the task stays part of that.
+  const trail = await h.cmd<Trail>({ type: 'get_trail', of: { taskId: taskId! } });
+  expect([trail.steps.map((s) => s.text), trail.notes]).toEqual([['Look around'], []]);
   // Its folder is gone, and the terminal goes on in it with /clear.
   expect(fs.existsSync(tree)).toBe(false);
   session('s-task-2', tree, 'And again');

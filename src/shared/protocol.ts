@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 43;
+export const PROTOCOL_VERSION = 44;
 
 /* ---------- basics ---------- */
 
@@ -385,6 +385,7 @@ export interface Chat {
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
+  leftTask?: { id: Id; at: IsoTime }; // it runs in the user's terminal and went on without this task when that was finished
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
@@ -653,9 +654,10 @@ export interface LiveText {
 /* ---------- the trail: one order of the user and all that came of it ---------- */
 
 // Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
-// message was sent for.
-// only: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
-export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true };
+// message was sent for. Or all orders in a task: `at` is then the last one of `chatId`, and `only` leaves the other chats out,
+// but for what that one asked them.
+// only, of a message: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
+export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true } | { taskId: Id; chatId?: Id; only?: true };
 
 // stopped: it did not go on to its end, or the app did not see one.
 export type TrailState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
@@ -720,11 +722,42 @@ export interface TrailStep {
   more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
+export type CheckKind = 'test' | 'types' | 'build';
+
+// What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
+// said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
+export interface TrailSummary {
+  // The last run of each check in each folder of the work, failed ones first. No whole 'test' among them: the app saw none.
+  checks: {
+    kind: CheckKind;
+    name: string; // what it was run for: "src/a.test.ts"; empty: everything
+    folder?: string | null; // inside the folder of the work, or a whole path outside it; null: not known; missing: the work's own
+    text: string; // the command
+    chatId: Id;
+    by: Id | 'user';
+    at: IsoTime;
+    end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
+    covered?: true; // it failed, and all tests of its folder passed later
+    after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
+    step: string;
+  }[];
+  // Changed with an edit tool, the last one first. A line that was changed twice counts twice.
+  files: { path: string; added: number; removed: number; step: string; away?: true }[]; // away: outside the folders of the work
+  changed: { files: number; added: number; removed: number }; // all of them that are not away
+  // What went wrong: first what never worked after that, then what may have, then what is settled.
+  problems: { kind: TrailKind; text: string; folder?: string | null; chatId: Id; at: IsoTime; why?: string; settled?: true; maybe?: string; step: string }[]; // maybe: what speaks for it: "It ended without an error later"
+  counts: { open: number; maybe: number; settled: number };
+  // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
+  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+  partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
+}
+
 export interface Trail {
-  steps: TrailStep[]; // each behind the one it belongs to, in the order they began
+  steps: TrailStep[]; // each behind the one it belongs to, in the order they began; more than one without a parent: a task
   at: string; // the step that was asked for
   live: boolean; // something of it still goes on
   notes: string[]; // what is left out, and why
+  summary: TrailSummary;
 }
 
 // One step in full.
@@ -992,8 +1025,8 @@ export type WindowCommandBody =
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
   // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
   // Trail; with rows: the TrailDetail of that step.
-  // whole: long texts of the step in full, up to a limit.
-  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
+  // whole: long texts of the step in full, up to a limit. brief: only who worked on it, with the summary of all.
+  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean; brief?: boolean }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

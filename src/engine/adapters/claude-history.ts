@@ -17,7 +17,7 @@ import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { onlyBegins, wordsOf } from '../letters.js';
-import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
+import { appendSeenKeys, capOutput, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
@@ -646,7 +646,7 @@ export function* parsingClaude(
               const done = call && results.length === 1 && !block.is_error;
               const peer = done && SENDS.test(call.name) ? sentPeer(call.name, call.input, m.toolUseResult, res.text) : null;
               const starts = done && STARTS.test(call.name) ? STARTED_IN_APP.exec(res.text)?.[1] : null;
-              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}), ...(starts ? { starts } : {}) });
+              entries.push({ at, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}), ...(starts ? { starts } : {}) });
               // A workflow starts its agents one after the other: they are found by the name of its run, and belong to this call.
               const run = m.toolUseResult?.taskType === 'local_workflow' ? m.toolUseResult.runId : null;
               if (typeof run === 'string' && results.length === 1) entries.push({ at, key, item: { type: 'subagent', callId: id, status: 'started', description: String(m.toolUseResult.workflowName ?? ''), agentId: run, kind: 'workflow' } });

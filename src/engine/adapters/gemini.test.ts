@@ -677,9 +677,9 @@ describe('gemini adapter', () => {
         created_at: '2026-12-02T10:00:01Z',
         thinking: 'reading queue',
         content: 'Looking at retry.ts.',
-        tool_calls: [{ name: 'read_file', args: { Path: 'retry.ts' } }],
+        tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }],
       }),
-      JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-02T10:00:02Z', content: 'y'.repeat(5000) }),
+      JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-02T10:00:02Z', content: `Command exited with code 1.\n\nCommand output:\n${'y\n'.repeat(3000)} 3 failed\n${'z\n'.repeat(1000)}the last line` }),
     ];
     fs.writeFileSync(logFile, lines.join('\n') + '\n');
 
@@ -693,6 +693,8 @@ describe('gemini adapter', () => {
     if (result.type === 'tool_result') {
       expect(result.text.length).toBeLessThan(4100);
       expect(result.text).toContain('(truncated)');
+      expect(result.text).toMatch(/the last line$/); // it can say that the command runs on in the background
+      expect(result.ok).toBe(false); // most logs have the exit code only in the text
     }
     expect(await readGeminiTranscript(brain, '../escape')).toBeNull();
   });
