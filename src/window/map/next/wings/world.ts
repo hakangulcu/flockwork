@@ -2,7 +2,7 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Id, Message, TranscriptEvent } from '../../../../shared/protocol';
-import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Trip, type Wing, isSilent, one } from './model';
+import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
 import { clean } from './text';
 
@@ -139,6 +139,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
   if (!has(open)) m.unfolded = chats.filter(has).sort((a, b) => b.agents.filter(isLive).length - a.agents.filter(isLive).length || b.last - a.last)[0]?.id ?? null;
   m.agents = chats.flatMap((c) => c.agents);
   talksOf(m, app, project, now);
+  newest(m);
   if (m.hov && !stands(m, m.hov)) m.hov = null;
   return changed;
 }
@@ -151,7 +152,7 @@ function newChat(now: MapChat, vis: number): Chat {
   return {
     is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
-    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], before: [], foot: [] },
+    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
@@ -349,9 +350,27 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const before = new Map(old?.list.map((x) => [x.of, x]));
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
-    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), rows: old?.rows ?? new Map() });
+    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), now: false });
   }
 }
+
+// Which word is the newest one around one lead: it is the large one. Asked again as time goes on.
+export const leadOf = (t: Talk): Chat | null => (t.a.parent === t.b ? t.b : t.b.parent === t.a ? t.a : null);
+export const around = (t: Talk): string => leadOf(t)?.id ?? (t.a.parent === t.b.parent ? (t.a.parent?.id ?? 'you') : t.key);
+export function newest(m: Model): void {
+  m.newest = new Map();
+  m.loud = new Set();
+  for (const t of m.talks.values()) {
+    t.now = m.now - t.last < one(m, 'fresh') * MIN;
+    const last = t.list.at(-1);
+    if (!last) continue;
+    const had = m.newest.get(around(t));
+    if (!had || last.at >= had.at) m.newest.set(around(t), last);
+    const lead = leadOf(t);
+    if (t.now && lead) m.loud.add(lead === t.a ? t.b.id : t.a.id);
+  }
+}
+export const lastOf = (t: Talk, c: Chat): Msg | null => t.list.findLast((x) => x.from === c) ?? null;
 
 /* ---------- what is joined to the one that is open ---------- */
 
@@ -393,7 +412,11 @@ export function send(m: Model, all: readonly MapEvent[]): void {
     else if (e.is !== 'said' && e.is !== 'gave') path = null;
     else if (e.who === 'user') path = other?.is === 'chat' && other.his ? { order: other } : null;
     else if (who?.is !== 'chat') path = null;
-    else if (other?.is === 'chat') path = { from: who, to: other };
+    else if (other?.is === 'chat') {
+      path = { from: who, to: other };
+      const last = m.talks.get(who.id < other.id ? `${who.id}|${other.id}` : `${other.id}|${who.id}`)?.list.at(-1);
+      if (last?.from === who) last.sent = m.clock;
+    }
     else if (e.other === 'user' && who.his) path = { back: who };
     if (path && m.trips.length < MOST_TRIPS) m.trips.push({ path, t0: m.clock, ms: 'from' in path || 'order' in path ? 1300 : 1000 });
   }
