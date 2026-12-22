@@ -2,6 +2,7 @@
 // between the limit and the end of its turn, while the app looks for an account, while the chat moves, or while it waits.
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -80,6 +81,15 @@ async function cut(): Promise<void> {
   await wait();
 }
 
+// Holds the end of a chat's CLI, as each move waits for it.
+function slowEnd(name: string): ReturnType<typeof gate> {
+  const proc = h.proc(name);
+  const ends = gate();
+  const stop = proc.stop.bind(proc);
+  proc.stop = async () => (await ends.promise, stop());
+  return ends;
+}
+
 it('between the limit and the end of its turn: a message goes in front of the cut turn, a stop or a quit ends it all', async () => {
   looked.open();
   const ends = { A: gate(), B: gate() };
@@ -111,6 +121,36 @@ it('between the limit and the end of its turn: a message goes in front of the cu
   last.open();
 });
 
+it.each([
+  ['the turn ends', 'ok', 0],
+  ['its CLI does not react and is ended', 'hang', 0],
+  ['the limit comes only then', 'hang', 60],
+] as const)('an interrupt by its master ends a turn at a limit for good, also when %s: only the next message starts it, and gets its answer', async (_when, behaviour, ms) => {
+  await h.close();
+  looked.open();
+  await start({ interruptMs: 120 });
+  await h.setup({ Other: 'Personal' });
+  await rule('order');
+  await h.cmd({ type: 'open_chat', projectId: h.engine.snapshot().projects[0]!.id, taskId: null, parentId: id('Other'), name: 'Kid', accountId: h.account('Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+  h.claude.interruptBehaviour = behaviour;
+  h.scripts.set('Kid', async (p, ctx) => {
+    if (!p.endsWith('the job')) return 'a good answer';
+    ctx.emit({ type: 'works' });
+    await wait(ms);
+    ctx.emit({ type: 'account_limit', resetsAt: FAR });
+    return ms ? '' : new Promise(() => {});
+  });
+  await send('Kid', 'the job');
+  await wait(20);
+  await h.engine.toolInterrupt(id('Other'), { chat: 'Kid', reason: 'enough' });
+  await wait(5);
+  await Promise.all([read('Work'), read('Personal')]);
+  await wait(100);
+  expect([at('Kid'), prompts('Kid')]).toEqual(['Work', ['the job']]);
+  const answer = await h.engine.toolAsk(id('Other'), { chat: 'Kid', message: 'something new', reason: 'test' });
+  expect([answer.text, prompts('Kid').length, h.chat('Kid').limitResetsAt]).toEqual([expect.stringContaining('a good answer'), 2, null]);
+});
+
 // A's turn was cut with the rule off, and the rule is on now: the app looks for an account for what waits.
 async function waitsAndLooks(): Promise<void> {
   await rule('off');
@@ -130,6 +170,65 @@ it.each([['a cut turn', cut], ['what waits', waitsAndLooks]])('while it looks fo
   await h.waitFor(() => done('A'), 'it goes on');
   await wait();
   expect([at('A'), prompts('A')]).toEqual(['Personal', ['the job', GO_ON]]);
+});
+
+it.each(['after the move', 'during the move'])('while it looks for an account for a cut turn: the user moves it, and it goes on there, once (the look ends %s)', async (when) => {
+  await h.close();
+  await start({ askWaitMs: 10_000, accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order'); // its look ends at Personal
+  limited('A');
+  const ends = slowEnd('A');
+  const answer = h.engine.toolAsk(id('Other'), { chat: 'A', message: 'the job', reason: 'test' });
+  await h.waitFor(() => h.turns[0]?.result === '', 'the cut');
+  const news = send('A', 'some news');
+  const moved = h.cmd({ type: 'move_chat_account', chatId: id('A'), accountId: h.account('Third').id });
+  await wait();
+  if (when === 'during the move') looked.open();
+  await wait();
+  ends.open();
+  await moved;
+  await h.waitFor(() => done('A') === 2, 'both turns');
+  looked.open();
+  expect((await answer).text).toMatch(/done$/);
+  await news;
+  await wait();
+  expect([at('A'), prompts('A')]).toEqual(['Third', [expect.stringMatching(/the job$/), GO_ON, 'some news']]);
+});
+
+it.each([
+  ['both had begun', true, true, false],
+  ['only the first had begun', true, false, false],
+  ['only the second had begun', false, true, false],
+  ['none had begun', false, false, false],
+  ['the look ends during the second', true, false, true],
+])('while it looks for an account for a cut turn: the user types on its screen, and that turn is cut too: both go on, and who asked first hears of it (%s)', async (_which, first, second, late) => {
+  await h.close();
+  await start({ askWaitMs: 10_000 });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order');
+  const cutHere = (ctx: { emit: (e: ChatProcessEvent) => void }, works: boolean) => {
+    if (works) ctx.emit({ type: 'works' });
+    ctx.emit({ type: 'account_limit', resetsAt: FAR });
+  };
+  h.scripts.set('A', (_p, ctx) => (at('A') === 'Work' ? (cutHere(ctx, first), '') : 'done'));
+  const answer = h.engine.toolAsk(id('Other'), { chat: 'A', message: 'a question', reason: 'test' }).then((r) => r.text);
+  await h.waitFor(() => h.turns[0]?.result === '', 'the cut');
+  await wait();
+  const proc = h.proc('A');
+  proc.emit({ type: 'typed', text: 'typed here' });
+  if (late) looked.open();
+  await wait();
+  cutHere(proc, second);
+  proc.emit({ type: 'turn_end', resultText: '', usage: { costUsd: 0, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, contextTokens: null, contextWindow: null } });
+  await wait();
+  looked.open();
+  expect(await Promise.race([answer, wait(3_000).then(() => 'silence')])).toMatch(late ? /could not move to Personal.*It goes on with this work by itself/ : /done$/);
+  await h.waitFor(() => done('A'), 'its turn');
+  await wait();
+  expect([at('A'), prompts('A').length, h.chat('A').state]).toEqual(['Personal', 2, 'finished_unread']);
+  const again = prompts('A')[1]!.split('[App note] Moved from Work').at(-1)!; // after the summary of what was said
+  expect([/a question/.test(again), /typed here/.test(again), /Continue from where you left off/.test(again)]).toEqual([!first, !second, first || second]);
 });
 
 it('while it looks for an account for a cut turn: a quit refuses what waits, and nothing starts later', async () => {
@@ -185,15 +284,6 @@ it('while it looks for an account for a message: after a stop none arrives and n
   expect([at('B'), prompts('B')]).toEqual(['Personal', [expect.stringMatching(/three$/)]]);
 });
 
-// Holds the end of a chat's CLI, as each move waits for it.
-function slowEnd(name: string): ReturnType<typeof gate> {
-  const proc = h.proc(name);
-  const ends = gate();
-  const stop = proc.stop.bind(proc);
-  proc.stop = async () => (await ends.promise, stop());
-  return ends;
-}
-
 it('while a cut turn moves: a message comes after it, a reading starts nothing besides, and a stop leaves it where it was', async () => {
   looked.open();
   const ends = { A: slowEnd('A'), B: slowEnd('B') };
@@ -230,6 +320,24 @@ it.each([['move_chat_account', 'Personal'], ['start_fresh_chat', 'Work']] as con
   await wait();
   expect([at('A'), prompts('A').length, h.chat('A').limitResetsAt]).toEqual([there, 1, null]);
   expect(prompts('A')[0]).toMatch(/one$/);
+});
+
+it('while the user moves it, a look for a message that has ended does not refuse it: the message arrives there', async () => {
+  h.proc('A').emit({ type: 'account_limit', resetsAt: FAR });
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+  const ends = slowEnd('A');
+  const sent = tell('Other', 'A', 'some news');
+  await wait();
+  const moved = h.cmd({ type: 'move_chat_account', chatId: id('A'), accountId: h.account('Personal').id });
+  await wait();
+  looked.open();
+  await wait();
+  ends.open();
+  await moved;
+  expect(await sent).toMatch(/it starts now/);
+  await h.waitFor(() => prompts('A').length, 'its turn');
+  await wait();
+  expect([at('A'), prompts('A')]).toEqual(['Personal', [expect.stringMatching(/some news$/)]]);
 });
 
 it('a move by the user takes the chat off its limit and starts nothing: what waited goes in front of their next message', async () => {

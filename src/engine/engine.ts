@@ -3397,6 +3397,7 @@ export class Engine {
     if (r.interrupting) throw new ToolError(`"${name}" is being interrupted already.`);
     r.interrupting = true;
     r.cut = r.turn;
+    this.atLimit.interrupted(target.id);
     const step = this.doing(target);
     const was = step ? `It was ${step[0]!.toLowerCase()}${step.slice(1)}, for ${span(this.now() - Date.parse(target.step!.since))}. ` : '';
     this.newMessage({ from: caller.id, to: target.id, kind: 'interrupt', text: args.reason, status: 'delivered' });
