@@ -44,6 +44,7 @@ export interface OrchestratorBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
+  setUnsaved(on: boolean): void; // changes in Settings that a quit would lose
   notify(n: { chatId: string; title: string; body: string }): void; // a Mac notification
   setNeedsYou(chatIds: string[]): void; // the chats that need the user: the Dock shows how many
   onNotesOff(listener: (why: NotesOff | null) => void): () => void; // told now and on every change; null while they show
@@ -67,6 +68,7 @@ export interface OrchestratorBridge {
 export const CHANNELS = {
   connection: 'orchestrator:connection',
   running: 'orchestrator:running',
+  unsaved: 'orchestrator:unsaved',
   notify: 'orchestrator:notify',
   needsYou: 'orchestrator:needs-you',
   notesOff: 'orchestrator:notes-off',

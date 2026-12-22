@@ -13,7 +13,7 @@ const app = (day: AccountsDay | null, empty = false) => {
 };
 const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 
-it('what is left of an account is said for what counts now: the week first, what is full before it, a window that is over not at all', () => {
+it('what is left of an account is said for what counts now: the week first, what is used up before it, a window that is over not at all', () => {
   const state = app(null);
   const a = state.accounts[0]!;
   const says = (l: Partial<AccountLimits>) => {
@@ -22,9 +22,16 @@ it('what is left of an account is said for what counts now: the week first, what
   };
   const week = { usedPct: 60, resetsAt: inHours(50) };
   expect(says({ weekly: week, fiveHour: { usedPct: 20, resetsAt: inHours(2) } })).toEqual(['40% of the week left, resets', '80% of these 5 hours left, resets']);
-  expect(says({ weekly: week, fiveHour: { usedPct: 100, resetsAt: inHours(2) } })).toEqual(['These 5 hours are full, resets', '40% of the week left, resets']);
+  expect(says({ weekly: week, fiveHour: { usedPct: 100, resetsAt: inHours(2) } })).toEqual(['These 5 hours are used up until', expect.stringContaining('do not start by themselves'), '40% of the week left, resets']);
+  const rule = { scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, mayPublish: null, maxChatAgeMinutes: null, text: '', defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'order' as const, accounts: [a.id] } };
+  const [spent, was] = [{ weekly: { usedPct: 100, resetsAt: inHours(50) }, fiveHour: { usedPct: 100, resetsAt: inHours(2) } }, state.rules];
+  state.rules = [rule];
+  expect(says(spent)).toEqual(['These 5 hours are used up until', 'The week is used up until', expect.stringMatching(/^Its chats go on by themselves then/)]); // "then" is the last of them
+  state.rules = [rule, { ...rule, scope: { level: 'project', projectId: 'p' }, handover: { mode: 'off', accounts: [] } }];
+  expect(says(spent)[2]).toMatch(/^Some of its chats go on by themselves then/);
+  state.rules = was;
   expect(says({ weekly: week, fiveHour: { usedPct: 90, resetsAt: inHours(-1) } })).toEqual(['40% of the week left, resets']);
-  expect(says({ weekly: week, blockedUntil: inHours(3) })[0]).toBe('Full until'); // its vendor refused it
+  expect(says({ weekly: week, blockedUntil: inHours(3) })[0]).toBe('Used up until'); // its vendor refused it
   expect(says({ reported: false })).toEqual(['It does not say how much is left']);
 });
 

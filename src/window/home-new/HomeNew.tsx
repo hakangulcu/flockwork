@@ -1,7 +1,7 @@
 // The new Home: him at the left, on lines from him his chats of all projects, and at the right what came out. Who waits for him
 // first stands open in the middle, with the whole question and its buttons. A press opens a thing at the right (App shows it)
 // and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
@@ -12,6 +12,7 @@ import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
+import { useDraft } from '../state/drafts';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
@@ -212,7 +213,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
   // Read here and written by the list: React can call this once more without drawing the list again.
   const kept = lines.current.since === since && !settles ? lines.current.rows : null;
-  const keep = (rows: Rows) => void (lines.current = { since, rows });
+  const keep = useCallback((rows: Rows) => void (lines.current = { since, rows: share(lines.current.rows, rows) }), [since]);
   const leave = () => {
     touched.current = true;
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
@@ -224,8 +225,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] .hn-open`)?.focus({ preventScroll: true });
   }, [came]);
 
-  const does: Does = {
-    now: model.now,
+  const minute = Math.floor(model.now / 30_000) * 30_000;
+  const now: Does = {
+    now: minute,
     opened,
     open: (thing) => {
       leave();
@@ -241,6 +243,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       leave();
       onMap(id);
     },
+    all: onAll,
     act: (a) => {
       if (a.do === 'task') leave();
       onAct(a);
@@ -263,9 +266,27 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       setPlaces({ ...made, main: p.key });
     },
   };
+  // The page is worked out again with each piece of news; a card is drawn again only when its own words change, or an age does.
+  const latest = useRef(now);
+  latest.current = now;
+  const does = useMemo<Does>(() => {
+    const to = latest;
+    return {
+      now: minute,
+      opened,
+      open: (t) => to.current.open(t),
+      result: (x) => to.current.result(x),
+      map: (id) => to.current.map(id),
+      all: () => to.current.all(),
+      act: (a) => to.current.act(a),
+      answer: (p, said, a) => to.current.answer(p, said, a),
+      wide: (p, w) => to.current.wide(p, w),
+    };
+  }, [minute, opened]);
 
   const empty = !model.chats.length && !home.pieces.length;
-  const beside = besides(home.pieces, cards.map((p) => p.key), wanted, model.now);
+  const cardKeys = cards.map((p) => p.key).join('\n');
+  const beside = useMemo(() => besides(home.pieces, cardKeys ? cardKeys.split('\n') : [], wanted, minute), [home.pieces, cardKeys, wanted, minute, since]); // eslint-disable-line react-hooks/exhaustive-deps
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
   const total = empty || (any && room.under) ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
@@ -317,7 +338,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
+              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} />
             </section>
           )}
         </div>
@@ -335,6 +356,7 @@ interface Does {
   open(thing: Thing): void;
   result(x: Out): void;
   map(projectId: string): void;
+  all(): void;
   act(a: HomeAct): void;
   answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
   wide(p: Piece, w: Waiting): void;
@@ -424,7 +446,7 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
+const Card = memo(function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
@@ -471,7 +493,7 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       )}
     </article>
   );
-}
+});
 
 function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does: Does }) {
   const { card } = w;
@@ -620,7 +642,7 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
+const Right = memo(function Right({ beside, was, keep, most, any, does }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const { also, work, older } = beside;
@@ -634,7 +656,7 @@ function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; 
     <>
       {also.length > 0 && (
         <>
-          <h2>Also {also.length === 1 ? 'waits' : 'wait'} for you</h2>
+          <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
               <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.failed ? 'failed' : 'waits'} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
@@ -660,7 +682,7 @@ function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; 
             </button>
           ) : (
             older > 0 && (
-              <button className="hn-older" onClick={onAll}>
+              <button className="hn-older" onClick={does.all}>
                 {older} older in All projects
               </button>
             )
@@ -679,16 +701,13 @@ function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; 
       )}
     </>
   );
-}
+});
 
 /* ---------- the first start ---------- */
 
 function First({ noAccount, chooses, does }: { noAccount: string | null; chooses: boolean; does: Does }) {
-  const [text, setText] = useState('');
-  const start = () => {
-    if (text.trim()) sessionStorage.setItem('newchat:msg', JSON.stringify(text.trim())); // the dialog has it, and asks for the folder
-    does.act({ do: 'new_chat' });
-  };
+  const [text, setText] = useDraft('newchat:msg', ''); // the dialog has it too, and asks for the folder
+  const start = () => does.act({ do: 'new_chat' });
   return (
     <>
       <article className="hn-card" data-item="first" data-first data-line="works">

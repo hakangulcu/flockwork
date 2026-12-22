@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { chatSays, nameIn, nameOf } from '../../../../shared/says';
+import { chatSays, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -47,10 +47,9 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 
 /* ---------- words ---------- */
 
-// A name before a colon is the name; the rest says what it is about.
+// With its task before it, it is not split.
 export function parts(c: Chat): [name: string, about: string] {
-  const m = c.name === c.role ? /^(.{2,40}?): (.+)$/.exec(c.name) : null;
-  return m ? [m[1]!, cap(m[2]!)] : [c.name, ''];
+  return c.name === c.role ? nameParts(c.name) : [c.name, ''];
 }
 // What he typed can come with tags of the CLI around it.
 const bare = (s: string): string => s.replace(/<\/?[a-z][\w-]*(\s[^>]*)?>/gi, ' ').replace(/\s+/g, ' ').trim() || s;
@@ -72,6 +71,7 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 export function when(m: Model, at: number): string {
   return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
+const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt ? when(m, Date.parse(c.now.limitResetsAt)) : '');
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
 export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
@@ -79,7 +79,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
   if (c.now.state === 'crashed') return { k: 'failed', text: 'Failed' };
-  if (c.now.state === 'account_limit') return { k: 'limit', text: `At its limit${c.now.limitResetsAt ? ` until ${when(m, Date.parse(c.now.limitResetsAt))}` : ''}` };
+  if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)) };
   const quiet = m.now - c.last;
   if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : `Silent for ${lasted(quiet)}` };
   if (c.now.state === 'waiting_for_chat') {
@@ -102,6 +102,14 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
     said.set(lines, out);
   }
   return out;
+}
+
+// Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
+export function sameHere(was: Input, now: Input): boolean {
+  if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
+  const [a, b] = [was, now].map((x) => x.app.chats.filter((c) => c.projectId === x.project)) as [MapChat[], MapChat[]];
+  const says = (x: Input, id: Id) => saysOf(x.transcripts[id]);
+  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at);
 }
 
 /* ---------- him, and who is there ---------- */
@@ -514,23 +522,25 @@ export function send(m: Model, all: readonly MapEvent[]): void {
 export interface Top {
   title: string;
   asks: { id: Id; text: string } | null;
-  limits: number;
+  limits: string; // '' or what is used up
   failed: number;
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-// at: who waits and who is at work, as all pages count it (counts.ts).
-export function topOf(m: Model, at?: { waits: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
+// at: who asks him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
+export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
-  const waits = at?.waits.length ?? asks.length;
+  const waits = at?.asks.length ?? asks.length;
   const silent = silentOnes(m);
+  const held = m.chats.filter((c) => c.now.state === 'account_limit');
+  const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   return {
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
-    limits: m.chats.filter((c) => c.now.state === 'account_limit').length,
+    limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
     failed: m.agents.filter((a) => a.st === 'failed').length + m.chats.filter((c) => c.now.state === 'crashed').length,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
   };

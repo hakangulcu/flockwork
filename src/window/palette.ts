@@ -61,7 +61,9 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const t = model.task(c.taskId);
     const a = model.accountOf(c);
     const needs = model.needsYou(c);
-    const where = [p?.name, t ? t.name : 'Shared chats'].filter(Boolean).join(' / ');
+    // The groups of the map: one in a terminal of the user is no shared chat, no other chat can ask it.
+    const at = model.standsIn(c);
+    const where = [p?.name, model.task(at)?.name ?? (at === 'terminals' ? 'In your terminals' : 'Shared chats')].filter(Boolean).join(' / ');
     items.push({
       id: 'chat:' + c.id,
       kind: 'chat',
@@ -148,7 +150,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
   const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
   section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');
-  section('limits', 'Limits', 'What chats do when an account is full', 'handover move local model');
+  section('limits', 'Limits', 'What chats do when an account is used up', 'handover move local model');
   section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
   section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen orch terminal');
   section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');

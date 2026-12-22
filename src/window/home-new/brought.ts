@@ -7,6 +7,7 @@ import { teams, type Team } from '../../shared/map-data';
 import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
+import { nextThere, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
@@ -366,8 +367,8 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
 
 function titleOf(n: number, first: Waiting | undefined): string {
   if (!n) return NOBODY_WAITS;
-  if (n > 1) return `${n} chats wait for you`;
-  return first?.failed ? '1 chat is stuck' : '1 chat waits for you';
+  if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
+  return first?.card.kind === 'stuck' ? '1 chat went silent' : first?.failed ? '1 chat failed' : '1 chat waits for you';
 }
 
 function newsLine(news: readonly Out[], from: number, now: number): string {
@@ -384,19 +385,22 @@ function newsLine(news: readonly Out[], from: number, now: number): string {
 function accountLines(model: Model): string[] {
   return model.accounts.flatMap((a) => {
     if (a.provider === 'local' || !model.usableAccounts.includes(a)) return [];
-    const until = fullUntil(model, a);
-    if (until !== null) return [`${a.name} is full${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}.`];
+    const out = usedUpNow(model, a);
+    if (out) {
+      const held = model.chats.some((c) => c.state === 'account_limit' && c.accountId === a.id && model.live(c));
+      return [`${a.name} is ${out}.${held ? ` ${nextThere(model, !!fullUntil(model, a))}` : ''}`];
+    }
     const low = limitsText(a, model.limits(a.id), model.now).parts.filter((w) => w.left < LOW_LEFT && (!w.resetsAt || Date.parse(w.resetsAt) > model.now)).sort((x, y) => x.left - y.left)[0];
     return low ? [`${a.name} has ${low.left}% left of its ${low.label === 'week' ? 'week' : '5 hours'}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.`] : [];
   });
 }
 
-// Chats that went on in another account while he was away, because theirs was full.
+// Chats that went on in another account while he was away, because theirs was used up.
 function movedLines(model: Model, lookedAt: string): string[] {
   const to = new Map<string, number>();
   for (const c of model.chats) {
     if (c.moved?.why !== 'limit' || !model.live(c) || c.moved.at <= lookedAt) continue;
-    const key = `went on in ${model.account(c.accountId).name}, because ${model.account(c.moved.fromAccountId).name} was full.`;
+    const key = `went on in ${model.account(c.accountId).name}, because ${model.account(c.moved.fromAccountId).name} was used up.`;
     to.set(key, (to.get(key) ?? 0) + 1);
   }
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);

@@ -2,8 +2,9 @@
 // stopped. The words, and what each button does. Pure; Over.tsx draws it.
 import type { Chat, Id } from '../../../../shared/protocol';
 import { clockOf } from '../../../calm/parts';
+import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
-import { Model, alternateModel, effectiveRules, freeMoveAccount, type OpenQuestion, type Pending } from '../../../model';
+import { Model, alternateModel, freeMoveAccount, type OpenQuestion, type Pending } from '../../../model';
 import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
 import { wantOf } from '../../scene';
@@ -129,21 +130,14 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
 
 // What waits in it, what the app does by itself, and what he can do now.
 function limitOf({ model, ...acts }: OverActs, c: Chat, ours: boolean): Pick<Over, 'text' | 'notes' | 'presses'> {
-  const until = model.limitReset(c);
-  const when = until && Date.parse(until) > model.now ? whenOf(until, model.now) : null;
-  const { handover } = effectiveRules(model.app.rules, c.projectId, c.taskId);
-  const alone = !!handover && handover.mode !== 'off' && handover.accounts.length > 0;
-  let text = `It can go on ${when ?? 'once its account has room again'}.`;
-  // At its start the app starts nothing by itself (engine/limits.ts, roomAgain).
-  if (ours && alone) text = `It goes on by itself ${when ? `${when}, or sooner if another account has room` : 'as soon as an account has room'}. The app must be open then.`;
-  else if (ours) text = when ? `It can go on ${when}. Write to it then: it does not start by itself.` : 'It is not known when it can go on. It does not start by itself.';
+  const { says, next } = limitWords(model, c);
   const presses: Press[] = [];
   const to = ours ? freeMoveAccount(model, c) : null;
   const alt = ours ? alternateModel(model, c) : null;
   if (to) presses.push({ is: 'main', label: `Move to ${to.name}`, title: `Goes on now on ${to.name}`, go: () => acts.onMove(c.id, to.id) });
   if (alt) presses.push({ is: to ? 'other' : 'main', label: `Use ${alt.label}`, title: `Goes on now with ${alt.label} on ${model.account(c.accountId).name}`, go: () => acts.onSwitchModel(c.id, alt.id) });
-  if (ours && !presses.length) presses.push({ is: 'other', label: 'Open limit settings', title: 'Choose what chats do when an account is full', go: () => acts.onRules(c.id) });
+  if (ours && !presses.length) presses.push({ is: 'other', label: 'Open limit settings', title: 'Choose what chats do when an account is used up', go: () => acts.onRules(c.id) });
   const n = model.app.messages.filter((m) => m.to === c.id && m.status === 'queued').length;
   const notes = [n > 0 && `${n === 1 ? 'One message waits' : `${n} messages wait`} for it.`, ours && !to && !alt && 'No other account is free now.'].filter((x): x is string => !!x);
-  return { text, notes, presses };
+  return { text: `${says} ${next}`, notes, presses };
 }
