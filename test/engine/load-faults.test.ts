@@ -762,6 +762,15 @@ describe('the agents of an agy chat that have ended', () => {
       agents.look();
       expect(signs).toBe(until + 1);
       expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
+
+      // Only agy's file about it says that it was killed.
+      const about = path.join(brain, 'chat/.system_generated/subagents');
+      mkdirSync(about, { recursive: true });
+      for (const [state, status] of [['ALIVE', 'started'], ['KILLED', 'failed']]) {
+        writeFileSync(path.join(about, `${ids[0]}.json`), JSON.stringify({ conversationId: ids[0], state: `SUBAGENT_STATE_${state}` }));
+        agents.look();
+        expect(items.at(-1)).toMatchObject({ type: 'subagent', status, callId: ids[0] });
+      }
     } finally {
       agents.close();
     }
