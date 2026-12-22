@@ -179,6 +179,7 @@ export interface Chat {
   X: number; // where it wants to be
   Y: number;
   vis: number;
+  read: { x: number; y: number } | null; // where it stands in the size of reading, for the view by names
   inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
   shut: Shut | null; // how its card is closed at the lower edge of the window
   h?: number;
@@ -304,6 +305,14 @@ export interface Focus {
   ids: Id[];
   talk: [Id, Id] | null; // the newest talk, if it has room too
 }
+// The view by names, beside what the map remembers for the size of reading.
+export const NAMES = 0.5; // px of the screen for one of the map there
+export interface NamesView {
+  key: string; // of what he arranged and who is there
+  box: [x0: number, y0: number, x1: number, y1: number]; // all of it
+  heads: Map<Id, Id>; // the chat below which name of a group begins: its group
+  over: boolean; // also so it is larger than the window
+}
 export type Look = [k: number, tx: number, ty: number];
 export interface Model {
   v: Values;
@@ -348,7 +357,8 @@ export interface Model {
   tx: number;
   ty: number;
   auto: boolean;
-  all: boolean; // he pressed Fit: all of it in the window, however small
+  byName: NamesView | null; // he pressed Fit on a map that is cut: he sees all of it, each card only as large as its name (names.ts)
+  turned: number; // on its clock, when it is through with going there or back
   cut: boolean; // it cannot be read as a whole, so it keeps its letters and is cut at the edge
   tight: boolean; // height is what is missing
   focus: Focus | null; // who has to be in the window then
@@ -396,7 +406,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, cut: false, tight: false, focus: null, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, byName: null, turned: 0, cut: false, tight: false, focus: null, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [], gone: [],
   };
 }

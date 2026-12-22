@@ -39,7 +39,7 @@ function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: nu
 // The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
 export function whole(m: Model, id: string, wide: number): void {
   const c = m.byId.get(id);
-  if (c?.is !== 'chat') return;
+  if (c?.is !== 'chat' || m.byName) return;
   const [x, y, w, h] = [c.X * m.k + m.tx, c.Y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
   const by = into(m, x - w, y - h, x + w, y + h, wide);
   if (by.x || by.y) m.aim = [m.k, m.tx + by.x, m.ty + by.y];
@@ -47,6 +47,7 @@ export function whole(m: Model, id: string, wide: number): void {
 
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
 export function stay(m: Model, wide: number): void {
+  if (m.byName) return; // there all of it is in the window
   byHand(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);

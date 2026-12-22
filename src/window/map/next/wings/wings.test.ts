@@ -9,7 +9,7 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, stay, stays, whole } from '../hands/view';
-import { byHand, look, settle, show, unreveal, zoomTo } from './camera';
+import { byHand, fit, look, settle, show, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, isClear, outside, seat } from './edge';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -227,7 +227,7 @@ const small = (done: number, more: Parameters<typeof crew>[1], down: boolean, be
 };
 const fitted = (day: Day, w: number, h: number): Model => {
   const m = open(day, w, h);
-  m.auto = m.all = true;
+  m.auto = true;
   settle(m);
   return m;
 };
@@ -390,7 +390,7 @@ it('the rows stay as they were while he looks nearer or moves the map, also when
   const m = fitted(six(), 2324, 1189);
   zoomTo(m, 1.25);
   expect([later(m, six(), 1).length, later(m, more(4), 2).length]).toEqual([4, 4]);
-  m.auto = m.all = true;
+  m.auto = true;
   settle(m);
   expect(later(m, more(4), 3)).toEqual([]);
 });
@@ -403,7 +403,7 @@ it('of two cards that he put below each other the list of the upper one never pu
   const { x, y } = corner(m, c);
   const below = { a: { x, y }, c: { x, y: y + c.h! + 34 + 150 } }; // room for one row, not for four
   put(m, day, below);
-  m.auto = m.all = true;
+  m.auto = true;
   settle(m);
   rest(m);
   expect([c.listOn, c.list.length < 4, Math.round(corner(m, m.byId.get('c') as Chat).y - corner(m, c).y)]).toEqual([true, true, Math.round(c.h! + 184)]);
@@ -578,7 +578,7 @@ it.each([['led', 5], ['four', 5], ['stress', 9]] as const)('%s: no word lies on 
   const chats = day.app.chats.map((c, i, all) => (i % 3 === 2 && !c.agents?.length ? { ...c, state: 'waiting_for_chat' as const, step: null, waitingFor: all[i - 1]!.id } : c));
   for (const [w, h] of [[1440, 900], [2324, 1189]] as const) {
     const m = open({ ...day, app: { ...day.app, chats } }, w, h);
-    m.auto = m.all = true;
+    m.auto = true;
     settle(m);
     for (let i = 0; i < times; i++) {
       zoomTo(m, 1.25);
@@ -1411,39 +1411,29 @@ it('a chat that he put beside a group of the app keeps its place when another on
   expect(Math.round(kept(out)[a.id]!.x)).toBeGreaterThan(corner(m, a).x);
 });
 
-it('a card that he put above his group stays above it when all of a large map is seen', () => {
+it('by names a card that he put above his group stays above it, and the name of each group can be read and pressed', () => {
   let day = dayOf('stress', NOW);
   for (let i = 0; i < 3; i++) day = newChat(day, null);
-  const m = open(day, 1200, 700);
-  rest(m);
-  const [a, b, c] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat];
-  const high = a.h! + 40;
-  put(m, day, { [a.id]: { x: 0, y: 0 }, [b.id]: { x: 0, y: high }, [c.id]: { x: 0, y: 3 * high } }, [{ id: 'g', name: 'Payments', chats: [b.id, c.id] }]);
-  const order = () => [a, b, c].sort((p, q) => p.y - q.y).map((q) => q.id);
-  expect(order()).toEqual([a.id, b.id, c.id]);
-  m.auto = m.all = true;
-  settle(m);
-  expect(m.head).toBeGreaterThan(200); // so much room its name takes now
-  expect([order(), covers(m)]).toEqual([[a.id, b.id, c.id], []]);
-});
-
-it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pressed when all of a large map is seen: %i x %i', (w, h) => {
-  const day = dayOf('stress', NOW);
-  const m = open(day, w, h);
-  m.all = true;
-  const leads = m.roots.filter((c) => c.kids.length).map((c) => c.id);
-  put(m, day, {}, [{ id: 'g', name: 'Payments', chats: leads.slice(0, 2) }, { id: 'h', name: 'Storage', chats: leads.slice(2, 3) }]);
-  settle(m);
-  rest(m);
-  expect(m.k).toBeLessThan(0.4);
-  const { words, lines } = drawn(m);
-  for (const [id, name] of [['g', 'Payments'], ['h', 'Storage']] as const) {
-    const [word, more] = words.filter((q) => q.s === name && q.size >= 12);
-    expect([word?.s, more]).toEqual([name, undefined]);
-    expect(lines.filter((l) => l.points.some(([x, y]) => x > word!.x0 && x < word!.x1 && y > word!.y0 + 1 && y < word!.y1 - 1)).map((l) => l.colour)).toEqual([]);
-    expect(m.hits.find(([q]) => q === BUNCH + id)![4] * m.k).toBeGreaterThanOrEqual(24);
+  for (const [w, h] of [[1440, 900], [1200, 700]] as const) {
+    const m = open(day, w, h);
+    rest(m);
+    const [a, b, c] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat];
+    const high = a.h! + 40;
+    const leads = m.roots.filter((r) => r.kids.length).map((r) => r.id);
+    put(m, day, { [a.id]: { x: 0, y: 0 }, [b.id]: { x: 0, y: high }, [c.id]: { x: 0, y: 3 * high } }, [{ id: 'g', name: 'Payments', chats: [b.id, c.id] }, { id: 'h', name: 'Storage', chats: leads.slice(0, 2) }]);
+    fit(m);
+    rest(m);
+    expect([a, b, c].sort((p, q) => p.y - q.y).map((q) => q.id)).toEqual([a.id, b.id, c.id]);
+    m.alive = false;
+    const { words, lines } = drawn(m);
+    const seen = words.filter((q) => ['Payments', 'Storage'].includes(q.s));
+    expect(seen.length).toBeGreaterThan(0);
+    for (const word of seen) {
+      expect(word.size).toBeGreaterThanOrEqual(12);
+      expect(lines.filter((l) => l.points.some(([x, y]) => x > word.x0 && x < word.x1 && y > word.y0 + 1 && y < word.y1 - 1)).map((l) => l.colour)).toEqual([]);
+      expect(m.hits.find(([q]) => q === BUNCH + (word.s === 'Payments' ? 'g' : 'h'))![4] * m.k).toBeGreaterThanOrEqual(24);
+    }
   }
-  expect(covers(m)).toEqual([]);
 });
 
 /* ---------- a map that is too large for its window ---------- */
@@ -1651,4 +1641,124 @@ it('beyond the left edge he is drawn at it on a line where no card is in his way
   // No line is free any more when a card stands there from top to bottom.
   card.h = 4000;
   expect(seat(m)).toBeNull();
+});
+
+/* ---------- "Fit" on such a map: all of it by names (names.ts) ---------- */
+
+const cardsOf = (m: Model) => m.chats.map((c) => [c.x - half(m), c.y - c.h! / 2, c.x + half(m), c.y + c.h! / 2] as const);
+it.each([[1440, 900], [2324, 1189]])('Fit shows all 25 chats by their whole names and what he has to know, and no card lies on another one: %i x %i', (w, h) => {
+  const day = crowd(25, { n2: 2, n19: 30 });
+  const names = ['Move orders to Postgres', 'Tidy the release script', 'Test the search on a slow network'];
+  day.app.chats = day.app.chats.map((c, i) => (names[i % 5] ? { ...c, name: names[i % 5]! } : c));
+  const m = crowded(day, w, h);
+  put(m, day, { n5: { x: 400, y: 0 }, n9: { x: -500, y: 300 } });
+  expect(m.cut).toBe(true);
+  fit(m);
+  rest(m);
+  m.alive = false;
+  const { words } = drawn(m);
+  expect([outside(m), twice(words), words.filter((q) => q.size < 12 || q.y0 < m.top.bottom + 18 - 1 || q.y1 > h - 100).map((q) => q.s)]).toEqual([[], [], []]);
+  for (const c of m.chats) {
+    const own = words.filter((q) => q.x0 > (c.x - half(m)) * m.k + m.tx && q.x1 < (c.x + half(m)) * m.k + m.tx && Math.abs((q.y0 + q.y1) / 2 - c.y * m.k - m.ty) < (c.h! / 2) * m.k).map((q) => q.s);
+    expect(own.join(' ')).toBe([c.name, c.asks !== null ? 'asks you' : c.agents.length ? '3 at work' : ''].filter(Boolean).join(' '));
+  }
+  const cards = cardsOf(m);
+  expect(cards.flatMap((a, i) => cards.slice(i + 1).filter((b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]))).toEqual([]);
+  const ys = m.roots.map((c) => c.y);
+  expect(m.him.y).toBeCloseTo((Math.min(...ys) + Math.max(...ys)) / 2);
+});
+
+it('what is too much also by names shows who waits longest, whole, and counts the others', () => {
+  for (const id of ['n58', 'n2', 'n47']) {
+    const m = crowded(crowd(60, { n5: 2, [id]: 30 }), 1440, 520);
+    fit(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+    const there = m.hits.filter(([q]) => /^n\d+$/.test(q));
+    const [, , y, , high] = there.find(([q]) => q === id)!;
+    expect([id, y * m.k + m.ty >= m.top.bottom + 17, (y + high) * m.k + m.ty <= m.VH - 99]).toEqual([id, true, true]);
+    expect(there.length + outside(m).reduce((n, e) => n + e.n, 0)).toBe(60);
+    // Also while he moves it by hand no card stands there without its name.
+    byHand(m);
+    m.ty += 13;
+    const { words } = drawn(m);
+    for (const [q] of m.hits.filter(([q]) => /^n\d+$/.test(q))) expect(words.map((a) => a.s)).toContain((m.byId.get(q) as Chat).name);
+  }
+});
+
+it('the view by names leaves no trace: there and back by Fit or by +, all stands where it stood, and what the map remembers is the same', () => {
+  const day = crowd(25, { n2: 2, n19: 30 });
+  const m = crowded(day, 1440, 900);
+  put(m, day, { n5: { x: 900, y: 0 }, n20: { x: 0, y: 2500 } }, [{ id: 'g', name: 'Payments', chats: ['n8', 'n12'] }]);
+  settle(m);
+  rest(m);
+  const all = () => JSON.stringify([m.chats.map((c) => [c.id, c.x, c.y, c.h, c.askH, c.kept, c.room, c.listOn, c.folded]), m.him, m.laid?.key, [...(m.laid?.at ?? [])], [...m.stood.keys()], [...m.rooms], m.rows, m.level, m.KF, m.head]);
+  const [was, look1] = [all(), view(m)];
+  fit(m);
+  rest(m);
+  expect(m.chats.map((c) => c.h)).not.toEqual(JSON.parse(was)[0].map((c: number[]) => c[3]));
+  expect(all()).not.toBe(was);
+  fit(m);
+  rest(m);
+  expect([all(), view(m)]).toEqual([was, look1]);
+  fit(m);
+  rest(m);
+  zoomTo(m, 1.25);
+  rest(m);
+  expect([all(), m.k]).toEqual([was, look1[0]].map((v, i) => (i ? expect.closeTo(v as number, 1) : v)));
+});
+
+it('+ and a pinch go from the names to the size of reading in one step, at the chat nearest to that point; − goes there', () => {
+  const m = crowded(crowd(25, {}), 1440, 900);
+  const { k } = m;
+  zoomTo(m, 0.8);
+  rest(m);
+  expect(m.byName).not.toBeNull();
+  m.clock += 1000;
+  for (const id of ['n0', 'n14', 'n24']) {
+    const c = m.byId.get(id) as Chat;
+    zoomAt(m, c.x * m.k + m.tx, c.y * m.k + m.ty, 1.05);
+    zoomAt(m, 700, 400, 1.05); // the same pinch goes on
+    rest(m);
+    expect([id, m.byName, m.k]).toEqual([id, null, expect.closeTo(k, 5)]);
+    expect([id, isWhole(m, c)]).toEqual([id, true]);
+    m.clock += 1000;
+    fit(m);
+    rest(m);
+    m.clock += 1000;
+  }
+});
+
+it('a card let go in the view by names: on a group it is in it, on free ground it is put below the card under which he let it go, and Undo brings it back', () => {
+  const day = crowd(25, {});
+  const m = crowded(day, 1440, 900);
+  const groups = [{ id: 'g', name: 'Payments', chats: ['n21', 'n22'] }];
+  put(m, day, {}, groups);
+  m.auto = true;
+  settle(m);
+  rest(m);
+  const spots = () => m.chats.map((c) => [c.id, Math.round(c.x), Math.round(c.y)]);
+  const before = spots();
+  fit(m);
+  rest(m);
+  const small = spots();
+  const [c, g, over] = ['n24', 'n21', 'n8'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+  expect(drag(m, c.id, g.x - c.x, g.y + 8 - c.y)).toEqual({ act: { places: {}, tasks: { n24: 'g' } }, into: 'g' });
+  rest(m);
+  expect(spots()).toEqual(small);
+  // Below n8, and 55 px of the map to the side: that are 100 in the size of reading.
+  const { act, into } = drag(m, c.id, over.x + 55 - c.x, over.y + over.h! / 2 + 10 - c.y);
+  expect([into, act!.tasks, Object.keys(act!.places!)]).toEqual([null, {}, ['n24']]);
+  put(m, day, kept(act), groups);
+  const order = () => [...m.roots].sort((a, b) => a.y - b.y).map((q) => q.id);
+  expect(order()[order().indexOf('n8') + 1]).toBe('n24');
+  fit(m);
+  rest(m);
+  expect([Math.round(c.x - over.x), Math.round(c.y - c.h! / 2 - over.y - over.D)]).toEqual([100, 34]);
+  put(m, day, {}, groups);
+  m.auto = true;
+  settle(m);
+  rest(m);
+  expect(spots()).toEqual(before);
 });

@@ -149,9 +149,23 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const goes = look(m) || carried || waits;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
+    const close = (box: HTMLElement, id: Id, shut: boolean) => {
+      const had = shut && document.activeElement;
+      if (had instanceof HTMLElement && box.contains(had)) {
+        had.blur(); // the keyboard goes on from its card, else it went to the nearest button
+        awaited.current = id;
+        ask({ id });
+      }
+      box.toggleAttribute('data-shut', shut);
+    };
     for (const [id, box] of askers.current) {
       const c = m.byId.get(id);
       if (c?.is !== 'chat') continue;
+      if (m.byName) {
+        close(box, id, true);
+        box.style.visibility = 'hidden'; // nothing is answered there, and its height is that of the size of reading
+        continue;
+      }
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
@@ -163,13 +177,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * s, covered.current);
-      const had = shut && document.activeElement;
-      if (had instanceof HTMLElement && box.contains(had)) {
-        had.blur(); // the keyboard goes on from its card, else it went to the nearest button
-        awaited.current = id;
-        ask({ id });
-      }
-      box.toggleAttribute('data-shut', shut);
+      close(box, id, shut);
       box.style.opacity = String(seen);
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];

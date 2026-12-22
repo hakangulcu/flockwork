@@ -7,6 +7,7 @@ import { isCut, isWhole, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
+import { lookAtNames, newNames } from './names';
 import { half, winged } from './paths';
 import { asIfStill, countRows, recountRows } from './rows';
 import { grown, width, wrap } from './text';
@@ -23,6 +24,7 @@ const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence
 
 // What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
 function wanted(m: Model): Look {
+  if (m.byName) return lookAtNames(m);
   const f = fitted(m);
   return isCut(m) ? part(m) : f;
 }
@@ -206,6 +208,8 @@ function cutIt(m: Model, lay: () => void): void {
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
+  const { byName } = m;
+  m.byName = null;
   for (const c of m.chats) c.kept = 0;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
@@ -229,7 +233,7 @@ export function settle(m: Model, soft = false): void {
     if (k < 0.9 && l < 2) continue;
     anew(m);
     k = shrink(m, k, layAll);
-    if (!m.all && !isRead(m, k)) {
+    if (!isRead(m, k)) {
       cutIt(m, layAll);
       break;
     }
@@ -241,6 +245,10 @@ export function settle(m: Model, soft = false): void {
     break;
   }
   countRows(m, from);
+  if (byName && m.cut) {
+    m.byName = byName; // another window: he goes on looking at all of it
+    layout(m);
+  }
   m.aim = null;
   m.still = soft ? 0 : 9;
   [m.k, m.tx, m.ty] = soft ? was : wanted(m);
@@ -254,7 +262,7 @@ function closer(m: Model, k: number): void {
   if (m.level < 2) return setLevel(m, m.level + 1);
   const [cut, KF, tight, head] = asIfStill(m, () => {
     const lay = () => layout(m);
-    if (m.all || isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
+    if (isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
     cutIt(m, lay);
     return [true, m.KF, m.tight, m.head] as const;
   });
@@ -276,7 +284,7 @@ export function look(m: Model): boolean {
   }
   if (m.shows) follow(m);
   const to = m.auto ? wanted(m) : m.aim;
-  if (m.auto && to) {
+  if (m.auto && to && !m.byName) {
     // A map that is cut is shown whole again once all of it can be read as it stands.
     const k = isCut(m) ? fitted(m)[0] : to[0];
     const other = isCut(m) ? k >= cutSize(m) : k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05);
@@ -318,13 +326,40 @@ export function pan(m: Model, dx: number, dy: number): void {
   m.tx += dx;
   m.ty += dy;
 }
-// Farther ends where all of it is in the window.
+// Farther ends where all of it is in the window, or its names are.
 const whole = (m: Model, n: number, by: number): boolean => {
-  if (by >= 1 || n > fitted(m)[0] * 1.002) return false;
-  [m.auto, m.all, m.back, m.shows, m.swift] = [true, true, null, null, 0.9];
+  if (by >= 1 || n > (m.cut ? cutSize(m) * 0.86 : fitted(m)[0] * 1.002)) return false;
+  if (m.cut) toNames(m);
+  else [m.auto, m.back, m.shows, m.swift] = [true, null, null, 0.9];
   return true;
 };
+const TURN = 430; // ms
+function turn(m: Model): void {
+  [m.back, m.shows, m.aim, m.low, m.still, m.moving] = [null, null, null, 0, 0, true];
+  [m.swift, m.turned] = [0.9, m.clock + TURN];
+}
+function toNames(m: Model): void {
+  turn(m);
+  [m.byName, m.auto] = [newNames(), true];
+}
+// Out of it in one step, because a card between the two sizes would be large and empty: to the chat nearest to that point, all of it.
+function toRead(m: Model, x: number, y: number): void {
+  const far = (c: Chat) => Math.hypot(c.x * m.k + m.tx - x, c.y * m.k + m.ty - y);
+  const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
+  if (!c) return;
+  const [sx, sy, k] = [c.x * m.k + m.tx, c.y * m.k + m.ty, cutSize(m)];
+  const [X, Y, w, h] = asIfStill(m, () => {
+    m.byName = null;
+    layout(m);
+    return [c.X, c.Y, half(m) * k, (c.h! / 2) * k] as const;
+  });
+  turn(m);
+  [m.byName, m.auto] = [null, false];
+  m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, m.VH - 92 - h)) - Y * k];
+}
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
+  if (m.clock < m.turned) return; // the same pinch that brought him here
+  if (m.byName) return void (by > 1.004 && toRead(m, x, y));
   const n = clamp(m.k * by, LEAST, MOST);
   if (whole(m, n, by)) return;
   m.tx = x - ((x - m.tx) * n) / m.k;
@@ -333,6 +368,7 @@ export function zoomAt(m: Model, x: number, y: number, by: number): void {
   byHand(m);
 }
 export function zoomTo(m: Model, by: number): void {
+  if (m.byName) return void (by > 1 && toRead(m, m.VW / 2, m.VH / 2));
   const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
   const n = clamp(k * by, LEAST, MOST);
   if (whole(m, n, by)) return;
@@ -341,15 +377,22 @@ export function zoomTo(m: Model, by: number): void {
   m.aim = [n, x - ((x - tx) * n) / k, y - ((y - ty) * n) / k];
 }
 export function goTo(m: Model, x: number, y: number): void {
+  if (m.byName) return toRead(m, x * m.k + m.tx, y * m.k + m.ty);
   const k = Math.max(1.15, m.k * 1.3);
   byHand(m);
   m.aim = [k, m.VW / 2 - x * k, m.VH / 2 - y * k];
 }
+// All of it: as it is when it can be read, else by names, and from there back.
 export function fit(m: Model): void {
-  m.shows = null;
-  m.auto = m.all = true;
-  m.back = null;
+  if (m.byName) {
+    turn(m); // back to what he saw, as it was
+    [m.byName, m.auto] = [null, true];
+    return;
+  }
+  if (m.cut) return toNames(m);
+  [m.auto, m.back, m.shows] = [true, null, null];
   settle(m, true);
+  if (m.cut) toNames(m);
 }
 
 // The map only moves for the side when what was pressed would lie under it. It may move itself while it unfolds, or be off its
@@ -362,7 +405,7 @@ function follow(m: Model): void {
   if (!m.moving) m.shows = null;
   const o = m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
-  if (o?.is === 'agent' && !o.listed) reveal(m, o.x, o.y, 170, covered);
+  if (o?.is === 'agent' && !o.listed && !m.byName) reveal(m, o.x, o.y, 170, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
     reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
