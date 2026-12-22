@@ -1076,6 +1076,21 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     expect(answers()).toEqual(['noted']);
   });
 
+  it('a told chat whose turn was cut: the teller gets what it wrote, with the reason, as an asker does', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Coder: 'Claude Personal' });
+    h.scripts.set('Coder', (_p, ctx) => {
+      ctx.emit({ type: 'works' });
+      ctx.emit({ type: 'turn_end', resultText: 'HALF A REPORT', error: 'this one is cut', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+      return new Promise(() => {});
+    });
+    h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Coder', message: 'report' })).text : 'read'));
+    await say('Lead', 'go');
+    const note = await h.waitFor(() => h.engine.snapshot().messages.find((m) => m.to === h.chat('Lead').id && m.kind === 'note'), 'Lead hears');
+    expect(note.text).toContain('this one is cut');
+    expect(note.text).toContain('HALF A REPORT');
+  });
+
   it('the reply to a tell of a master that handed its role over goes to the heir', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Lead: 'Claude Work', Heir: 'Claude Work' });
