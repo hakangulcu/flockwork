@@ -273,7 +273,7 @@ describe('asks between chats', () => {
       await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
     }
     expect(await h.waitFor(resultOf('Gem'), 'Gemini ticket')).toMatch(/Ticket \w+/);
-    expect(h.chat('Work').waitingFor).toBe(h.chat('Slow').id);
+    await h.waitFor(() => h.chat('Work').waitingFor === h.chat('Slow').id, 'the ask of Work');
     hold.open();
     expect(await h.waitFor(resultOf('Work'), 'Work answered')).toBe('answer to Work');
   });
@@ -3056,12 +3056,12 @@ describe('a message that waits', () => {
     expect(status('RESULT-42')).toEqual(['queued']);
     // Only now the reset comes near: a slow machine would else reach it before the answer.
     const resetsAt = new Date(Date.now() + 100).toISOString();
-    for (const n of ['Lead', 'Idle']) h.proc(n).emit({ type: 'account_limit', resetsAt });
     h.events.length = 0;
+    for (const n of ['Lead', 'Idle']) h.proc(n).emit({ type: 'account_limit', resetsAt });
     await h.waitFor(() => h.chat('Lead').state !== 'account_limit' && h.chat('Idle').state !== 'account_limit', 'the limit is over');
     await settle();
     expect(turnsOf('Lead')).toHaveLength(1);
-    expect(h.events.filter((e) => e.type === 'notify')).toEqual([
+    expect(h.events.filter((e) => e.type === 'notify' && !e.title.includes('limit'))).toEqual([ // not that they hit it
       { type: 'notify', chatId: h.chat('Lead').id, title: 'Claude Work can work again', body: 'Work waits in Lead (1 message). Write to it to go on.' },
     ]);
     await send('Lead', 'go on');
