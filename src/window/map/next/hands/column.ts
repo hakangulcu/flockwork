@@ -33,7 +33,7 @@ export interface Plan {
   groups: readonly Bunched[];
   head: number; // for the name of a group
   gap: number; // px between two
-  you: { left: number; card: number; r: number }; // he himself: how far before the ground and before the cards of his column, and how large
+  you: { left: number; card: number; r: number; foot?: number }; // he himself: how far before the ground and before the cards of his column, how large, and what the words below him take
   talks: ReadonlyMap<string, number>; // px that two need below each other for what they say, by a|b
 }
 
@@ -300,11 +300,11 @@ function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Lai
   const there: Box[] = [];
   for (const { boxes } of stacks) there.push(...boxes.map((b) => move(b, 0, down(boxes, there))));
   const far = p.you.r + ROOM;
-  const taken = there.filter((b) => x + far > b[0] && b[2] > x - far).map((b) => [b[1] - far, b[3] + far] as const);
+  const taken = there.filter((b) => x + far > b[0] && b[2] > x - far).map((b) => [b[1] - far - (p.you.foot ?? 0), b[3] + far] as const);
   const free = [y, ...taken.flat()].filter((h) => !taken.some(([top, end]) => top < h - 0.01 && h < end - 0.01));
   return { x, y: free.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) };
 }
-const boxOf = (p: Plan, { x, y }: Spot): Box => [x - p.you.r, y - p.you.r, x + p.you.r, y + p.you.r];
+const boxOf = (p: Plan, { x, y }: Spot): Box => [x - p.you.r, y - p.you.r, x + p.you.r, y + p.you.r + (p.you.foot ?? 0)];
 
 // Moves the free ones out of the way of what stands. They keep their order, and go only as far as they are touched.
 // every: all of the column, also whom he placed; holds: who stands in the middle of each. of: the place of the one that leads them, if

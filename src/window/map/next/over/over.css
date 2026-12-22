@@ -7,6 +7,7 @@
 .ov{position:relative}.ov p{margin:0;overflow-wrap:anywhere}
 .ov-word{font-weight:500}
 .ov-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:pre-line}.ov[data-is=limit] .ov-text{-webkit-line-clamp:5}.ov[data-is=asks] .ov-text{font-weight:500}.ov[data-is=failed]>:is(.ov-word,.ov-text){color:var(--c-failed);font-weight:500}.ov[data-is=failed]>.ov-word+.ov-text{color:var(--c-ink);font-weight:400}
+.ov[data-is=asks] .ov-folded{-webkit-line-clamp:2;font-weight:400}
 .ov-note{font:var(--c-small);color:var(--c-ink2)}
 .ov :is(button,input,a,summary),.ov-whole{pointer-events:auto}
 .ov-whole{--req-lines:90px;margin-top:2px;padding:8px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:var(--c-ground)}

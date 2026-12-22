@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { EmptyProject } from '../calm/settings/EmptyProject';
 import type { Thing } from '../side/thing';
-import { overChat } from '../map/next/over/Over';
+import { inShort, overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { Wings } from '../map/next/wings';
 import { Model } from '../model';
@@ -19,7 +19,7 @@ export function MapStatesPage({ which }: { which: string }) {
   const acts: OverActs = { model, onOpenChat: open, onFullChat: open, onOpenAgent: open, onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules'), onRemove: pressed('remove'), onContinue: pressed('continue') };
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
-      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id)}>
+      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id, folded) => overChat(acts, id, folded)} wantsInShort={(id) => inShort(acts, id)}>
         {!day.app.chats.length && <EmptyProject before={false} noAccount={null} onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
       </Wings>
     </main>

@@ -6,7 +6,7 @@ import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, ler
 import { agentCurve, at, half, moved, winged } from './paths';
 import { frames, stand, talkRooms } from '../hands/places';
 import { width, wrap } from './text';
-import { AGAIN, when, doneIn, newest, parts, plural, stateOf } from './world';
+import { AGAIN, askers, when, doneIn, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
@@ -23,7 +23,8 @@ function cardOf(m: Model, c: Chat): Card {
   let ab = about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
-  let say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
+  const askH = c.folded ? c.askF : c.askH;
+  let say = askH ? [] : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
 
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -31,10 +32,10 @@ function cardOf(m: Model, c: Chat): Card {
     c.roomKey = key;
     c.room = Math.max(0, ...c.says.map((_, i) => lines(i).length));
   }
-  c.room = Math.max(c.room, c.asks === null && !c.askH ? say.length : 0);
-  let rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
+  c.room = Math.max(c.room, c.asks === null && !askH ? say.length : 0);
+  let rows = c.asks === null && !askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
-  const step = st.k === 'silent' && !c.askH ? c.now.step?.text : undefined; // its buttons say it too
+  const step = st.k === 'silent' && !askH ? c.now.step?.text : undefined; // its buttons say it too
   const counts = m.unfolded === c.id && !c.listOn && c.done.length + n.stopped > 0; // nothing else says it
   if (close || level(m, 'foot') || c.kids.length || c.big || counts || step) {
     const leads = c.kids.length;
@@ -55,10 +56,10 @@ function cardOf(m: Model, c: Chat): Card {
     const line = foot.length ? [] : c.says[last] ? wrap(m, c.says[last].text, size, 400, room, 1) : [];
     return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0), st, n, name: nm, about: [], say: line, end, foot };
   }
-  const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
+  const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
   // What can also be read in the side goes first; what he must answer never does.
   const less = [
-    () => c.askH && (foot = foot.filter((f) => f.is !== 'over')),
+    () => askH && (foot = foot.filter((f) => f.is !== 'over')),
     () => (ab = ab.length ? wrap(m, about, size, 400, room, 1) : ab),
     () => (end = ''),
     () => (ab = []),
@@ -120,6 +121,12 @@ export function layout(m: Model): void {
   m.moving = false;
   newest(m);
   pick(m);
+  // Where height is missing one question stands open, that of who waits longest; the next one opens when it is answered.
+  const [open] = m.tight && m.level > 0 ? askers(m) : [];
+  for (const c of m.chats) {
+    const folds = !!open && c.asks !== null && c !== open;
+    if (folds !== c.folded) [c.folded, c.kept] = [folds, 0];
+  }
   for (const c of m.chats) {
     const row = c.parent ? c.parent.kids : m.roots;
     const next = row[row.indexOf(c) + 1];
