@@ -8,12 +8,13 @@ import { grown, width, wrap } from './text';
 
 const [LEAST, MOST] = [0.12, 2.6];
 
-const [FULL, SMALL] = [1, 0.9]; // it opens as large as it was drawn, and never smaller than this by itself
+const [FULL, SMALL] = [1, 0.93]; // it opens as large as it was drawn, and never smaller than this by itself: 13 px are 12 then
 
 // What the map wants to show by itself: all of it if that can be read, else the part where most goes on, at full size.
 function wanted(m: Model): Look {
   const f = fitted(m);
-  if (m.all || f[0] >= SMALL) return f;
+  m.over = !m.all && f[0] < SMALL;
+  if (!m.over) return f;
   const [x0, y0, x1, y1] = m.seen!;
   const pad = mix(m, 22, 44);
   const k = clamp((m.VW - 2 * pad) / (x1 - x0), SMALL, FULL);
@@ -28,7 +29,8 @@ function wanted(m: Model): Look {
   // What asks him does not lie under the tools.
   const h1 = o?.is === 'chat' ? (o.h ?? 0) : 0;
   const over = o ? (o.y + h1 / 2) * k + ty - (m.VH - 72) : 0;
-  return [k, tx, over > 0 && h1 * k < m.VH - 72 - top ? ty - over : ty];
+  const under = o ? top - ((o.y - h1 / 2) * k + ty) : 0; // nor below the sentence at the top
+  return [k, tx, under > 0 ? ty + under : over > 0 ? ty - Math.min(over, -under) : ty];
 }
 
 function fitted(m: Model): Look {

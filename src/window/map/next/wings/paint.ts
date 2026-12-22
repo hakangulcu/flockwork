@@ -439,13 +439,22 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.restore();
   }
   // From far away: its name, and how many work for it.
-  const drawnAt = Math.round(k * 50) / 50;
   const farName = (c: Chat, p: number, n: number) => {
     const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
-    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - Math.min(32, 10 / k), Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
+    // In px of the screen, because the letters are as large as they are whatever the map is.
+    const room = Math.floor((2 * H - 24) * k);
+    const name = c.name.split(': ')[0]!;
+    const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
+    let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
+    const whole = lines.length > 0 && !lines.at(-1)!.endsWith('…');
+    if (!whole && (!lines.length || most === 1)) {
+      let i = name.length;
+      while (i > 1 && widthAt(m, `${name.slice(0, i).trimEnd()}…`, p, 600) > room) i--;
+      lines = [`${name.slice(0, i).trimEnd()}…`];
+    }
     const high = lines.length * f * 1.22 + top;
-    return { f, f2, lines, high, fits: high <= h - (lines.length > 2 ? 3 : 6) / k && !lines.at(-1)?.endsWith('…') };
+    return { f, f2, lines, high, fits: whole && high <= h - (lines.length > 2 ? 3 : 6) / k };
   };
   let farSize = 0; // one size for all of them, so that no name is louder than another
   function far(c: Chat, alpha: number): void {
@@ -454,7 +463,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (n && !farName(c, farSize, n).fits) n = 0;
     const { f, f2, lines, high } = farName(c, farSize, n);
     if (c.h! * k < 14) return; // no room for a word one can read
-    const [x, y] = [c.x - H + Math.min(18, 5 / k), c.y - high / 2];
+    const [x, y] = [c.x - H + 12, c.y - high / 2];
     g.textAlign = 'left';
     g.globalAlpha = alpha;
     g.fillStyle = C.ink;
