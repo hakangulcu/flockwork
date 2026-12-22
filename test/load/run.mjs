@@ -426,7 +426,7 @@ async function play() {
   const glued = (played.glued = cutFile && gluedLine(cutFile));
   if (glued) {
     say(`  Nobody can read the ${glued.order ? 'order' : 'line'} that ${glued.chat} got at ${new Date(glued.at).toTimeString().slice(0, 8)}: it follows the cut`);
-    const lines = await app.command({ type: 'get_transcript', chatId: app.chatNamed(glued.chat)[0].id, afterSeq: 0 });
+    const lines = await app.wholeTranscript(app.chatNamed(glued.chat)[0].id);
     if (!lines.some(({ item }) => item.type === 'note' && item.text.startsWith('The app could not read part of what'))) wrong.push({ what: 'does not say that a part could not be read', chat: glued.chat, message: null, at: glued.at });
   }
   wrong.push(...messagesAreRight(played, app, await app.allMessages(), result));
