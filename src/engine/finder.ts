@@ -7,7 +7,7 @@
 //   map 30 minutes later, or at once when its terminal went on with another session (/clear, /resume). Opened again, it is
 //   the same chat. 14 days after it was closed the app drops its copy, unless it holds more than the CLI's file does.
 // - What the user took out of the app, a chat or a project, is not found again.
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync, promises as fs, statSync } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, Id, Project } from '../shared/protocol.js';
@@ -145,7 +145,9 @@ export class ChatFinder {
     }
     started.look(processes, all.map(({ s }) => s));
     const depth = (s: OpenSession) => (byPid.has(s.pid) ? started.depth(byPid.get(s.pid)!) : 0);
-    all.sort((a, b) => depth(a.s) - depth(b.s)); // a chat before those that it started
+    // A chat before those that it started, and at first the ones that wrote last: they are what the user looks for.
+    const wrote = new Map(this.reads ? all.map(({ adapter, s }) => [s, this.wroteAt(adapter, s)]) : []);
+    all.sort((a, b) => depth(a.s) - depth(b.s) || (wrote.get(b.s) ?? 0) - (wrote.get(a.s) ?? 0));
 
     const fresh: Chat[] = [];
     for (const { adapter, s } of all) {
@@ -162,6 +164,12 @@ export class ChatFinder {
     await started.settle(processes);
     // Once all of them are here: a message belongs to two.
     for (const chat of fresh) if (this.goesOn()) await this.deps.pastMessages(chat);
+  }
+
+  private wroteAt(adapter: Adapter, s: OpenSession): number {
+    const account = this.deps.accounts().find((a) => a.id === s.accountId);
+    const file = account && s.sessionId && adapter.sessionFile?.(account, s.sessionId, s.cwd);
+    return (file && statSync(file, { throwIfNoEntry: false })?.mtimeMs) || 0;
   }
 
   private goesOn(): boolean {

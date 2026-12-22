@@ -61,11 +61,12 @@ it('goes on where it was, knows what runs now, and reads nothing twice', () => {
   const all = [begins(), asked('Go'), runs('c1', 'npm test')];
   const first = read(all);
   expect(first.state).toMatchObject({ inTurn: true, step: { text: 'Running npm test' } });
-  const next = read([gave('c1', 'ok')], first.state);
+  const gone = gave('c1', 'ok'); // the same line both times: a line is known by its words and its time
+  const next = read([gone], first.state);
   expect(short(next)).toEqual(['c1 ok: ok']);
   expect(next.state.step?.text).toBe('Thinking');
   // The file was written anew: what was read before only brings the state up to date.
-  expect(short(read([...all, gave('c1', 'ok'), says('Done.')], next.state, 'replace'))).toEqual(['assistant_text: Done.']);
+  expect(short(read([...all, gone, says('Done.')], next.state, 'replace'))).toEqual(['assistant_text: Done.']);
   expect(read([event('turn_aborted', { reason: 'interrupted' })], next.state).state).toMatchObject({ inTurn: false, step: null });
 });
 

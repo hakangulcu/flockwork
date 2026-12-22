@@ -145,6 +145,19 @@ it('says that it still reads the open chats until its first look is over, and no
   }
 });
 
+it('shows the chats that wrote last first when it starts, and says when it has read them all', async () => {
+  const dir = repo('app');
+  for (const [i, name] of ['Old', 'Newest', 'Older', 'New'].entries()) {
+    session(`s-${i}`, dir, name);
+    const wrote = new Date(Date.now() - { Newest: 1, New: 2, Old: 3, Older: 4 }[name]! * MINUTE);
+    fs.utimesSync(fileOf(`s-${i}`, dir), wrote, wrote);
+    await open(`s-${i}`, dir);
+  }
+  await start();
+  await h.waitFor(() => !h.engine.snapshot().readsOpenChats, 'the first look');
+  expect(chats().map((c) => c.name)).toEqual(['Newest', 'New', 'Old', 'Older']);
+});
+
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
   const mine = repo('code/mine');
   const other = repo('code/other');
