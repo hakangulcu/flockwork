@@ -153,6 +153,19 @@ it('tells every folder that the commands of a line run in, and where it is not c
   expect(folders('npm test', null)).toEqual([null]);
 });
 
+// A shell splits words at a space, a tab and a line end only. These once kept the reader in place without end.
+it.each([
+  ['sudo ls\r\ngit push', ['Runs as administrator', PUSH, '…']],
+  ['echo a\u00a0b', []],
+  ['ls -la\u00a0', []],
+  ['\u00a0ls', ['…']],
+  ['rm -f a.log\f', ['…']],
+  ['cd src\u2028\nrm a.log', ['…']],
+  ['npm ci\v', ['…']],
+] as [string, string[]][])('comes to an end with an odd blank: %j', (command, facts) => {
+  expect(bash(command)).toEqual(facts);
+});
+
 it('takes no longer for a pattern or a line made to take long', () => {
   const from = performance.now();
   expect(fits(`${'*a'.repeat(40)}*b`, 'a'.repeat(5_000))).toBe(false);

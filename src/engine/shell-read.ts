@@ -25,7 +25,7 @@ export interface ShellPlace {
 class Unsure extends Error {}
 
 const BLANK = /[ \t]/;
-const ENDS_WORD = /[\s;&|()<>]/;
+const ENDS_WORD = /[ \t\n;&|()<>]/; // no other blank does: a carriage return belongs to the word
 const REDIRECT = /^(?:\d+|&)?(?:>>|>\||>&|>|<<<|<<-?|<&|<>|<)/;
 const OPENS = new Set(['if', 'while', 'until', 'for', '{']);
 const CLOSES = new Set(['fi', 'done', '}']);
@@ -96,7 +96,9 @@ class Reader {
       }
       const op = /^(?:&&|\|\||\|&|;;|[;|\n]|&(?!>))/.exec(this.src.slice(this.i, this.i + 3))?.[0];
       if (!op) {
+        const at = this.i;
         this.command();
+        if (this.i === at) throw new Unsure(); // never stay in place
         continue;
       }
       if (op === ';;') throw new Unsure();
@@ -176,7 +178,7 @@ class Reader {
       if (writes.length) this.out.push({ words: [], writes, cwd: this.cwd });
       return;
     }
-    const first = /^(?:[a-z]+|[{}!])(?=[\s;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
+    const first = /^(?:[a-z]+|[{}!])(?=[ \t\n;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
     if (NOT_READ.has(first)) throw new Unsure();
     if (OPENS.has(first) || CLOSES.has(first) || GOES_ON.has(first)) {
       this.i += first.length;
@@ -190,7 +192,7 @@ class Reader {
       return;
     }
     if (this.src.startsWith('[[', this.i) && BLANK.test(this.src[this.i + 2] ?? '')) {
-      const end = /\s\]\](?=[\s;&|)]|$)/g;
+      const end = /[ \t\n]\]\](?=[ \t\n;&|)]|$)/g;
       end.lastIndex = this.i;
       if (!end.exec(this.src)) throw new Unsure();
       if (/\$\(|`/.test(this.src.slice(this.i, end.lastIndex))) this.hidden();
@@ -220,7 +222,9 @@ class Reader {
       const c = this.src[this.i];
       if (c === undefined || /[;&|)\n]/.test(c) || c === '#') return { words, writes };
       if (c === '(') throw new Unsure(); // a function, or a list of values
+      const at = this.i;
       words.push(this.word());
+      if (this.i === at) throw new Unsure();
     }
   }
 
@@ -306,8 +310,9 @@ class Reader {
       else if (c === '$') add(this.dollar(false), true);
       else if (c === '`') add(this.backticks());
       else {
-        if (c === '~' && this.i === from) add(/^~(?:[/\s;&|)<>]|$)/.test(this.src.slice(from, from + 2)) && !this.names.has('HOME') ? this.place.home : null);
+        if (c === '~' && this.i === from) add(/^~(?:[/ \t\n;&|)<>]|$)/.test(this.src.slice(from, from + 2)) && !this.names.has('HOME') ? this.place.home : null);
         else if (c === '{' && this.src[this.i + 1] !== '}') add(null); // may stand for several words
+        else if (/\s/.test(c)) add(null); // some shells may split here
         else if ('*?['.includes(c)) {
           text += c;
           glob = true;
