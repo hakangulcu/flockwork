@@ -3,7 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, HEAD, led } from '../hands/places';
+import { BUNCH, led } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -473,16 +473,25 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (m.naming?.id === b.id) continue;
       // Never smaller than a word one can read, and high enough for the hand: he moves the group by it. Far away nothing stands beside it.
       const size = Math.max(least + 1, grown(m, small) * k);
-      if (2 * HEAD * k < size) continue; // no room for it above the card
-      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? b.frame.x + w - x : 2 * H) * k), 1)[0]!;
-      const [sx, sy] = [X(x), Y(y + HEAD) - Math.max(5, 14 * k)];
+      const top = y + m.head;
+      const above = Math.max(-Infinity, ...m.chats.filter((c) => c.vis > 0.3 && c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
+      if ((top - above) * k < size + 5) continue; // no room for it above the card
+      // From far it may be longer than the card is wide, up to what stands next to it at that height.
+      const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...m.chats.filter((c) => c.vis > 0.3 && c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
+      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k), 1)[0]!;
+      const [sx, sy] = [X(x), Y(top) - Math.max(5, 14 * k)];
+      if (alpha > 0.5) {
+        g.globalAlpha = 1; // a line that comes by stops at it
+        g.fillStyle = C.ground;
+        g.fillRect(sx - 4, sy - size, widthAt(m, s, size, 600) + 8, size + 4);
+      }
       g.globalAlpha = alpha;
       g.font = font(size, 600);
       g.fillStyle = on ? C.ink : C.ink2;
       g.textAlign = 'left';
       g.fillText(s, px(sx), px(sy));
       const high = Math.max(28 * k, 26);
-      hit(id, x - 8 / k, y + HEAD - high / k, (widthAt(m, s, size, 600) + 16) / k, high / k);
+      hit(id, x - 8 / k, top - high / k, (widthAt(m, s, size, 600) + 16) / k, high / k);
     }
   }
 

@@ -27,7 +27,7 @@ export interface Held {
 }
 export const BUNCH = 'group:';
 const ROOM = 34; // px between two that he put somewhere
-export const HEAD = 34; // for the name of a group
+export const HEAD = 34; // for the name of a group, seen from near: m.head is what it has now
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 const hits = (a: Box, b: Box) => a[0] < b[2] + ROOM && b[0] < a[2] + ROOM && a[1] < b[3] + ROOM && b[1] < a[3] + ROOM;
@@ -119,7 +119,7 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
       box.push(...ground(c));
     }
     const [x0, y0, x1, y1] = around(box);
-    units.push({ box: [[x0, y0 - HEAD, x1, y1]], chats: at, loose: !m.places.has(at[0]!.id) });
+    units.push({ box: [[x0, y0 - m.head, x1, y1]], chats: at, loose: !m.places.has(at[0]!.id) });
   }
   for (const c of away) if (c.bunch === null) units.push({ box: ground(c), chats: [c], loose: false });
   const there: Box[] = [];
@@ -149,7 +149,7 @@ export function frames(m: Model): void {
     const all = g.chats.filter((c) => m.held?.id !== c.id);
     if (!all.length) continue;
     const [x0, y0, x1, y1] = around(all.map((c) => boxOf(c, c.x, c.y)));
-    g.frame = rect([x0, y0 - HEAD, x1, y1]);
+    g.frame = rect([x0, y0 - m.head, x1, y1]);
   }
 }
 
@@ -165,16 +165,17 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   held.by = move;
   const c = m.byId.get(held.id);
   if (c?.is !== 'chat') return;
-  const at = { x: c.x - half(m), y: c.y - c.h! / 2, w: 2 * half(m), h: c.h! };
+  const [, x, y] = held.all.find(([q]) => q === c)!; // not where it is drawn: that comes with the next frame
+  const at = { x: x + move.x - half(m), y: y + move.y - c.h! / 2, w: 2 * half(m), h: c.h! };
   held.into = !m.joins.has(c.id) ? null : groupUnder(at, pointer, new Map(m.bunches.map((g) => [g.id, g.frame])));
 }
 
 /* ---------- what the engine has to know ---------- */
 
 // The map as the arithmetic of the earlier one takes it (arrange.ts): a chat with all it brings is an area. Those that the app
-// placed are `slim`: it finds them another place. So are the groups of which he moved nothing, unless this act is about one (its).
-function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
-  const bunches = m.bunches.filter((g) => g.id === its || g.chats.some((c) => m.places.has(c.id)));
+// placed are `slim`: it finds them another place. So are the groups of which he moved nothing, unless this act is about one (its) or takes a chat (id) out of it.
+function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, id: Id, its: Id | null) {
+  const bunches = m.bunches.filter((g) => g.id === its || g.chats.some((c) => c.id === id || m.places.has(c.id)));
   const at = (c: Chat) => from.get(c.id) ?? { x: 0, y: 0 };
   const heads = [...m.roots.filter((c) => !c.away), ...m.chats.filter((c) => c.away)];
   const held = m.held && m.byId.get(m.held.id);
@@ -195,7 +196,7 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
 // Puts something down, in a group or in none. The keys are ids of chats.
 // Null: it left the map meanwhile.
 function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, from: ReadonlyMap<Id, Spot> = new Map()): Arrange | null {
-  const { board, corner } = boardOf(m, from, into ?? id.replace(BUNCH, ''));
+  const { board, corner } = boardOf(m, from, id, into ?? id.replace(BUNCH, ''));
   if (![...board.areas.map((a) => a.key), ...board.groups.map((g) => g.id)].includes(id.replace(BUNCH, ''))) return null;
   const placed = Object.fromEntries([...m.places].flatMap(([k, p]) => (corner.has(k) ? [[k, { x: p.x - corner.get(k)!.x, y: p.y - corner.get(k)!.y }]] : [])));
   const act = putDown(board, placed, id.replace(BUNCH, ''), to(board), into);

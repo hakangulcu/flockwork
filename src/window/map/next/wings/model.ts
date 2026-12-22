@@ -324,6 +324,7 @@ export interface Model {
   level: number;
   KF: number; // how small the map is drawn: words grow against it
   Z: number;
+  head: number; // how much room the name of a group has above its cards: more when the map is drawn small
   /* what happens */
   alive: boolean; // false: all comes at once, without movement
   moving: boolean;
@@ -344,7 +345,7 @@ export function newModel(v: Values, measure: Model['measure'], now: number): Mod
   return {
     shows: null,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
 

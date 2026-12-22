@@ -10,7 +10,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
-import { BUNCH, HEAD, carry, lift, type Arranged, type Held } from '../hands/places';
+import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
@@ -148,7 +148,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       }
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
-    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + HEAD) * m.k + m.ty - 33}px)`;
+    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(!m.auto || m.over);
     // Also while something on the map still moves: with chats at work it seldom comes to rest.

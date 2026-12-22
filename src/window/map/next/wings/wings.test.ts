@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { carry, dropped, frames, lift, newGroup, withLed, type Arranged } from '../hands/places';
+import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, type Arranged } from '../hands/places';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -517,4 +517,36 @@ it('a talk between two leads stops at the words beside one that stands between t
   [m.k, m.tx, m.ty] = [1, 860 - c.x, 650 - c.y];
   expect(drawn(m).words.some((w) => /at work|finished/.test(w.s) && w.x0 > c.x + half(m) + m.tx && Math.abs(w.y1 - 650) < 200)).toBe(true);
   read(m);
+});
+
+it('a chat leaves a group that the app placed, dragged or by the menu, and nothing is kept of the others', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const [a, b] = m.roots.filter((c) => c.kids.length);
+  put(m, day, {}, [{ id: 'g', name: 'Payments', chats: [a!.id, b!.id] }]);
+  const { act, into } = drag(m, a!.id, 0, -3000);
+  expect([into, act!.tasks, Object.keys(act!.places!)]).toEqual([null, { [a!.id]: null }, [a!.id]]);
+  const out = outOfGroup(m, b!.id)!;
+  expect([out.tasks, Object.keys(out.places!)]).toEqual([{ [b!.id]: null }, [b!.id]]);
+});
+
+it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pressed when all of a large map is seen: %i x %i', (w, h) => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, w, h);
+  m.all = true;
+  const leads = m.roots.filter((c) => c.kids.length).map((c) => c.id);
+  put(m, day, {}, [{ id: 'g', name: 'Payments', chats: leads.slice(0, 2) }, { id: 'h', name: 'Storage', chats: leads.slice(2, 3) }]);
+  settle(m);
+  rest(m);
+  expect(m.k).toBeLessThan(0.4);
+  const { words, lines } = drawn(m);
+  for (const [id, name] of [['g', 'Payments'], ['h', 'Storage']] as const) {
+    const [word, more] = words.filter((q) => q.s === name && q.size >= 12);
+    expect([word?.s, more]).toEqual([name, undefined]);
+    expect(lines.filter((l) => l.points.some(([x, y]) => x > word!.x0 && x < word!.x1 && y > word!.y0 + 1 && y < word!.y1 - 1)).map((l) => l.colour)).toEqual([]);
+    expect(m.hits.find(([q]) => q === BUNCH + id)![4] * m.k).toBeGreaterThanOrEqual(24);
+  }
+  expect(covers(m)).toEqual([]);
 });

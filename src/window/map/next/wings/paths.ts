@@ -93,7 +93,7 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   const a = from ? from.x + s * H : x0;
   const b = beside ? c.x + H : c.x - s * H;
   const side = beside ? 1 : -s; // of the chat where it comes in
-  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(m, q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
+  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(m, q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + m.head - 10])];
   const all = [...others, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
   const meets = ([p, q]: Pt, [u, v]: Pt): Box[] => {
     const [x1, x2, y1, y2] = [Math.min(p, u), Math.max(p, u), Math.min(q, v), Math.max(q, v)];
