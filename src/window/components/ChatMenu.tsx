@@ -1,6 +1,7 @@
 // The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works,
 // its memory, and what else can be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { usedAccount, type Chat, type Id } from '../../shared/protocol';
 import { stopOf } from '../chatNow';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
@@ -108,7 +109,7 @@ export function ChatMenu(props: {
           {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} link={link} onPage={go} onShut={() => shut(false)} />}
         </div>
       )}
-      {handing && <HandOver model={model} c={c} what={handing} run={run} onClose={() => setHanding(null)} />}
+      {handing && createPortal(<HandOver model={model} c={c} what={handing} run={run} onClose={() => setHanding(null)} />, document.body)}
     </div>
   );
 }
