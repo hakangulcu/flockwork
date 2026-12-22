@@ -1,7 +1,7 @@
 // The engine's state on disk: node:sqlite, versioned with user_version and ordered migrations.
 // Records are stored as JSON next to the few columns that queries need.
 
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type {
@@ -166,6 +166,8 @@ export class Store {
   readonly db: DatabaseSync;
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
+  private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
+  private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
   // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
@@ -200,6 +202,13 @@ export class Store {
     this.db.close();
   }
 
+  // A statement that runs with every step of a chat. Not for one that is iterated: there is one of each.
+  private every(sql: string): StatementSync {
+    let known = this.hot.get(sql);
+    if (!known) this.hot.set(sql, (known = this.db.prepare(sql)));
+    return known;
+  }
+
   // Waits until the disk has all that was written so far: a write that waits takes those before it with it, and this one
   // changes nothing. Not Node's fsync, which also empties the drive's own cache, 20 ms and more each time.
   keep(): void {
@@ -212,13 +221,13 @@ export class Store {
   // the engine's memory keeps what was done before it.
   atomic<T>(write: () => T): T {
     if (this.inAtomic) return write();
-    this.db.exec('BEGIN');
+    this.every('BEGIN').run();
     this.inAtomic = true;
     try {
       return write();
     } finally {
       this.inAtomic = false;
-      this.db.exec('COMMIT');
+      this.every('COMMIT').run();
       if (this.keepNow) this.keep();
     }
   }
@@ -237,12 +246,12 @@ export class Store {
   }
 
   setting(key: string): string | undefined {
-    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as Row | undefined;
+    const row = this.every('SELECT value FROM settings WHERE key = ?').get(key) as Row | undefined;
     return row ? String(row.value) : undefined;
   }
 
   putSetting(key: string, value: string): void {
-    this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
+    this.every('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
   /* projects, tasks, chats */
@@ -275,11 +284,12 @@ export class Store {
 
   putChat(chat: Chat): void {
     const { agents: _, ...kept } = chat; // they end with the engine
-    this.db.prepare('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
+    this.every('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
   }
 
   // The app's copy of a chat, with all that it wrote and got.
   deleteChat(id: Id): void {
+    this.seqs.delete(id);
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
@@ -304,7 +314,7 @@ export class Store {
   }
 
   toldRules(chatId: Id): string | undefined {
-    const row = this.db.prepare('SELECT text FROM told_rules WHERE chat_id = ?').get(chatId) as Row | undefined;
+    const row = this.every('SELECT text FROM told_rules WHERE chat_id = ?').get(chatId) as Row | undefined;
     return row ? String(row.text) : undefined;
   }
 
@@ -313,7 +323,7 @@ export class Store {
   }
 
   handoff(chatId: Id): ChatHandoff | undefined {
-    return parse<ChatHandoff>(this.db.prepare('SELECT data FROM chat_handoff WHERE chat_id = ?').get(chatId) as Row | undefined);
+    return parse<ChatHandoff>(this.every('SELECT data FROM chat_handoff WHERE chat_id = ?').get(chatId) as Row | undefined);
   }
 
   putHandoff(chatId: Id, handoff: ChatHandoff): void {
@@ -328,8 +338,8 @@ export class Store {
   /* messages */
 
   putMessage(message: Message): void {
-    this.db
-      .prepare(
+    this
+      .every(
         `INSERT INTO messages (id, to_id, kind, status, data) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET to_id = excluded.to_id, status = excluded.status, data = excluded.data`,
       )
@@ -338,7 +348,7 @@ export class Store {
   }
 
   getMessage(id: Id): Message | undefined {
-    return parse<Message>(this.db.prepare('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
+    return parse<Message>(this.every('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
   }
 
   // The newest `limit` messages before `beforeId` (or the newest overall), oldest first. Not a shell command's output: the
@@ -360,13 +370,13 @@ export class Store {
 
   messagesTo(toId: Id, kind: Message['kind'], status: Message['status']): Message[] {
     return (
-      this.db.prepare('SELECT data FROM messages WHERE to_id = ? AND kind = ? AND status = ? ORDER BY seq').all(toId, kind, status) as Row[]
+      this.every('SELECT data FROM messages WHERE to_id = ? AND kind = ? AND status = ? ORDER BY seq').all(toId, kind, status) as Row[]
     ).map((r) => parse<Message>(r)!);
   }
 
   // Everything a chat has not read yet, in the order it was sent.
   queuedTo(toId: Id): Message[] {
-    return (this.db.prepare("SELECT data FROM messages WHERE to_id = ? AND status = 'queued' ORDER BY seq").all(toId) as Row[]).map((r) => parse<Message>(r)!);
+    return (this.every("SELECT data FROM messages WHERE to_id = ? AND status = 'queued' ORDER BY seq").all(toId) as Row[]).map((r) => parse<Message>(r)!);
   }
 
   // The newest message of one of these kinds to a chat.
@@ -380,8 +390,8 @@ export class Store {
   // The newest `limit` messages that gave a chat something to do and that it has read, newest first: the user's and other
   // chats' asks.
   lastAskedOf(toId: Id, limit: number): Message[] {
-    const rows = this.db
-      .prepare("SELECT data FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND kind IN ('user', 'ask') ORDER BY seq DESC LIMIT ?")
+    const rows = this
+      .every("SELECT data FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND kind IN ('user', 'ask') ORDER BY seq DESC LIMIT ?")
       .all(toId, limit) as Row[];
     return rows.map((r) => parse<Message>(r)!);
   }
@@ -470,12 +480,18 @@ export class Store {
 
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
-    this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    this.seqs.set(chatId, seq);
     return { chatId, seq, at, item };
   }
 
   lastSeq(chatId: Id): number {
-    return Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
+    let seq = this.seqs.get(chatId);
+    if (seq === undefined) {
+      seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
+      this.seqs.set(chatId, seq);
+    }
+    return seq;
   }
 
   // The chat's newest transcript item, or its newest of one type. The user's shell commands are no part of its turns.
