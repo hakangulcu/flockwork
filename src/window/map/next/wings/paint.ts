@@ -3,9 +3,9 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, howMany, type Bunch } from '../hands/places';
+import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, ends, farOut, isCut, isLoose, isSeated, isSeen, seat, stands } from './edge';
+import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './edge';
 import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { over, type Box } from './beside';
@@ -47,12 +47,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   ends(m);
   const you = seat(m);
+  const slid = !you || !!you.on || m.hisY !== null; // he is drawn at the edge, away from his place
   const loose = isLoose(m);
   const sides = m.auto && isCut(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
-  const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1)));
+  const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
-  const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y));
+  const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y, onCard));
   const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > m.VW - 4);
 
   /* ---------- tools ---------- */
@@ -142,9 +143,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      // It goes with his place, and with a card that is not drawn where the line would end in sight.
-      const [ex, ey] = way.at(-1)!.slice(6) as [number, number];
-      const alpha = c.vis * both(c.id, from) * ((!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1);
+      // It goes with his place, and with a card that is not drawn where the line would begin or end in sight.
+      const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
+      const there = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
+      const alpha = c.vis * both(c.id, from) * Math.min(there, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
       const key = from + alpha.toFixed(2);
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
@@ -313,10 +315,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function him(): void {
     const r = one(m, 'him-r');
     const { x, y } = you ?? m.him;
-    const seen = !!you && isSeated(m, you);
+    const seen = !!you;
     gone = !seen;
     hit('you', x - r, y - r, 2 * r, 2 * r);
-    gone = !seen || !!you.on;
+    gone = slid;
     if (m.older.length) hit('older', x - 60, y + r + 10, 120, 24);
     gone = false;
     if (!seen) return;
@@ -346,7 +348,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.font = font(Math.max(least, 15 * k), 600);
     g.textAlign = 'center';
     g.fillText('You', X(x), Y(y) + Math.max(4.2, 5 * k));
-    if (m.older.length && !you.on) text(older, x, olderAt.y, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
+    if (m.older.length && !slid) text(older, x, olderAt.y, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
   }
 
   /* ---------- what he put together: its name, and how many it is ---------- */
@@ -472,12 +474,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     unit(yy + 10 * Z, yy + t.name.length * 24 * Z);
     for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
     unit();
-    for (const s of t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
-    yy += 8;
-    unit(yy + 7 * Z, yy + t.say.length * 21 * Z);
-    for (const s of t.say) text(s, L, (yy += 21 * Z), words, asks && !c.folded ? 500 : 400, t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
+    for (const s of c.shut?.about ?? t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
+    yy = y + 47 + (t.name.length * 24 + t.about.length * 20) * Z;
+    c.askY = yy + t.say.length * 21 * Z + 14 - c.y;
+    const say = c.shut?.say ?? t.say;
+    unit(yy + 7 * Z, yy + say.length * 21 * Z);
+    for (const s of say) text(s, L, (yy += 21 * Z), words, c.shut?.weight ?? (asks && !c.folded ? 500 : 400), c.shut && t.st.k === 'failed' ? C.failed : t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
     unit();
-    c.askY = yy + 14 - c.y;
+    if (c.shut) return g.restore(); // nothing hangs below its last line
     text(t.end, L, y + h - 20, small, 400, C.ink3, 'left', a);
     let fx = L;
     for (const f of t.foot) {
@@ -659,7 +663,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // The words under him: where they stand, and where they end.
   const older = plural(m.older.length, 'older chat');
-  const olderAt = { y: m.him.y + one(m, 'him-r') + 26, right: m.him.x + width(m, older, small) / 2 };
+  const olderAt = { y: m.him.y + one(m, 'him-r') + OLDER, right: m.him.x + width(m, older, small) / 2 };
   function wordsOf(c: Chat, a: Agent, sd: 'L' | 'R', seen: number): void {
     const { sg } = a;
     const live = isLive(a);
@@ -680,7 +684,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const apart = Math.abs(a.y - c.y);
     const span = c.ext[sd] - a.rx - 26 + (sg < 0 ? (apart > 80 ? 120 : apart > 40 ? 60 : 0) : 0);
     // Left of a wing the words under him may stand: what is said beside a name ends before them, whole or not at all.
-    const roomAt = (y: number) => (sg < 0 && m.older.length && !you?.on && Math.abs(y - olderAt.y) < 17 ? Math.min(span, x - olderAt.right - 12) : span);
+    const roomAt = (y: number) => (sg < 0 && m.older.length && !slid && Math.abs(y - olderAt.y) < 17 ? Math.min(span, x - olderAt.right - 12) : span);
     const y = a.y - (lines.length - 1) * 8.5 + lerp(5, -3.5, u);
     const y2 = y + (lines.length - 1) * 17 * Z;
     unit(y - 11 * Z, y2 + (u > 0.4 ? 17 * Z : 0));

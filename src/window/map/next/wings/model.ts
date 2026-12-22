@@ -116,6 +116,15 @@ export interface Card {
   foot: { text: string; is: 'work' | 'over' | 'failed'; opens?: boolean }[]; // opens: a press on it opens all that ended
 }
 
+// A card that reaches the lower edge ends below the last line that has room (edge.ts).
+export interface Shut {
+  y1: number; // on the map: its lower edge
+  enter: number; // where a line comes in
+  about: string[];
+  say: string[];
+  weight: number;
+}
+
 export interface Chat {
   is: 'chat';
   id: Id;
@@ -134,6 +143,7 @@ export interface Chat {
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him
   since: number; // when it began to ask, as far as the window knows
+  inShort: string; // the same, or why it failed, in few words: for its card at the edge, where the buttons have no room
   folded: boolean; // its question stands there in few words and without buttons: another one waits longer, and there is no room for both
   works: boolean;
   restarted: number | null; // when he started it again after it failed, until something goes on in it
@@ -171,6 +181,7 @@ export interface Chat {
   Y: number;
   vis: number;
   inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
+  shut: Shut | null; // how its card is closed at the lower edge of the window
   h?: number;
   kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take
@@ -300,6 +311,7 @@ export interface Model {
   now: number;
   /* who is there */
   him: { x: number; y: number; X: number; Y: number };
+  hisY: number | null; // where he is drawn, and his lines start, when his place lies above or below the window
   chats: Chat[];
   roots: Chat[];
   agents: Agent[];
@@ -385,7 +397,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, cut: false, tight: false, focus: null, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, cut: false, tight: false, focus: null, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, hits: [], gone: [],
   };
 }

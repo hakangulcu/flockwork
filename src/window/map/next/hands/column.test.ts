@@ -162,6 +162,9 @@ it('he stands still: a card let go on him goes directly above or below him, its 
   const on = (dy: number) => put(five(), 'e', x - HALF, y + dy);
   expect([on(-5).ys('e'), on(5).ys('e'), on(5).laid.him]).toEqual([[y - 26 - 34 - 50], [y + 26 + 34 + 50], m.laid.him]);
   expect(put(on(5), 'a', x - HALF, y + 10).ys('e', 'a')).toEqual([110, -110]);
+  // Below him words may stand: how many older chats there are.
+  const older = (dy: number) => put(five({ you: { left: 100, card: 300, r: 26, foot: 30 } }), 'e', x - HALF, y + dy).y('e');
+  expect([older(-5), older(5)]).toEqual([y - 26 - 34 - 50, y + 26 + 30 + 34 + 50]);
   // Also whom a card leads that he placed before him.
   const led = mapOf([card('p', 100, [card('k')]), card('q'), card('r')]);
   led.drop('p', led.laid.him.x - led.laid.at.get('k')!.x, -led.y('p'));

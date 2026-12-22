@@ -16,7 +16,7 @@ import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
 import { byHand, fit, goTo, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
-import { closes, isClear, isCut, isLoose, outside, type Edge } from './edge';
+import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -48,6 +48,7 @@ export interface WingsProps {
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
+  wantsInShort?(chat: Id): string; // the same in few words, for a card at the edge of the window that has no room for the buttons
   wants?(chat: Id, folded: boolean): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing. folded: only what it asks, without a button
   children?: ReactNode;
 }
@@ -104,7 +105,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -161,11 +162,18 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const high = box.offsetHeight;
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
-      box.toggleAttribute('data-shut', c.inside < 0.99 || !isClear(m, bx, by, bx + wide, by + high * s, covered.current));
+      const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * s, covered.current);
+      const had = shut && document.activeElement;
+      if (had instanceof HTMLElement && box.contains(had)) {
+        had.blur(); // the keyboard goes on from its card, else it went to the nearest button
+        awaited.current = id;
+        ask({ id });
+      }
+      box.toggleAttribute('data-shut', shut);
       box.style.opacity = String(seen);
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
-      const cut = isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0);
+      const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0));
       box.style.visibility = seen < 0.02 || other || cut ? 'hidden' : '';
       const need = high * m.Z;
       if (!other && Math.abs(need - c[c.folded ? 'askF' : 'askH']) > 1) {
@@ -333,7 +341,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const h = id && isLoose(m) ? [...m.hits, ...m.gone].find((x) => x[0] === id) : undefined;
       if (h) {
         const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
-        if (x < 40 || y < (isCut(m) ? m.top.bottom + 40 : 40) || x > m.VW - 40 || y > m.VH - 100) {
+        if (x < 40 || y < roof(m, h[1] * m.k + m.tx) + 40 || x > m.VW - 40 || y > m.VH - 100) {
           byHand(m);
           m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
         }
@@ -507,6 +515,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     addEventListener('keydown', key, { capture: true, signal: off.signal });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
+      if (document.elementFromPoint(e.clientX, e.clientY)?.closest('.wings-band')) return;
       const o = m.byId.get(pick(e) ?? '');
       if (o) goTo(m, o.x, o.y);
       wake();
@@ -564,6 +573,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const say = m ? topOf(m, counts) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
+  for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
   if (m) for (const c of m.chats) if ((c.askH || c.askF) && !asking.some(([x]) => x === c)) c.askH = c.askF = 0;
   return (
     <div ref={root} className="wings" data-free={free || undefined}>

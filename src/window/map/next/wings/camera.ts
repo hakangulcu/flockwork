@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isCut, those, type Edge } from './edge';
+import { isCut, isWhole, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
@@ -33,15 +33,15 @@ function chatOf(m: Model, id: Id): Chat | undefined {
   return c?.is === 'chat' ? c : undefined;
 }
 // Who has to be in the window: who waits longest for him, else who failed last, else who has the newest word, else where most goes on.
-// While he looks it is another one only when somebody else asks or failed, or when who wrote the newest word is outside: the map
-// does not move with each word.
+// While he looks it is another one only when somebody else asks or failed, or when who wrote the newest word does not stand there
+// whole: the map does not move with each word.
 function focus(m: Model): Focus | null {
   const c = askers(m)[0] ?? m.chats.filter((q) => q.now.state === 'crashed').sort((a, b) => failedAt(b) - failedAt(a))[0];
   const last = [...m.newest.values()].reduce<Msg | null>((a, b) => (a && a.at >= b.at ? a : b), null);
   const was = m.focus?.ids.every((id) => chatOf(m, id)) ? m.focus : null;
   const talk: Focus['talk'] = last && [last.from.id, last.to.id];
   if (c) return was?.what === c.id ? was : { what: c.id, ids: [c.id], talk: last && last.from.parent === last.to.parent ? talk : null };
-  if (was?.what === 'word' && (!talk || (chatOf(m, talk[0])?.inside ?? 1) > 0.5)) return was;
+  if (was?.what === 'word' && (!talk || isWhole(m, chatOf(m, talk[0])!))) return was;
   if (talk) return { what: 'word', ids: talk, talk: null };
   const o = chatOf(m, m.first ?? '') ?? m.roots[0];
   return o ? { what: 'most', ids: [o.id], talk: null } : null;
@@ -61,7 +61,8 @@ function part(m: Model): Look {
   const [first] = its; // who asks, or who wrote it
   let [l, u, r, d]: Box = first ? card(first) : [m.him.x, m.him.y, m.him.x, m.him.y];
   if (first) for (const more of [around(its.map(card)), around([...its, ...(first.parent ? [first.parent] : [])].map(card))]) if (hasRoom(more)) [l, u, r, d] = more;
-  const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(from + long / 2 - ((a + b) / 2) * k, from + long - hi * k, from - lo * k));
+  // In the middle; what is larger than the window shows where it begins.
+  const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(Math.max(from + long / 2 - ((a + b) / 2) * k, from - a * k), from + long - hi * k, from - lo * k));
   const tx = put(x0, x1, l, r, EDGE, w);
   // Of the lower one of the talk at least the name.
   const talk = chats(m.focus?.talk ?? []).sort((a, b) => a.y - b.y);

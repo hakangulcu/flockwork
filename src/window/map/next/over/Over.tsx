@@ -12,7 +12,8 @@ import { useCut } from '../../../components/useCut';
 import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
 import { nameIn } from '../../../../shared/says';
-import { foldedOf, overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
+import { clean } from '../wings/text';
+import { foldedOf, lastSaid, overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
 import './over.css';
 
 const told = new Map<Id, Answered>(); // by chat
@@ -37,6 +38,15 @@ export function overChat(acts: OverActs, id: Id, folded = false): ReactNode {
       </div>
     );
   return <State key={open ?? over.key} c={c} over={over} acts={acts} />;
+}
+
+// The same in few words, for a card at the edge of the window, where nothing of it can be pressed. Asked after overChat.
+export function inShort(acts: OverActs, id: Id): string {
+  const c = acts.model.chat(id);
+  const over = c && overOf(acts, c);
+  const said = told.get(id);
+  if (over && said) return `You said: ${said.text}`;
+  return over?.tone === 'asks' ? foldedOf(acts, c!) : clean(over?.text || over?.said || lastSaid(acts.model, id));
 }
 
 const Told = ({ children }: { children: string }) => (

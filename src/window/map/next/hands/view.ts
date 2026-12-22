@@ -2,6 +2,7 @@
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
 import { byHand, pan } from '../wings/camera';
+import { roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 
@@ -32,7 +33,7 @@ export function along(m: Model, at: Spot, wide: number): boolean {
 function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: number): Spot {
   const by = (lo: number, hi: number, from: number, to: number) => (hi - lo > to - from - 2 * EDGE ? 0 : lo < from + EDGE ? from + EDGE - lo : Math.min(0, to - EDGE - hi));
   const x = by(x0, x1, 0, wide);
-  return { x, y: by(y0, y1, x0 + x < m.top.right ? m.top.bottom : 0, m.VH - TOOLS) };
+  return { x, y: by(y0, y1, roof(m, x0 + x), m.VH - TOOLS) };
 }
 
 // The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
