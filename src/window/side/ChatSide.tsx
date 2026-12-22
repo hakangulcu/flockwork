@@ -113,6 +113,7 @@ function Faces({ face, onTurn }: { face: Face; onTurn(to: Face): void }) {
       {(['chat', 'terminal'] as const).map((f) => (
         <button key={f} type="button" aria-pressed={f === face} title={f === face ? undefined : `${f === 'chat' ? 'What was said' : 'Its real terminal'} (⌘T)`} onClick={() => onTurn(f)}>
           {f === 'chat' ? 'Chat' : 'Terminal'}
+          {f === 'chat' && face === 'terminal' && <kbd>⌘T</kbd>}
         </button>
       ))}
     </div>

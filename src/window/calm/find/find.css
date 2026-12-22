@@ -73,3 +73,4 @@ dialog.ui-dialog.cf::backdrop{background:var(--c-veil)}
 .s-term>.screen-box{padding:4px 0 0 24px;border:0;border-radius:0}
 .s-term .screen>p{color:var(--c-ink2);font:var(--c-words)}
 [data-pages=new] .ui-bar.screen-hint{left:auto;right:14px;bottom:14px;width:auto;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-float);box-shadow:var(--c-float-lift);color:var(--c-ink2);font:var(--c-small)}
+.s-faces kbd{margin-left:7px;font:var(--c-small);color:var(--c-ink3)} /* the way out, to be read while the CLI has the keys */

@@ -111,7 +111,7 @@ type Inside = MenuProps & { link: string | null; onPage(page: Page): void; onShu
 const opensOf = ({ model, c, run, link }: Inside) => openLines(model.app.openWith, run, { chatId: c.id }, c.cwd, link);
 
 const HINT: Record<string, string> = {
-  memory: 'How full it is, what it knows, and a new start',
+  memory: 'How full it is, what it knows, and a fresh start with a summary',
   folder: 'In your editor, in Finder, in a terminal, or on GitHub',
   work: 'Who leads it, who takes over, and its CLI',
 };
@@ -185,25 +185,25 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
     title = 'Open its folder';
     picks = opensOf(p).map((x) => ({ key: x.key, label: x.label, note: x.title, onPick: once(x.onPick) }));
   } else if (page === 'work') {
-    title = 'Its work and its chats';
+    title = 'Its role and its chats';
     note = roleOf(model, c);
     const target = mergeTarget(model, c);
     const does: Record<string, Partial<Pick>> = {
       unfold: { onPick: once(() => p.onUnfoldTask?.()) },
-      merge: { note: 'That chat takes over its work, and this one stops', onPick: once(() => target && p.onMerge(c.id, target.id)) },
-      heir: { note: 'Another chat manages them from then on', onPick: () => p.onPage('heir') },
+      merge: { note: 'It gets the work, and this chat stops', onPick: once(() => target && p.onMerge(c.id, target.id)) },
+      heir: { note: 'Another chat leads them from then on', onPick: () => p.onPage('heir') },
       end: { note: 'It does nothing now, but its CLI still runs. It starts again when you write to it.', onPick: once(() => send({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)) },
     };
     picks = workEntries(model, c, !!p.onUnfoldTask).map((e) => ({ onPick: () => {}, ...e, ...does[e.key] }));
   } else if (page === 'heir') {
     title = 'Hand over its chats';
-    note = 'Another chat manages them from then on. Its open questions move too.';
-    none = 'No other chat in the same place can take them.';
+    note = 'Another chat leads them from then on. Its open questions move too.';
+    none = 'No other chat of this project or task can take them.';
     picks = (heirsOf(model, c) ?? []).map((x) => ({
       key: x.id,
       label: x.name,
       note: model.account(x.accountId).name,
-      onPick: once(() => send({ type: 'hand_over_master', fromChatId: c.id, toChatId: x.id }, `${x.name} now manages the chats of ${c.name}`)),
+      onPick: once(() => send({ type: 'hand_over_master', fromChatId: c.id, toChatId: x.id }, `${x.name} now leads the chats of ${c.name}`)),
     }));
   } else {
     const s = settingsOf(model, c).find((x) => x.name === page)!;
