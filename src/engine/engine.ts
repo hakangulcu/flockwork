@@ -206,6 +206,7 @@ const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
 // merge; any other one; and at most after looks that failed.
 const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
+const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut when the app ended, and no reply to it went out.';
 const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
@@ -942,8 +943,14 @@ export class Engine {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
       if (queue.length) this.runtime(chat.id).queue = queue;
+      const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
         const m = this.store.getMessage(d.messageId!)!;
+        if (passed!.has(m.id)) {
+          // It goes to the chat again: rather twice than never, and its sender has no reply yet.
+          this.runtime(chat.id).shown.add(m.id);
+          if (!d.shell && !slashName(d.text)) d.text = `${GIVEN_BEFORE}\n${d.text}`;
+        }
         const from = this.chats.get(m.from) ?? this.removed.get(m.from);
         if (m.kind !== 'ask' || !from) continue;
         // Its answer wakes the asker, as a ticket's does; not one that was stopped or crashed.

@@ -491,6 +491,15 @@ export class Store {
     ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
   }
 
+  // The messages that were given to the chat and after which it went on: it may have read them.
+  messagesPassed(chatId: Id): Set<Id> {
+    const ofType = (types: string) => `chat_id = ? AND json_extract(item, '$.type') IN (${types})`;
+    const rows = this.db
+      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text'")} AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")})`)
+      .all(chatId, chatId) as Row[];
+    return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
+  }
+
   // The newest `limit` transcript events of a chat, oldest first.
   lastTranscriptEvents(chatId: Id, limit: number): TranscriptEvent[] {
     return (

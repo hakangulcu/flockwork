@@ -10,6 +10,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { Store } from '../../src/engine/store.js';
+import type { TranscriptEvent } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -151,5 +152,41 @@ describe('a chat that a command started, when the engine was killed', () => {
     } finally {
       for (const p of running) p.kill('SIGKILL');
     }
+  });
+});
+
+describe('a message that came into a turn, when the engine was killed before that turn ended', () => {
+  it('goes to the chat again with a word that it may have read it, stands once in its transcript, and gets its reply', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work', Teller: 'Claude Personal' });
+    const next = gate();
+    h.scripts.set('Worker', async (_p, ctx) => {
+      await next.promise;
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'I read about the port' } });
+      return new Promise(() => {}); // until the engine dies
+    });
+    h.scripts.set('Teller', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Worker', message: 'the port moved' })).text : 'read'));
+    const workerId = h.chat('Worker').id;
+    await h.cmd({ type: 'send', chatId: workerId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'working', 'Worker works');
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    await h.waitFor(() => h.proc('Worker').sentNow.length, 'it is in the turn');
+    next.open();
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text'), 'it went on');
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orch-killed-'));
+    made.push(h.dataDir);
+    cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('Worker', () => 'I know the port');
+    h.scripts.set('Teller', () => 'read');
+    await h.cmd({ type: 'send', chatId: workerId, text: 'go on' });
+
+    const again = await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'the next turn');
+    expect(again.prompt).toMatch(/\[From the app\] You may have read this message already: .*\n\[From chat "Teller".*\n(?:For the user: .*\n)?the port moved/);
+    const reply = await h.waitFor(() => h.turns.find((t) => t.chat === 'Teller'), 'the reply');
+    expect(reply.prompt).toContain('I know the port');
+    const texts = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: workerId, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
+    expect(texts.filter((t) => t.includes('the port moved'))).toHaveLength(1);
   });
 });
