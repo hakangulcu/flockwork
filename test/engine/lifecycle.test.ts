@@ -9,7 +9,7 @@ import { loadAccountEntries } from '../../src/engine/accounts.js';
 import { acquireLock, cleanEnv } from '../../src/engine/lifecycle.js';
 import { launchEngine } from '../../src/main/engine.js';
 import { openLog } from '../../src/main/log.js';
-import type { AppState, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Account, AppState, WindowCommandBody } from '../../src/shared/protocol.js';
 import { makeRepo } from './harness.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'orchestrator-life-'));
@@ -172,6 +172,33 @@ describe('the engine process', () => {
       expect(readFileSync(file, 'utf8')).toBe(text);
     }
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('Rescan finds a CLI in a folder that the shell knows only since the app was started, as after installing Homebrew', async () => {
+    const own = tmp();
+    const engine = spawn(process.execPath, [main], {
+      env: { PATH: '/usr/bin:/bin', HOME: own, SHELL: '/bin/zsh', ORCHESTRATOR_DATA_DIR: path.join(own, 'data') },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    started.push(engine);
+    const { port, token } = JSON.parse(await new Promise<string>((r) => engine.stdout!.once('data', (d) => r(String(d)))));
+    const bin = path.join(own, 'homebrew', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho \'{"loggedIn":false}\'\n', { mode: 0o755 });
+    writeFileSync(path.join(own, '.zprofile'), `echo Welcome\nexport PATH="${bin}:$PATH"\n`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`);
+    const found = new Promise<Account[]>((resolve) =>
+      ws.on('message', (d) => {
+        const event = JSON.parse(String(d));
+        if (event.id === 'r1') resolve(event.data);
+      }),
+    );
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'rescan_accounts', id: 'r1' })));
+    expect(await within(found, 45_000)).toMatchObject([{ name: 'Claude', installed: true }]);
+    ws.close();
+    engine.stdin!.end();
+    await new Promise((r) => engine.once('exit', r));
+    rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('run from a terminal (stdin not a pipe), it keeps running until a signal; no other user of the Mac can open its folder', async () => {

@@ -1252,6 +1252,14 @@ describe('claude adapter', () => {
     expect(restagedSameAcc!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
     removeStagedFork(restagedSameAcc!.stagedPath, restagedSameAcc!.sourcePath);
 
+    // Finder splits an accented letter in two (u and its dots). Where the CLI has joined them for its folder's name, the copy keeps that name.
+    const split = path.join(home, 'Mu\u0308ller');
+    const joined = encodeClaudeFolder(path.join(home, 'M\u00fcller'));
+    fs.mkdirSync(path.join(srcRoot, 'projects', joined));
+    fs.writeFileSync(path.join(srcRoot, 'projects', joined, 'accented.jsonl'), '{}\n');
+    const accented = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'accented', srcCwd: split, dstCwd: split });
+    expect(accented!.stagedPath).toBe(path.join(dstRoot, 'projects', joined, 'accented.jsonl'));
+
     // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
     const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
     expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });
