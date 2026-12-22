@@ -2381,7 +2381,11 @@ export class Engine {
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
     if (!engineStart || this.closing || !runs()) return;
     // No start: a shell that is gone already, with what it started still running in its group.
-    this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+    try {
+      this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+    } catch (err) {
+      this.log(`keeping the number of a process failed: ${appError(err)}`); // the CLI runs all the same
+    }
   }
 
   /* ---------- the log ---------- */

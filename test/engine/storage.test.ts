@@ -70,6 +70,21 @@ describe('the disk is full', () => {
     expect(h.claude.processes.filter((p) => p.name === 'A')).toHaveLength(2);
   });
 
+  it('a CLI whose number cannot be kept runs on, and the log says it', async () => {
+    const log: string[] = [];
+    h = await startHarness({ log: (line) => void log.push(line) });
+    const real = spawn('sleep', ['60']);
+    after.push(() => void real.kill());
+    h.claude.pid = real.pid!;
+    await h.setup({ A: 'Claude Work' });
+    storeOf(h).putProcess = () => {
+      throw new Error('database or disk is full');
+    };
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go' });
+    await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its turn ends');
+    await h.waitFor(() => log.some((l) => l.includes('keeping the number of a process failed')), 'the log says it'); // nobody catches it there: it would be an unhandled rejection
+  });
+
   it('a quit waits until every CLI has ended', async () => {
     await working(['A', 'B']);
     let ended = false;

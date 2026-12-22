@@ -111,7 +111,7 @@ it('says fine when both speak as the adapters expect, asks before a real turn, a
   expect(first.text.match(/Not run\./g)).toHaveLength(2);
   expect(source('src/engine/adapters/claude.ts')).toMatch(/TESTED_CLAUDE_VERSIONS = \[.*, '9\.9\.9'\];/);
   expect(source('src/engine/adapters/gemini.ts')).toMatch(/TESTED_AGY_VERSIONS = \[.*, '8\.8\.8'\];/);
-  expect(source('README.md')).toMatch(/`claude` \(tested with `[\d.]+`–`9\.9\.9`\); `agy` \(`[\d.]+`–`8\.8\.8`\)/);
+  expect(source('README.md')).toMatch(/`claude` [\d.]+ to 9\.9\.9\. .*`agy`, tested with [\d.]+ to 8\.8\.8\./);
 });
 
 it('names what is new, gone or of another type, and never a value, a path or a name that the program does not have', async () => {
