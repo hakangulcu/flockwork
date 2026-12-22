@@ -88,4 +88,9 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 :is(.k-read,.s-chat .permit .req,.s-chat .permit .ask-all){mask-image:linear-gradient(#000 calc(100% - var(--k-fade)),transparent);animation:k-end linear;animation-timeline:scroll(self)}@keyframes k-end{0%,90%{--k-fade:36px}100%{--k-fade:0px}}
 
 @media (max-height:760px){.k-ops{gap:6px;margin-top:10px}.s-chat .k-ops .ui-button{padding:6px 14px}.k-own{margin-top:8px}.k-ask,.s-chat .k-asks>.permit{margin-top:8px;padding:12px 18px 14px}.k-foot{padding-bottom:12px}}
+/* a low window, or large text (Cmd +): the room goes to what he reads and presses */
+@media (max-height:620px){
+  aside.c-side>header{padding-top:8px;padding-bottom:10px}aside.c-side>header h2{margin-top:0;font-size:17px;line-height:22px;-webkit-line-clamp:1}
+  .k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 16px 10px}.s-chat .permit .req{margin-top:8px;padding:8px 12px}.s-chat .permit .ui-actions{margin-top:10px}.k-foot{padding-bottom:6px}
+}
 @media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}

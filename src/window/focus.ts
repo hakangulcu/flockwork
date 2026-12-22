@@ -38,9 +38,11 @@ export function focusBack(to: Element | null | undefined): void {
 }
 
 // What had the focus may go away with the press: a request that was answered, a chat that was removed, an area that was folded.
-// The keys then go on beside it, and not from the top of the window: to the text field of the same chat, else to the nearest thing.
+// The keys then go on beside it, and not from the top of the window: to the text field of the same chat, else to the nearest thing,
+// but never to a field or an answer of another chat: the next key would write or press there.
 const STOPS = 'button:enabled,a[href],input:enabled,select:enabled,textarea:enabled,[tabindex]';
 const CHAT = '.c-side,.side,.cv';
+const ONE = '.wings-ask,[role=group]'; // the card of one chat
 const LATER = 60; // ms: whoever knows better where to go comes first
 
 export function nextTo(was: { x: number; y: number }, all: readonly { left: number; top: number; right: number; bottom: number }[]): number {
@@ -65,8 +67,10 @@ export function keepFocus(): () => void {
     last = null;
     for (const at of around) {
       if (!canHave(at)) continue;
-      const all = [...at.querySelectorAll<HTMLElement>(STOPS)].filter((x) => x.tabIndex >= 0 && canHave(x));
-      const field = at.closest(CHAT) && all.find((x) => x.matches('textarea:not(.xterm-helper-textarea)'));
+      const chat = at.closest(CHAT);
+      const skip = chat ? '.xterm-helper-textarea' : at.closest(ONE) ? 'input,textarea' : 'input,textarea,[data-acts]';
+      const all = [...at.querySelectorAll<HTMLElement>(STOPS)].filter((x) => x.tabIndex >= 0 && canHave(x) && !x.matches(skip));
+      const field = chat && all.find((x) => x.matches('textarea'));
       const to = field || all[nextTo(was, all.map((x) => x.getBoundingClientRect()))];
       if (to) return to.focus({ preventScroll: true });
     }
