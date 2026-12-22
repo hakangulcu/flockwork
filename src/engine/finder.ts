@@ -58,6 +58,7 @@ export class ChatFinder {
   private readonly openIn = new Map<string, string>(); // process -> the session it had open at the last look
   private readonly noPlace = new Map<string, number>(); // session -> when to look at it again
   private readonly kept = new Set<Id>(); // off the map, and never dropped
+  private readonly placed = new Set<Id>(); // on the map, and its folder is known to be the one it runs in now
   private readonly failed = new Set<string>(); // what was logged already
   // Runs whose session is not on the map yet, by process: some are over before their file is there.
   private readonly late = new Map<string, { s: OpenSession & { sessionId: string }; process: Process; adapter: Adapter; until: number }>();
@@ -91,6 +92,11 @@ export class ChatFinder {
       this.deps.leave(this.deps.foundChats());
       void this.deps.started.settle(null);
     }
+  }
+
+  // Its session went on in another folder.
+  moved(id: Id): void {
+    this.placed.delete(id);
   }
 
   look(): Promise<void> {
@@ -183,6 +189,7 @@ export class ChatFinder {
     const here = this.deps.foundChats().find((c) => c.accountId === s.accountId && c.sessionId === s.sessionId);
     if (here) {
       await this.deps.shown(here, s);
+      if (!this.placed.has(here.id)) await this.place(adapter, here, s);
       return null;
     }
     const key = `${s.accountId} ${s.sessionId}`;
@@ -195,7 +202,20 @@ export class ChatFinder {
       this.noPlace.set(key, this.deps.now() + NO_PLACE_MS);
       return null;
     }
-    return this.goesOn() ? this.deps.show(s, chat, place) : null;
+    const shown = this.goesOn() ? await this.deps.show(s, chat, place) : null;
+    if (shown) this.placed.add(shown.id);
+    return shown;
+  }
+
+  // A chat on the map stands in the project of the folder that its session is in now, and goes on here in that folder. One
+  // that a chat started stays with that chat.
+  private async place(adapter: Adapter, here: Chat, s: Known): Promise<void> {
+    this.placed.add(here.id);
+    const account = this.deps.accounts().find((a) => a.id === s.accountId);
+    const chat = here.parentId ? null : account && (await adapter.describeSession?.(account, s));
+    if (!chat || chat.cwd === here.cwd) return;
+    const folder = await this.folderOf(chat.cwd);
+    if (folder && this.goesOn() && this.deps.foundChats().includes(here)) await this.deps.show(s, chat, folder);
   }
 
   // The repository of a folder, also when that is a worktree of it, else the folder itself; the nearest one that is still

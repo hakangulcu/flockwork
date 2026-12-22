@@ -26,6 +26,7 @@ const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
+const MOVED_MS = 5_000; // a followed file that is gone is looked for in the other folders again after this
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
 const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
 const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
@@ -214,6 +215,7 @@ export interface OutsideDeps {
   allChats(): Chat[];
   isDoneTask(taskId: Id | null): boolean;
   getAccount(id: Id): Account | undefined;
+  moved(chat: Chat): void; // its session file went to another folder
   getAdapter(provider: Provider): Adapter | undefined;
   // The chat's own CLI in the app: none, one between turns, or one that works, starts or ends.
   ownCli(chatId: Id): 'none' | 'idle' | 'busy';
@@ -232,6 +234,7 @@ export interface OutsideDeps {
 export interface OutsideOptions {
   followPollMs?: number;
   openElsewhereCheckMs?: number;
+  seekAt: number; // its file is gone: when to look for it elsewhere again
   quietMs?: number;
   debounceMs?: number;
 }
@@ -587,6 +590,7 @@ export class OutsideFollower {
     const c = loadFollowCursor(this.deps.store, chat.id);
     if (c && !c.own && (c.inTurn || c.step || c.tasks?.length)) saveFollowCursor(this.deps.store, chat.id, { ...c, inTurn: false, step: null, tasks: [] });
   }
+      seekAt: 0,
 
   private entryFor(chat: Chat, given?: FollowCursor | null): WatchEntry {
     const cursor = given !== undefined ? given : this.cursorOf(chat);
@@ -726,6 +730,7 @@ export class OutsideFollower {
   }
 
   // Brings the transcript up to the end of the session file. False: not now.
+      this.seek(chat, entry, file);
   private async readMain(chat: Chat, entry: WatchEntry, opts: { force?: boolean; starting?: boolean }): Promise<boolean> {
     const followed = this.watched.get(chat.id) === entry;
     const sessionId = chat.sessionId!;
@@ -842,6 +847,20 @@ export class OutsideFollower {
       if (contextTokens !== undefined) chat.contextTokens = contextTokens;
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
       this.deps.saveChat(chat);
+  // The CLI moves the file of a session that goes on in another folder. The next read goes on where the last one ended.
+  private seek(chat: Chat, entry: WatchEntry, gone: string): void {
+    if (Date.now() < entry.seekAt) return;
+    entry.seekAt = Date.now() + MOVED_MS;
+    const file = this.resolveFile(chat);
+    if (!file || file === gone) return;
+    entry.file = file;
+    if (entry.cursor) {
+      entry.cursor = { ...entry.cursor, file };
+      saveFollowCursor(this.deps.store, chat.id, entry.cursor);
+    }
+    this.deps.moved(chat);
+  }
+
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);

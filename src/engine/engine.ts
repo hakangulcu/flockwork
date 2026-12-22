@@ -707,6 +707,7 @@ export class Engine {
           r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
           this.saveChat(chat);
         },
+        moved: (chat) => this.finder.moved(chat.id),
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.atLimit.clearLimit(chat, this.runtime(chat.id));
@@ -6823,6 +6824,7 @@ export class Engine {
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
       return before;
+      this.tidyFound(); // it may have gone from another project
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);

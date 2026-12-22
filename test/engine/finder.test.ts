@@ -563,6 +563,30 @@ it('gives a message to the chat that wrote it, not to the one that its terminal 
   expect(tells()).toEqual([[h.chat('Planner').id, h.chat('Builder').id]]);
 });
 
+it('goes with a chat whose session went on in another folder: its lines, its project, and the folder it goes on in here', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-1', a, 'Fix the login');
+  const cli = await open('s-1', a);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  const { id } = h.chat('Fix the login');
+  await looks();
+  // /cd: the CLI moves the file, and says so in it.
+  fs.mkdirSync(path.dirname(fileOf('s-1', b)), { recursive: true });
+  fs.renameSync(fileOf('s-1', a), fileOf('s-1', b));
+  write(fileOf('s-1', b), { type: 'relocated', sessionId: 's-1', relocatedCwd: b }, said(b, 'n1', 'And the logout'), answered('n2', 'Did the logout.'));
+  await until(async () => (await lines('Fix the login')).includes('Did the logout.'), 'its new lines');
+  expect(await lines('Fix the login')).toEqual(['Fix the login', 'Done.', 'And the logout', 'Did the logout.']);
+  await h.waitFor(() => projectOf('Fix the login')!.name === 'b', 'its project');
+  expect(h.engine.snapshot().projects.map((p) => p.name)).toEqual(['b']);
+  cli.close();
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+  expect(h.claude.started[0]!.options.cwd).toBe(b);
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

@@ -317,12 +317,16 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     let cwd: string | null = null;
     let entrypoint: string | null = null;
     let firstMessage: string | null = null;
+    // A session can go on in another folder (/cd, a worktree). Its file goes there too, and its first lines name the old one.
+    const isPlace = (c: unknown): c is string => typeof c === 'string' && encodeClaudeFolder(c) === path.basename(path.dirname(file));
+    let place: string | null = null;
     for (const line of headLines) {
       const m = parse(line);
       if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (!entrypoint && typeof m.entrypoint === 'string') entrypoint = m.entrypoint;
       if (!firstMessage) firstMessage = userText(m);
+      if (isPlace(m.cwd)) place = m.cwd;
       if (cwd && entrypoint && firstMessage) break;
     }
 
@@ -331,17 +335,18 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     let model: string | null = null;
     for (const line of tailLines) {
       // Most lines are tool output; parse only the few kinds this needs.
-      if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && cwd) continue;
+      if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && !line.includes('"type":"relocated"') && cwd) continue;
       const m = parse(line);
       if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (m.type === 'custom-title' && m.customTitle) customTitle = String(m.customTitle);
+      for (const c of [m.cwd, m.relocatedCwd]) if (isPlace(c)) place = c;
       else if (m.type === 'ai-title' && m.aiTitle) aiTitle = String(m.aiTitle);
       else if (m.type === 'assistant' && typeof m.message?.model === 'string' && m.message.model !== '<synthetic>') {
         model = m.message.model;
       }
     }
-    cwd ??= folder ?? null;
+    cwd = place ?? cwd ?? folder ?? null;
     if (!cwd) return null;
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
