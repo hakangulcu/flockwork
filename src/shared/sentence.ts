@@ -5,7 +5,7 @@ const READ = 8_000; // of a long text: what tells something stands at its beginn
 const READ_BLOCK = 3_000; // and at the beginning of one paragraph
 const LONGEST = 600; // whole sentences up to here: in Turkish the news stands at the end. A page cuts by its lines
 const ROOM = 60; // a shorter one takes the next along, as people read them together
-const LITTLE = 25; // less than this in all, such as "The tests pass.", says too little alone: an earlier one says more
+const LITTLE = 25; // one as short as this also takes the first of the next paragraph or point along
 
 type Block = { kind: 'text' | 'heading'; text: string };
 
@@ -137,7 +137,7 @@ export function short(text: string, longest = LONGEST): string {
 
 export interface Found {
   text: string;
-  tells: boolean; // false: there was nothing better than "Understood.", "Let me look." or a few letters
+  tells: boolean; // false: there was nothing better than "Understood.", "Let me look." or one word
 }
 
 // Null: no sentence in it, as in a text that is only code or a table. headings: of an order, whose title names it.
@@ -152,7 +152,8 @@ export function sentenceOf(text: string, headings = false): Found | null {
       let out = b.sentences[i]!;
       for (let n = i + 1; n < b.sentences.length && out.length < (headings ? LITTLE : ROOM) && !out.endsWith(':') && out.length + b.sentences[n]!.length < LONGEST && tells(b.sentences[n]!); n++) out += ` ${b.sentences[n]}`;
       out = done(out);
-      return { text: out, tells: headings || out.length >= LITTLE };
+      const next = out.length < LITTLE && !headings && b.kind === 'text' ? blocks.slice(blocks.indexOf(b) + 1).find((x) => x.kind === 'text')?.sentences[0] : undefined;
+      return { text: next && tells(next) && next.length < LONGEST / 2 ? `${out}${/[.!?…]$/.test(out) ? '' : '.'} ${done(next)}` : out, tells: true };
     }
   }
   const first = blocks.find((b) => b.kind === 'text' && b.sentences.length)?.sentences[0];
