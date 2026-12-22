@@ -26,6 +26,24 @@ it('a request offers no Allow until it is known that all of it can be read', () 
   expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
+it('a request shows where, why, for whom and what it does around the whole command, and the words of a chat as such', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const lead = app.chats[0]!;
+  const about = {
+    place: 'Shop · Fix login',
+    folder: '/Users/me/shop',
+    branch: 'task/fix-login',
+    why: { text: 'It is safe\u202e', from: 'text' as const },
+    order: { from: lead.id, text: 'Publish it' },
+    waits: [lead.id],
+    facts: ['Pushes to origin (github.com/a/b)'],
+    tellsAll: false,
+  };
+  const html = renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'git push' }, model: new Model(app, {}), about, onAnswer() {} }));
+  const texts = html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+  expect(texts).toBe(`|Asks you|Wants to run a command|It wrote before this: “|It is safe⟨U+202E⟩|”|Shop · Fix login, on task/fix-login|Pushes to origin (github.com/a/b)|The app cannot tell all that this does.|git push|${lead.name} asked: “|Publish it|”|${lead.name} waits for its answer|See what|Deny|`);
+});
+
 it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces every place, and what the app does not know', () => {
   const says = (tool: string, input: unknown) => renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} })).replace(/<[^>]*>/g, ' ');
   const edit = { old_string: 'a', new_string: 'b' };

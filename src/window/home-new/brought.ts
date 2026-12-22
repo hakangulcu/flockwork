@@ -203,7 +203,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
     at: says?.at ?? (there ? (c.step?.since ?? null) : null),
     question,
     choices: there ? choicesOf(model, c) : [],
-    about: card.pending && readWith(model, c, card.pending),
+    about: card.pending && readWith(c.cwd, card.pending),
     where: there ? foundPlace(c, 'your') : '',
   };
 }

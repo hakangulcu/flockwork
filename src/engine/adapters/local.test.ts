@@ -189,7 +189,7 @@ describe('local model isolation and adapter', () => {
       expect(startedRec.settings.hooks.SessionStart).toBeUndefined();
       expect(startedRec.settings.hooks.SubagentStart).toBeUndefined();
 
-      // Server accounts keep all tools (no --tools) and keep the reader SubagentStart hook.
+      // Server accounts keep their tools (no --tools) and keep the reader SubagentStart hook.
       const serverAcc = account('local', path.join(home, '.claude-local-ollama'), ollamaConfig({ kind: 'server', baseUrl: 'https://llm.company.internal' }));
       const serverChat = await start({ account: serverAcc, cwd: repo, readOnly: true });
       const serverRec = recorder(serverChat);
@@ -197,6 +197,7 @@ describe('local model isolation and adapter', () => {
       await serverRec.waitFor((e) => e.type === 'turn_end');
       const serverStart = sc.records().filter((r) => r.kind === 'start').at(-1);
       expect(serverStart.args).not.toContain('--tools');
+      expect(serverStart.settings.permissions.deny).toContain('SendMessage'); // it gives no work to other chats
       expect(serverStart.settings.hooks.SubagentStart).toHaveLength(1);
 
       // Fail closed if repo settings or owner ~/.claude/settings.json cannot be parsed.

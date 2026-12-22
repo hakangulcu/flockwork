@@ -5,9 +5,9 @@ import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, STILL_READING, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
+import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
-import { FAILED } from '../shared/says';
+import { FAILED, SILENT } from '../shared/says';
 import { limitWords, modelUsedUp, paceWords, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
@@ -31,7 +31,7 @@ export const needYou = (model: Model): Chat[] => model.chats.filter((c) => model
 const KINDS = {
   permission: ['permission', 'permissions'],
   question: ['question', 'questions'],
-  stuck: ['stuck', 'stuck'],
+  stuck: ['silent', 'silent'],
   crashed: ['failed', 'failed'],
   limit: ['at its limit', 'at their limit'],
   cut: ['cut off', 'cut off'],
@@ -49,7 +49,7 @@ export interface NeedCard {
   account: Pick<Account, 'name' | 'look'>;
   text: string; // the reason itself: the command, the question, since when nothing came
   waits: string; // what else it has for the user, and who else is held up
-  pending: { requestId: string; tool: string; input: unknown; short: boolean } | null; // short: the text is all of it, and shows it if there is room
+  pending: (Pending & { short: boolean }) | null; // short: the text is all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
@@ -130,7 +130,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);
       const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
-      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool, p.input) && said.length <= SHORT } };
+      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool, p.input) && !saysMore(p, c.cwd) && said.length <= SHORT } };
     }
     case 'question': {
       const ask = info.asks[0];
@@ -146,7 +146,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const last = c.step && stepText(c)!.replace(/^Running (?!a )/, '');
       return {
         ...card,
-        word: 'Stuck',
+        word: SILENT,
         shape: 'crashed',
         text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!))}${last ? `, last: ${last === c.step!.text ? lower(last) : last}` : ''}`,
         can: ours ? 'stop' : null,

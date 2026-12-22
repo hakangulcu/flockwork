@@ -38,6 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { exitCode } from '../../shared/checks.js';
 import { isAuthError } from '../../shared/clean.js';
+import { GIT_FILE, readPlain } from '../plain-file.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
@@ -555,8 +556,8 @@ export function parseAgyUsageJson(text: string): { fiveHour: LimitWindow | null;
 // The repository's .git folder when `dir` is one of its worktrees, else null.
 function gitFolderOf(dir: string): string | null {
   try {
-    const own = path.resolve(dir, fs.readFileSync(path.join(dir, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim());
-    return path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim());
+    const own = path.resolve(dir, readPlain(path.join(dir, '.git'), GIT_FILE).replace(/^gitdir:\s*/, '').trim());
+    return path.resolve(own, readPlain(path.join(own, 'commondir'), GIT_FILE).trim());
   } catch {
     return null; // the repository itself, a submodule, or no repository
   }

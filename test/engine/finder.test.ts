@@ -17,7 +17,7 @@ import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent 
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
+import { ACCOUNTS, WITH_OLLAMA, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -352,6 +352,14 @@ it('keeps a closed chat for 30 minutes, brings the same one back when it is open
   await h.waitFor(() => !chats().length, 'off the map again');
   await looks();
   expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  // While the switch is off nothing is deleted, and once it is on again the 14 days begin anew.
+  for (const [on, days] of [[false, 15], [true, 13]] as const) {
+    await h.cmd({ type: 'set_show_open_chats', on });
+    await looks();
+    clock += days * DAY;
+    await looks();
+    expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  }
   clock += 2 * DAY;
   // Not where the company's rules keep the record: only once they are gone, at a later start.
   fs.writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "keepRecord": true }');
@@ -2003,6 +2011,23 @@ it('goes on from the history with a chat that a command started, in the project 
   expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
   expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
   fs.rmSync(temp, { recursive: true });
+});
+
+it('goes on here with a chat that a script of a local model started, but not with that as its manager', async () => {
+  const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+  running.push(child);
+  processes.push({ pid: child.pid!, ppid: 1, tty: null, startedAt: (await processStart(child.pid!))!, command: 'claude' });
+  await start({ accounts: WITH_OLLAMA });
+  h.local.pid = child.pid!;
+  await h.setup({ Loc: 'Ollama' });
+  const run = await startedBy(child.pid!, 'python3 job.py', 's-b', h.repo);
+  write(fileOf('s-b', h.repo), said(h.repo, 'q1', 'Rewrite the billing'), answered('a1', 'Done'));
+  const beta = () => chats().find((c) => c.sessionId === 's-b');
+  await h.waitFor(beta, 'the chat it started');
+  run.close();
+  await h.waitFor(() => beta()!.closedAt, 'its end');
+  await h.cmd({ type: 'take_over_chat', chatId: beta()!.id });
+  expect(beta()).toMatchObject({ found: null, parentId: null });
 });
 
 const keepSeparate = async (name: string) => {

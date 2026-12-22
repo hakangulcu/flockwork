@@ -15,6 +15,7 @@ import type {
   Provider,
   RuleSet,
   Task,
+  RequestAbout,
   TranscriptEvent,
   TranscriptItem,
   UserQuestion,
@@ -26,10 +27,10 @@ import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, NO_PLACE, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
-import { FAILED, failedFor } from '../shared/says';
+import { FAILED, SILENT, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
 import { askedOf, present, type Past } from './state/transcript';
 
@@ -56,7 +57,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
   working: { dot: 'working', word: 'Working', label: 'Working' },
   you: { dot: 'waiting', word: 'Needs you', label: 'Needs you' },
-  quiet: { dot: 'waiting', word: 'No sign', label: 'No sign' },
+  quiet: { dot: 'waiting', word: SILENT, label: SILENT },
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
@@ -180,7 +181,7 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 export const STILL_READING = 'Still reading the chats on this Mac';
 
 // What a permission request is for, after "wants to", and one that is no longer open.
-export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
+export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>
   OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
@@ -229,7 +230,12 @@ export interface Pending {
   requestId: string;
   tool: string;
   input: unknown;
+  about?: RequestAbout; // where, why, for whom, and what it does; the app's own requests have none
 }
+
+// Whether the app knows more of a request than its text tells: what it does, or that it runs elsewhere than the chat works.
+// Where that has no room, nobody can allow it.
+export const saysMore = ({ about }: Pending, cwd: string): boolean => !!about && (about.facts.length > 0 || about.folder !== cwd || about.place === NO_PLACE);
 
 export interface OpenQuestion {
   requestId: string;
@@ -255,6 +261,7 @@ export interface Effective {
   model: string | null;
   effort: Effort | null;
   localFirst: boolean;
+  askOutside: boolean;
   maxChatAgeMinutes: number | null;
   handover: LimitHandoverRule | null;
 }
@@ -265,7 +272,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, maxChatAgeMinutes: null, handover: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, askOutside: false, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -275,6 +282,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
     if (r.localFirst != null) out.localFirst = r.localFirst;
+    if (r.askOutside != null) out.askOutside = r.askOutside;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
     if (r.handover != null) out.handover = r.handover;
   }
@@ -796,7 +804,7 @@ export class Model {
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
-    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
+    if (c.quietSince) return `${silentFor(span(this.now - Date.parse(c.quietSince)))}${text ? `: ${text}` : ''}`;
     if (!isWorking(c) || !text) return null;
     return ms >= MIN ? `${text} · ${span(ms)}` : text === agentsAtWork(workingAgents(c).length) ? text : null;
   }
@@ -882,7 +890,8 @@ export class Model {
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
-      if (it.type === 'permission_request') open = [...open.filter((p) => p.requestId !== it.requestId), { requestId: it.requestId, tool: it.tool, input: it.input }];
+      if (it.type === 'permission_request') open = [...open.filter((p) => p.requestId !== it.requestId), { requestId: it.requestId, tool: it.tool, input: it.input, about: it.about }];
+      else if (it.type === 'permission_about') open = open.map((p) => (p.requestId === it.requestId ? { ...p, about: it.about } : p));
       else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);

@@ -17,7 +17,7 @@ import { OpenWithLines } from './OpenWithLines';
 import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, useProjectDraft } from './ProjectLines';
 import { RecordDialog } from './Record';
-import { AllowedAccounts, AllowedProviders, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
+import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
 import { PolicyLines } from './PolicyLines';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
@@ -344,6 +344,7 @@ function Main(props: SettingsProps) {
       <PolicyLines policy={app.policy} />
       <AllowedAccounts {...p} />
       <MayPublish {...p} />
+      <AskOutside {...p} />
       <Line setting="set_chats_cross_account" words="Chats may write to chats on another account" about={cross ? 'What a work chat writes can reach a personal account.' : 'Chats only see and message chats on the same account.'}>
         <Switch on={cross} onSwitch={(on) => void run({ type: 'set_chats_cross_account', on }).catch(() => {})} />
       </Line>
@@ -453,7 +454,7 @@ function InstructionsOf(p: RuleProps) {
 
 const ownChoices = (model: Model, scope: RuleScope): boolean => {
   const r = model.app.rules.find((x) => JSON.stringify(x.scope) === JSON.stringify(scope));
-  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
+  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.askOutside != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
 };
 
 function Projects({ model, onGo }: { model: Model; onGo(place: string): void }) {
@@ -581,6 +582,7 @@ const ruleCards = (p: RuleProps): CardOf[] => [
       <>
         <AllowedAccounts {...p} />
         <MayPublish {...p} />
+        <AskOutside {...p} />
         <Seldom name="permissions" what="Which providers chats may run on" lines={[{ key: 'providers', set: p.rules.d.allowedProviders !== null, line: <AllowedProviders {...p} /> }]} />
       </>
     ),

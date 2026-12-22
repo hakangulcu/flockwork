@@ -1,5 +1,5 @@
 // A day to look at the map with (open the window with ?day): three projects, 16 tasks, about 50 chats and 60 agents, with
-// something of everything the map draws: a chat that is stuck, ones that ask, a crash, chats that write to each other within a
+// something of everything the map draws: a chat that is silent, ones that ask, a crash, chats that write to each other within a
 // task, across tasks and across projects, chats in terminals, and work that has been quiet for hours. ?day=200 has that many
 // chats, and ?day=few three projects without a task, with ten chats that run outside the app. Every name here is made up.
 import type { Chat, ChatAgent, EngineEvent, Id, Message, Project, Task, TranscriptItem } from '../../shared/protocol';

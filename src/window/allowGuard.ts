@@ -40,6 +40,20 @@ export function standing(was: Stood | null, key: string, place: Place | null, no
   return was?.key === key && place.every((v, i) => Math.abs(v - was.place[i]!) <= 2) ? was : { key, place, since: now };
 }
 
+// A press somewhere on the page, of the mouse or of Enter and Space.
+export interface PressAt {
+  x: number; // where the pointer was; the same for all presses of the keyboard
+  y: number;
+  at: number;
+  on: unknown; // what it was on: of these buttons the action, else the element
+  stray: boolean;
+}
+export const BEAT_MS = 800;
+// Whether this press belongs to a row of quick ones that began on something else: another button or another request came under
+// who presses on. It goes by the rhythm, so who takes his time is never refused, and after a refusal one beat is enough.
+export const isStray = (before: PressAt | null, now: Omit<PressAt, 'stray'>): boolean =>
+  !!before && (before.stray || before.on !== now.on) && now.at - before.at < BEAT_MS && Math.hypot(now.x - before.x, now.y - before.y) <= 8;
+
 // Module-level timestamp of the last answer across all these buttons, so a second request
 // taking the same spot (or sliding under the mouse) cannot be answered by a stray second press.
 let lastApprovedAt = 0;

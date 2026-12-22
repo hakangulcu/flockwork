@@ -103,7 +103,7 @@ export function Chips({ all, board, now, onPick }: { all: readonly Drawn[]; boar
 // What the signs mean that are on the map now: the six that say the most, in this order.
 const WORDS: [Shape, string][] = [
   ['waiting', 'needs you'],
-  ['crashed', 'stuck'],
+  ['crashed', 'failed or silent'],
   ['limit', 'at its limit'],
   ['working', 'works'],
   ['blocked', 'waits'],

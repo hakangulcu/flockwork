@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TranscriptEvent, TranscriptItem } from '../../shared/protocol';
+import type { RequestAbout, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
 import { askedOf, present, readAgain, shortened, takePart, withSince, type Lines } from './transcript';
 
 const ev = (seq: number, item: TranscriptItem = { type: 'assistant_text', text: String(seq) }): TranscriptEvent => ({ chatId: 'c', seq, at: '2026-12-22T12:00:00Z', item });
@@ -52,22 +52,24 @@ describe('the lines of a chat that the window holds', () => {
     const asks = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: {} });
     const agent = (callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description: '' });
     const says = (text: string, from?: string): TranscriptItem => (from ? { type: 'user_text', text, from } : { type: 'assistant_text', text });
-    items.push(says('old', 'user'), asks('own'), asks('over'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null });
-    items.push(says('the order', 'user'), says('I look.'), call('top', null, 'Agent'), agent('top'), call('under', 'top', 'Agent'), agent('under'), asks('cli'), { type: 'question', requestId: 'q', questions: [] });
+    const known = (requestId: string): TranscriptItem => ({ type: 'permission_about', requestId, about: {} as RequestAbout }); // what git said of it
+    // An agent works on after the first turn, and its request waits on.
+    items.push(says('old', 'user'), asks('own'), asks('over'), asks('agents'), known('agents'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, open: ['agents'] });
+    items.push(says('the order', 'user'), says('I look.'), call('top', null, 'Agent'), agent('top'), call('under', 'top', 'Agent'), agent('under'), asks('cli'), known('cli'), { type: 'question', requestId: 'q', questions: [] });
     for (let i = 0; i < 300; i++) items.push(call(`deep${i}`, 'under'), { type: 'tool_result', callId: `deep${i}`, ok: true, text: 'ok' });
     const all: Lines = { events: items.map((item, i) => ev(i + 1, item)) };
     const few = shortened(all, ['own']);
     expect(few.events.length).toBeLessThan(150);
     expect(few.events.at(-1)).toBe(all.events.at(-1));
     expect(few.past!.lead.map(({ item }) => ('requestId' in item ? item.requestId : 'callId' in item ? `${item.type} ${item.callId}` : 'text' in item ? item.text : item.type))).toEqual(
-      ['own', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'q'],
+      ['own', 'agents', 'agents', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'cli', 'q'],
     );
     expect(askedOf(few.events, few.past)).toBe(2);
     expect(shortened(few, ['own'])).toBe(few); // or its card would be drawn again
     // It goes on, and is made short again.
-    const on = shortened({ events: [...few.events, ...run(613, 700)], past: few.past }, ['own']);
+    const on = shortened({ events: [...few.events, ...run(616, 700)], past: few.past }, ['own']);
     expect(seqs(on.events)).toEqual(seqs(run(661, 700)));
-    expect(on.past!.lead.map((e) => e.seq)).toEqual([2, 4, 5, 11, 12]);
+    expect(on.past!.lead.map((e) => e.seq)).toEqual([2, 4, 5, 6, 7, 13, 14, 15]);
     expect(askedOf(on.events, on.past)).toBe(2);
   });
 
