@@ -577,6 +577,7 @@ class GeminiChat implements ChatProcess {
   private queued: Queued[] = []; // sent during the turn, not given to agy yet
   private unseen: string[] = []; // given to agy since the model's last word
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
+  private readonly names = new Map<string, string>(); // tool call id -> its tool's name
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
@@ -946,11 +947,14 @@ class GeminiChat implements ChatProcess {
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
-    const appTool = toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
-    const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
+    // A title never counts for that: it can be the text of a command. The request may leave out what the call said before.
+    const { toolCallId } = params.toolCall;
+    const tool = { ...params.toolCall, name: params.toolCall.name ?? this.names.get(toolCallId) };
+    const appTool = !!tool.name && toolName(tool).startsWith(`mcp__${this.options.mcp.name}__`);
+    const kind = tool.kind ?? this.kinds.get(toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
       const text =
-        `Refused ${toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
+        `Refused ${toolName(tool)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
         `(agy calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
       this.item({ type: 'error', text });
       this.sayRefusal(text);
@@ -959,7 +963,6 @@ class GeminiChat implements ChatProcess {
     if (this.permissionMode === 'auto' || appTool) return choose(params.options, true);
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
-    const tool = params.toolCall;
     return new Promise((resolve) => {
       this.permissions.set(requestId, { options: params.options, resolve });
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
@@ -997,6 +1000,7 @@ class GeminiChat implements ChatProcess {
       this.hub.emit({ type: 'works' });
     }
     if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
+    if (typeof u.toolCallId === 'string' && u.name && typeof u.name === 'string') this.names.set(u.toolCallId, u.name);
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -1169,10 +1173,11 @@ function agyMode(mode: PermissionMode): string {
   return mode === 'auto' ? 'auto' : 'default';
 }
 
-// MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
+// MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike. Only agy's own tool for
+// them says in its arguments which one it calls: in those of any other, the model can write what it likes.
 function toolName(tool: Json): string {
   const input = tool.rawInput as Json | undefined;
-  if (input && typeof input.ServerName === 'string' && typeof input.ToolName === 'string') {
+  if (tool.name === 'call_mcp_tool' && input && typeof input.ServerName === 'string' && typeof input.ToolName === 'string') {
     return `mcp__${input.ServerName}__${input.ToolName}`;
   }
   return String(tool.name ?? tool.title ?? 'tool');
