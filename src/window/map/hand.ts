@@ -50,7 +50,7 @@ export function listen(map: HTMLElement, h: Hands): () => void {
     if (!held.on) {
       if (Math.hypot(dx, dy) < CLICK) return;
       held.on = true;
-      if (held.id && !h.lift(held.id)) held.over = true;
+      if (held.id && !h.lift(held.id)) return void (held.over = true);
       map.classList.add(held.id ? 'holds' : 'pan');
     }
     if (held.id) follow();
@@ -150,7 +150,7 @@ export function pickUp(world: HTMLElement, board: Board, id: string): InHand | n
   let at: Spot = start;
   let group = own?.id ?? null;
   const light = () => {
-    for (const el of world.querySelectorAll<HTMLElement>('.group')) el.classList.toggle('over', el.dataset.group === group);
+    for (const el of world.querySelectorAll<HTMLElement>('.frame')) el.classList.toggle('over', el.dataset.group === group);
     // The frame it came from lets go of it.
     const f = group === own?.id ? own : without;
     if (f) for (const el of ownFrames) Object.assign(el.style, { transform: `translate(${f.x}px,${f.y}px)`, width: `${f.w}px`, height: `${f.h}px` });

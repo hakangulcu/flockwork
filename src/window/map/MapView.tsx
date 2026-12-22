@@ -8,7 +8,7 @@ import { Button, Chip, Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
 import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
 import { AreaView } from './AreaView';
-import { FarArea, FarCard, farChat, farOf, sightOf } from './FarView';
+import { FarAreas, FarCard, farChat, farOf, type FarZoom } from './FarView';
 import { Group } from './GroupView';
 import { MapTools } from './MapBar';
 import { Chips, Legend, Lines, type Drawn } from './TalkLines';
@@ -18,7 +18,7 @@ import { betweenOf, middles, placeMap, sceneOf, type Board, type GroupBox, type 
 import { round, route, type Scene } from './lines';
 import { isFresh, keepLook, keepOrder, keepPlace, lookOf, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { farScene, placeFar, type FarBoard } from './projects';
-import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
+import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { useArranged, type Run, type Undo } from './useArranged';
 import { EDGE, MARGIN, START, fit, near, reveal, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
@@ -114,6 +114,7 @@ export function MapView(props: MapProps) {
   const mapRef = useRef<HTMLElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const farRef = useRef<HTMLDivElement>(null);
+  const farZoom = useRef<FarZoom>(null);
   const flyRef = useRef<SVGGElement>(null);
   const openTrail = useOpenTrail();
   // hold: what is chosen stays in view when something beside the map opens or grows, until the user moves the map.
@@ -168,8 +169,9 @@ export function MapView(props: MapProps) {
   const measured = box.height > 0;
   const board = useMemo(() => {
     if (inHand.current && last.current.board && last.current.view === view) return last.current.board;
-    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds && measured));
-    last.current = { view, seq: measured ? seq : '', board: b };
+    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
+    if (!measured) return b; // nobody sees this one: how high the map is comes right after it
+    last.current = { view, seq, board: b };
     keepPlace(view, { kept: b.kept });
     return b;
   }, [inputKey, room, view, seq, arrangedKey, measured, drops]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -246,6 +248,7 @@ export function MapView(props: MapProps) {
     w.toggleAttribute('data-far', far);
     w.toggleAttribute('data-small', v.scale < SMALL);
     if (far || !project) farRef.current?.style.setProperty('--k', String(1 / Math.min(1, v.scale)));
+    if (far) farZoom.current?.to(v.scale);
     if (!project) w.style.setProperty('--least', `${(LEAST_TEXT / Math.min(1, v.scale)).toFixed(1)}px`);
     w.style.transform = `translate(${v.tx}px,${v.ty}px) scale(${v.scale})`;
     if (percent.current) percent.current.textContent = `${Math.round(v.scale * 100)} %`;
@@ -664,11 +667,13 @@ export function MapView(props: MapProps) {
           }}
         >
           {frames}
-          {project
-            ? areas.map((a) => boxes.get(a.key) && <FarArea key={a.key} at={a.key} sight={sightOf(model, a, props.ready.get(a.key))} rect={boxes.get(a.key)!} slim={boxes.get(a.key)!.slim} picked={sel === `t:${a.key}` || areaOf.get(sel ?? '') === a.key} onOpen={openFar} />)
-            : bands.map(({ p, areas: list }, i) => (
-                <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
-              ))}
+          {project ? (
+            <FarAreas model={model} areas={areas} boxes={boxes} ready={props.ready} isPicked={(at) => sel === `t:${at}` || (!!sel && areaOf.get(sel) === at)} zoom={farZoom} from={FAR} onOpen={openFar} />
+          ) : (
+            bands.map(({ p, areas: list }, i) => (
+              <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
+            ))
+          )}
           {!project &&
             bands
               .flatMap((b) => b.areas)
@@ -690,7 +695,7 @@ export function MapView(props: MapProps) {
           </svg>
         </div>
       </div>
-      {project && areas.length > 0 && area.width > 780 && <Legend />}
+      {project && areas.length > 0 && area.width > 780 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
       <MapTools percent={percent} covered={box.width - area.width} own={!!project && !project.found} onNewGroup={() => newGroup()} onTidy={tidyUp} onZoom={(by) => (by ? zoom(by) : fitAll())} onFull={() => zoom(1 / t.current.scale)} />
       {props.toast}
       {menu && (

@@ -42,9 +42,12 @@ export function countsText(agents: readonly ChatAgent[]): string {
   return [failed && `${failed} failed`, done && `${done} done`].filter(Boolean).join(', ');
 }
 
-// The same with who works, as a card says it: the two that say the most.
+// The same with who works, as a card says it. Few agents have it beside their number, with the two that say the most, and
+// the others on a line of its own: a count is never cut.
+export const MANY_AGENTS = 10;
 export function tallyText(agents: readonly ChatAgent[]): string {
   const { working, done, failed } = countsOf(agents);
-  if (!working && !failed) return done > 1 ? 'all done' : 'done';
-  return [failed && `${failed} failed`, working && `${working} work`, done && `${done} done`].filter(Boolean).slice(0, 2).join(', ');
+  if (!working && !failed) return 'all done';
+  const parts = [failed && `${failed} failed`, working && `${working} work`, done && `${done} done`].filter(Boolean);
+  return parts.slice(0, agents.length < MANY_AGENTS || agents.length > 999 ? 2 : 3).join(', ');
 }

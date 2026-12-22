@@ -4,7 +4,7 @@ import { agentDot } from '../agents';
 import { Button, Sign } from '../components/parts';
 import { agentsText, countsOf } from '../taskFold';
 import type { Tree } from './layout';
-import { countsText, linesOf, tallyText, type AgentLine } from './tray';
+import { MANY_AGENTS, countsText, linesOf, tallyText, type AgentLine } from './tray';
 
 const nameOf = (a: ChatAgent) => a.name || a.kind || 'Agent';
 const doing = (a: ChatAgent) => (a.state === 'working' ? (a.step ?? 'Working') : a.state === 'done' ? 'Done' : 'Failed');
@@ -46,14 +46,16 @@ export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolea
       </div>
     );
   const n = countsOf(agents);
+  const many = agents.length >= MANY_AGENTS;
   const part = (of: number) => ({ width: `${(100 * of) / agents.length}%` });
   const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.done && `${n.done} done`].filter(Boolean).join(', ')}`;
   return (
     <button className="ags count" title={`${all}\nClick to see each of them, and who started whom`} aria-label={all} aria-expanded={false} onClick={onOpen}>
       <span>
         <b>{agentsText(agents.length)}</b>
-        <span>{tallyText(agents)}</span>
+        {!many && <span>{tallyText(agents)}</span>}
       </span>
+      {many && <span className="tally">{tallyText(agents)}</span>}
       <span className="bar">
         {n.failed > 0 && <i className="failed" style={part(n.failed)} />}
         {n.working > 0 && <i className="working" style={part(n.working)} />}

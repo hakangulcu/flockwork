@@ -79,8 +79,8 @@ function expectLines(b: Board, pairs: [string, string][]) {
   const far = [...new Set(pairs.map((p) => p.map((id) => at.get(id)?.key)).filter(([p, q]) => p && q && p !== q).map((p) => p.join(' ')))].map((k) => k.split(' ') as [string, string]);
   const scene = betweenOf(b);
   const lines = expectTalks(scene, far, (key) => middles(b)('', key));
-  const texts = labels(lines.map((pts) => ({ pts, w: 240, h: 30, solids: scene.solids })), lines).filter((r) => r);
-  for (const [i, r] of texts.entries()) expect([...scene.solids, ...texts.slice(i + 1)].every((o) => apart(r!, o!, 4)), 'a text on a line').toBe(true);
+  const texts = labels(lines.map((pts) => ({ pts, sizes: [{ w: 400, h: 40 }, { w: 160, h: 22 }], solids: scene.solids })), lines).filter((r) => r);
+  for (const [i, r] of texts.entries()) expect([...scene.solids, ...texts.slice(i + 1)].every((o) => apart(r!, o!, 7.4)), 'a text on a line').toBe(true);
 }
 
 // A small, seeded random number source, so a failing map can be drawn again.
