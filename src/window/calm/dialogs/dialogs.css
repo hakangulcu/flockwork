@@ -32,7 +32,7 @@
 .q-asked{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 14px;margin-top:18px}
 .q-word{font:var(--c-small);line-height:32px;color:var(--c-ink3)}
 .q-picks{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:32px}.q-picks>*{max-width:260px}
-.q-note{margin-top:7px;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}.q-note+.q-note{margin-top:2px}.q-note[data-full]{color:var(--c-failed)}
+.q-note{margin-top:7px;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}.q-note+.q-note{margin-top:2px}.q-note[data-full]{color:var(--c-ink)}
 .q-note .c-link{margin-left:4px;font:inherit;color:var(--c-ink);font-weight:500}
 .q-new .q-what{min-height:104px;max-height:28vh;padding:12px 14px!important;resize:none;field-sizing:content}
 .q-new .ui-actions.end{position:sticky;bottom:-22px;margin:12px 0 -22px!important;padding:10px 0 22px;background:var(--c-card)}
@@ -54,7 +54,8 @@
 .q-tile .c-who{display:flex;font:var(--c-words);font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .q-tile b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.q-tile b+.c-who{font:var(--c-small)}
 :is(.q-tile,.q-now) small{display:block;font:var(--c-small);color:var(--c-ink2)}:is(.q-tile,.q-now) small[data-is=unknown]{color:var(--c-ink3)}
-:is(.q-tile,.q-now) small[data-is=full]{color:var(--c-failed)}:is(.q-tile,.q-now) small[data-is=low]{color:var(--c-ink);font-weight:600}
+/* a full account is not a failure: strong, not red, as in the foot */
+:is(.q-tile,.q-now) small:is([data-is=low],[data-is=full]){color:var(--c-ink);font-weight:600}
 .q-now{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:32px}.q-names{padding-top:6px;overflow-wrap:anywhere}
 .q-off{margin-top:18px;color:var(--c-ink1)}
 @media (max-width:560px){.q-asked{grid-template-columns:1fr}.q-more>.ui-check,.q-more>.q-note,.q-two{margin-left:0}}
