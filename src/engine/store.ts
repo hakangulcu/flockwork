@@ -2,7 +2,7 @@
 // Records are stored as JSON next to the few columns that queries need.
 
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import type {
   Account,
@@ -165,11 +165,16 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 export class Store {
   readonly db: DatabaseSync;
   private inAtomic = false;
+  private keepNow = false; // this transaction holds something that must outlive a power cut
+  private wal: number | null = null;
 
-  constructor(dataDir: string) {
+  // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
+  // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
+  // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
+  constructor(private dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
     this.migrate();
   }
 
@@ -194,6 +199,16 @@ export class Store {
 
   close(): void {
     this.db.close();
+    if (this.wal !== null) closeSync(this.wal);
+    this.wal = null;
+  }
+
+  // Waits until the disk has all that was written so far. The journal stays the same file while the database is open.
+  private keep(): void {
+    if (this.inAtomic) return void (this.keepNow = true);
+    this.keepNow = false;
+    this.wal ??= openSync(path.join(this.dataDir, 'orchestrator.db-wal'), 'r');
+    fsyncSync(this.wal);
   }
 
   // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
@@ -207,6 +222,7 @@ export class Store {
     } finally {
       this.inAtomic = false;
       this.db.exec('COMMIT');
+      if (this.keepNow) this.keep();
     }
   }
 
@@ -320,6 +336,7 @@ export class Store {
          ON CONFLICT(id) DO UPDATE SET to_id = excluded.to_id, status = excluded.status, data = excluded.data`,
       )
       .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
+    if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
   }
 
   getMessage(id: Id): Message | undefined {
