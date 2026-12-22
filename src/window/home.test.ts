@@ -5,7 +5,7 @@ import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
-import { counted, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { counted, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -59,7 +59,7 @@ describe('needs you', () => {
     const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
     const asks = (tool: string, input: unknown) =>
       card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input }));
-    expect(card(heavy)).toMatchObject({ text: 'May it run', code: 'npm run index:rebuild', pending: { short: true } });
+    expect(card(heavy)).toMatchObject({ text: 'May it run this?', code: 'npm run index:rebuild', pending: { short: true } });
     expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
     expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
     // Lines and spaces stay; what is no plain space, or cannot be seen, does not pass for one.
@@ -104,13 +104,25 @@ describe('the places of the cards', () => {
   it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
     const full = placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false);
     const held = placeCards(full, ['e', 'c', 'x', 'a', 'd'], 4, false, true);
-    expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['e', 'x', 'd'], folded: true, all: false });
+    expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['d', 'e', 'x'], folded: true, all: false });
+    expect(placeCards(held, ['c', 'x', 'a', 'e'], 4, false, true).rest).toEqual([null, 'e', 'x']);
     expect(placeCards(held, ['e', 'c', 'x', 'a', 'd'], 4, false, false).slots).toEqual(['e', 'c', 'x']);
-    // With room for it, a new one goes to the free place at the end; without, it waits, and no card turns into the list.
+    // Also when there is room for it, or none was there: a card more would push the list below.
     const three = placeCards(start, ['a', 'b', 'c'], 4, false, false);
-    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c', 'x'], rest: ['y'], folded: false, all: false });
+    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c'], rest: ['x', 'y'], folded: false, all: false });
+    expect(placeCards(start, ['x'], 4, false, true)).toMatchObject({ slots: [], rest: ['x'] });
     expect(placeCards(held, ['a', 'c', 'd', 'e', 'x'], 4, true, true).slots).toHaveLength(5); // the user's own click on Show all
   });
+});
+
+it('the lines of a list hold still under the pointer: one that is over keeps its place, new ones wait', () => {
+  const rows = (...keys: string[]) => keys.map((key) => ({ key, is: 'on' }));
+  const over = (r: { key: string; is: string }) => ({ ...r, is: 'over' });
+  const shown = holdRows(null, rows('a', 'b', 'c'), true, over); // the first look
+  expect(shown).toEqual({ rows: rows('a', 'b', 'c'), more: 0 });
+  const held = holdRows(shown.rows, [{ key: 'x', is: 'on' }, { key: 'c', is: 'new text' }, { key: 'a', is: 'on' }], true, over);
+  expect(held).toEqual({ rows: [{ key: 'a', is: 'on' }, { key: 'b', is: 'over' }, { key: 'c', is: 'new text' }], more: 1 });
+  expect(holdRows(held.rows, rows('x', 'c', 'a'), false, over).rows).toEqual(rows('x', 'c', 'a'));
 });
 
 describe('the line under the title', () => {
@@ -149,9 +161,10 @@ it('a chat stands in the same group here and on the map, whoever opened it there
     const h = homeOf(model, 'all', none, ago(0));
     const areas = model.projects.flatMap((p) => areasOf(model, p));
     const at = (id: string) => areas.find((a) => a.chats.some((c) => c.id === id))!;
-    expect(h.terminals.length).toBeGreaterThan(0);
-    for (const r of h.terminals) expect(at(r.chatId).name, r.name).toBe('In your terminals');
-    for (const r of h.tasks) expect(at(r.chatId).key, r.name).toBe(r.taskId ?? `lone:${r.projectId}`);
+    const rows = [...h.work, ...h.quiet.rows];
+    const there = (r: (typeof rows)[number]) => / (in your terminal|in the Claude app|run by a command)$/.test(r.where);
+    expect(rows.some(there)).toBe(true);
+    for (const r of rows) expect(at(r.chatId).key, r.name).toBe(r.taskId ?? `${there(r) ? 'term' : 'lone'}:${r.projectId}`);
   }
 });
 
@@ -245,8 +258,7 @@ describe('home', () => {
     const was = homeOf(modelOf(state), 'all', none, since);
     const next = share(was, homeOf(modelOf(change(state, 'found-8', { step: { text: 'Reading other.log', since: ago(0) } })), 'all', none, since));
     expect(next.needs).toBe(was.needs);
-    expect(next.tasks).toBe(was.tasks);
-    expect(next.terminals.filter((r, i) => r !== was.terminals[i]).map((r) => r.does)).toEqual(['Reading other.log']);
+    expect(next.work.filter((r, i) => r !== was.work[i]).map((r) => r.does)).toEqual(['Reading other.log']);
     expect(share(was, homeOf(modelOf(state), 'all', none, since))).toBe(was);
   });
 
@@ -264,11 +276,20 @@ describe('home', () => {
     const shop = homeOf(modelOf(state), 'p-shop', none, since);
     expect(shop.title).toBe('Three chats need you in Shop');
     expect(shop.elsewhere + shop.needs.length).toBe(all.needs.length);
-    expect(shop.tasks.every((r) => r.projectId === 'p-shop')).toBe(true);
+    expect(shop.work.every((r) => r.projectId === 'p-shop')).toBe(true);
   });
 
-  it('shows less in a small window and more in a large one', () => {
-    const at = (w: number, h: number) => roomFor(w, h - 56, { needs: true, since: 0, left: false });
-    expect([at(1100, 700), at(1440, 900), at(1920, 1080)]).toMatchObject([{ cards: 3, lines: 3 }, { cards: 4, lines: 5 }, { cards: 4, lines: 5 }]);
+  it('has a line for all that works, and one folded line for the chats at rest', () => {
+    const { state, since } = quietDay();
+    const h = homeOf(modelOf(state), 'all', none, since);
+    expect(h.work).toMatchObject([{ where: 'web-shop, in your terminal', does: '1 agent at work', time: '3 min', state: 'working' }]);
+    expect([h.quiet.text, h.quiet.rows.length, h.quiet.rows[0]!.time]).toEqual(['Eight quiet chats, the last one 13 h ago', 8, '13 h']);
+    const busy = day('calm');
+    const work = homeOf(modelOf(busy.state), 'all', none, busy.since).work;
+    expect(work[0]).toMatchObject({ name: 'Move orders to Postgres', where: 'Shop', taskId: 't-sw0' });
+  });
+
+  it('fits fewer cards into a small window, and as few when its text is larger', () => {
+    expect([roomFor(712), roomFor(844), roomFor(1274), roomFor(1274, 19 / 14)]).toEqual([2, 3, 4, 3]);
   });
 });

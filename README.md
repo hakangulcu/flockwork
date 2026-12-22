@@ -30,7 +30,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 
 - **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Settings).
 - **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. **Set up accounts**, in four steps, previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
-- **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, as cards you answer right there. Below them is what is at work, and what happened since you last looked.
+- **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, as cards you answer right there. Below them is what is at work, and beside it what happened since you last looked.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
 - **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Settings). If you switch it on there, plain `claude` and `agy` do the same.
 - **Live settings**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
