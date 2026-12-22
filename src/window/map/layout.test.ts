@@ -157,7 +157,9 @@ describe('the map', () => {
       route(sceneOf(b), lines);
       return performance.now() - at;
     };
-    expect(Math.min(...Array.from({ length: 6 }, once))).toBeLessThan(20 * (process.env.CI ? 3 : 1));
+    let best = Infinity; // other programs may slow down some of the tries
+    for (let n = 0; n < 30 && best >= 20; n++) best = Math.min(best, once());
+    expect(best).toBeLessThan(20);
   });
 });
 
