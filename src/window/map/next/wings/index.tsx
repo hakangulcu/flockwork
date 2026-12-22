@@ -32,6 +32,8 @@ export interface WingsProps {
   sideWidth?: number; // px at the right that the side covers
   onOpen(what: Thing): void;
   onBlank(): void; // the empty ground was pressed
+  onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
+  keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
   wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
   children?: ReactNode;
 }
@@ -75,7 +77,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, onMenu, keeps, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -188,14 +190,14 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project, offline }, now);
+    sync(m, { app, transcripts, project, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, offline, wake]);
+  }, [app, transcripts, project, offline, keeps, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -232,11 +234,15 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank });
-  call.current = { onOpen, onBlank };
+  const call = useRef({ onOpen, onBlank, onMenu });
+  call.current = { onOpen, onBlank, onMenu };
   const open = useCallback((id: string) => {
     const t = thingOf(model.current!, id);
     if (t) call.current.onOpen(t);
+  }, []);
+  const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
+    const t = thingOf(model.current!, id);
+    if (t) call.current.onMenu?.(t, { x, y }, from);
   }, []);
   const blank = useCallback(() => call.current.onBlank(), []);
   // The keyboard went to something that is out of sight.
@@ -297,7 +303,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       wake();
     });
     on('pointerdown', (e) => {
-      if (e.button) return;
+      if (e.button || e.ctrlKey) return; // that is a right click
       drag = { x: e.clientX, y: e.clientY, far: false };
       el.setPointerCapture(e.pointerId);
     });
@@ -332,8 +338,16 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       if (o) goTo(m, o.x, o.y);
       wake();
     });
+    // Also over the buttons of a card, but a field keeps the menu of the Mac.
+    const right = (e: MouseEvent) => {
+      const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools') ? null : pick(e);
+      if (!id) return;
+      e.preventDefault();
+      menuAt(id, e.clientX, e.clientY, null);
+    };
+    root.current!.addEventListener('contextmenu', right, { signal: off.signal });
     return () => off.abort();
-  }, [point, open, blank, wake]);
+  }, [point, open, blank, menuAt, wake]);
 
   const tools = useMemo(() => {
     const act = (f: (m: Model) => void) => {
@@ -373,7 +387,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   return (
     <div ref={root} className="wings" data-free={free || edges.length > 0 || undefined}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onBack={blank} />
+      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}

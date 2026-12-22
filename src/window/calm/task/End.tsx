@@ -11,6 +11,7 @@ import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { useSession } from '../../state/session';
 import { Mark } from './Mark';
+import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
 import type { Merging } from './useMerge';
 import { takerOf, testsOf } from './words';
@@ -183,9 +184,7 @@ function Merge(p: EndProps) {
             </Button>
           )}
           {!page && (
-            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={tests?.is === 'bad' ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
-              {push ? 'Push branch' : `Merge into ${m.base}`}
-            </RequestButton>
+            <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />
           )}
         </Say>
       );

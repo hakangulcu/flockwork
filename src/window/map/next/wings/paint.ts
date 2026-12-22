@@ -6,7 +6,7 @@ import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, 
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
-import { around, doing, lastOf, lasted, leadOf, plural, short, when, why } from './world';
+import { around, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -200,13 +200,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The room of the chats with all that is around them, and of words between two that stand apart.
   const full = m.chats.map((c): [number, number, number, number] => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D]);
   function talkLine(t: Talk): void {
-    const last = t.list.at(-1);
+    const last = latest(t);
     const { now } = t;
     const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
     const hot = isOn(t.key);
     const lead = leadOf(t);
     // While the last word is on its way the line still shows the one before.
-    const shown = last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
+    const shown = !t.owed && last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
     const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
     const way = talkCurves(m, a, b);
     if (now || hot || !lead) arrow(way, now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : m.chats.length > one(m, 'many') && way.length === 1 && Math.abs(way[0]![0] - way[0]![2]) > 1 ? inkLead / 2 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), !!shown);
@@ -217,7 +217,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // The words stand on the ground: a line that comes by from elsewhere stops at them.
   function talk(t: Talk): void {
-    const last = t.list.at(-1);
+    const last = latest(t);
     if (!last) return;
     const { now } = t;
     const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
@@ -235,6 +235,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const p = at(s, 0.5);
       const right = p[0] >= t.a.x - H;
       const lines = wrap(m, last.text, words, now ? 500 : 400, 200, 3);
+      if (t.owed) lines.push(cap(since(m, t, t.owed)));
       const y = p[1] - (lines.length * 20 - 8) / 2 + 8;
       // Only where nothing else stands.
       const x0 = p[0] + (right ? 16 : -216);
@@ -242,7 +243,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
       full.push([x0, y0, x0 + 200, y1]);
       clear(x0, y0 + 5, 200, y1 - y0 - 10);
-      lines.forEach((l, i) => text(l, p[0] + (right ? 16 : -16), y + i * 20 * Z, words, now ? 500 : 400, now ? C.ink : C.ink2, right ? 'left' : 'right', alpha * near));
+      const word = (i: number) => !t.owed || i < lines.length - 1; // the last line says how long it waits
+      lines.forEach((l, i) => text(l, p[0] + (right ? 16 : -16), y + i * 20 * Z, word(i) ? words : small, now && word(i) ? 500 : 400, !word(i) ? C.ink3 : now ? C.ink : C.ink2, right ? 'left' : 'right', alpha * near));
       hit(t.key, p[0] - (right ? 10 : 210), p[1] - 22, 220, 48);
       return;
     }
@@ -260,7 +262,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const y = c === upper ? top + (20 + o.size) * Z : bottom - 40 * Z - (n - 1) * o.lh;
       const under = y + (n - 1) * o.lh + 20 * Z;
       put(o, x, y);
-      text(when(m, o.msg.at), x, under, small, 400, C.ink3, 'left', alpha * near * o.a);
+      text(cap(since(m, t, o.msg)), x, under, small, 400, C.ink3, 'left', alpha * near * o.a);
       if (c === upper) from = under;
       else to = y - o.size * Z;
     }
@@ -278,7 +280,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // stands above the line, the answer below it where nothing else stands.
   function onSpine(t: Talk, p: Chat, last: Msg, large: boolean, alpha: number, put: (o: Saying, x: number, y: number) => void): void {
     const c = p === t.a ? t.b : t.a;
-    for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && q.list.length && (q.last > t.last || (q.last === t.last && q.key > t.key))) return;
+    for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return;
     const wing = winged(m, p, 'R');
     const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
     const end = Math.min(...p.kids.map((q) => q.x - H - (p.kids.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))); // before the first line bends off
@@ -291,7 +293,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const n = o.lines.length;
       const y = above ? p.y - 16 * Z - (n - 1) * o.lh : p.y + 44 * Z + o.size * 0.2;
       const who = said.from === p ? `to ${short(said.to)}` : `from ${short(said.from)}`;
-      const whole = `${who}, ${when(m, said.at)}`;
+      const whole = `${who}, ${since(m, t, said)}`;
       const newer = t.now && said === last;
       const title = width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0]!;
       put(o, x, y);
