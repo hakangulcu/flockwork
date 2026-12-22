@@ -174,11 +174,11 @@ describe('lines', () => {
 
   it('says how short words must be, or that there is no room at all', () => {
     const lines: Line[] = [{ id: 'l', kind: 'talks', from: 'a', to: 'b', words: { w: 150, h: 18 } }];
-    // Walls above and below, so that the only way is the straight one between the two.
-    const tunnel = (far: number): Places => ({ a: { x: 0, y: 0, w: 100, h: 60 }, b: { x: 100 + far, y: 0, w: 100, h: 60 } });
-    expect(draw(tunnel(200), lines).l!.words).toMatchObject({ w: 150, whole: true });
-    expect(draw(tunnel(100), lines).l!.words).toEqual({ x: 106, y: 21, w: 88, h: 18, whole: false });
-    expect(draw(tunnel(50), lines).l!.words).toBeNull();
+    // Two that stand opposite each other: the line between them is as long as the room is.
+    const apart = (far: number): Places => ({ a: { x: 0, y: 0, w: 100, h: 60 }, b: { x: 100 + far, y: 0, w: 100, h: 60 } });
+    expect(draw(apart(200), lines).l!.words).toMatchObject({ w: 150, whole: true });
+    expect(draw(apart(100), lines).l!.words).toEqual({ x: 106, y: 21, w: 88, h: 18, whole: false });
+    expect(draw(apart(50), lines).l!.words).toBeNull();
   });
 
   // 40 bodies and up to 60 lines: 8 ms for all, 2 ms for one change, on a Mac that has nothing else to do. Here only that it stays in that order.
