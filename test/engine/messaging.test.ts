@@ -650,7 +650,7 @@ describe('a chat the user stopped', () => {
     await h.setup({ Lead: 'Claude Work', Loop: 'Claude Work' });
     await stop('Loop');
     now += 7 * 86_400_000;
-    await expect(h.engine.toolTell(h.chat('Lead').id, { chat: 'Loop', message: 'go on', reason: 'x' })).rejects.toThrow('the user stopped "Loop" at Dec 15, 2:02');
+    await expect(h.engine.toolTell(h.chat('Lead').id, { chat: 'Loop', message: 'go on', reason: 'x' })).rejects.toThrow('the user stopped "Loop" at 15 Dec, 14:02');
   });
 
   it("works again for a chat the user wrote to after the stop, also in that chat's running turn, and for no other", async () => {
