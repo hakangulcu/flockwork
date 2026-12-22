@@ -287,6 +287,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     m.trips = m.trips.filter((q) => m.clock - q.t0 < q.ms);
     for (const q of m.trips) {
       m.moving = true;
+      const ends = 'result' in q.path ? [q.path.result.chat] : 'order' in q.path ? [q.path.order] : 'back' in q.path ? [q.path.back] : [q.path.from, q.path.to];
+      if (ends.every((c) => c.inside < 0.5)) continue; // nor is its line there
       const u = (m.clock - q.t0) / q.ms;
       const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
       const way = tripCurves(m, q.path);

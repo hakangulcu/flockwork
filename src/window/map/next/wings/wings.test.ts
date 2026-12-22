@@ -1775,6 +1775,27 @@ it('a chat that is only counted takes its whole wing along: no name and no title
   expect(seen).toBeGreaterThan(3);
 });
 
+it('what is on its way to a chat that is only counted is not seen either: no dot moves where no line is', () => {
+  const m = crowded(crowd(25, { n12: 9 }), 1440, 900);
+  drawn(m);
+  // How many round dots are drawn.
+  const dots = (): number => {
+    let n = 0;
+    const g = new Proxy({} as Record<string | symbol, unknown>, { get: (o, key) => o[key] ?? (key === 'arc' ? () => n++ : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
+    paint(m, g as unknown as CanvasRenderingContext2D, colours, 1, false);
+    return n;
+  };
+  const quiet = dots();
+  const goes = (path: Model['trips'][number]['path']) => {
+    m.trips = [{ path, t0: m.clock - 500, ms: 1000 }];
+    const more = dots() - quiet;
+    m.trips = [];
+    return more;
+  };
+  for (const c of m.roots) expect([c.id, goes({ order: c }) > 0]).toEqual([c.id, c.inside > 0.5]);
+  expect(new Set(m.roots.map((c) => c.inside > 0.5)).size).toBe(2);
+});
+
 it('the directions stand in one order, and what a press on one of them shows ends at the edge as at rest, until he drags or zooms', () => {
   const order = ['above', 'below', 'left', 'right'];
   let [views, answers, cards] = [0, 0, 0];
