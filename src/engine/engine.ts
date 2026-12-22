@@ -8378,6 +8378,8 @@ export class Engine {
       }
 
       const isCoder = !!(item.coder && task && !task.coderChatId);
+      // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto', which a local model has not.
+      const permissionMode: PermissionMode = account.provider !== 'local' ? 'auto' : isCoder ? 'accept_edits' : 'manual';
       const card = defaultImportedCard(existing, transcript, item.knows);
       // Build the brief before creating the chat so any failure leaves no chat or staged file behind.
       const brief = target.needsBrief
@@ -8392,7 +8394,7 @@ export class Engine {
               isCoder,
               model: resolved.model,
               effort: resolved.effort,
-              permissionMode: 'auto',
+              permissionMode,
               cwd: target.cwd,
               sessionId: target.sessionId,
               state: 'idle',
@@ -8431,8 +8433,7 @@ export class Engine {
         isCoder,
         model: resolved.model,
         effort: resolved.effort,
-        // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
-        permissionMode: 'auto',
+        permissionMode,
         cwd: target.cwd,
         sessionId: target.sessionId,
         card,
