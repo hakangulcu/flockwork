@@ -306,7 +306,8 @@ export interface OpenSession {
 // untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does. byWords: the title is made
 // of its first message, and the session can still get one of its own. titled: it has a title of its own,
 // by the user or the CLI; without any of the three nobody looked. first: how that message begins, as it is.
-export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; titled?: boolean; first?: string };
+// unplaced: its file is in the folder of another cwd, which no line of it names yet.
+export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; titled?: boolean; first?: string; unplaced?: boolean };
 
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped

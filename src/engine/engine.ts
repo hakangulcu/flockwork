@@ -816,6 +816,8 @@ export class Engine {
       accounts: () => [...this.accounts.values()],
       saveMessage: (m) => void this.saveMessage(m),
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
+      now: () => this.now(),
+      written: async (sessionId, since) => (await Promise.all([...this.accounts.values()].filter((a) => a.provider === 'claude').map((a) => this.adapters.claude?.peerLines?.(a, sessionId, since) ?? []))).flat(),
       log: (line) => this.log(line),
     });
     this.unreadable = new Unreadable({
@@ -849,6 +851,7 @@ export class Engine {
         getAdapter: (p) => this.adapters[p],
         ownCli: (id) => this.ownCli(id),
         endOwnCli: (chat) => this.endIdle(chat),
+        moved: (chat) => this.finder.moved(chat.id),
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.atLimit.clearLimit(chat, this.runtime(chat.id));
@@ -7419,10 +7422,11 @@ export class Engine {
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
     if (this.sessionTaken(s.sessionId)) return null;
 
-    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
-    const inTask = by ? by.taskId : e.matchingTaskId;
-    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const before = this.foundChat(account.id, s.sessionId);
+    const caller = by && (this.chats.get(before?.parentId ?? '') ?? by); // called by a second chat, it stays with the first
+    const project = this.projects.get((caller ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
+    const inTask = caller ? caller.taskId : e.matchingTaskId;
+    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
@@ -7438,6 +7442,7 @@ export class Engine {
       this.words.catchUp(before);
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
+      this.tidyFound(); // it may have gone from another project
       return before;
     }
     return this.store.atomic(() => {

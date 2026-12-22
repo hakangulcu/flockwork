@@ -28,6 +28,7 @@ const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
+const MOVED_MS = 5_000; // a followed file that is gone is looked for in the other folders again after this
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
 const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
 const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
@@ -260,6 +261,7 @@ export interface OutsideDeps {
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
+  moved(chat: Chat): void; // its session file went to another folder
   skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
@@ -279,6 +281,7 @@ interface WatchEntry {
   cursor: FollowCursor | null;
   watcher: FSWatcher | null;
   watcherIno: number | null;
+  seekAt: number; // its file is gone: when to look for it elsewhere again
   debounceTimer: NodeJS.Timeout | null;
   lastStatSize: number;
   lastSign: number; // of the session file
@@ -634,6 +637,7 @@ export class OutsideFollower {
       cursor,
       watcher: null,
       watcherIno: cursor?.ino ?? null,
+      seekAt: 0,
       debounceTimer: null,
       lastStatSize: cursor?.offset ?? -1,
       lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
@@ -773,6 +777,7 @@ export class OutsideFollower {
     const st = await fs.promises.stat(file).catch(() => null);
     if (!st || !st.isFile()) {
       this.detachWatcher(entry);
+      this.seek(chat, entry, file);
       return false;
     }
     if (followed) {
@@ -892,6 +897,20 @@ export class OutsideFollower {
       if (entry.agy) this.agyCanceled(chat, entry.agy, read.lines);
     }
     return true;
+  }
+
+  // The CLI moves the file of a session that goes on in another folder. The next read goes on where the last one ended.
+  private seek(chat: Chat, entry: WatchEntry, gone: string): void {
+    if (Date.now() < entry.seekAt) return;
+    entry.seekAt = Date.now() + MOVED_MS;
+    const file = this.resolveFile(chat);
+    if (!file || file === gone) return;
+    entry.file = file;
+    if (entry.cursor) {
+      entry.cursor = { ...entry.cursor, file };
+      saveFollowCursor(this.deps.store, chat.id, entry.cursor);
+    }
+    this.deps.moved(chat);
   }
 
   // agy writes what each subagent does into the log of a session of its own, which the result of the call that
