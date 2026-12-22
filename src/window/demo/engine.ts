@@ -422,8 +422,11 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: next });
         return next;
       }
-      case 'get_merge':
+      case 'get_merge': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (t && t.status !== 'open') throw new Error(`Task "${t.name}" is not open.`); // as the engine does
         return this.merge(body.taskId);
+      }
       case 'get_merge_changes':
         return demoChanges(this.merge(body.taskId).branch);
       case 'get_merge_diff':

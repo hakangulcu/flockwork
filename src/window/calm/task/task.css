@@ -45,6 +45,7 @@
 .t-foot:has(>[data-waits]){border-top:1.6px solid var(--c-waits-edge)}
 .t-foot{flex:none;max-height:60%;overflow-y:auto;border-top:1px solid var(--c-line)}
 .t-end{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad)}
+.t-end+.t-end{border-top:1px solid var(--c-line)}
 .t-end[data-waits]{background:var(--c-waits-tint)}
 .t-where{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
