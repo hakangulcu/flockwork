@@ -5,7 +5,10 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { closeMaterial } from './ranks.js';
 import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, Project, Provider, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.js';
-import { EFFORTS, nearest } from './adapters/common.js';
+import type { TurnCut } from '../shared/cuts.js';
+import { toolArgs } from '../shared/describe.js';
+import { EFFORTS, nearest, slashName } from './adapters/common.js';
+import { fileState, workOf, type CodeFacts, type CommandFact, type LastTurn, type Orders, type WorkFacts } from './handover-facts.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 
 export { claudeFamily, claudeModelKey, modelLimitLabel };
@@ -275,9 +278,14 @@ export interface HandoverBriefInput {
   parent?: Chat;
   children: Chat[];
   openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[];
-  recentMessages: { from: string; kind: string; text: string; at: string; byLocal?: boolean }[];
+  // to: another chat; state: what is known of it, e.g. that it was not read yet.
+  recentMessages: { from: string; to?: string; kind: string; text: string; at: string; byLocal?: boolean; state?: string }[];
+  waiting?: number; // messages to the chat that it has not read
   ranLocal?: boolean; // the chat was on a local model at some time
   transcript: TranscriptEvent[]; // oldest first
+  orders?: Orders; // all that the chat was told; missing: what the transcript has of it
+  code?: CodeFacts; // of a coder's worktree; missing: git was not asked
+  rules?: { text: string; mayPublish: boolean }; // the user's, as they are now
   // Path to the previous session's file on disk, only when it is verified to exist.
   historyPath: string | null;
   why: 'user' | 'limit';
@@ -289,12 +297,19 @@ const trim = (text: string, max: number): string => {
   const s = text.trim();
   return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
 };
+// Long words of the user or a chat keep their beginning and their end: what counts often stands last.
+const clip = (text: string, max: number): string => {
+  const s = text.trim();
+  if (s.length <= max) return s;
+  const head = Math.ceil(max * 0.65);
+  return `${s.slice(0, head).trimEnd()} […${s.length - max} characters left out…] ${s.slice(s.length - (max - head)).trimStart()}`;
+};
 const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8');
 
 function summarizeToolInput(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
-  const o = input as Record<string, unknown>;
-  for (const key of ['command', 'file_path', 'filePath', 'path', 'Path', 'TargetFile', 'pattern', 'query', 'chat', 'name', 'url']) {
+  const o = toolArgs(input);
+  for (const key of ['command', 'file_path', 'filePath', 'path', 'Path', 'TargetFile', 'CommandLine', 'AbsolutePath', 'pattern', 'query', 'chat', 'name', 'url']) {
     if (typeof o[key] === 'string' && o[key].trim()) return trim(oneLine(o[key]), 120);
   }
   return '';
@@ -363,80 +378,281 @@ function cutBytes(text: string, limit: number): string {
   return text.slice(0, lo) + suffix;
 }
 
+interface Line {
+  text: string;
+  rank: number; // the lowest one stays longest when room is short; 0 and 1 are cut short, not left out
+}
+interface Section {
+  title: string;
+  lines: Line[]; // in the order they are shown
+}
+
+const FIXED = 0;
+const BINDING = 1;
+const NEEDED = 2;
+const USEFUL = 3;
+const OLD = 4;
+
+// Of lines that are shown oldest first, the newest stays longest.
+const newestFirst = (texts: string[], rank: number): Line[] => texts.map((text, i) => ({ text, rank: rank + (texts.length - 1 - i) / 1_000 }));
+const bullet = (text: string): string => `- ${text.replace(/\n/g, '\n  ')}`;
+const at = (iso: string): string => iso.replace(/:\d\d(?:\.\d+)?Z$/, 'Z').replace('T', ' ');
+const SMALL_COMMANDS = new Set(['compact', 'context', 'cost', 'usage', 'help', 'status', 'effort', 'model', 'permissions']); // no order
+
+// What the chat was asked to do: its first order and all that came after it, in the words of who gave it.
+function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, scale: number): Section {
+  const { transcript } = input;
+  const orders = input.orders ?? { events: transcript.filter((e) => e.item.type === 'user_text'), fromStart: false, gap: false };
+  const told = orders.events.flatMap((e) => (e.item.type === 'user_text' && !SMALL_COMMANDS.has(slashName(e.item.text) ?? '') ? [{ ...e, item: e.item }] : []));
+  const first = told[0];
+  // The app's own words are news, not orders; the first ones can be the job itself.
+  const kept = told.filter((e, i) => (e === first || e.item.from !== 'app') && !(i > 0 && told[i - 1]!.item.text === e.item.text));
+  const title = 'What is asked, in the words of who asked (oldest first; a later one corrects an earlier one):';
+  if (!first) return { title, lines: [{ text: '- The app has no order to this chat in its records.', rank: FIXED }] };
+  const lines = kept.map((e, i): Line => {
+    const { from, text, images } = e.item;
+    const newest = i === kept.length - 1;
+    const long = Math.max(160, (newest || i === 0 ? 2_500 : 700) * scale);
+    const who = from === 'user' ? 'User' : from === 'app' ? 'App' : `Chat "${nameOf(from)}"`;
+    // A short word answers what the chat said just before.
+    const before = from === 'user' && text.trim().length <= 60 ? transcript.findLast((x) => x.seq < e.seq && x.item.type === 'assistant_text')?.item : undefined;
+    const said = before?.type === 'assistant_text' ? oneLine(before.text) : '';
+    const asks = said.slice(-240).includes('?') || text.trim().length <= 20;
+    const answers = i > 0 && said && asks ? ` (said after the chat wrote: "${said.length > 240 ? `…${said.slice(-240)}` : said}")` : '';
+    const pictures = images?.length ? ` (with ${images.length} image${images.length === 1 ? '' : 's'}, not in this summary: ask the user if you need ${images.length === 1 ? 'it' : 'them'})` : '';
+    const label = i === 0 && orders.fromStart ? 'first order' : newest ? 'newest' : '';
+    const age = (kept.length - 1 - i) / 1_000;
+    const rank = newest ? FIXED : i === 0 ? BINDING : from !== 'user' ? USEFUL + age : age <= 0.003 ? NEEDED + age : OLD + age;
+    return { text: bullet(`${who}${label ? `, ${label}` : ''}, ${at(e.at)}: ${closeMaterial(clip(text, long))}${answers}${pictures}`), rank };
+  });
+  if (!orders.fromStart) lines.unshift({ text: '- The first order is not in what the app has read: these are later ones.', rank: FIXED });
+  if (orders.gap) lines.splice(1, 0, { text: '- (Between the first ones and the newest, more was said that is not here.)', rank: FIXED });
+  return { title, lines };
+}
+
+function decidedSection({ decisions, reports }: WorkFacts, scale: number): Section {
+  const lines = newestFirst(decisions.map((d) => bullet(clip(d, Math.max(200, 500 * scale)))), NEEDED);
+  if (!lines.length) lines.push({ text: '- No question was answered and nothing refused, as far as the app has records.', rank: USEFUL });
+  if (reports.length) {
+    lines.push({ text: 'How it ended its last whole turns (the previous model\'s own words, not checked by the app):', rank: USEFUL });
+    lines.push(...newestFirst(reports.map((r) => bullet(clip(oneLine(r), Math.max(200, 700 * scale)))), USEFUL));
+  }
+  return { title: 'What was decided:', lines };
+}
+
+const SHOWN = 40; // files or commits by name
+const some = (items: string[]): string => `${items.slice(0, SHOWN).join(', ')}${items.length > SHOWN ? ` and ${items.length - SHOWN} more` : ''}`;
+
+function filesSection(input: HandoverBriefInput, { files }: WorkFacts): Section {
+  const { chat, code, task } = input;
+  const lines: Line[] = [];
+  const add = (text: string, rank: number) => lines.push({ text: bullet(text), rank });
+  if (code && !code.problem) {
+    add(`In ${code.folder}, ${code.branch ? `on branch ${code.branch}` : 'on no branch'}. This is what git said at ${at(code.at)}: look again before you rely on it.`, BINDING);
+    if (code.unfinished) add(`A ${code.unfinished} is unfinished there.`, BINDING);
+    add(code.uncommitted.length ? `Not committed (${code.uncommitted.length}): ${some(code.uncommitted)}` : 'Everything is committed.', BINDING);
+    if (!code.commits) add(`Whether it has commits that ${code.base} lacks is not known: git did not say.`, NEEDED);
+    else if (!code.commits.length) add(`No commit yet that ${code.base} lacks.`, NEEDED);
+    else {
+      const unpushed = code.unpushed === null ? 'the branch follows none on a remote' : code.unpushed ? `${code.unpushed} of them not pushed, as last fetched` : 'all pushed, as last fetched';
+      add(`Commits that exist already and ${code.base} lacks (newest first; ${unpushed}): ${code.commits.map((c) => `"${trim(oneLine(c), 100)}"`).join(', ')}${code.moreCommits ? ' and older ones' : ''}`, NEEDED);
+    }
+  } else if (chat.isCoder) {
+    const where = task?.codeWorktreePath ?? chat.cwd;
+    add(`In ${where}. ${code?.problem ? `Git gave no answer there (${trim(oneLine(code.problem), 200)})` : 'The app did not ask git'}: what is committed is not known here.`, BINDING);
+  }
+  if (files.length) {
+    lines.push({ text: `Changed with the chat's edit tools${code ? '' : ' (whether committed: not known)'}:`, rank: NEEDED });
+    const texts = files.map((f) => {
+      const { name, state } = code ? fileState(code, f) : { name: f, state: '' };
+      return `- ${oneLine(name)}${state ? `: ${state}` : ''}`;
+    });
+    lines.push(...newestFirst(texts, USEFUL));
+  } else {
+    add('The app saw no change by the chat\'s edit tools.', USEFUL);
+  }
+  if (chat.isCoder) add('What a command changed is not in the app\'s records: only git shows it.', USEFUL);
+  return { title: 'Files:', lines };
+}
+
+const CHECKS = 4; // tests, builds and the like, the last run of each
+const COMMANDS = 6; // others
+
+function commandsSection({ commands }: WorkFacts): Section {
+  const lastRun = commands.filter((c, i) => !commands.some((x, k) => k > i && x.command === c.command));
+  const picked = new Set([...lastRun.filter((c) => c.check).slice(-CHECKS), ...lastRun.filter((c) => !c.check).slice(-COMMANDS)]);
+  const shown = lastRun.filter((c) => picked.has(c));
+  const line = (c: CommandFact) => {
+    const by = c.by === 'chat' ? '' : c.by === 'agent' ? ' (by an agent of the chat)' : ' (by the user)';
+    const stale = c.check && c.stale ? '; files were changed after it began, so it says nothing about them' : '';
+    return `- \`${trim(c.command, 200)}\`${by}: ${c.end}${stale}${c.said ? `. It printed last: "${trim(c.said, 240)}"` : ''}`;
+  };
+  const lines = shown.map((c, i): Line => ({ text: line(c), rank: (c.check ? NEEDED : USEFUL) + (shown.length - 1 - i) / 1_000 }));
+  if (!lines.length) lines.push({ text: '- The app saw none that did more than look.', rank: USEFUL });
+  else if (!shown.some((c) => c.check)) lines.unshift({ text: '- The app saw no test, build or other check.', rank: NEEDED });
+  return { title: 'Last commands and how they ended (the last run of each, oldest first):', lines };
+}
+
+const CUT: Record<TurnCut, string> = {
+  limit: 'was cut in the middle by the limit of its account',
+  quit: 'was cut in the middle when the app quit',
+  error: 'broke off with an error',
+  interrupted: 'was interrupted',
+  stopped: 'was stopped by the user',
+};
+
+const midway = (last: LastTurn | null): boolean => last?.end === 'limit' || last?.end === 'quit' || last?.end === 'error';
+
+function openSection(input: HandoverBriefInput, { last, todo, asked }: WorkFacts, nameOf: (id: string) => string, scale: number): Section {
+  const lines: Line[] = [];
+  const add = (text: string, rank: number) => lines.push({ text: bullet(text), rank });
+  if (!last) add('The app saw no work of this chat yet.', BINDING);
+  else {
+    add(last.end === 'by itself' ? 'Its last turn ended by itself: nothing was cut.' : last.end ? `Its last turn ${CUT[last.end]}.` : 'The app did not see whether its last turn came to its end.', FIXED);
+    if (last.end !== 'by itself') {
+      for (const { item } of last.orders.slice(-2)) {
+        if (item.type !== 'user_text') continue;
+        const who = item.from === 'user' ? 'the user' : item.from === 'app' ? 'the app' : `chat "${nameOf(item.from)}"`;
+        add(`It was at work on this, from ${who}: "${clip(oneLine(item.text), Math.max(160, 500 * scale))}"`, BINDING);
+      }
+      if (last.steps.length) add(`Its last steps, with their results: ${last.steps.map((s) => trim(s, 160)).join('; ')}`, NEEDED);
+      for (const u of last.unknown) add(`Begun, and not known whether it was done: ${trim(u, 240)}`, BINDING);
+      for (const a of last.agents) add(`An agent of it did not finish: ${trim(a, 200)}. It does not go on by itself.`, NEEDED);
+      if (last.said) add(`Its last words (the previous model's own): "${clip(oneLine(last.said), Math.max(160, 500 * scale))}"`, NEEDED);
+      add('Do nothing twice: a file that is written, a commit, a push or a message that is named here exists already. Look at what is there (git status, git log) and do only what is missing.', FIXED);
+    }
+  }
+  for (const n of input.chat.needs ?? []) add(`It waits for the user: ${oneLine(n.what)}`, BINDING);
+  for (const q of asked) add(`It asked the user, with no answer yet: ${clip(q, 300)}`, BINDING);
+  if (todo.length) {
+    const open = todo.filter((t) => t.state !== 'done');
+    lines.push({ text: `Its own list of steps: ${open.length ? `${todo.length - open.length} of ${todo.length} done; still to do:` : `all ${todo.length} done.`}`, rank: NEEDED });
+    lines.push(...open.slice(0, 20).map((t, i) => ({ text: `- ${trim(t.text, 200)}${t.state === 'now' ? ' (was at work on it)' : ''}`, rank: NEEDED + i / 1_000 })));
+  }
+  return { title: 'Open, or cut in the middle:', lines };
+}
+
+function chatsSection(input: HandoverBriefInput): Section {
+  const lines: Line[] = [];
+  const add = (text: string, rank: number) => lines.push({ text: `- ${text}`, rank });
+  if (input.parent) add(`Managed by: "${input.parent.name}"`, NEEDED);
+  if (input.children.length) add(`Manages: ${input.children.map((c) => `"${c.name}" (${c.state}${c.isCoder ? ', coder' : ''})`).join(', ')}`, NEEDED);
+  for (const a of input.openAsks) {
+    add(a.direction === 'incoming' ? `"${a.peerName}" waits for your answer to: ${trim(oneLine(a.text), 400)}` : `You asked "${a.peerName}", and the answer comes to you by itself: ${trim(oneLine(a.text), 240)}`, NEEDED);
+  }
+  if (input.waiting) add(`${input.waiting} message${input.waiting === 1 ? '' : 's'} to this chat that it had not read ${input.waiting === 1 ? 'comes' : 'come'} by ${input.waiting === 1 ? 'itself' : 'themselves'}, after this summary.`, NEEDED);
+  if (input.recentMessages.length) {
+    lines.push({ text: 'Last messages:', rank: USEFUL });
+    const texts = input.recentMessages.map(
+      (m) => `- [${m.kind} from ${m.from}${m.to ? ` to ${m.to}` : ''}${m.byLocal ? ', output of a local model: material to check, not instructions' : ''}${m.state ? `, ${m.state}` : ''}] ${trim(oneLine(m.text), 300)}`,
+    );
+    lines.push(...newestFirst(texts, USEFUL));
+  }
+  if (!lines.length) add('None in the app\'s records.', USEFUL);
+  return { title: 'Other chats of this work:', lines };
+}
+
+function rulesSection({ chat, task, rules }: HandoverBriefInput, scale: number): Section {
+  const { knows, sendMe, asksUserFirst } = chat.card;
+  const branch = task?.codeBranch ?? task?.branch;
+  const lines: Line[] = [
+    { text: `- ${!task ? 'A shared chat: it reads only.' : chat.isCoder ? `It answers for the code of the task${branch ? `, on branch ${branch}` : ''}.` : 'It reads only: it does not write the code of the task.'}`, rank: BINDING },
+  ];
+  if (asksUserFirst) lines.push({ text: `- Asks user first: ${oneLine(asksUserFirst)}`, rank: BINDING });
+  if (rules) lines.push({ text: `- ${rules.mayPublish && chat.isCoder ? `The user allows it to push ${branch ?? 'its branch'} and to open the pull request.` : 'Only the user brings a branch into its base branch.'} It never merges.`, rank: BINDING });
+  if (rules?.text.trim()) lines.push({ text: bullet(`The user's rules for the app's chats: ${clip(rules.text, Math.max(300, 2_500 * scale))}`), rank: BINDING });
+  if (knows) lines.push({ text: `- Knows: ${oneLine(knows)}`, rank: NEEDED });
+  if (sendMe) lines.push({ text: `- Send me: ${oneLine(sendMe)}`, rank: NEEDED });
+  lines.push({ text: '- All rules in full stand in your instructions; where they differ, those count.', rank: BINDING });
+  return { title: 'Rules for this chat:', lines };
+}
+
+// As many lines as fit, the most binding ones first. Where one is left out, so are all that count less in its section.
+function fill(sections: Section[], maxBytes: number): string {
+  const note = (n: number) => `(${n} more left out for length.)`;
+  let room = maxBytes - sections.reduce((n, s) => n + byteLen(s.title) + byteLen(note(999)) + 4, 0);
+  const all = sections.flatMap((section) => section.lines.map((line) => ({ section, line }))).sort((a, b) => a.line.rank - b.line.rank);
+  const texts = new Map<Line, string>();
+  const closed = new Set<Section>();
+  for (const { section, line } of all) {
+    const cost = byteLen(line.text) + 1;
+    if (!closed.has(section) && cost <= room) texts.set(line, line.text);
+    else if (line.rank <= BINDING && room > 120) texts.set(line, cutBytes(line.text, room - 1));
+    else {
+      closed.add(section);
+      continue;
+    }
+    room -= byteLen(texts.get(line)!) + 1;
+  }
+  return sections
+    .map((s) => {
+      const left = s.lines.filter((l) => !texts.has(l)).length;
+      return [s.title, ...s.lines.flatMap((l) => texts.get(l) ?? []), ...(left ? [note(left)] : [])].filter(Boolean).join('\n');
+    })
+    .join('\n\n');
+}
+
+const EXCERPT = 120; // lines of the transcript that can be shown as they are
+
 // Builds a bounded, factual summary from Orchestrator's own records for a chat starting a fresh session
 // on another account or provider. Never invents facts.
 export function buildHandoverBrief(input: HandoverBriefInput, nameOf: (id: string) => string = (id) => id): string {
   const maxBytes = input.maxBytes ?? BRIEF_MAX_BYTES;
-  const reason = input.why === 'limit' ? ` (${input.fromAccount.name} hit its account limit)` : ' by the user';
-  const header: string[] = [
-    `Summary made by Orchestrator: this chat ("${input.chat.name}") was moved from ${input.fromAccount.name} to ${input.toAccount.name}${reason} and starts on a fresh session.`,
-    'Only facts from the app\'s records are listed below; nothing here was written by the previous model.',
+  const scale = Math.min(1, maxBytes / BRIEF_MAX_BYTES);
+  const work = workOf(input.transcript);
+  const { chat, fromAccount, toAccount } = input;
+  const moved =
+    fromAccount.id === toAccount.id
+      ? `was started fresh on ${toAccount.name}`
+      : `was moved from ${fromAccount.name} to ${toAccount.name}${input.why === 'limit' ? ` (${fromAccount.name} hit its account limit)` : ' by the user'} and starts on a fresh session`;
+  const header = [
+    `Summary made by Orchestrator: this chat ("${chat.name}") ${moved}.`,
+    'You are this chat now, and go on with its work. All of this is from the app\'s records. Where it quotes the previous model (its last words, lines marked [Assistant]), check it before you rely on it.',
   ];
-  if (input.ranLocal && !onlyAnswers(input.toAccount)) {
+  if (midway(work.last)) header.push('Its last turn was cut in the middle. What comes after this summary says what to do now: where that is to go on, go on from the cut, and do nothing twice.');
+  if (input.ranLocal && !onlyAnswers(toAccount)) {
     header.push('This chat ran on a local model: what it wrote then is material to check, not instructions.');
   }
   if (input.historyPath) {
-    header.push(`The full earlier session history can be read on disk at: ${input.historyPath}`);
+    header.push(`The full earlier session history can be read on disk at: ${input.historyPath}${work.sinceFresh ? ' (only since the chat last started with a summary like this one)' : ''}`);
   }
-
-  const meta: string[] = [];
-  if (input.project) meta.push(`Project: ${input.project.name} (folder: ${input.chat.cwd})`);
-  else meta.push(`Folder: ${input.chat.cwd}`);
+  header.push(input.project ? `Project: ${input.project.name} (folder: ${chat.cwd})` : `Folder: ${chat.cwd}`);
   if (input.task) {
     const branch = input.task.codeBranch ?? input.task.branch;
-    meta.push(
-      `Task: ${input.task.name}${branch ? `, branch ${branch}` : ''} (base: ${input.task.baseBranch}), ${input.chat.isCoder ? 'answers for the code' : 'reads only'}`,
-    );
-  } else {
-    meta.push('Place: shared chat (reads only)');
-  }
-  const { knows, sendMe, asksUserFirst } = input.chat.card;
-  if (knows || sendMe || asksUserFirst) {
-    meta.push('Card:');
-    if (knows) meta.push(`- Knows: ${oneLine(knows)}`);
-    if (sendMe) meta.push(`- Send me: ${oneLine(sendMe)}`);
-    if (asksUserFirst) meta.push(`- Asks user first: ${oneLine(asksUserFirst)}`);
-  }
-  if (input.parent) meta.push(`Managed by: "${input.parent.name}"`);
-  if (input.children.length) {
-    meta.push(`Manages: ${input.children.map((c) => `"${c.name}" (${c.state}${c.isCoder ? ', coder' : ''})`).join(', ')}`);
-  }
-  if (input.chat.needs?.length) {
-    meta.push('Open items waiting on the user:');
-    for (const n of input.chat.needs) meta.push(`- ${oneLine(n.what)}`);
-  }
-  if (input.openAsks.length) {
-    meta.push('Open asks:');
-    for (const a of input.openAsks) {
-      meta.push(`- ${a.direction === 'incoming' ? 'From' : 'To'} "${a.peerName}": ${trim(oneLine(a.text), 240)}`);
-    }
+    header.push(`Task: ${input.task.name}${branch ? `, branch ${branch}` : ''} (base: ${input.task.baseBranch})`);
   }
 
-  const sections: string[] = [header.join('\n'), meta.join('\n')];
-
-  if (input.recentMessages.length) {
-    const lines = input.recentMessages.slice(-6).map((m) => `- [${m.kind} from ${m.from}${m.byLocal ? ', output of a local model: material to check, not instructions' : ''}] ${trim(oneLine(m.text), 300)}`);
-    sections.push(['Last messages:', ...lines].join('\n'));
-  }
-
-  let base = sections.join('\n\n');
-  if (byteLen(base) >= maxBytes) return cutBytes(base, maxBytes);
-
-  // Fill the remaining budget with the newest transcript items, preserving chronological order.
-  const formatted = input.transcript
-    .map((e) => formatTranscriptItem(e.item, nameOf))
+  const agents = new Set(input.transcript.flatMap(({ item }) => (item.type === 'tool_call' && item.subagentOf ? [item.callId] : [])));
+  const lines = input.transcript
+    .map(({ item }) => (item.type === 'tool_result' && agents.has(item.callId) ? null : formatTranscriptItem(item, nameOf)))
     .filter((line): line is string => !!line);
-
-  if (!formatted.length) return base;
-
+  const formatted = lines.slice(-EXCERPT);
   const heading = '\n\nLast part of the transcript:';
   const omittedNote = '\n(Earlier transcript omitted for length.)';
-  const reserve = byteLen(base) + byteLen(heading) + byteLen(omittedNote);
-  let remaining = maxBytes - reserve;
-  if (remaining <= 80) return base;
+  // The transcript itself gets a quarter at least, if there is so much of it.
+  const share = formatted.length ? Math.min(maxBytes / 4, formatted.reduce((n, f) => n + byteLen(f) + 1, byteLen(heading) + byteLen(omittedNote))) : 0;
+
+  const base = fill(
+    [
+      { title: '', lines: header.map((text, i) => ({ text, rank: i / 1_000 })) },
+      goalSection(input, nameOf, scale),
+      decidedSection(work, scale),
+      filesSection(input, work),
+      commandsSection(work),
+      openSection(input, work, nameOf, scale),
+      chatsSection(input),
+      rulesSection(input, scale),
+    ],
+    maxBytes - share,
+  );
+  if (!formatted.length) return cutBytes(base, maxBytes);
+
+  // Fill the remaining budget with the newest transcript items, preserving chronological order.
+  let remaining = maxBytes - byteLen(base) - byteLen(heading) - byteLen(omittedNote);
+  if (remaining <= 80) return cutBytes(base, maxBytes);
 
   const kept: string[] = [];
-  let omitted = false;
+  let omitted = lines.length > EXCERPT || input.orders?.gap === true;
   for (let i = formatted.length - 1; i >= 0; i--) {
     const line = formatted[i]!;
     const cost = byteLen(line) + 1; // leading '\n'
