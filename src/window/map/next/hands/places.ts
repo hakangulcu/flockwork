@@ -209,6 +209,12 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
   return { board: { areas, groups } as unknown as Board, corner };
 }
 
+// Beside the name of a group: how many he put in it, not whom they lead, and what is the matter with one of them.
+export function howMany(m: Model, g: Bunch): string {
+  const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
+  const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k).length);
+  return `${its.length} ${its.length === 1 ? 'chat' : 'chats'}${asks ? `, ${asks} ${asks === 1 ? 'asks' : 'ask'} you` : failed ? `, ${failed} failed` : ''}`;
+}
 export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
 // What he holds is what he moves: with a chat those come into a group, or leave it, that go along in his hand and are in the same one.
 function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {

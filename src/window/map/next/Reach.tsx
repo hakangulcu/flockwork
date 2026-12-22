@@ -13,6 +13,7 @@ export interface ReachProps {
   ref?: Ref<HTMLDivElement>;
   bodies: readonly Reached[]; // in px of the map, in the order they are read. The same list while nothing changed
   opened: string | null;
+  asked?: { id: string } | null; // the keyboard is wanted there, each time by another object. It waits until that is on the map
   onPoint(id: string | null): void; // the keyboard came to it, or left the map
   onOpen(id: string): void;
   onMenu(id: string, x: number, y: number, from: HTMLElement): void; // the menu key, or Shift+F10: under its lower left corner
@@ -23,7 +24,7 @@ const DIRS: Partial<Record<string, Dir>> = { ArrowLeft: 'left', ArrowRight: 'rig
 const ALL = { position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', pointerEvents: 'none', contain: 'layout style' } as const;
 const ONE = { position: 'absolute', left: 0, top: 0, padding: 0, border: 0, background: 'none', outline: 'none', pointerEvents: 'none' } as const;
 
-export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen, onMenu, onBack }: ReachProps) {
+export const Reach = memo(function Reach({ ref, bodies, opened, asked, onPoint, onOpen, onMenu, onBack }: ReachProps) {
   const own = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<string | null>(null); // the one that Tab goes to
   const focused = useRef<string | null>(null);
@@ -39,6 +40,21 @@ export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen,
     if (tab && (!document.activeElement || document.activeElement === document.body)) buttonOf(tab)?.focus({ preventScroll: true });
     else onPoint(null);
   }, [bodies]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // It goes there quietly, as after a press: the arrows show where it is. Until that is on the map the map itself has the focus, or
+  // focus.ts would take it to the nearest button. If he went somewhere else by then, it stays there.
+  const done = useRef(asked);
+  const quiet = useRef(false);
+  useLayoutEffect(() => {
+    if (!asked || done.current === asked) return;
+    const to = buttonOf(asked.id);
+    const free = [null, document.body, own.current].includes(document.activeElement as HTMLElement | null);
+    if (to || !free) done.current = asked;
+    if (!free) return;
+    quiet.current = true;
+    (to ?? own.current!).focus({ preventScroll: true });
+    quiet.current = false;
+  }, [bodies, asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const id = idOf(e);
@@ -63,7 +79,7 @@ export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen,
     if (!id) return;
     focused.current = id;
     setStop(id);
-    if (e.target.matches(':focus-visible')) onPoint(id);
+    if (!quiet.current && e.target.matches(':focus-visible')) onPoint(id);
   };
   const onBlur = (e: React.FocusEvent) => {
     focused.current = null;
@@ -75,7 +91,7 @@ export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen,
   };
   return (
     <div ref={ref} style={ALL}>
-      <div ref={own} role="group" aria-label="Live map" onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} onClick={onClick}>
+      <div ref={own} role="group" aria-label="Live map" tabIndex={-1} style={{ outline: 'none' }} onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} onClick={onClick}>
         {bodies.map((b) => (
           <One key={b.id} body={b} tab={b.id === tab} opened={b.id === opened} />
         ))}

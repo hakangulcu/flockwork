@@ -254,7 +254,7 @@ export interface Trip {
   ms: number;
 }
 
-export const COLOURS = ['ground', 'card', 'edge', 'ink', 'ink1', 'ink2', 'ink3', 'claude', 'gemini', 'codex', 'failed', 'waits', 'waits-edge', 'waits-tint', 'lift'] as const;
+export const COLOURS = ['ground', 'card', 'edge', 'ink', 'ink1', 'ink2', 'ink3', 'claude', 'gemini', 'codex', 'failed', 'waits', 'waits-edge', 'waits-tint', 'lift', 'held-lift'] as const;
 export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.

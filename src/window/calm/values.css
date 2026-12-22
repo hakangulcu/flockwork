@@ -18,6 +18,7 @@
 @property --c-waits-edge{syntax:"<color>";inherits:true;initial-value:#f3c44b}
 @property --c-waits-tint{syntax:"<color>";inherits:true;initial-value:#f3c44b0d}
 @property --c-lift{syntax:"<color>";inherits:true;initial-value:#0005}
+@property --c-held-lift{syntax:"<color>";inherits:true;initial-value:#00000080}
 
 :root{
   /* Light is paper: the ground is grey enough that a white card lies on it. Dark is not its mirror, each side has its own steps.
@@ -48,6 +49,7 @@
   /* cards and sides */
   --c-r-card:14px;--c-r-tip:10px;--c-r-control:7px;--c-pad:22px;
   --c-lift:light-dark(rgb(25 26 28/.08),rgb(0 0 0/.35)); /* under a card: 0 8px 26px */
+  --c-held-lift:light-dark(rgb(24 34 52/.2),rgb(0 0 0/.5)); /* under one that is held: 0 16px 44px */
   --c-float-lift:0 12px 36px light-dark(rgb(25 26 28/.17),rgb(0 0 0/.48));--c-veil:light-dark(rgb(25 26 28/.26),rgb(0 0 0/.52)); /* under what floats; over the page behind a dialog */
   --c-side:460px;--c-side-pad:28px;--c-side-lift:0 24px 60px light-dark(rgb(25 26 28/.15),rgb(0 0 0/.45));
   --c-slide:.32s cubic-bezier(.2,.8,.2,1)}

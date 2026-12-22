@@ -54,6 +54,7 @@ export interface WingsHandle {
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
+  focus(id: string): void; // the keyboard goes on from there, as soon as it is on the map
   model(): Model;
   draw(): void; // something in the model is another one now
 }
@@ -110,6 +111,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, along: (): boolean => false });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
+  const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
+  const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
@@ -159,9 +162,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
     const out = outside(m);
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
-    if (goes || m.moving || m.still < 11) return wake();
-    r.last = 0;
-    // At rest: what the keyboard can go to stands where it is drawn.
+    const rests = !goes && !m.moving && m.still >= 11;
+    const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
+    if (!rests) wake();
+    else r.last = 0;
+    if (!rests && !comes) return;
+    if (comes) awaited.current = null;
+    // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
     for (const [id, x, y, w, h] of m.hits) if (!at.has(id)) at.set(id, [x, y, w, h]);
     const next = readerOf(m).flatMap(({ id, name }): Reached[] => {
@@ -490,6 +497,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         else if (far) slideTo(m, far.here.x, farY(far));
       }),
       stay: () => act((m) => stay(m, m.VW - covered.current)),
+      focus: (id: string) => {
+        awaited.current = id;
+        ask({ id });
+        wake();
+      },
       model: () => model.current!,
       draw: wake,
       names: () => {
@@ -518,7 +530,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   return (
     <div ref={root} className="wings" data-free={free || edges.length > 0 || undefined}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
+      <Reach ref={reach} bodies={bodies} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}

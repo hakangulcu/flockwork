@@ -3,7 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, led, type Bunch } from '../hands/places';
+import { BUNCH, howMany, led, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -75,10 +75,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.beginPath();
     g.roundRect(X(x), Y(y), w * k, h * k, r * k);
   }
-  function lift(on: boolean, s = k): void {
-    g.shadowColor = on && s > 0.4 ? C.lift : 'transparent';
-    g.shadowBlur = on ? 26 * s * sharp : 0;
-    g.shadowOffsetY = on ? 8 * s * sharp : 0;
+  function lift(on: boolean, s = k, held = false): void {
+    g.shadowColor = on && s > 0.4 ? C[held ? 'held-lift' : 'lift'] : 'transparent';
+    g.shadowBlur = on ? (held ? 44 : 26) * s * sharp : 0;
+    g.shadowOffsetY = on ? (held ? 16 : 8) * s * sharp : 0;
   }
   function dot(x: number, y: number, r: number, colour: string, alpha: number): void {
     g.globalAlpha = alpha;
@@ -459,13 +459,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
   }
 
-  /* ---------- what he put together: only its name ---------- */
+  /* ---------- what he put together: its name, and how many it is ---------- */
 
   function names(bunches: readonly Bunch[]): void {
     for (const b of bunches) {
       const id = BUNCH + b.id;
       const own = m.held?.own?.id === b.id ? m.held.own : null; // he took one of it: the name waits where it is
-      const [on, x] = [isOn(id) || m.held?.id === id || m.held?.into === b.id, own?.x ?? Math.min(...b.chats.map((c) => c.x - H))];
+      const x = own?.x ?? Math.min(...b.chats.map((c) => c.x - H));
       const { y, h, w } = b.frame;
       const alpha = Math.max(...b.chats.map((c) => c.vis)) * Math.max(...b.chats.map((c) => lit(c.id)));
       // While something is held the ground it can be put on is seen, also that of its own group as long as it stays in it.
@@ -479,7 +479,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       }
       if (m.naming?.id === b.id) continue;
       // Never smaller than a word one can read, and high enough for the hand: he moves the group by it. Far away nothing stands beside it.
-      const size = Math.max(least + 1, grown(m, small) * k);
+      const size = Math.max(least + 1, grown(m, words) * k);
       const top = y + m.head;
       const others = m.chats.filter((c) => c.vis > 0.3 && !(own && m.hand.has(c.id)));
       const above = Math.max(-Infinity, ...others.filter((c) => c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
@@ -488,18 +488,29 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...others.filter((c) => c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
       const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k), 1)[0]!;
       const [sx, sy] = [X(x), Y(top) - Math.max(5, 14 * k)];
+      const long = widthAt(m, s, size, 600);
+      const few = Math.max(least, grown(m, small) * k);
+      const count = howMany(m, b);
+      const ends = long + 12 + widthAt(m, count, few);
+      const both = near > 0.5 && !(m.auto && m.all) && s === b.name && ends <= 2 * H * k;
+      const all = both ? ends : long;
       if (alpha > 0.5) {
         g.globalAlpha = 1; // a line that comes by stops at it
         g.fillStyle = C.ground;
-        g.fillRect(sx - 4, sy - size, widthAt(m, s, size, 600) + 8, size + 4);
+        g.fillRect(sx - 4, sy - size, all + 8, size + 4);
       }
       g.globalAlpha = alpha;
       g.font = font(size, 600);
-      g.fillStyle = on ? C.ink : C.ink2;
+      g.fillStyle = C.ink;
       g.textAlign = 'left';
       g.fillText(s, px(sx), px(sy));
+      if (both) {
+        g.font = font(few);
+        g.fillStyle = isOn(id) ? C.ink : C.ink2;
+        g.fillText(count, px(sx + long + 12), px(sy));
+      }
       const high = Math.max(28 * k, 26);
-      hit(id, x - 8 / k, top - high / k, (widthAt(m, s, size, 600) + 16) / k, high / k);
+      hit(id, x - 8 / k, top - high / k, (all + 16) / k, high / k);
     }
   }
 
@@ -519,7 +530,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.globalAlpha = alpha;
     g.fillStyle = C.card;
     box(x, y, 2 * H, h, r);
-    lift(true);
+    lift(true, k, m.hand.has(c.id));
     g.fill();
     lift(false);
     if (asks) {
