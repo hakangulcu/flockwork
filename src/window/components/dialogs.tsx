@@ -2,7 +2,7 @@
 // happen, and keeps what is seldom chosen behind More choices.
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
-import type { Account, Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
+import type { Account, Chat, Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
 import { holds } from '../../shared/text';
@@ -14,19 +14,20 @@ import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { forget, useSession } from '../state/session';
-import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace, type Made } from './newChat';
+import { importPlace } from './importPlace';
+import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 // The project it is about, as words in a sentence.
-const ProjectChoice = ({ model, value, last, onChoose }: { model: Model; value: Id; last?: Id | null; onChoose(id: Id): void }) => (
+const ProjectChoice = ({ model, value, shown, last, onChoose }: { model: Model; value: Id; shown?: string; last?: Id | null; onChoose(id: Id): void }) => (
   <Choose
     start
     menu="Projects"
     label="Project"
     value={value}
-    shown={value ? undefined : 'choose a project'}
+    shown={shown ?? (value ? undefined : 'choose a project')}
     options={[...model.ownProjects].sort((a, b) => Number(b.id === last) - Number(a.id === last)).map((p) => ({ value: p.id, label: p.name }))}
     onChoose={onChoose}
   />
@@ -42,13 +43,14 @@ const LeftOf = ({ model, a }: { model: Model; a: Account }) =>
   ));
 
 // For a new chat, and for a new task with the chat that writes its code: App says which by the place it fills in.
-export function NewChatDialog({ model, projectId: first, last, run, onClose, onOpened, onSetup }: {
+export function NewChatDialog({ model, projectId: first, last, run, onClose, onOpened, onSay, onSetup }: {
   model: Model;
   projectId: Id; // '': no project shows, so the user is asked for one
   last?: Id | null; // the one they worked in last: first in that list
   run: Run;
   onClose(): void;
   onOpened(chatId: Id): void;
+  onSay?(text: string): void; // what the user should know once the dialog is closed
   onSetup(place: string): void; // the page of Settings that decides
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -56,7 +58,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   const [picked, setPicked] = useSession<Id>('newchat:project', '');
   const projectId = model.ownProjects.some((p) => p.id === picked) ? picked : first;
   const project = model.project(projectId);
-  const managers = model.chats.filter((c) => c.projectId === projectId && model.live(c) && !onlyAnswers(model.account(c.accountId)));
+  const managers = model.chats.filter((c) => c.projectId === projectId && model.live(c) && !c.found && !onlyAnswers(model.account(c.accountId)));
   const [name, setName] = useSession('newchat:name', '');
   const [where, setWhere] = useSession('newchat:where', '');
   const [msg, setMsg] = useSession('newchat:msg', '');
@@ -119,11 +121,16 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   const called = name.trim() || nameFrom(msg);
   const writes = canCode && coder;
 
+  // Cancel, Esc and the cross close the dialog, also while it starts.
+  const cancelled = () => !ref.current?.open;
+  const undo = async () => {
+    const left = await takeBack(run, made.current, (id) => model.chats.some((c) => c.taskId === id));
+    if (left) onSay?.(left);
+  };
   const submit = async () => {
     if (busy) return;
     if (!projectId) return setError('Choose the project it works in.');
     if (none || !acc) return setError(none?.text ?? 'No account is offered here.');
-    if (!mi) return setError(`The models of ${acc.name} are still being read. Try again in a moment.`);
     if (place === '+' && !called) return setError('Say what it should do, in words: the new task and its branch are named after it.');
     setBusy(true);
     setError('');
@@ -137,18 +144,28 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           coder: writes,
           name: called || 'New chat',
           accountId: acc.id,
-          model: mi.id,
-          effort: eff,
+          // Not known now: the engine takes the default, and the effort as far as it is offered.
+          model: mi?.id ?? '',
+          effort: mi || isLocal ? eff : effort || rules.effort || 'high',
           permissionMode: effectiveMode,
           firstMessage: msg.trim() || null,
           baseBranch: base || undefined,
         },
         made.current,
+        cancelled,
       );
+      if (cancelled()) {
+        if (!id) return await undo();
+        onSay?.(`“${called || 'New chat'}” was at work before you cancelled, so it goes on.`);
+        made.current = {};
+        return;
+      }
+      made.current = {};
       forget('newchat:'); // it is started: nothing of it is offered again
       ref.current?.close();
       if (id) onOpened(id);
     } catch (e) {
+      if (cancelled()) return await undo();
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -164,7 +181,9 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         ? `It writes the code of ${placeTask!.name}, on its branch.`
         : coderOf
           ? `It only reads. ${coderOf.name} writes the code of this task.`
-          : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
+          : canCode
+            ? `It only reads. Nobody writes the code of ${placeTask!.name} now: tick Answers for the code under More choices if it should.`
+            : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
   const places: Option<string>[] = [
     { value: '', label: 'On its own', note: 'Only reads' },
     { value: '+', label: 'A new task', note: 'Writes code on its own branch' },
@@ -173,7 +192,10 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   ];
 
   return (
-    <Dialog ref={ref} title={place === '+' ? 'New task' : 'New chat'} className="ask" onClose={onClose}>
+    <Dialog ref={ref} title={place === '+' ? 'New task' : 'New chat'} className="ask" onClose={() => {
+      if (!busy) void undo(); // else submit() does it, when it knows what was made
+      onClose();
+    }}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -181,7 +203,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           void submit();
         }}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || !e.metaKey) return;
+          if (e.key !== 'Enter' || !e.metaKey || (e.target as Element).closest('[popover]')) return; // in an open list it chooses
           e.preventDefault();
           void submit();
         }}
@@ -194,6 +216,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             rows={4}
             placeholder="A question or a job, in your words. Leave it empty to write to it later."
             value={msg}
+            readOnly={busy}
             onChange={(e) => setMsg(e.target.value)}
             onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
           />
@@ -244,7 +267,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
                   )}
                 </span>{' '}
                 with{' '}
-                <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'loading models…'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
+                <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'its default model'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
               </>
             )}
           </div>
@@ -275,7 +298,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           <div id="newchat-opts" className="form w">
             <Field className="w">
               Name
-              <Input maxLength={40} placeholder={called || 'New chat'} value={name} onChange={(e) => setName(e.target.value)} />
+              <Input maxLength={40} placeholder={called || 'New chat'} readOnly={busy} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field>
               Effort
@@ -349,16 +372,17 @@ export function initialImportScope(projectId: Id | null, eligible: readonly Pick
   return !eligible.some((x) => x.projectId === projectId) && eligible.length > 0 ? 'all' : 'project';
 }
 
-export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
+export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }: {
   model: Model;
   projectId: Id | null;
   run: Run;
   onClose(): void;
   onOpened(chatId: Id): void;
+  onSay?(text: string): void; // what the user should know once the dialog is closed
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<ExistingChat[] | null>(null);
-  const [proj, setProj] = useState<Id>(projectId ?? model.ownProjects[0]?.id ?? '');
+  const [picked, setPicked] = useState<{ projectId: Id; taskId?: Id } | null>(null); // where the user says they go
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const scopePickedByUser = useRef(false);
   const pickScope = (next: 'project' | 'all') => {
@@ -369,8 +393,6 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const [filter, setFilter] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [task, setTask] = useState<Id>('');
-  const [taskPickedByUser, setTaskPickedByUser] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customKnows, setCustomKnows] = useState('');
   const [coder, setCoder] = useState(false);
@@ -380,10 +402,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const [failures, setFailures] = useState<{ imported: number; failed: ImportChatFailure[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const projObj = model.project(proj);
-  const tasks = model.tasks.filter((t) => t.projectId === proj && t.status === 'open');
-  const taskObj = task ? tasks.find((t) => t.id === task) : undefined;
-  const canCode = !!taskObj && !taskObj.coderChatId;
+  const looked = importPlace(model, [], projectId, picked).projectId; // the project of the list's filter
 
   useEffect(() => {
     let live = true;
@@ -408,13 +427,13 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
 
   // Sessions already in the app or in a removed project are never offered. Removed app chats stay hidden unless opted in.
   const eligible = list?.filter((x) => !x.inAppChat && !x.removedProject && (showRemoved || !x.removedChat)) ?? [];
-  const projectCount = proj ? eligible.filter((x) => x.projectId === proj).length : 0;
+  const projectCount = looked ? eligible.filter((x) => x.projectId === looked).length : 0;
   const removedCount = (list ?? []).filter(
     (x) =>
       !x.inAppChat &&
       !x.removedProject &&
       !!x.removedChat &&
-      (scope === 'all' || !proj || x.projectId === proj) &&
+      (scope === 'all' || !looked || x.projectId === looked) &&
       (accountFilter === 'all' || x.accountId === accountFilter),
   ).length;
 
@@ -423,12 +442,16 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
     list === null
       ? null
       : eligible.filter((x) => {
-          if (scope === 'project' && proj && x.projectId !== proj) return false;
+          if (scope === 'project' && looked && x.projectId !== looked) return false;
           if (accountFilter !== 'all' && x.accountId !== accountFilter) return false;
           return !fits || fits(`${x.title} ${x.cwd} ${x.branch ?? ''} ${model.account(x.accountId).name}`);
         });
 
   const selectedItems = eligible.filter((x) => selected.has(chatKey(x)));
+  const { projectId: proj, taskId: task, each, projectOf } = importPlace(model, selectedItems, projectId, picked);
+  const tasks = model.openTasks(proj);
+  const taskObj = tasks.find((t) => t.id === task);
+  const canCode = !!taskObj && !taskObj.coderChatId;
   const foundKeys = new Set((found ?? []).map(chatKey));
   const hiddenSelected = selectedItems.filter((x) => !foundKeys.has(chatKey(x)));
   // One that comes back keeps its mode, and a local model has no Auto.
@@ -453,9 +476,6 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      if (next.size === 1 && !prev.has(key) && !taskPickedByUser && x.matchingTaskId && tasks.some((t) => t.id === x.matchingTaskId)) {
-        setTask(x.matchingTaskId);
-      }
       if (next.size !== 1) {
         setCustomName('');
         setCustomKnows('');
@@ -466,37 +486,49 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   };
 
   const submit = async () => {
-    if (!selectedItems.length || !proj || busy) return;
+    if (!selectedItems.length || !(proj || each) || busy) return;
     setBusy(true);
     setError('');
     setFailures(null);
-    const items: ImportChatItem[] = selectedItems.map((x) => ({
+    const itemOf = (x: ExistingChat): ImportChatItem => ({
       accountId: x.accountId,
       sessionId: x.sessionId,
       ...(single && customName.trim() ? { name: customName.trim() } : {}),
       ...(single && customKnows.trim() ? { knows: customKnows.trim() } : {}),
       ...(single && canCode && coder ? { coder: true } : {}),
       ...(model.account(x.accountId).provider === 'claude' && x.openElsewhere && forkOpen ? { forkOpen: true } : {}),
-    }));
+    });
+    const cancelled = () => !ref.current?.open;
+    const imported: Chat[] = [];
+    const failed: ImportChatFailure[] = [];
+    const cameIn = new Set<string>();
     try {
-      const res = (await run({ type: 'import_chats', projectId: proj, taskId: task || null, items })) as ImportChatsResult;
-      const imported = Array.isArray(res?.imported) ? res.imported : [];
-      const failed = Array.isArray(res?.failed) ? res.failed : [];
-      if (!failed.length) {
-        ref.current?.close();
-        if (imported[0]) onOpened(imported[0].id);
-        return;
+      // One order per project they go to.
+      for (const to of new Set(selectedItems.map(projectOf))) {
+        if (cancelled()) break;
+        const items = selectedItems.filter((x) => projectOf(x) === to).map(itemOf);
+        const res = (await run({ type: 'import_chats', projectId: to, taskId: task || null, items })) as ImportChatsResult;
+        imported.push(...(Array.isArray(res?.imported) ? res.imported : []));
+        const not = Array.isArray(res?.failed) ? res.failed : [];
+        failed.push(...not);
+        for (const i of items) if (!not.some((f) => chatKey(f) === chatKey(i))) cameIn.add(chatKey(i));
       }
-      const failedKeys = new Set(failed.map((f) => chatKey(f)));
-      const importedKeys = new Set(items.filter((i) => !failedKeys.has(chatKey(i))).map(chatKey));
-      setSelected(failedKeys);
-      setList((prev) => prev?.map((x) => (importedKeys.has(chatKey(x)) ? { ...x, inAppChat: x.title } : x)) ?? null);
-      setFailures({ imported: imported.length, failed });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+      setError(e instanceof Error ? e.message : String(e)); // what did not come in stays ticked
     }
+    setBusy(false);
+    if (cancelled()) {
+      if (imported.length) onSay?.(`${imported.length === 1 ? `“${imported[0]!.name}” came` : `${imported.length} chats came`} in before you cancelled.`);
+      return;
+    }
+    if (cameIn.size === selectedItems.length) {
+      ref.current?.close();
+      if (imported[0]) onOpened(imported[0].id);
+      return;
+    }
+    setSelected((prev) => new Set([...prev].filter((k) => !cameIn.has(k))));
+    setList((prev) => prev?.map((x) => (cameIn.has(chatKey(x)) ? { ...x, inAppChat: x.title } : x)) ?? null);
+    if (failed.length) setFailures({ imported: imported.length, failed });
   };
 
   return (
@@ -509,7 +541,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         }}
       >
         <div className="w imp-bar">
-          {proj && (
+          {looked && (
             <Segments
               label="Folder filter"
               value={scope}
@@ -528,6 +560,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             aria-label="Find"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} // it finds as one types; Enter must not import
           />
         </div>
         {model.accounts.length > 1 && (
@@ -548,8 +581,8 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             <p className="note">
               {filter.trim()
                 ? `No chat matches “${filter.trim()}”.`
-                : scope === 'project' && proj
-                  ? `No outside chats for ${projObj?.name ?? 'this project'}. Try All folders.`
+                : scope === 'project' && looked
+                  ? `No outside chats for ${model.project(looked)?.name ?? 'this project'}. Try All folders.`
                   : 'No outside chats found on this Mac.'}
             </p>
           )}
@@ -557,7 +590,8 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             const key = chatKey(x);
             const on = selected.has(key);
             const acc = model.account(x.accountId);
-            const isLinkedWorktree = !!x.worktreePath && !!projObj && x.worktreePath !== projObj.repoPath;
+            const repoPath = model.project(x.projectId ?? looked)?.repoPath;
+            const isLinkedWorktree = !!x.worktreePath && !!repoPath && x.worktreePath !== repoPath;
             const taskMatch = x.matchingTaskId ? model.task(x.matchingTaskId) : undefined;
             return (
               <button
@@ -606,10 +640,9 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             <ProjectChoice
               model={model}
               value={proj}
+              shown={each ? 'the project of each folder' : undefined}
               onChoose={(id) => {
-                setProj(id);
-                setTask('');
-                setTaskPickedByUser(false);
+                setPicked({ projectId: id });
                 setCoder(false);
               }}
             />{' '}
@@ -621,8 +654,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
               shown={taskObj ? `in ${taskObj.name}` : 'outside its tasks'}
               options={[{ value: '', label: 'Outside its tasks' }, ...tasks.map((t, i) => ({ value: t.id, label: `In ${t.name}`, line: i === 0 }))]}
               onChoose={(to) => {
-                setTask(to);
-                setTaskPickedByUser(true);
+                if (proj) setPicked({ projectId: proj, taskId: to });
                 setCoder(false);
               }}
             />
@@ -718,7 +750,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
           <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
           </Button>
-          <Button kind="filled" disabled={!selectedItems.length || !proj || busy}>
+          <Button kind="filled" disabled={!selectedItems.length || !(proj || each) || busy}>
             {busy ? 'Importing…' : selectedItems.length > 1 ? `Import ${selectedItems.length} chats` : 'Import'}
           </Button>
         </Actions>

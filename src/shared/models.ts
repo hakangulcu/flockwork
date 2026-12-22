@@ -1,4 +1,5 @@
 // Claude model family normalization shared by the engine and the window.
+import type { ModelLimit } from './protocol.js';
 
 // Extracts the family name from a Claude model id ("claude-opus-5-5" -> "opus", "sonnet" -> "sonnet").
 export function claudeFamily(id: string): string | null {
@@ -20,6 +21,12 @@ export function claudeModelKey(model: string, models?: readonly { id: string; la
     }
   }
   return null;
+}
+
+// When a full model has room again, as far as its CLI said. blockedUntil alone may be only when the app tries it again.
+export function modelResetsAt(m: ModelLimit | undefined, now: number): string | null {
+  if (!m?.resetsAt || Date.parse(m.resetsAt) <= now) return null;
+  return (m.usedPct ?? 0) >= 100 || m.blockedUntil === m.resetsAt ? m.resetsAt : null;
 }
 
 export function modelLimitLabel(modelKey: string): string {

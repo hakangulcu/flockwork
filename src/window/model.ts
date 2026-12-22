@@ -22,7 +22,7 @@ import type {
 } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
-import { claudeModelKey, modelLimitLabel } from '../shared/models';
+import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -96,7 +96,7 @@ const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
-  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat' || agentsGoOn(c));
+  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
 // What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
@@ -168,6 +168,8 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
+// The user's own commands are no part of a turn: one may end after the turn was cut off.
+const ofTurn = (i: TranscriptItem) => i.type !== 'shell' && i.type !== 'shell_end';
 const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
@@ -484,11 +486,16 @@ export function modelLabelOf(id: string, models: ModelInfo[]): string {
 }
 
 // An account's limits for the status bar: the windows it reports, and when it last did.
-export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
+export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null; over: boolean }[]; asOf: string | null; none: string | null } {
   const parts = [
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
-  ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
+  ].flatMap(({ label, w }) => {
+    if (!w) return [];
+    // It has reset since the reading: all of it is left, and nobody has said when the next one ends.
+    const over = !!w.resetsAt && Date.parse(w.resetsAt) <= now;
+    return [{ label, left: over ? 100 : Math.max(0, 100 - Math.round(w.usedPct)), resetsAt: over ? null : w.resetsAt, over }];
+  });
   // reported false: the account's CLI cannot report limits at all.
   if (l?.reported === false) return { parts: [], asOf: null, none: 'limits not reported' };
   // No reading yet: wait for the first answer. A reading without these windows: not reported.
@@ -544,7 +551,7 @@ export class Model {
       return gone ? master(gone.parentId) : id;
     };
     const shown = app.chats.filter((c) => !hidden.has(c.id)).map((c) => (c.parentId && hidden.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c));
-    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null })) : shown;
+    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null, agents: undefined, step: null, quietSince: null })) : shown;
     for (const a of app.accounts) this.accountById.set(a.id, a);
     for (const c of this.chats) this.chatById.set(c.id, c);
     for (const c of this.chats) {
@@ -766,12 +773,12 @@ export class Model {
     return awaitsAnswer(c) || !!c.screenWaits || restsOnYou(c) || this.cutOff(c) || (c.state === 'account_limit' && !this.limitEnds(c));
   }
   private cutOff(c: Chat): boolean {
-    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.findLast((e) => ofTurn(e.item))?.item);
   }
   // The limit resets at a known time, or the rules let the app move the chat.
   private limitEnds(c: Chat): boolean {
     const { handover } = effectiveRules(this.app.rules, c.projectId, c.taskId);
-    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off');
+    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off' && handover.accounts.length > 0);
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
@@ -779,6 +786,10 @@ export class Model {
     if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
     return !!trouble && !this.seen.includes(trouble);
+  }
+  // What every count of the chats at work counts: one that needs the user is counted there.
+  atWork(c: Chat): boolean {
+    return !this.offline && isWorking(c) && !this.needsYou(c);
   }
   // How many of its agents failed since the user looked.
   failed(c: Chat): number {
@@ -855,10 +866,7 @@ export class Model {
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
     const l = this.limits(this.accountOf(c).id);
-    if (c.limitModel) {
-      const m = l?.models?.[c.limitModel];
-      return m?.blockedUntil ?? m?.resetsAt ?? null;
-    }
+    if (c.limitModel) return modelResetsAt(l?.models?.[c.limitModel], this.now);
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);
     return full[0]?.resetsAt ?? null;
   }
@@ -948,7 +956,7 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        if (isCutOff(items.at(-1))) return CUT_OFF;
+        if (isCutOff(items.findLast(ofTurn))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';

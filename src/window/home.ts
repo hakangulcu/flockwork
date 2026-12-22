@@ -245,7 +245,7 @@ const RESTS: readonly Shape[] = ['done', 'new', 'unread', 'paused', 'offline'];
 // One line for each task in which a chat works that does not need the user, in the order of the projects, and then the chats
 // outside a task: those at work, and those that wait for something else than the user.
 export function atWork(model: Model, chats: readonly Chat[]): WorkRow[] {
-  const working = chats.filter((c) => isWorking(c) && !model.needsYou(c) && !model.offline);
+  const working = chats.filter((c) => model.atWork(c));
   const order = new Map(model.projects.map((p, i) => [p.id, i]));
   const tasks = model.tasks.filter((t) => t.status === 'open').sort((a, b) => (order.get(a.projectId) ?? 0) - (order.get(b.projectId) ?? 0));
   const rows = tasks.flatMap((t): WorkRow[] => {
@@ -409,7 +409,7 @@ export function fullUntil(model: Model, a: Account): string | null {
 const STALE = 6 * 60 * MIN; // an older reading says how much was left, not how much there is
 
 // The windows of its limits that go on now, as far as the last reading knows.
-const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > model.now);
+const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts.filter((w) => !w.over);
 
 // Nothing says that it cannot be used now, or soon not any more.
 function hasRoom(model: Model, a: Account): boolean {
@@ -422,7 +422,7 @@ function hasRoom(model: Model, a: Account): boolean {
 // What goes on: how many chats work, and what the user should know about the accounts.
 export function sentence(model: Model, chats: readonly Chat[], needs: number, since: string): string {
   if (model.offline) return '';
-  const works = chats.filter((c) => model.dot(c) === 'working');
+  const works = chats.filter((c) => model.atWork(c));
   const places = new Set(works.map((c) => c.projectId)).size;
   const used = model.accounts.filter((a) => a.provider !== 'local');
   const room = used.length > 1 && used.every((a) => hasRoom(model, a));

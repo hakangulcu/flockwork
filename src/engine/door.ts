@@ -9,7 +9,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
 import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
-import type { Account, AppState, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
+import type { Account, AppState, Chat, ChatNews, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
@@ -154,7 +154,10 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
 
 function modelFor(account: Account, start: OrchStart, { defaults, policy }: Pick<MergedRules, 'defaults' | 'policy'>): { model: string; effort: Effort | null } {
   const { models } = account;
-  if (!models.length) throw new Error(`The models of ${account.name} are still being read. Try again in a moment.`);
+  if (!models.length) {
+    if (start.model || start.effort) throw new Error(`The models of ${account.name} are not known now, so ${start.model ? `model "${plainName(start.model)}"` : `effort "${plainName(start.effort!)}"`} cannot be checked. Leave it out, or try again in a moment.`);
+    return { model: '', effort: defaults.effort ?? 'high' }; // the engine takes the default, as far as it is offered
+  }
   const wanted = start.model && nameKey(start.model);
   const may = models.filter((m) => !policyModel(policy, account, m.id));
   const model = wanted ? models.find((m) => nameKey(m.id) === wanted || nameKey(m.label) === wanted) : (may.find((m) => m.id === defaults.model) ?? may[0] ?? models[0]!);
@@ -285,7 +288,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     visits.add(finish);
 
     // Has the CLI ended? One that is started again has the state 'starting' until it runs.
-    const look = (chat: Chat): void => {
+    const look = (chat: ChatNews): void => {
       clearTimeout(timer);
       const name = `"${chat.name}"`;
       if (chat.removedAt) return finish({ type: 'end', ok: true, text: `${name} was removed in the app.` });

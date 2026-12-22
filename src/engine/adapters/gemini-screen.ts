@@ -27,7 +27,7 @@ import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, pla
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
-import { ownLimitOf } from './gemini-common.js';
+import { ownLimitOf, usedPct } from './gemini-common.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
 import type { ChatAtRest, ChatProcess, PromptImage } from './types.js';
@@ -604,7 +604,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private onQuota(quota: Json): void {
     const window = (w: Json | undefined): LimitWindow | null => {
       const left = num(w?.remaining_fraction);
-      return left === null ? null : { usedPct: Math.round((1 - left) * 100), resetsAt: typeof w!.reset_time === 'string' ? w!.reset_time : null };
+      return left === null ? null : { usedPct: usedPct(left), resetsAt: typeof w!.reset_time === 'string' ? w!.reset_time : null };
     };
     const [fiveHour, weekly] = [window(quota['gemini-5h']), window(quota['gemini-weekly'])];
     const now = JSON.stringify([fiveHour, weekly]);

@@ -49,6 +49,9 @@ interface ChatAtLimit {
   told: boolean; // the user knows of a limit that the app cannot say the end of: the tries that hit it again are no news
   heard: string | null; // the last limit that the user has heard of (limitKey): the same one is no news either
   cutWaits: boolean; // the app told it to go on with a turn that a limit cut, and it has not yet
+  // At this limit, by the readings, what the user writes is tried here all the same. open: and goes in at once, as the last try
+  // was not refused. The user reads that once for each limit.
+  userTry: { until: number; model: string | null; open: boolean } | null;
   brake: Brake;
 }
 
@@ -108,7 +111,7 @@ export class AtLimit {
     let c = this.all.get(chatId);
     if (!c) {
       const brake = new Brake(this.host.limitRetryMs, () => this.host.now());
-      this.all.set(chatId, (c = { state: NONE, turn: { given: [], cut: false }, hit: null, waiters: [], goingOn: false, told: false, heard: null, cutWaits: false, brake }));
+      this.all.set(chatId, (c = { state: NONE, turn: { given: [], cut: false }, hit: null, waiters: [], goingOn: false, told: false, heard: null, cutWaits: false, userTry: null, brake }));
     }
     return c;
   }
@@ -253,6 +256,7 @@ export class AtLimit {
     const c = this.of(chat.id);
     const { readings } = this.host;
     const model = event.model ?? null;
+    if (c.userTry) c.userTry.open = false;
     const resetsAt = event.resetsAt ?? readings.knownLimitReset(chat.accountId, model);
     if (c.brake.refused(chat.accountId, resetsAt)) this.isNews(c);
     if (model) readings.recordModelBlocked(chat.accountId, model, resetsAt);
@@ -369,6 +373,7 @@ export class AtLimit {
     const c = this.of(chatId);
     c.hit = null;
     c.cutWaits = false;
+    if (c.userTry) c.userTry.open = false;
     this.endWork(this.host.store.queuedTo(chatId).map((m) => m.id));
     this.endCut(chatId);
     const { errand, wait } = partsOf(c.state);
@@ -382,6 +387,7 @@ export class AtLimit {
 
   // It is on another account now, and at no limit there. Part of the store's transaction that moves it.
   moved(chat: Chat): void {
+    this.of(chat.id).userTry = null;
     if (this.wait(chat.id)) this.change(chat.id, { wait: null });
     this.isNews(this.of(chat.id));
     chat.limitResetsAt = null;
@@ -610,12 +616,21 @@ export class AtLimit {
     void this.tellRoom([], waits);
   }
 
-  // Takes a chat off its limit where the rules do not let the app go on with what waits in it: `waits` tells the user.
+  // Takes a chat off its limit where the rules do not let the app go on with what waits in it: `waits` tells the user. Not
+  // while something else is full for it here, and no other account has room.
   private lift(chat: Chat, waits: WaitsOn[]): void {
     const r = this.host.runtime(chat.id);
     const wait = this.wait(chat.id);
+    const room = wait && this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
+    const still = room ? null : this.fullHere(chat);
+    if (wait && still) {
+      // That limit is over, but another one there is not: it waits on for that.
+      this.holdAtLimit(chat, still.resetsAt, wait.cut, still.model);
+      chat.limitResetsAt = still.resetsAt;
+      chat.limitModel = still.model;
+      return this.host.saveChat(chat);
+    }
     if (wait && this.rests(chat) && this.hasWork(wait, r)) {
-      const room = this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
       waits.push({ chat, what: this.waitsIn(chat, r), model: wait.model, account: room?.name ?? this.accountName(chat, 'The account') });
     }
     this.isNews(this.of(chat.id));
@@ -820,6 +835,8 @@ export class AtLimit {
       const limit = this.wait(c.id);
       if (c.accountId === chat.accountId && limit?.resetsAt && limit.until <= now) this.lift(c, waits);
     }
+    // Its timer was early: the clock was set back, or the reset is further away than a timer can go.
+    if (this.wait(chat.id) === wait && wait.until > now) this.holdAtLimit(chat, wait.resetsAt, wait.cut, wait.model, wait);
     void this.tellRoom(on, waits);
   }
 
@@ -873,14 +890,18 @@ export class AtLimit {
       const wait = this.wait(chat.id);
       return { blocked: true, resetsAt: wait?.resetsAt ?? null, model: wait?.model ?? null };
     }
-    const full = this.host.readings.accountFull(chat.accountId);
-    if (full.full) return { blocked: true, resetsAt: full.resetsAt, model: null };
+    const full = this.fullHere(chat);
+    return full ? { blocked: true, ...full } : { blocked: false, resetsAt: null, model: null };
+  }
+
+  // What is full for it on its own account, by what is known: all of it, or its model.
+  private fullHere(chat: Chat): { resetsAt: string | null; model: string | null } | null {
+    const { readings } = this.host;
+    const account = readings.accountFull(chat.accountId);
+    if (account.full) return { resetsAt: account.resetsAt, model: null };
     const model = this.chatModelKey(chat);
-    if (model) {
-      const mFull = this.host.readings.modelFull(chat.accountId, model);
-      if (mFull.full) return { blocked: true, resetsAt: mFull.resetsAt, model };
-    }
-    return { blocked: false, resetsAt: null, model: null };
+    const full = readings.modelFull(chat.accountId, model);
+    return full.full ? { resetsAt: full.resetsAt, model } : null;
   }
 
   // Refreshes stale standalone limit readings (e.g. Gemini's agy usage or Claude /usage) for candidate accounts, then picks the next account.
@@ -901,7 +922,8 @@ export class AtLimit {
         if (limitModel && a.provider !== fromAccount.provider) return false;
         if (!host.adapterOf(a)?.readLimits || accountRefusal(rules, a) || host.cannotRun(a)) return false;
         const l = host.limits.get(a.id);
-        return !l || host.now() - Date.parse(l.updatedAt) > staleMs;
+        // What comes with a turn there says nothing of a model.
+        return !l || host.now() - Date.parse(l.updatedAt) > staleMs || (!!limitModel && host.now() - host.readings.askedAt(a.id) > staleMs);
       });
     if (toRefresh.length) {
       // Messages wait for this: a reading that fails or never comes leaves what is known.
@@ -951,7 +973,9 @@ export class AtLimit {
       cannotRun: (a) => host.cannotRun(a),
       isWalled: (fromId, toId) => !host.canMove(fromId, toId) || !mayTalk(toId),
       now: host.now(),
-      ...(accountFull ? {} : { requiredModel: key, currentModel: model, currentEffort: rules.defaults.effort }),
+      requiredModel: accountFull ? null : key,
+      currentModel: model,
+      currentEffort: rules.defaults.effort,
     });
     return picked ?? account;
   }
@@ -976,7 +1000,7 @@ export class AtLimit {
 
   private noRoomText(chat: Chat, reset: string | null, limitModel: string | null): string {
     const named = this.named(reset);
-    const when = named ? clock(Date.parse(named)) : null;
+    const earliest = named ? ` (earliest reset ${clock(Date.parse(named))})` : '';
     const account = this.accountName(chat, 'Its account');
     if (chat.state !== 'stopped' && this.of(chat.id).brake.holds() && this.roomFor(chat, limitModel)) {
       // An account seems to have room: only the wait after the app's own start holds it. (A stopped chat is not tried again.)
@@ -985,9 +1009,9 @@ export class AtLimit {
     const company = this.companyStops(chat, limitModel);
     if (company) return `${company}${when ? `; ${account} resets ${when}` : ''}.`;
     if (limitModel) {
-      return `No allowed account has room for ${modelLimitLabel(limitModel)} (${account} resets${when ? ` ${when}` : ' at an unknown time'}). Switch to another model on ${account} to continue.`;
+      return `No allowed account has room for ${modelLimitLabel(limitModel)}${earliest}. Switch to another model on ${account} to continue.`;
     }
-    return `No allowed account has limit left${when ? ` (earliest reset ${when})` : ''}.`;
+    return `No allowed account has limit left${earliest}.`;
   }
 
   /* ---------- the move of a cut turn ---------- */
@@ -1189,12 +1213,14 @@ export class AtLimit {
       if (!by) this.freshTry(chat.id);
       if (waits) c.cutWaits = cutWaits; // the cut turn that has just moved still goes on first
       const block = this.chatLimitBlock(chat);
-      const told = () => (by ? !!this.limitText(chat) : wasAtLimit);
+      const told = () => (by ? !!this.limitText(chat) : wasAtLimit || this.triesHere(chat));
+      if (!block.blocked) c.userTry = null; // that limit is over
       if (block.blocked && !host.atWork(r) && !r.interrupting) {
         if (this.handoverEnabled(chat)) {
           const moved = await (by && !wasStopped ? this.moveForMessage(chat, r) : this.tryLazyHandover(chat, false, wasStopped));
           const still = moved || gone() ? null : this.chatLimitBlock(chat);
-          if (still?.blocked && !told()) {
+          if (still?.blocked && !by && told()) this.letTry(chat);
+          else if (still?.blocked && !told()) {
             why = wasStopped
               ? this.noRoomText(chat, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
               : this.stopAtNoLimit(chat, r, !!this.wait(chat.id)?.cut, still.resetsAt, still.model);
@@ -1237,16 +1263,35 @@ export class AtLimit {
     return true;
   }
 
+  // Is it still at the limit at which the user's last try was let in, and not refused?
+  private triesHere(chat: Chat): boolean {
+    const { userTry } = this.of(chat.id);
+    return !!userTry?.open && userTry.until > this.host.now() && userTry.model === this.fullHere(chat)?.model;
+  }
+
+  private letTry(chat: Chat): void {
+    const c = this.of(chat.id);
+    const full = this.fullHere(chat);
+    if (!full) return; // no reading holds it back
+    const now = this.host.now();
+    if (!c.userTry || c.userTry.until <= now || c.userTry.model !== full.model) {
+      const until = this.named(full.resetsAt);
+      this.host.note(chat, `${this.whatIsFull(chat, full.model)} reads as full${until ? ` until ${clock(Date.parse(until))}` : ''}. What you write is tried there all the same, and may use paid extra usage if that is on.`);
+    }
+    c.userTry = { until: full.resetsAt ? Date.parse(full.resetsAt) : now + this.host.limitRetryMs, model: full.model, open: true };
+  }
+
   // Does what is about to begin here have to wait for an account? Such a chat moves first, or stands at its limit, and all
-  // that waits in it goes with it. Not a turn of the user's own words with the rules off: that is a try.
+  // that waits in it goes with it. Not a turn of the user's own words with the rules off, or that whyNot let in: that is a try.
   holdsBack(chat: Chat, r: Runtime): boolean {
+    const hasUserTry = r.queue.some((d) => !d.restored && d.from === 'user' && !d.byApp);
+    if (hasUserTry && this.triesHere(chat)) return !!this.limitText(chat);
     const blocked = this.chatLimitBlock(chat);
     const begins = !this.host.atWork(r) && !r.starting && !r.interrupting && chat.state !== 'stopped' && r.queue.some((d) => !d.restored);
     if (blocked.blocked && this.handoverEnabled(chat) && begins && !chat.openElsewhere) {
       void this.lazyHandoverAndRun(chat);
       return true;
     }
-    const hasUserTry = r.queue.some((d) => !d.restored && d.from === 'user' && !d.byApp);
     if (blocked.blocked && blocked.model && !hasUserTry && !this.limitText(chat) && begins) {
       this.setLimit(chat, r, blocked.resetsAt, false, undefined, blocked.model);
       this.host.failPending(chat.id, this.limitText(chat)!);

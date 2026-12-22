@@ -4,7 +4,7 @@
 // 2. A chat of which the user reads that it goes on by itself has its turn then, or they read why not.
 // 3. Work that still waits at the end was named: to the user, or to who asked for it.
 // 4. A tell that was taken by a chat at its limit goes in or waits; is it dropped, its sender reads so.
-import type { Chat, EngineEvent, Id, Message } from '../../src/shared/protocol.js';
+import type { Chat, ChatNews, EngineEvent, Id, Message } from '../../src/shared/protocol.js';
 
 const SOON = 15_000; // a CLI takes a while to start, and to end before a move
 export const GO_ON = /and finish your reply\.$/; // the app's prompt for a turn that was cut ends so
@@ -13,7 +13,7 @@ const TAKE_UP = /go on with your last message\.$/; // and for one that was refus
 const isWork = (m: Message | undefined): boolean => !!m && m.kind !== 'note';
 const starts = (m: Message | undefined): boolean => isWork(m) || !!m?.text.startsWith('[');
 // Its card says why it does not start: a local model has one place, or the user has its session open in a terminal.
-const cardSays = (chat: Chat | undefined): boolean => !!chat && (chat.openElsewhere || !!chat.step?.text.startsWith('Waiting for '));
+const cardSays = (chat: ChatNews | undefined): boolean => !!chat && (chat.openElsewhere || !!chat.step?.text.startsWith('Waiting for '));
 const WAITS = /(\w+) \((?:cut off in its turn|\d+ messages?)\)/g;
 
 interface Seen {
