@@ -877,7 +877,7 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     expect((await h.waitFor(() => turnsOf('Lead')[4], 'Lead hears of the stop')).prompt).toContain('The user stopped "Coder".');
   });
 
-  it('a told job that ends a turn on a ticket reports its final reply, not the waiting text', async () => {
+  it.each(['the answer comes', 'it is stopped'])('a told job that ends a turn on a ticket reports once, with all it replied, when %s', async (what) => {
     h = await startHarness({ askWaitMs: 30 });
     await h.setup({ Lead: 'Claude Work', Coder: 'Claude Personal', Worker: 'Claude Work' });
     const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
@@ -885,17 +885,50 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
     h.scripts.set('Coder', async (p, ctx) => {
       if (p.includes('[Answer to your ask')) return 'final: RESULT-42';
+      if (p === 'by the way') return 'only for the user';
       await ctx.call('ask', { chat: 'Worker', message: 'part' });
-      return 'waiting for Worker';
+      return 'REPORT: 3 bugs. Waiting for Worker';
     });
     h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Coder', message: 'job' })).text : 'read'));
     await say('Lead', 'go');
     await h.waitFor(() => resultOf('Coder')() && h.chat('Coder').state === 'waiting_for_chat', 'Coder waits on its ticket');
-    work.open();
-    await h.waitFor(resultOf('Coder', 1), 'Coder is done');
+    await say('Coder', 'by the way');
+    await h.waitFor(resultOf('Coder', 1), 'Coder answered the user');
+    if (what === 'the answer comes') work.open();
+    else await h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id });
     await h.waitFor(resultOf('Lead', 1), 'Lead read the reply');
     await new Promise((r) => setTimeout(r, 50));
-    expect(turnsOf('Lead').slice(1).map((t) => t.prompt.split('\n').at(-1))).toEqual(['final: RESULT-42']);
+    expect(turnsOf('Lead').slice(1).map((t) => t.prompt.split('\n').slice(1))).toEqual([
+      what === 'the answer comes'
+        ? ['[Before it had every answer it waited for]', 'REPORT: 3 bugs. Waiting for Worker', '', '[Then, its final reply]', 'final: RESULT-42']
+        : ['Before that, "Coder" had replied:', 'REPORT: 3 bugs. Waiting for Worker'],
+    ]);
+  });
+
+  it('a told job that waits only on a chat without a sign reports what it has, once, and again when it read the late answer', async () => {
+    h = await startHarness({ askWaitMs: 30, quietMs: 150, quietCheckMs: 20 });
+    await h.setup({ Lead: 'Claude Work', Coder: 'Claude Personal', Worker: 'Claude Work' });
+    const work = gate();
+    h.scripts.set('Worker', () => work.promise.then(() => 'fine'));
+    h.scripts.set('Coder', async (p, ctx) => {
+      if (p.includes('[Answer to your ask')) return 'FINAL RESULT';
+      if (p === 'by the way') return 'only for the user';
+      if (p.includes('has given no sign')) return 'Worker is slow, I keep waiting.';
+      await ctx.call('ask', { chat: 'Worker', message: 'part' });
+      return 'waiting for Worker';
+    });
+    h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Coder', message: 'job' })).text : 'read'));
+    const reads = () => h.turns.filter((t) => t.chat === 'Lead').slice(1).map((t) => t.prompt);
+    await say('Lead', 'go');
+    await h.waitFor(resultOf('Lead', 1), 'Lead read what there is');
+    await say('Coder', 'by the way'); // no news on the job
+    await h.waitFor(resultOf('Coder', 2), 'Coder answered the user');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reads()).toEqual([expect.stringMatching(/Worker is slow, I keep waiting\.\n\n\[From the app\] "Worker" has given no sign[^]*comes to you too\.$/)]);
+    work.open();
+    await h.waitFor(resultOf('Lead', 2), 'Lead read the end');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reads().slice(1)).toEqual([expect.stringMatching(/^\[Reply to your message\][^\n]*\nFINAL RESULT$/)]);
   });
 
   it('after an interrupt the next turn of the chat replies to no teller; one that did not interrupt hears why', async () => {
