@@ -43,7 +43,7 @@ export function onlyBegins(title: string, message: string): boolean {
 // Two names that look the same have the same key.
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output)(?![\p{L}\p{N}])/u;
+const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output|reply ?to ?your ?message|no ?(?:further ?)?reply ?(?:yet ?)?to ?your ?message|before ?it ?had ?every ?answer|then,? ?its ?final ?reply)(?![\p{L}\p{N}])/u;
 
 // Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
 // Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
