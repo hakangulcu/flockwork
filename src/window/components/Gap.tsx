@@ -9,7 +9,30 @@ import { Button } from './parts';
 
 const NONE: TranscriptEvent[] = [];
 const SOON_MS = 60; // a place that only passes by is not where somebody stays
+const AGAIN_MS = 1_000; // after a load that failed, as while the connection is down
 const LET_GO = 2_000; // lines of the chat that shows: at its end the older ones go
+
+// Does it, and again until it works, as long as what it depends on stays the same. Says whether it failed the last time.
+function useUntilDone(go: (() => Promise<void>) | null, after: number, deps: readonly unknown[]): boolean {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    if (!go) return;
+    let gone = false;
+    const run = () =>
+      go().catch(() => {
+        if (gone) return;
+        setFailed(true);
+        timer = setTimeout(run, AGAIN_MS);
+      });
+    let timer = setTimeout(run, after);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return failed;
+}
 
 // from: a line to show first. place: that line, or the chat's beginning, once it is here. end: whether the view is at the end.
 export function useLines(model: Model, c: Chat, from?: number) {
@@ -23,9 +46,7 @@ export function useLines(model: Model, c: Chat, from?: number) {
   if (has) met.current = want;
   const place = want !== undefined && met.current === want ? want : undefined;
   const any = !!events;
-  useEffect(() => {
-    if (any && want !== undefined && place === undefined) load(c.id, { at: want }).catch(() => {});
-  }, [load, c.id, any, want, place]);
+  useUntilDone(any && want !== undefined && place === undefined ? () => load(c.id, { at: want }) : null, 0, [load, c.id, any, want, place]);
   useEffect(() => {
     reading.current = c.id;
     return () => void (reading.current = null);
@@ -87,12 +108,7 @@ export function useAgentLines(model: Model, c: Chat, callId: string) {
   const held = model.transcripts[c.id] ?? NONE;
   const events = useMemo(() => got && withSince(got, held), [got, held]);
   const missing = !events;
-  useEffect(() => {
-    if (!missing) return;
-    let gone = false;
-    read(c.id, { agent: callId }).then((part) => !gone && setGot(part), () => {});
-    return () => void (gone = true);
-  }, [read, c.id, callId, missing]);
+  useUntilDone(missing ? () => read(c.id, { agent: callId }).then(setGot) : null, 0, [read, c.id, callId, missing]);
   const last = useRef(events);
   if (events) last.current = events; // while it is read again
   const before = got?.more ? got.events[0]?.seq : undefined;
@@ -105,31 +121,18 @@ export function useAgentLines(model: Model, c: Chat, callId: string) {
 
 export function Gap({ gap, fill, onBegin }: { gap: Extract<Row, { kind: 'gap' }>; fill(of: PartOf): Promise<void>; onBegin?(): void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState(false);
   const { before, after } = gap;
-  useEffect(() => {
-    if (failed) return;
-    let gone = false;
-    const t = setTimeout(() => {
-      const view = box.current?.closest('.scroll')?.getBoundingClientRect();
-      if (!view) return;
-      // Who reads down to it goes on with the lines behind the last one, who reads up with those in front of the next.
-      const down = after > 0 && box.current!.getBoundingClientRect().top > view.top + view.height / 2;
-      fill(down ? { after } : { before }).catch(() => !gone && setFailed(true));
-    }, SOON_MS);
-    return () => {
-      gone = true;
-      clearTimeout(t);
-    };
-  }, [fill, before, after, failed]);
+  const load = () => {
+    const view = box.current?.closest('.scroll')?.getBoundingClientRect();
+    if (!view) return Promise.resolve();
+    // Who reads down to it goes on with the lines behind the last one, who reads up with those in front of the next.
+    const down = after > 0 && box.current!.getBoundingClientRect().top > view.top + view.height / 2;
+    return fill(down ? { after } : { before });
+  };
+  const failed = useUntilDone(load, SOON_MS, [fill, before, after]);
   return (
     <div ref={box} className="note">
-      {failed ? 'These lines could not be loaded. ' : after ? 'Loading more lines… ' : 'Loading earlier lines… '}
-      {failed && (
-        <Button small onClick={() => setFailed(false)}>
-          Try again
-        </Button>
-      )}
+      {failed ? 'These lines could not be loaded yet. Trying again… ' : after ? 'Loading more lines… ' : 'Loading earlier lines… '}
       {!after && onBegin && (
         <Button small title="The first lines of this chat" onClick={onBegin}>
           Go to the beginning

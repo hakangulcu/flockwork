@@ -177,7 +177,7 @@ async function walk(app, page, chat) {
         if (!now && key && !/gap:|lent:/.test(key)) wrong.add('gone ' + key.slice(-12));
         if (rows().some((r) => r.dataset.key.includes('/gap:') && inView(r))) missing++;
         const n = numbers();
-        n.forEach((x) => seen.add(x));
+        numbers(inView).forEach((x) => seen.add(x));
         for (let k = 1; k < n.length; k++) if (n[k] !== n[k - 1] + 1 && !rows().some((r) => r.dataset.key.includes('/gap:'))) wrong.add(n[k - 1] + '>' + n[k]);
       }
       const all = [...seen].sort((a, b) => a - b);
