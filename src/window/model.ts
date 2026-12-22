@@ -92,7 +92,7 @@ const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
-  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || c.state === 'needs_permission' || c.state === 'waiting_for_chat' || agentsGoOn(c));
+  !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
 // What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.

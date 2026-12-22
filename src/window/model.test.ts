@@ -311,6 +311,7 @@ describe('the window', () => {
     };
     const message: Message = { id: 'new', from: 'c-tlead', to: 'c-tcode', kind: 'ask', text: 'x', replyTo: null, status: 'queued', reason: null, at };
     expect(news(reduce(s, { type: 'message', message }))).toEqual(['c-tcode']);
+    expect(taskRun([{ ...idle[0]!, state: 'asked_you' }])).toBe('Stop'); // it asks in its turn, which a quit would cut
     expect(news(add(s, { type: 'assistant_text', text: 'x' }))).toEqual(['c-tcode']);
     expect(news(setState(s, 'idle'))).toEqual(['c-tcode']);
     expect(news({ ...s, app: { ...s.app! } })).toEqual([]);
