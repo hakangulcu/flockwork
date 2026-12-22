@@ -234,8 +234,8 @@ interface WatchEntry {
   waits: boolean; // for the user, or for a command behind its turn: no silence to report
   caughtUp: boolean;
   inFlight: Promise<void> | null;
-  rerun: boolean;
-  rerunForce: boolean;
+  next: Promise<void> | null; // the read after it
+  force: boolean; // for the next read
   followedAt: number;
   claude: ClaudeOutsideAgents | null;
   agentsSince: IsoTime | null; // the chat's own turn is over since then, and its agents go on
@@ -441,25 +441,23 @@ export class OutsideFollower {
   pollOne(chatId: Id, opts: { force?: boolean } = {}): Promise<void> {
     const entry = this.watched.get(chatId);
     if (!entry || this.deps.closing()) return Promise.resolve();
-    if (opts.force) entry.rerunForce = true;
-    if (entry.inFlight) {
-      entry.rerun = true;
-      return entry.inFlight;
-    }
-    const run = (async () => {
-      let force = !!opts.force;
-      for (;;) {
-        entry.rerun = false;
-        entry.rerunForce = false;
-        await this.runPoll(entry, force);
-        if (!entry.rerun || this.deps.closing() || !this.watched.has(chatId)) break;
-        force = entry.rerunForce;
-      }
-    })()
+    if (opts.force) entry.force = true;
+    // One read at a time. All who ask during one get the next: when reads take longer than the time between two, somebody
+    // always asks, and still nobody waits for more than two.
+    if (!entry.inFlight) return this.read(entry);
+    entry.next ??= entry.inFlight.then(() => {
+      entry.next = null;
+      return this.watched.get(chatId) === entry && !this.deps.closing() ? this.read(entry) : undefined;
+    });
+    return entry.next;
+  }
+
+  private read(entry: WatchEntry): Promise<void> {
+    const { force } = entry;
+    entry.force = false;
+    const run = this.runPoll(entry, force)
       .catch((err: unknown) => this.deps.log(`reading an outside chat failed: ${appError(err)}`))
-      .finally(() => {
-        entry.inFlight = null;
-      });
+      .finally(() => (entry.inFlight = null));
     entry.inFlight = run;
     return run;
   }
@@ -581,8 +579,8 @@ export class OutsideFollower {
       waits: false,
       caughtUp: true,
       inFlight: null,
-      rerun: false,
-      rerunForce: false,
+      next: null,
+      force: false,
       followedAt: Date.now(),
       claude: null,
       agentsSince: null,

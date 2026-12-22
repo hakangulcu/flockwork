@@ -1,6 +1,6 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -120,6 +120,31 @@ describe('the look for merges, when it knows a branch already', () => {
     works(task);
     await h.waitFor(() => existsSync(path.join(bin, 'failed')), 'it fails once');
     await h.waitFor(() => merged(task.id), 'the merge');
+  });
+});
+
+describe('a session that is open elsewhere, on a slow disk', () => {
+  it('a message to its chat is answered, also when each read takes longer than the time between two', async () => {
+    h = await startHarness({ followPollMs: 20, openElsewhereCheckMs: 60_000 });
+    await h.setup({ Worker: 'Claude Work' });
+    h.scripts.set('Worker', () => 'done');
+    const chatId = h.chat('Worker').id;
+    await h.cmd({ type: 'send', chatId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'finished_unread', 'its turn');
+    const file = path.join(h.dataDir, 'session.jsonl');
+    writeFileSync(file, `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'from the terminal' } })}\n`);
+    Object.assign(h.claude, { sessionFile: () => file, openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids) });
+    const { stat } = promises;
+    const slow = vi.spyOn(promises, 'stat').mockImplementation((async (...args: Parameters<typeof stat>) => {
+      if (args[0] === file) await new Promise((r) => setTimeout(r, 60));
+      return stat(...args);
+    }) as typeof stat);
+    try {
+      const late = new Promise((r) => setTimeout(r, 3_000, 'no word'));
+      expect(await Promise.race([late, h.cmd({ type: 'send', chatId, text: 'go on' }).catch((err: Error) => err.message)])).toContain('is open elsewhere');
+    } finally {
+      slow.mockRestore();
+    }
   });
 });
 
