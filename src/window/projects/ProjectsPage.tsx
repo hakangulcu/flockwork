@@ -372,7 +372,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
       </div>
       {!folded && (
         <p>
-          {c.asks.length > 0 && <b>{c.asks.length === 1 ? `${c.asks[0]!.name} waits for you` : `${c.asks.length} chats wait for you`}</b>}
+          {(c.asks.length > 0 || c.waits > 1) && <b>{c.waits > 1 ? `${c.waits} chats wait for you` : `${c.asks[0]!.name} waits for you`}</b>}
           {c.failed > 0 && <b data-is="failed">{c.failed === 1 ? `${all.find((x) => x.is === 'failed')!.name} failed` : `${c.failed} failed`}</b>}
           <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
         </p>
@@ -395,7 +395,7 @@ function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: b
         </Said>
         <small>
           {ask.name}
-          {c.asks.length > 1 && `, and ${c.asks.length - 1} more ${c.asks.length === 2 ? 'waits' : 'wait'} for you`}
+          {c.waits > 1 && `, and ${c.waits - 1} more ${c.waits === 2 ? 'waits' : 'wait'} for you`}
         </small>
       </button>
     );

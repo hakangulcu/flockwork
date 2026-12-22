@@ -60,6 +60,7 @@ it('the tabs, the bottom line, Home, All projects and the maps say the same numb
   });
   const sum = (list: number[]) => list.reduce((n, x) => n + x, 0);
   expect(sum(tabs.map((t) => t.needs))).toBe(waits.length);
+  expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
   heads.forEach((h, i) => tabs[i]!.needs > 1 && expect(h.asks!.text).toBe(`${tabs[i]!.needs} chats wait for you`));
