@@ -35,6 +35,7 @@ function drawn(m: Model) {
     textAlign: 'left',
     globalAlpha: 1,
     strokeStyle: '',
+    fillStyle: '',
     beginPath: () => (path = []),
     moveTo: (x: number, y: number) => path.push([x, y]),
     lineTo: (x: number, y: number) => path.push([x, y]),
@@ -44,6 +45,10 @@ function drawn(m: Model) {
         const [t, u] = [i / 40, 1 - i / 40];
         path.push([u ** 3 * x0 + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * x, u ** 3 * y0 + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * y]);
       }
+    },
+    // Ground over a line: it stops there.
+    fillRect(x: number, y: number, w: number, h: number) {
+      if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
     },
     stroke: () => path.length > 20 && g.globalAlpha > 0.2 && lines.push({ colour: g.strokeStyle, points: path }),
     fillText(s: string, x: number, y: number) {
