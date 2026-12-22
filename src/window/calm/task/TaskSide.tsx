@@ -266,13 +266,18 @@ function Now({ s, chats }: { s: SideProps; chats: readonly Chat[] }) {
     <Part title="Now">
       {chats
         .filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state))
-        .map((c) => (
-          <div key={c.id} className="t-now">
-            <Named model={model} c={c} onGo={s.onGo} />
-            <span>{saysOf(model, c)}</span>
-            {c.words?.said && <p>{c.words.said.text}</p>}
-          </div>
-        ))}
+        .map((c) => {
+          const line = saysOf(model, c);
+          const said = c.words?.said?.text;
+          const same = !!said && line.includes(said); // the line is what it said: once is enough
+          return (
+            <div key={c.id} className="t-now">
+              <Named model={model} c={c} onGo={s.onGo} />
+              {!same && <span>{line}</span>}
+              {said && <p>{same ? line : said}</p>}
+            </div>
+          );
+        })}
     </Part>
   );
 }
