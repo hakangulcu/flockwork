@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -442,6 +443,18 @@ describe('codex adapter', () => {
       await until(() => rec.events.filter(ended).length === 2);
       await chat.setPermissionMode('auto');
       expect(said()).toHaveLength(3); // between turns there is nothing to say
+    }
+  });
+
+  it('knows which processes of the CLI run outside the app, by the name that it has on disk', async () => {
+    const [theirs, ours] = [spawn('sleep', ['60']), spawn('sleep', ['60'])];
+    try {
+      const signs = await createCodexAdapter({ command: '/bin/sleep', presence: { ownPids: new Set([ours.pid!]) } }).openSigns!([]);
+      expect(signs).toContain(String(theirs.pid));
+      expect(signs).not.toContain(String(ours.pid));
+    } finally {
+      theirs.kill();
+      ours.kill();
     }
   });
 

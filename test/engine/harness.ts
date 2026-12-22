@@ -485,7 +485,7 @@ export async function startHarness(
     const { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn } = createClaudeAdapter({ home, command: 'false' });
     Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
     const real = createCodexAdapter({ home, command: 'false' });
-    Object.assign(codex, { openSessions: real.openSessions, openSince: real.openSince, describeSession: real.describeSession, openElsewhereIds: real.openElsewhereIds, readTranscript: real.readTranscript, sessionFile: real.sessionFile, listExisting: real.listExisting, outsideStatus: undefined });
+    Object.assign(codex, { openSessions: real.openSessions, openSigns: real.openSigns, openSince: real.openSince, describeSession: real.describeSession, openElsewhereIds: real.openElsewhereIds, readTranscript: real.readTranscript, sessionFile: real.sessionFile, listExisting: real.listExisting, outsideStatus: undefined });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const listings = { n: 0, asked: 0 };

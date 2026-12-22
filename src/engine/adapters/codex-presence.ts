@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, realPath, type Process } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, pidsNamed, realPath, type Process } from './common.js';
 import { ownCodexPids } from './codex-client.js';
 import { codexFile, codexHead, codexHome, threadOf } from './codex-log.js';
 import type { OpenSession } from './types.js';
@@ -102,6 +102,13 @@ export async function codexOpenSessions(accounts: readonly Account[], realHome: 
   }
   asked = { sign, at: Date.now(), open };
   return open;
+}
+
+// The `codex` processes outside the app that run now. cli: the account's own, which can have another name on disk.
+export async function codexOpenSigns(cli: string | null, opts: CodexPresenceOptions = {}): Promise<string[] | null> {
+  const own = opts.ownPids ?? ownCodexPids;
+  const names = [...new Set(['codex', ...(cli ? [path.basename(realPath(cli))] : [])])].map((n) => n.slice(0, 16).replace(/[^\w-]/g, '\\$&'));
+  return (await pidsNamed(names.join('|')))?.filter((pid) => !own.has(pid)).map(String) ?? null;
 }
 
 // When the process began that has this thread open (ms). Null: not known.

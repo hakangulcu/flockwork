@@ -126,6 +126,9 @@ it('follows a chat in a terminal with its agents at any depth, and says that a c
   const agents = () => (h!.chat(name).agents ?? []).map((x) => `${x.parentId === a ? 'a > ' : ''}${x.name}: ${x.state}${x.step ? `, ${x.step}` : ''}`);
   const saw = (want: string[]) => h!.waitFor(() => JSON.stringify(agents()) === JSON.stringify(want), want.join(' | ')).catch(() => expect(agents()).toEqual(want));
   await saw(['tests: working, Running npm test']);
+  const { n, asked } = h.listings;
+  await h.waitFor(() => h!.listings.asked > asked + 4, 'more looks');
+  expect(h.listings.n).toBe(n); // no codex has started: the processes of this Mac are not listed again
 
   cx.write(file(a), cx.gave('a1', 'ok'), cx.calls('s2', 'spawn_agent', { task_name: 'docs', message: 'Read the docs' }), cx.starts('s2', b, 'docs'), cx.gave('s2', '{}'));
   cx.write(file(b), cx.meta(b, cwd, a), cx.begins(), cx.runs('b1', 'ls docs'));

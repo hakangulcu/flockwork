@@ -27,7 +27,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { CodexChat, codexBucket, limitsOf } from './codex-chat.js';
 import { startCodexServer, type CodexClient } from './codex-client.js';
 import { codexFile, codexHead, codexHome, codexThreads, readCodexTranscript } from './codex-log.js';
-import { codexOpenElsewhereIds, codexOpenSessions, codexOpenSince, type CodexPresenceOptions } from './codex-presence.js';
+import { codexOpenElsewhereIds, codexOpenSessions, codexOpenSigns, codexOpenSince, type CodexPresenceOptions } from './codex-presence.js';
 import { EFFORTS, chatEnv, findCli, parseVersion, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { SessionLoadError, type AccountProbe, type Adapter } from './types.js';
 
@@ -148,6 +148,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): Adapter {
 
     openElsewhereIds: (account, ids, opts) => codexOpenElsewhereIds(account, home, ids, { ...options.presence, ...opts }),
     openSessions: (accounts, processes, asked) => codexOpenSessions(accounts, home, processes, options.presence, asked),
+    openSigns: () => codexOpenSigns(findCli(options.command ?? 'codex', home), options.presence),
     openSince: codexOpenSince,
 
     async describeSession(account, { sessionId }) {
