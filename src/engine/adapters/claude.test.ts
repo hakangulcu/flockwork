@@ -966,7 +966,7 @@ describe('claude adapter', () => {
         message: { role: 'user', content: 'This session is being continued from a previous conversation...' },
       }),
       // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
-      // while readClaudeTranscript's 2 MB tail still recovers it.
+      // while readClaudeTranscript still recovers it.
       JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
       // Earlier valid cost-state, newer valid cost-state, then invalid ones that must be ignored.
       JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 0.42 }),
@@ -991,7 +991,7 @@ describe('claude adapter', () => {
 
     const tr = await readClaudeTranscript(acc, home, 'main-1');
     expect(tr).not.toBeNull();
-    expect(tr!.truncated).toBe(true);
+    expect(tr!.truncated).toBe(false); // the padding is nothing that the app uses
     expect(tr!.model).toBe('claude-sonnet-5-5');
     expect(tr!.costUsd).toBeCloseTo(1.200292, 6);
     expect(readClaudeSessionCost(mainFile)).toBeCloseTo(1.200292, 6);
@@ -1007,9 +1007,9 @@ describe('claude adapter', () => {
       ].join('\n') + '\n',
     );
     expect(readClaudeSessionCost(buriedFile)).toBeCloseTo(0.75, 6);
-    expect(tr!.userPrompts).toEqual(['fix token refresh']);
-    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
-    const result = tr!.entries[3]!.item;
+    expect(tr!.userPrompts).toEqual(['early prompt', 'fix token refresh']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    const result = tr!.entries[4]!.item;
     expect(result.type).toBe('tool_result');
     if (result.type === 'tool_result') {
       expect(result.text.length).toBeLessThan(4100);
@@ -1018,6 +1018,51 @@ describe('claude adapter', () => {
       expect(result.diffs?.[0]?.path).toBe('auth.ts');
     }
     expect(await readClaudeTranscript(acc, home, '../escape')).toBeNull();
+  });
+
+  it("reads back to the user's orders of the last day, past all that the CLI copies into the session file", async () => {
+    const home = tempDir();
+    const dir = path.join(home, '.claude', 'projects', '-work-app');
+    fs.mkdirSync(dir, { recursive: true });
+    const now = Date.parse('2026-12-22T12:00:00.000Z');
+    let n = 0;
+    const order = (min: number, text: unknown) => {
+      const timestamp = new Date(now - min * 60_000).toISOString();
+      const uuid = `u${n++}`;
+      const data = 'iVBORw0K'.repeat(20_000);
+      const says = (id: string, stop_reason: string, block: object) => ({ type: 'assistant', uuid: `${uuid}-${id}`, timestamp, message: { model: 'claude-opus-5-6', stop_reason, content: [block] } });
+      return [
+        { type: 'user', uuid, timestamp, origin: { kind: 'human' }, message: { role: 'user', content: text } },
+        // The request as it was sent, and what else stands there once per request.
+        { type: 'api-request-blob', sessionId: SID, hash: uuid, message: { role: 'user', content: [{ type: 'text', text: 'x'.repeat(300_000) }] } },
+        { parentUuid: uuid, isSidechain: false, attachment: { type: 'prompt_snapshot', systemPrompt: ['y'.repeat(100_000)] }, type: 'attachment', uuid: `${uuid}-p`, timestamp },
+        says('a', 'tool_use', { type: 'tool_use', id: `t-${uuid}`, name: 'Read', input: { file_path: '/a.png' } }),
+        { type: 'user', uuid: `${uuid}-r`, timestamp, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${uuid}`, content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] }] }, toolUseResult: { type: 'image', file: { base64: data } } },
+        says('b', 'end_turn', { type: 'text', text: 'Seen' }),
+      ];
+    };
+    const read = async (id: string, ...lines: object[]) => {
+      fs.writeFileSync(path.join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l) + '\n').join(''));
+      const t = (await readClaudeTranscript(account('claude'), home, id))!;
+      return { ...t, orders: t.entries.flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : [])) };
+    };
+    const many = (count: number, min: (i: number) => number, name: string) => Array.from({ length: count }, (_, i) => order(min(i), `${name} ${i}`)).flat();
+    const names = (count: number, name: string, from = 0) => Array.from({ length: count }, (_, i) => `${name} ${i + from}`);
+    // Written while the chat worked, and with a reminder of the CLI in front.
+    const middle = { parentUuid: 'x', isSidechain: false, attachment: { type: 'queued_command', prompt: 'And the logout', commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true }, type: 'attachment', uuid: 'q', timestamp: new Date(now).toISOString() };
+    const reminded = [{ type: 'text', text: '<system-reminder>\nThe plan is open.\n</system-reminder>' }, { type: 'text', text: 'Take the plan' }];
+    const day = await read('day', { type: 'mode', mode: 'auto' }, ...many(12, (i) => 600 - i, 'Order'), ...order(2, reminded), ...order(1, 'Fix the login'), middle);
+    expect(day).toMatchObject({ truncated: false, orders: [...names(12, 'Order'), 'Take the plan', 'Fix the login', 'And the logout'] });
+    expect(day.entries.filter(({ item }) => item.type === 'tool_result')).toHaveLength(14);
+    expect(day.cursor!.offset).toBe(fs.statSync(path.join(dir, 'day.jsonl')).size);
+
+    // Of a longer one the last 20 orders, and all of the last day, from an order on; and it says that there was more.
+    const DAY = 24 * 60;
+    const long = await read('long', ...many(30, (i) => (30 - i) * DAY, 'Day'));
+    expect(long).toMatchObject({ truncated: true, orders: names(20, 'Day', 10) });
+    expect(long.entries[0]!.item).toMatchObject({ type: 'user_text', text: 'Day 10' });
+    const busy = await read('busy', ...order(4 * DAY, 'Before'), ...order(3 * DAY, 'Long ago'), ...many(30, (i) => 60 - i, 'Now'));
+    expect(busy).toMatchObject({ truncated: true, orders: ['Long ago', ...names(30, 'Now')] });
   });
 
   it("never passes a parent Claude Code session's variables to a chat", () => {

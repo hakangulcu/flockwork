@@ -13,6 +13,7 @@ import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
@@ -29,7 +30,6 @@ const NO_FILE_MS = 30_000; // a session without a file is looked for again after
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
 const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
 const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
-const TOLD_LINES = 2_000; // the app's own lines of agents that the CLI's files still have are among so many last ones
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
 export const RUNS_BEHIND = 'A background command runs';
@@ -51,6 +51,7 @@ export type ReadLinesResult =
       size: number;
       mtimeMs: number;
       truncated: boolean;
+      starts?: number[]; // where each line begins, when others in between are left out
     };
 
 // The whole lines of a file up to here, as far back as a transcript is read.
@@ -135,8 +136,9 @@ export function filterFreshImportEntries(
 }
 
 // Reads only newly appended complete '\n'-terminated lines from `cursor.offset`,
-// or re-reads the tail when the file shrank, was replaced (different dev/ino), or has no cursor yet.
-export async function readNewLines(file: string, cursor: FollowCursor | null): Promise<ReadLinesResult> {
+// or re-reads the tail when the file shrank, was replaced (different dev/ino), or has no cursor yet. claude: the tail goes back
+// to the user's last orders.
+export async function readNewLines(file: string, cursor: FollowCursor | null, claude = false): Promise<ReadLinesResult> {
   let handle: fs.promises.FileHandle;
   try {
     handle = await fs.promises.open(file, 'r');
@@ -149,6 +151,14 @@ export async function readNewLines(file: string, cursor: FollowCursor | null): P
 
     if (sameFile && st.size === cursor.offset) {
       return { status: 'unchanged', size: st.size, mtimeMs: st.mtimeMs };
+    }
+
+    const goesOn = sameFile && st.size > cursor.offset;
+    const from = goesOn ? cursor.offset : 0;
+    if (claude && st.size - from > (goesOn ? MAX_APPEND_READ : TRANSCRIPT_MAX_BYTES)) {
+      const { end, ...past } = await readPast(handle, from, st.size);
+      if (end === from) return { status: 'partial', size: st.size, mtimeMs: st.mtimeMs };
+      return { status: goesOn ? 'appended' : 'replaced', ...past, dev: st.dev, ino: st.ino, offset: end, size: st.size, mtimeMs: st.mtimeMs };
     }
 
     if (sameFile && st.size > cursor.offset) {
@@ -752,8 +762,9 @@ export class OutsideFollower {
       return true;
     }
     const prev = entry.cursor;
-    const read = await readNewLines(file, prev?.file ? prev : null);
-    if (this.deps.closing() || chat.sessionId !== sessionId || (followed && !opts.force && this.watched.get(chat.id) !== entry)) return false;
+    const read = await readNewLines(file, prev?.file ? prev : null, provider === 'claude');
+    const late = () => this.deps.closing() || chat.sessionId !== sessionId || (followed && !opts.force && this.watched.get(chat.id) !== entry);
+    if (late()) return false;
     if (read.status === 'missing') {
       this.detachWatcher(entry);
       return false;
@@ -774,7 +785,9 @@ export class OutsideFollower {
     let contextTokens: number | null | undefined = undefined;
     let compacted = false;
     if (provider === 'claude') {
-      const p = parseClaudeLines(read.lines, { ...state, calls: prev?.claudeCalls ?? [] }, mode);
+      const from = { ...state, calls: prev?.claudeCalls ?? [] };
+      const p = read.starts ? await parseClaudePast(read.lines, from, mode) : parseClaudeLines(read.lines, from, mode);
+      if (read.starts && late()) return false;
       const { calls, ...now } = p.state;
       parsed = p;
       next = { ...place, ...now, claudeCalls: calls };
@@ -801,7 +814,7 @@ export class OutsideFollower {
           // They have no time of their own, but a place in the file. Until the app's own CLI has ended, that says nothing yet.
           if (unreadable.length && !fresh.length && this.ownAlive.has(chat.id) && this.deps.ownCli(chat.id) !== 'idle') return false;
           let to = read.offset;
-          const starts = read.lines.map((l) => Buffer.byteLength(l) + 1).reverse().map((bytes) => (to -= bytes)).reverse();
+          const starts = read.starts ?? read.lines.map((l) => Buffer.byteLength(l) + 1).reverse().map((bytes) => (to -= bytes)).reverse();
           unreadable = unreadable.filter((u) => starts[u.n]! >= (ownTo ?? 0));
         }
       }
@@ -977,12 +990,12 @@ export class OutsideFollower {
   }
 
   private toldAgents(chatId: Id): ToldAgents {
-    const told: ToldAgents = { calls: new Set(), agents: new Map() };
-    for (const { item } of this.deps.store.lastTranscriptEvents(chatId, TOLD_LINES)) {
-      if (item.type === 'tool_call') told.calls.add(item.callId);
-      if (item.type === 'subagent') told.agents.set(item.callId, item.status);
-    }
-    return told;
+    const { calls, states } = this.deps.store.agentsTold(chatId);
+    return {
+      calls,
+      agents: new Map(states.map((s) => [s.callId, s.status])),
+      runs: new Map(states.flatMap((s) => (s.agentId?.startsWith('wf_') ? [[s.agentId, s.callId] as const] : []))),
+    };
   }
 
   /* ---------- the card ---------- */

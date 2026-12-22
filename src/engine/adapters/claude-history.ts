@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
+import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { onlyBegins, wordsOf } from '../letters.js';
@@ -23,7 +24,7 @@ import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
 export const TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
-const TRANSCRIPT_MAX_ITEMS = 500;
+const TRANSCRIPT_MAX_ITEMS = 10_000; // a day of leading many agents has about 5,000
 const TOOL_TEXT_MAX = 4_000;
 const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
@@ -417,14 +418,24 @@ export interface ClaudeParseResult {
 }
 
 // Parses complete Claude JSONL lines incrementally, sharing exact formatting between import and live tailing.
-export function parseClaudeLines(
+export function parseClaudeLines(...of: Parameters<typeof parsingClaude>): ClaudeParseResult {
+  const work = parsingClaude(...of);
+  for (;;) {
+    const r = work.next();
+    if (r.done) return r.value;
+  }
+}
+
+// It stops after each line, so that the engine can do something else in between (parseClaudePast).
+export function* parsingClaude(
   lines: readonly string[],
   initial: ClaudeParseState,
   mode: 'append' | 'replace',
   agentOf: string | null = null, // the lines are of the subagent that this call started
-): ClaudeParseResult {
+): Generator<undefined, ClaudeParseResult> {
   const parsed: { m: Json | null; key: string; n: number }[] = []; // null: not JSON
   for (const [n, raw] of lines.entries()) {
+    yield;
     const trimmed = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const m = parse(trimmed);
     if (!m && !trimmed.trim()) continue;
@@ -459,6 +470,7 @@ export function parseClaudeLines(
   let lastTurnAt: string | null = null;
 
   for (let i = 0; i < parsed.length; i++) {
+    yield;
     const { m, key, n } = parsed[i]!;
     let fresh = false;
     try {
@@ -511,6 +523,14 @@ export function parseClaudeLines(
         addedKeys.push(peerKey);
         const from = received.fromName ? `"${received.fromName}"` : 'another Claude chat';
         if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${received.text}`, TEXT_MAX) }, peer: received });
+        continue;
+      }
+      // What the user wrote while the chat worked: it goes on with that.
+      if (m.type === 'attachment' && m.attachment?.type === 'queued_command' && m.attachment.origin?.kind === 'human' && !m.attachment.isMeta) {
+        const text = fullUserText(m.attachment.prompt);
+        if (!text || !emit) continue;
+        userPrompts.push(text);
+        entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' }, within: true });
         continue;
       }
       if (m.isMeta || m.isCompactSummary) continue;
@@ -617,6 +637,9 @@ export function parseClaudeLines(
               const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
               const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
               entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}) });
+              // A workflow starts its agents one after the other: they are found by the name of its run, and belong to this call.
+              const run = m.toolUseResult?.taskType === 'local_workflow' ? m.toolUseResult.runId : null;
+              if (typeof run === 'string' && results.length === 1) entries.push({ at, key, item: { type: 'subagent', callId: id, status: 'started', description: String(m.toolUseResult.workflowName ?? ''), agentId: run, kind: 'workflow' } });
             }
           }
           inTurn = true;
@@ -660,7 +683,7 @@ export function parseClaudeLines(
   };
 }
 
-// Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
+// Reads one Claude session's .jsonl file for import, back to the user's last orders (claude-past.ts). Strictly read only.
 export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
   if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..' || sessionId.startsWith('agent-')) return null;
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
@@ -686,24 +709,15 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       const empty: ClaudeParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
       return { entries: [], truncated: false, userPrompts: [], model: null, costUsd: null, cursor: baseCursor(0, empty) };
     }
-    let truncated = size > TRANSCRIPT_MAX_BYTES;
-    const startPos = truncated ? size - TRANSCRIPT_MAX_BYTES : 0;
-    const len = Math.min(size, TRANSCRIPT_MAX_BYTES);
-    const buf = Buffer.alloc(len);
-    const { bytesRead } = await handle.read(buf, 0, len, startPos);
-    const slice = buf.subarray(0, bytesRead);
-    const end = slice.lastIndexOf(0x0a) + 1;
-    // Leave any trailing incomplete line unread so live following picks it up cleanly once terminated.
-    const lines = end > 0 ? slice.subarray(0, end).toString('utf8').split('\n') : [];
-    if (lines.length && lines[lines.length - 1] === '') lines.pop();
-    if (truncated && lines.length) lines.shift(); // first line may be cut mid-way
-
-    const parsed = parseClaudeLines(
-      lines,
+    // A trailing incomplete line stays unread, so live following picks it up cleanly once terminated.
+    const past = await readPast(handle, 0, size);
+    let { truncated } = past;
+    const parsed = await parseClaudePast(
+      past.lines,
       { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] },
       'replace',
     );
-    const entries = parsed.entries;
+    const entries = await withPastAgents(file, past.lines, parsed.entries);
     if (entries.length > TRANSCRIPT_MAX_ITEMS) {
       truncated = true;
       entries.splice(0, entries.length - TRANSCRIPT_MAX_ITEMS);
@@ -715,7 +729,7 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       model: parsed.model,
       costUsd: parsed.costUsd,
       contextTokens: parsed.contextTokens,
-      cursor: baseCursor(startPos + end, parsed.state),
+      cursor: baseCursor(past.end, parsed.state),
     };
   } finally {
     await handle.close();
@@ -744,26 +758,35 @@ async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): Asyn
 }
 
 // What starts a turn: a prompt of the user's or a message of another chat.
-export const isOrder = ({ item, peer }: ImportedTranscriptEntry): boolean => item.type === 'user_text' || peer?.side === 'received';
+export const isOrder = ({ item, peer, within }: ImportedTranscriptEntry): boolean => (item.type === 'user_text' && !within) || peer?.side === 'received';
 
 const ORDER_WITHIN = 64 * 1024 * 1024;
 const SAYS_HOW_IT_ENDED = /"type":"(?:user|attachment|queue-operation)"/;
 
 // The last order in a session file, and the lines after it that can say how one of the chat's agents ended. A turn that
-// works through agents can go on for hours, far beyond what a chat keeps of its file. Read only.
-export async function claudeSinceOrder(file: string): Promise<string[]> {
+// works through agents can go on for hours, far beyond what a chat keeps of its file. And from before that order, what says
+// how these workflows ended. Read only.
+export async function claudeSinceOrder(file: string, workflows: readonly string[] = []): Promise<string[]> {
   const handle = await fs.promises.open(file, 'r').catch(() => null);
   if (!handle) return [];
   try {
     const lines: string[] = [];
+    let open = [...workflows];
+    let order = false;
     const { size } = await handle.stat();
     let read = 0;
     for await (const here of linesFromEnd(handle, size)) {
       for (const line of here.reverse()) {
         read += line.length;
         if (!SAYS_HOW_IT_ENDED.test(line)) continue;
-        lines.push(line);
-        if (!line.includes('"type":"queue-operation"') && !line.includes('"type":"tool_result"') && parseClaudeLines([line], BLANK, 'replace').entries.some(isOrder)) return lines.reverse();
+        const of = open.find((id) => line.includes(`<tool-use-id>${id}<`) || line.includes(`"tool_use_id":"${id}"`));
+        if (!order || of) lines.push(line);
+        open = open.filter((id) => id !== of);
+        if (order && !open.length) return lines.reverse();
+        if (!order && !line.includes('"type":"queue-operation"') && !line.includes('"type":"tool_result"') && parseClaudeLines([line], BLANK, 'replace').entries.some(isOrder)) {
+          order = true;
+          if (!open.length) return lines.reverse();
+        }
       }
       if (read > ORDER_WITHIN) break;
     }
@@ -888,12 +911,13 @@ function unwrapPeer(text: string): string {
   return match ? match[1]! : text;
 }
 
+const REMINDER = /^\s*<system-reminder>[^]*<\/system-reminder>\s*$/; // the CLI puts it in front of the user's own words
 function fullUserText(content: unknown): string {
   if (typeof content === 'string') return content.trim();
   if (!Array.isArray(content)) return '';
   return content
     .map((b) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : ''))
-    .filter(Boolean)
+    .filter((t, _, all) => t && !(all.length > 1 && REMINDER.test(t)))
     .join('\n')
     .trim();
 }

@@ -39,7 +39,7 @@ const MAX_LEAVES = 400; // steps of one chat or agent
 const MAX_STEPS = 2_500;
 const MAX_DEPTH = 60;
 const MAX_SENT = 500; // messages of one chat for one order
-const LATER_ROWS = 3_000; // behind the next order: what agents of this one still did
+const LATER_ROWS = 3_000; // of others behind the next order, while agents of this one still work
 const LATER_MARKS = 300; // and the turns that answers to it woke
 const FAR_MARKS = 3_000; // the same, while an answer is known that no turn has read yet
 const SAME_CHAT = 1_000; // turns of one chat, each woken by an answer, on the way up
@@ -54,7 +54,7 @@ const TEXT_BYTES = 100_000; // of an order or an answer
 const WHOLE_BYTES = 4_000_000; // of a step that is asked for whole
 const MANY_CALLS = 100; // of one step that are kept by name
 
-const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
+const STARTS = new Set(['Agent', 'Task', 'invoke_subagent', 'Workflow']); // a workflow stands above the agents that it starts
 const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
 const READS = /^Read$|^(?:view|read)_(?!url)/;
 const SEARCHES = /^(?:Grep|Glob|LS)$|^(?:grep|find|list|search|glob|codebase)_(?!web)/;
@@ -189,6 +189,7 @@ interface Walk {
   reached: boolean; // nothing came behind it: the chat may be at it still
   notes: string[]; // what of it was not read
   agents: Set<string>; // the calls that started them
+  begun: Set<number>; // the lines that say that one began
   sends: Sent[];
   woken: boolean; // its last turn came behind its end, and has no end itself
 }
@@ -290,6 +291,11 @@ class Builder {
     if (!chat) return null;
     const n = chat.outside?.findIndex(([a, b]) => seq >= a && (b === null || seq <= b)) ?? (chat.found || at < chat.createdAt ? 0 : -1);
     return n < 0 ? null : n;
+  }
+
+  // Outside the app no line ends a turn. When an agent reports behind the last word of the chat, what comes next is woken by that.
+  private reportsAtRest({ item }: TranscriptEvent, own: TranscriptEvent | undefined): boolean {
+    return item.type === 'subagent' && (item.status === 'done' || item.status === 'failed') && own?.item.type === 'assistant_text' && this.outside(own) !== null && this.over([own]);
   }
 
   // The last line of the chat's own turn. Outside it is the latest one: what an agent did before comes in behind it.
@@ -569,6 +575,8 @@ class Builder {
     };
     this.put(step);
     if (row && !item) note(step, 'The order itself is not in the app: it is older than what was read from its session file.');
+    const before = row && this.src.rows(chatId, item ? row.seq - 1 : row.seq, row.seq, 1)[0]?.item;
+    if (before?.type === 'note' && LEFT_OUT.test(before.text)) this.notes.add('Older work is not shown: the app did not read further back in the session file of this chat.');
     if (row) yield* this.part(step, row, null, null, 0);
     else if (!message) step.notes = ['The app has no order in this chat yet.'];
   }
@@ -629,7 +637,7 @@ class Builder {
 
   private *follow(start: TranscriptEvent, order: Message | null, until: IsoTime | null): Work<Walk> {
     const { chatId } = start;
-    const w: Walk = { rows: [], ranges: [], times: [], tokens: null, open: true, reached: false, notes: [], agents: new Set(), sends: [], woken: false };
+    const w: Walk = { rows: [], ranges: [], times: [], tokens: null, open: true, reached: false, notes: [], agents: new Set(), begun: new Set(), sends: [], woken: false };
     // Was this sent for this order: by a call of it, or else in its time?
     const mine = (m: Message): boolean => {
       const calls = w.sends.filter((c) => near(c, m) && sends(m, c.name) && saysSame(c.words, m));
@@ -662,6 +670,7 @@ class Builder {
     let next = 0; // where another order begins
     let ended = 0; // the first line behind the end of a turn, until the next one begins with somebody's word
     let alone = false; // the CLI goes on by itself there
+    let own: TranscriptEvent | undefined; // the last thing that the chat itself did
     walk: for (let at = start.seq; ; ) {
       const page = this.src.rows(chatId, at, Infinity, PAGE);
       yield;
@@ -675,13 +684,16 @@ class Builder {
           next = e.seq;
           break walk;
         }
-        if (!w.open && ended && works(e)) {
+        if (!ended && this.reportsAtRest(e, own)) ended = e.seq;
+        if (works(e) || item.type === 'user_text') own = e;
+        if (ended && (!w.open || this.outside(e) !== null) && works(e)) {
           const by = reportIn(w.rows.slice(-BACK).filter((x) => x.seq >= ended));
-          if (by && this.ownerOf(w, chatId, by) === 'other') {
+          if (by && this.ownerOf(w, chatId, by, e.seq) === 'other') {
             next = ended;
             break walk;
           }
-          alone = true;
+          if (w.open) ended = 0;
+          else alone = true;
         }
         if (item.type === 'turn_end' || item.type === 'user_text') {
           ended = item.type === 'turn_end' ? e.seq + 1 : 0;
@@ -718,9 +730,11 @@ class Builder {
   }
 
   // Keeps the agents that a line starts, and the calls that can have sent something.
-  private senders(w: Walk, { at, item }: TranscriptEvent): void {
-    if (item.type === 'subagent' && item.status === 'started') w.agents.add(item.callId);
-    else if (item.type === 'tool_call' && STARTS.has(item.name)) w.agents.add(item.callId);
+  private senders(w: Walk, { seq, at, item }: TranscriptEvent): void {
+    if (item.type === 'subagent' && item.status === 'started') {
+      w.agents.add(item.callId);
+      w.begun.add(seq);
+    } else if (item.type === 'tool_call' && STARTS.has(item.name)) w.agents.add(item.callId);
     else if (item.type === 'tool_call' && APP_TOOL.test(item.name)) w.sends.push({ callId: item.callId, ms: ms(at), end: null, name: item.name, words: JSON.stringify(item.input ?? ''), by: item.subagentOf });
     else if (item.type === 'tool_result') {
       const c = w.sends.findLast((x) => x.callId === item.callId);
@@ -728,9 +742,11 @@ class Builder {
     }
   }
 
-  // Did this order start the agent, or an earlier one? Null: the lines do not say.
-  private ownerOf(w: Walk, chatId: Id, agent: string): 'ours' | 'other' | null {
-    return w.agents.has(agent) ? 'ours' : this.src.startOf(chatId, agent, Number.MAX_SAFE_INTEGER) ? 'other' : null;
+  // Did this order start the agent whose report came before this line, or another one? A later order can call it again: then
+  // the report is for that. Null: the lines do not say.
+  private ownerOf(w: Walk, chatId: Id, agent: string, before: number): 'ours' | 'other' | null {
+    const start = this.src.startOf(chatId, agent, before);
+    return start ? (w.begun.has(start) ? 'ours' : 'other') : w.agents.has(agent) ? 'ours' : null;
   }
 
   // Does the turn that begins here go on with this order: with an answer to what it sent, the order once more, or a word of
@@ -766,12 +782,14 @@ class Builder {
     for (let at = next; agents.size && read < LATER_ROWS; ) {
       const page = yield* this.look(chatId, at, Infinity, PAGE);
       if (!page.length) break;
-      read += page.length;
       at = page.at(-1)!.seq + 1;
       for (const e of page) {
         const { item } = e;
         const its = item.type === 'tool_call' ? !!item.subagentOf && agents.has(item.subagentOf) : (item.type === 'tool_result' || item.type === 'subagent') && (agents.has(item.callId) || calls.has(item.callId));
-        if (!its) continue;
+        if (!its) {
+          read++;
+          continue;
+        }
         if (item.type === 'tool_call') calls.add(item.callId);
         out.agents.push(e);
         this.senders(w, e);
@@ -833,7 +851,7 @@ class Builder {
       if (gap.some(works)) {
         // The CLI went on by itself, with the report of an agent of this order or with what came before.
         const by = reportIn(gap);
-        const whose = by && this.ownerOf(w, chatId, by);
+        const whose = by && this.ownerOf(w, chatId, by, gap.at(-1)!.seq);
         if (whose) ours = whose === 'ours';
         if (!mark || mark.item.type === 'turn_end' || (yield* this.saidLast(chatId, at, mark.seq - 1))) {
           if (ours) yield* take(at, !mark ? Infinity : mark.item.type === 'turn_end' ? mark.seq : mark.seq - 1);
@@ -875,7 +893,59 @@ class Builder {
     }
     w.times.length = times; // the lines themselves say it when they are taken
     if (n >= FAR_MARKS) w.notes.push('Later turns of it may be missing here: they lie too far behind. Open the chat to see them.');
+    if (reports && this.outside(w.rows[0]!) !== null) yield* this.wokenOutside(w, chatId, next, out.turns);
     return out;
+  }
+
+  // Behind the next order of a chat outside the app: what reports of agents of this one woke it to do, and the agents that it
+  // started then, whose reports wake it once more.
+  private *wokenOutside(w: Walk, chatId: Id, next: number, turns: TranscriptEvent[]): Work<void> {
+    const working = new Set<string>(); // agents of this order
+    const ended = new Set<string>();
+    const calls = new Set<string>(); // of those that began here, or were called again
+    const follow = ({ item }: TranscriptEvent) => {
+      if (item.type === 'subagent' && item.status === 'started') working.add(item.callId);
+      else if (item.type === 'subagent' && item.status !== 'progress') {
+        working.delete(item.callId);
+        ended.add(item.callId);
+      }
+    };
+    for (const e of w.rows) follow(e);
+    let ours = false;
+    let by: string | null = null; // the agent whose report came last, while the chat was at rest
+    let own: TranscriptEvent | undefined;
+    let read = 0;
+    for (let at = next; read < LATER_ROWS && (ours || by || working.size); ) {
+      const page = yield* this.look(chatId, at, Infinity, PAGE);
+      if (!page.length) {
+        w.reached = ours;
+        return;
+      }
+      at = page.at(-1)!.seq + 1;
+      for (const e of page) {
+        const { item } = e;
+        if (this.reportsAtRest(e, own) && item.type === 'subagent') by = item.callId;
+        if (item.type === 'user_text') ours = false;
+        else if (by && works(e)) ours = this.ownerOf(w, chatId, by, e.seq) === 'ours';
+        if (works(e) || item.type === 'user_text') {
+          own = e;
+          by = null;
+        }
+        const begins = item.type === 'subagent' && item.status === 'started';
+        if (begins && !ours && ended.has(item.callId)) calls.delete(item.callId); // by another order
+        const its = item.type === 'tool_call' ? !!item.subagentOf && calls.has(item.subagentOf) : 'callId' in item && calls.has(item.callId);
+        if (ours || its) {
+          turns.push(e);
+          this.senders(w, e);
+          if (begins || (item.type === 'tool_call' && (its || STARTS.has(item.name)))) calls.add(item.callId);
+          follow(e);
+        } else {
+          read++;
+          if (item.type === 'subagent' && item.status !== 'started') follow(e);
+        }
+      }
+    }
+    if (read >= LATER_ROWS) w.notes.push('Later turns of it may be missing here: they lie too far behind. Open the chat to see them.');
   }
 
   /* ---------- steps ---------- */
@@ -892,8 +962,10 @@ class Builder {
     const last = this.lastOwn(w.rows);
     const outside = this.outside(start) !== null;
     const moved = !!last && this.outside(last) !== null && !chat?.found && !chat?.openElsewhere; // the chat goes on here, not this order
-    const busy = w.reached && (!answer || w.woken) && chat && !chat.removedAt && !moved ? BUSY[chat.state] : undefined;
     const how = last && this.ending(last, w.rows);
+    // Outside, a chat whose turn is over counts as working while any agent does, also one of another order.
+    const others = !!how?.over && this.outside(last!) !== null && !!chat?.agents?.some((a) => a.state === 'working') && !chat.agents.some((a) => a.state === 'working' && w.agents.has(a.callId));
+    const busy = w.reached && (!answer || w.woken) && chat && !chat.removedAt && !moved && !others ? BUSY[chat.state] : undefined;
     // A move or a copy may come days behind it.
     const end = w.rows.reduce((max, e) => (e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) ? e.at : max), start.at);
     step.at = start.at;
@@ -1082,6 +1154,7 @@ class Builder {
       if (item.type === 'tool_call' && STARTS.has(item.name)) {
         const a = agentOf(item.callId, e);
         a.input = toolArgs(item.input);
+        if (item.name === 'Workflow') a.kind = 'workflow';
         a.by = item.subagentOf;
         a.begun = true;
       } else if (item.type === 'subagent') {
@@ -1117,7 +1190,7 @@ class Builder {
         step.more = true;
         break;
       }
-      this.put(this.agentStep(a, step, live, chat, (by) => byCall.get(by)?.id));
+      this.put(this.agentStep(a, step, live, chat, (by) => byCall.get(by)?.id, mine.filter((x) => x.by && a.ids.includes(x.by))));
     }
 
     yield;
@@ -1154,7 +1227,7 @@ class Builder {
       const s = this.steps.get(a.id);
       if (!s) continue;
       s.rows = { chatId: step.chatId, ranges: [[a.seq, a.last]], agent: a.ids };
-      if (!a.steps && s.state !== 'working') note(s, 'The app knows only its job and how it ended: its CLI did not report its steps.');
+      if (!a.steps && s.state !== 'working' && a.kind !== 'workflow') note(s, 'The app knows only its job and how it ended: its CLI did not report its steps.');
     }
     yield;
     this.others(step, others, calls.filter((c) => c.owner), live);
@@ -1162,8 +1235,9 @@ class Builder {
     return { calls, agents: mine };
   }
 
-  private agentStep(a: Agent, step: TrailStep, live: boolean, chat: Chat | undefined, stepOf: (callId: string) => string | undefined): TrailStep {
-    const shown = chat?.agents?.find((x) => a.ids.includes(x.callId));
+  private agentStep(a: Agent, step: TrailStep, live: boolean, chat: Chat | undefined, stepOf: (callId: string) => string | undefined, under: readonly Agent[]): TrailStep {
+    // A workflow is not on the card. It works as long as one of its agents does.
+    const shown = chat?.agents?.find((x) => a.ids.includes(x.callId)) ?? (a.kind === 'workflow' ? chat?.agents?.find((x) => x.state === 'working' && under.some((u) => u.ids.includes(x.callId))) : undefined);
     const word = (...from: unknown[]) => line(from.find((x): x is string => typeof x === 'string' && x.trim() !== '') ?? '');
     const background = a.status === 'started'; // its call can have its result while it works on
     const state: TrailState =

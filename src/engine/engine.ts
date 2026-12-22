@@ -211,6 +211,11 @@ const folderOfFound = (id: Id, cwds: string[]): string | null => {
   return null;
 };
 const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
+// What a chat that comes into the app has of its past.
+const pastLines = (t: ImportedTranscript | null): { at: string; item: TranscriptItem }[] => [
+  ...(t?.truncated ? [{ at: t.entries[0]?.at ?? new Date().toISOString(), item: { type: 'note' as const, text: 'Earlier messages from this outside chat were left out.' } }] : []),
+  ...(t?.entries ?? []),
+];
 const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
 const CODE_WAIT_MS = 5_000; // a move waits at most this long for a look at where the code is
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
@@ -6676,6 +6681,7 @@ export class Engine {
       Chat,
       'id' | 'state' | 'waitingFor' | 'step' | 'quietSince' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'removedAt' | 'limitResetsAt' | 'commands' | 'imageInput'
     > & {
+      id?: Id; // its lines are there already
       openElsewhere?: boolean;
     },
   ): Chat {
@@ -6685,7 +6691,7 @@ export class Engine {
       modelCtx ?? (account?.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
     const chat: Chat = {
       ...c,
-      id: randomUUID(),
+      id: c.id ?? randomUUID(),
       state: 'idle',
       waitingFor: null,
       step: null,
@@ -6941,6 +6947,7 @@ export class Engine {
     const e = await this.placed(listed);
     const transcript = (await this.adapters[account.provider]!.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
     const branch = by || e.projectId ? null : await defaultBranch(folder);
+    const id = this.foundChat(account.id, s.sessionId) ? undefined : await this.store.linesAhead(pastLines(transcript));
     // Again after the waits.
     if (this.closing || !this.showOpenChats || this.accounts.get(account.id) !== account) return null;
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
@@ -6964,8 +6971,8 @@ export class Engine {
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);
-      const chat = this.createChat({ ...there, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
-      this.keepLines(chat, s.sessionId, transcript, (at, item) => this.store.appendTranscript(chat.id, at, item));
+      const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
+      this.keepLines(chat, s.sessionId, transcript, id);
       if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
@@ -7225,9 +7232,9 @@ export class Engine {
   }
 
   // The lines, cost and place in the file of a session that came into the app.
-  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void, runsOn?: Id | null): void {
-    if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
-    for (const e of transcript?.entries ?? []) add(e.at, e.item);
+  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, ahead: Id | undefined, runsOn?: Id | null): void {
+    if (ahead) this.store.arrived(ahead);
+    else for (const e of pastLines(transcript)) this.store.appendTranscript(chat.id, e.at, e.item);
     this.tally.read(chat, transcript?.entries ?? [], runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.saveChat(chat);
@@ -8438,6 +8445,7 @@ export class Engine {
     const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
     if (known) this.assertNoWallToFolder(known, known.name);
     if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
+    const id = known ? undefined : await this.store.linesAhead(pastLines(transcript));
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     const freshAccount = this.accounts.get(account.id);
@@ -8573,6 +8581,7 @@ export class Engine {
         : null;
 
       const chat = this.createChat({
+        id,
         name,
         accountId: account.id,
         projectId: project.id,
@@ -8605,7 +8614,7 @@ export class Engine {
         this.saveChat(chat);
       }
       this.store.atomic(() => {
-        this.keepLines(chat, existing.sessionId, transcript, (at, item) => this.transcriptAt(chat.id, at, item), runsOn);
+        this.keepLines(chat, existing.sessionId, transcript, id, runsOn);
         if (resolved.note) this.transcript(chat.id, { type: 'note', text: resolved.note });
         if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
         else if (brief) this.store.putHandoff(chat.id, { brief });
