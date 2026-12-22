@@ -5,7 +5,7 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, ground, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, ends, farOut, floor, isCut, isLoose, isSeated, seat, stands } from './edge';
+import { closed, ends, farOut, isCut, isLoose, isSeated, isSeen, seat, stands } from './edge';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, elsewhere, half, inLine, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
@@ -141,7 +141,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const way = leadCurves(m, c);
       // It goes with his place, and with a card that is not drawn where the line would end in sight.
       const [ex, ey] = way.at(-1)!.slice(6) as [number, number];
-      const alpha = c.vis * both(c.id, from) * ((!c.parent && you?.on !== null) || (X(ex) > 0 && X(ex) < m.VW && Y(ey) > m.top.bottom && Y(ey) < floor(m)) ? c.inside : 1);
+      const alpha = c.vis * both(c.id, from) * ((!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1);
       const key = from + alpha.toFixed(2);
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';

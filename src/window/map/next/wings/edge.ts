@@ -9,13 +9,15 @@ import { elsewhere, half, leadCurves, winged } from './paths';
 // the band ends, the first word, the last middle, where a card is closed.
 const [WORDS, SHUT, MIDDLE] = [90, 86, 92];
 const [BAND, FIRST, HIGHEST, OPENS] = [20, 16, 14, 22];
+const FADE = 26; // px over which the lower band begins
 const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => m.cut && !m.all;
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
 export const closes = (m: Model): boolean => m.auto && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
-export const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
+const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
+export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
 
 // Whether words that belong together stand there: y0 their upper edge, y1 the line they stand on.
 export const stands = (m: Model, y0: number, y1: number): boolean => y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
