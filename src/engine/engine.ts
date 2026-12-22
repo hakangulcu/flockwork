@@ -155,7 +155,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
-import { inside, readTrail, timesIn } from './trail.js';
+import { inside as holds, readTrail, timesIn } from './trail.js';
 import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
@@ -6997,7 +6997,7 @@ export class Engine {
 
   // When a session that worked in this folder came into the task: one in its worktree did from the start.
   private cameInto(task: Task, cwd: string): IsoTime {
-    return this.worktreesOf(task).some((f) => inside(f, cwd)) ? task.createdAt : this.iso();
+    return this.worktreesOf(task).some((f) => holds(f, cwd)) ? task.createdAt : this.iso();
   }
 
   // The chat goes to another task or folder, or out of its task. What it did stays with the task where it did it.
