@@ -27,6 +27,7 @@ const TRANSCRIPT_MAX_ITEMS = 500;
 const TOOL_TEXT_MAX = 4_000;
 const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
+const CUT_TITLE_CHARS = 40; // from here on a title that begins the first message is taken for a cut one
 const FIRST_CHARS = 400;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
@@ -330,8 +331,10 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     if (!cwd) return null;
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
-    // The Claude app writes the beginning of the first message as a title, cut: that is none of its own.
-    const own = [customTitle, aiTitle].find((t) => t && !(firstMessage && onlyBegins(t, firstMessage)));
+    // The Claude app writes the beginning of the first message as a title, cut: that is none of its own. A short one without dots
+    // is: the user can have typed it.
+    const cutOff = (t: string) => (t.length >= CUT_TITLE_CHARS || /(\.\.\.|…)\s*$/.test(t)) && !!firstMessage && onlyBegins(t, firstMessage);
+    const own = [customTitle, aiTitle].find((t) => t && !cutOff(t));
     return {
       sessionId: path.basename(file, '.jsonl'),
       cwd,
