@@ -336,13 +336,22 @@ export interface ChatMoved {
   mode: 'fork' | 'brief';
 }
 
+export interface TaskTime {
+  id: Id;
+  from: IsoTime;
+  to?: IsoTime; // missing: it is still in it
+  cwd?: string; // with "to": the folder that it worked in then
+}
+
 export interface Chat {
   id: Id;
   name: string;
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
-  leftTask?: { id: Id; at: IsoTime }; // it runs in the user's terminal and went on without this task when that was finished
+  // The tasks that it is or was in, oldest first: only what it did in that time is work for the task. Missing: it was in none,
+  // or came into taskId before the app kept this (39).
+  tasks?: TaskTime[];
   parentId: Id | null; // the master that opened it; null = top level
   isCoder: boolean;
   model: string;
