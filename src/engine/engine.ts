@@ -166,7 +166,7 @@ import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
 import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
-import { Opener, type Programs } from './open-in.js';
+import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
 import { SameWorkWatch } from './overlap.js';
@@ -180,6 +180,7 @@ import {
   copyProblem,
   findCode,
   finishWorktree,
+  inside,
   listWorktrees,
   makeWorktree,
   nestedWorktrees,
@@ -6696,15 +6697,19 @@ export class Engine {
       await this.opener.page(task && (await this.linkOf(task)));
       return null;
     }
-    if (chat) {
+    if (chat && !task) {
       await this.opener.folder(chat.cwd, what);
       return null;
     }
-    const dir = task!.worktreePath;
+    const plain = (p: string) => p.replace(/^\/private(?=\/)/, '');
+    const own = task!.worktreePath;
+    const dir = chat?.cwd ?? own;
     if (!dir) throw new Error(`Task "${task!.name}" has no worktree.`);
-    if (!(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(dir))) throw new Error(`git does not know the worktree of "${task!.name}" at ${dir}.`);
+    const root = own && inside(plain(dir), plain(own)) ? own : dir; // a chat found outside can be in a folder of it, or elsewhere
+    if (isLinked(root, this.worktreesDir) || !inside(real(dir), real(root))) throw new Error(`The folder of "${(chat ?? task!).name}" is a link now, so it was not opened: ${dir}`);
+    if (root === own && !(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(own))) throw new Error(`git does not know the worktree of "${task!.name}" at ${own}.`);
     let changed: string | undefined;
-    if (file) {
+    if (file && !chat) {
       changed = (await mergeChanges(this.branchOf(task!), file.at))?.files[file.no]?.path;
       if (changed === undefined) throw new Error('The files changed after the panel showed them: look at them again.');
     }
