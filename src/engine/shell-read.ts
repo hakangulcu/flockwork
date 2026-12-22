@@ -15,7 +15,7 @@ export interface Command {
   words: Word[]; // its name first; none: only redirects, or names that are set
   sets: string[]; // the names that are set in front of it
   writes: Word[]; // the files that its output goes to
-  input: Word | null; // the file that it reads as its input
+  input: Word | null; // the file that it reads as its input; with an empty `raw`: not one file
   piped: boolean; // it reads what the command before it writes
   cwd: string | null;
 }
@@ -219,16 +219,23 @@ class Reader {
       this.blanks();
       const redirect = REDIRECT.exec(this.src.slice(this.i, this.i + 12))?.[0];
       if (redirect && !/^[<>]\(/.test(this.src.slice(this.i))) {
+        if (/^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure(); // a pattern of zsh
         this.i += redirect.length;
+        // zsh writes over the file; bash writes to one whose name begins with "!".
+        const over = />&?$/.test(redirect) && this.src[this.i] === '!';
+        if (over) {
+          this.i++;
+          this.hidden();
+        }
         this.blanks();
         const to = this.word();
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
-        else if (op === '<') input = to;
-        else if (op === '<<<') {
-          if (to.text === null) this.hidden();
-        } else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
+        else if (op.startsWith('<') && to.text === null) this.hidden();
+        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' && !over ? { ...to, adds: true } : to);
+        // zsh joins several, and a number names another input.
+        if (op.startsWith('<')) input = op === redirect && op === '<' && !input ? to : { text: null, known: '', glob: false, raw: '' };
         continue;
       }
       const c = this.src[this.i];
@@ -248,7 +255,7 @@ class Reader {
       const name = /^\w+/.exec(word.raw)![0];
       if (CHANGES_READING.test(name)) throw new Unsure();
       if (word.text === null) this.hidden();
-      sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
+      sets.push([name, word.text === null || word.glob || /^(?:\+|=[~=])|:[~=]/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
     if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
     if (!words.length) return this.change(sets);
@@ -331,6 +338,7 @@ class Reader {
         if (c === '~' && this.i === from) add(/^~(?:[/ \t\n;&|)<>]|$)/.test(this.src.slice(from, from + 2)) && !this.names.has('HOME') ? this.place.home : null);
         else if (c === '{' && this.src[this.i + 1] !== '}') add(null); // may stand for several words
         else if (/\s/.test(c)) add(null); // some shells may split here
+        else if (c === '=' && this.i === from && /[^=\s;&|()<>]/.test(this.src[this.i + 1] ?? '')) add(null); // zsh: where that program lies
         else if ('*?['.includes(c)) {
           text += c;
           glob = true;
@@ -398,6 +406,7 @@ class Reader {
     const name = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(rest);
     if (name) {
       this.i += name[0].length;
+      if (name[1] && /[[:]/.test(this.src[this.i] ?? '')) return null; // zsh takes a part of it
       return this.value(name[1] ?? name[2]!);
     }
     if (rest.startsWith('${')) {

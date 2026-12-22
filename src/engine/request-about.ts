@@ -1,10 +1,11 @@
 // What stands beside a permission request (RequestAbout): from the disk, git's own files and the chat's transcript, at once,
 // and what git itself has to answer a moment later. It only looks. What it cannot see, or not in time, it leaves out and
 // says so.
-import { opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { opendirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
 import type { RequestCall } from './adapters/types.js';
+import { GIT_FILE, isNotPlain, readPlain } from './plain-file.js';
 import { PRIVATE_FOLDERS } from './repos.js';
 import { commandOf, folderAfter, requestFacts, shown, type Disk, type Ground } from './request-facts.js';
 import { git } from './worktrees.js';
@@ -53,7 +54,7 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
   const words = { why: whyOf(a), order: orderOf(a), waits: a.waits };
   const look = (): RequestAbout => {
     const { facts, tellsAll, folders } = requestFacts(a.tool, a.input, ground);
-    return { ...placeOf(folders, commandOf(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll };
+    return { ...placeOf(folders, commandOf(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
   };
   const about = look();
   return { about, more: disk.asks() ? disk.answer().then(look) : null };
@@ -174,6 +175,7 @@ class Looks implements Disk {
   private readonly checkouts = new Map<string, Checkout | null>();
   private readonly reals = new Map<string, string | null>();
   private readonly lists = new Map<string, string[] | null>();
+  gaveUp = false; // something was not looked at for want of time
   private until = performance.now() + LOOK_MS;
   private readonly kinds = new Map<string, 'folder' | 'file' | null>();
   private readonly wantUnknown = new Map<string, Set<string>>(); // by checkout
@@ -192,6 +194,7 @@ class Looks implements Disk {
   }
 
   late(): boolean {
+    this.gaveUp ||= performance.now() > this.until;
     return performance.now() > this.until;
   }
 
@@ -250,11 +253,13 @@ class Looks implements Disk {
     const kind = this.kind(dotGit);
     if (kind) {
       try {
-        const own = kind === 'folder' ? dotGit : path.resolve(dir, readFileSync(dotGit, 'utf8').replace(/^gitdir:\s*/, '').trim());
-        const branch = /^ref:\s*refs\/heads\/(.+)$/.exec(readFileSync(path.join(own, 'HEAD'), 'utf8').trim())?.[1] ?? null;
-        const common = kind === 'folder' ? own : path.resolve(own, readFileSync(path.join(own, 'commondir'), 'utf8').trim());
+        const own = kind === 'folder' ? dotGit : path.resolve(dir, readPlain(dotGit, GIT_FILE).replace(/^gitdir:\s*/, '').trim());
+        const branch = /^ref:\s*refs\/heads\/(.+)$/.exec(readPlain(path.join(own, 'HEAD'), GIT_FILE).trim())?.[1] ?? null;
+        const common = kind === 'folder' ? own : path.resolve(own, readPlain(path.join(own, 'commondir'), GIT_FILE).trim());
         return { root: dir, main: realOr(path.dirname(common)), branch };
-      } catch {
+      } catch (err) {
+        // A repository that nobody can read: what is in it is not known, and nothing above it counts.
+        if (isNotPlain(err)) return { root: dir, main: dir, branch: null };
         // a submodule, or no repository: what lies above it counts
       }
     }
