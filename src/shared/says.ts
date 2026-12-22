@@ -24,6 +24,7 @@ export interface Says {
   old?: true;
   before?: true; // it answered after this, but with no more than "Understood." or a table: put the age behind it
   to?: string; // the text is only "No." or "Done.": this is what it answers
+  over?: { chatId: Id; at: IsoTime }; // of a task: that chat only said that it is ready, so these are the words of the one who did it
   byChat?: true; // you-asked, to: not the user asked it, but a command of another chat
 }
 
@@ -99,8 +100,16 @@ export function lineOf(s: Says, { now = Date.now(), clock }: Around = {}): strin
   return s.before || (s.goesOn && now - Date.parse(s.at) >= AGED) ? `${s.text} (${span(now - Date.parse(s.at))} ago)` : s.text;
 }
 
+// "It is ready for you.", "Done.", "Hazır.": the work has ended, and nothing of what came out. Only when that is all of it.
+const ENDS = '(?:ready|done|finished|complete|completed)';
+const ONLY_READY = [
+  new RegExp(`^(?:(?:it|this|that|everything|all(?: of it)?|the (?:task|work|branch|change|code))(?:['’]s| is| are) (?:all |now )?|all )?${ENDS}(?: and ${ENDS})?(?: now| here)?(?: (?:for (?:you|your review|review|the merge)|to (?:be merged|merge|push|review)))?[.!]?$`, 'i'),
+  /^(?:(?:hepsi|her şey|iş|görev|artık|şimdi|senin için) )*(?:hazır|bitti|tamamlandı|tamamdır|tamam)[.!]?$/iu,
+];
+export const onlyReady = (text: string): boolean => ONLY_READY.some((r) => r.test(text.trim()));
+
 // The same for a task or any other work of several chats: what waits or failed, else what its lead said last or the line for
-// the user (Message.summary) in what its chats wrote each other since. messages: those of the app.
+// the user (Message.summary) in what its chats wrote each other since. When that is only "It is ready": what its coder said. messages: those of the app.
 export function taskSays(chats: readonly Chat[], messages: readonly Message[] = [], around: Around = {}): Says | null {
   const all = chats.flatMap((c) => chatSays(c, around) ?? []);
   const oldest = (kind: Says['kind']) => all.filter((s) => s.kind === kind).sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))[0];
@@ -118,6 +127,13 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
       ...(line ? [{ kind: 'said' as const, text: short(plain(line.summary!)), at: line.at, quoted: true, chatId: line.from }] : []),
     ]) ?? newest(said) ?? newest(all);
   if (!best) return null;
+  if (best.kind === 'said' && best.at && !goesOn && onlyReady(best.text)) {
+    const coders = new Set(chats.filter((c) => c.isCoder).map((c) => c.id));
+    const later = new Set(chats.filter((c) => (c.words?.orderAt ?? '') > best.at!).map((c) => c.id)); // a newer order: "ready" was about the answer before it
+    const did = said.flatMap(({ old, ...s }) => (s.chatId !== best.chatId && !s.goesOn && (!old || later.has(s.chatId)) && !onlyReady(s.text) ? [s] : []));
+    const his = newest(did.filter((s) => coders.has(s.chatId))) ?? newest(did);
+    if (his) return { ...his, over: { chatId: best.chatId, at: best.at } };
+  }
   return best.kind === 'said' && goesOn ? { ...best, goesOn: true } : best;
 }
 

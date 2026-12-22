@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameIn, nameParts } from '../../shared/says';
+import { chatSays, isNew, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
@@ -266,7 +266,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
     id: c.id,
     name: nameOf(model, c),
     vendor: model.accountOf(c).provider,
-    text: says?.kind === 'said' && !says.goesOn && !says.old ? says.text : '', // from the middle of its work, or before his last order: no result
+    text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? says.text : '', // from the middle of its work, before his last order, or only that it is ready: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
@@ -277,7 +277,7 @@ function lastOf(model: Model, project: Id): Column['last'] {
   let last: Column['last'] = null;
   for (const c of model.chats) {
     const said = c.projectId === project ? c.words?.said : undefined;
-    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(model, c), text: said.text, at: said.at };
+    if (said && !said.weak && !(c.taskId && onlyReady(said.text)) && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(model, c), text: said.text, at: said.at };
   }
   return last;
 }
