@@ -41,7 +41,7 @@ export const ACCOUNTS: AccountEntry[] = [
   { name: 'Gem', provider: 'gemini', configDir: null, look: LOOK('green', 'star') },
   { name: 'Mac', provider: 'local', configDir: '~/.claude-local', look: LOOK('teal', 'server'), local: { kind: 'ollama', baseUrl: 'http://127.0.0.1:11434', contextWindow: 65_536, maxConcurrent: 1, defaultModel: 'qwen' } },
 ];
-const MODELS: Record<Provider, string[]> = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'] };
+const MODELS: Record<Provider, string[]> = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'], codex: ['gpt'] };
 const CHATS: Record<string, string> = { A: 'Work', B: 'Work', C: 'Personal', D: 'Gem', K: 'Work' }; // K answers for the code of a task
 const NAMES = Object.keys(CHATS);
 

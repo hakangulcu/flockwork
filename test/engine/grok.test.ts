@@ -8,7 +8,7 @@ import { FAKE_GROK, scenario } from '../../src/engine/adapters/__fixtures__/harn
 import { createGrokAdapter } from '../../src/engine/adapters/grok.js';
 import type { Adapters } from '../../src/engine/adapters/types.js';
 import { GrokGate } from '../../src/engine/grok-gate.js';
-import type { Account, Project, TranscriptEvent, WindowCommandBody } from '../../src/shared/protocol.js';
+import { accountProblem, type Account, type Project, type TranscriptEvent, type WindowCommandBody } from '../../src/shared/protocol.js';
 import { ACCOUNTS, startHarness, type Harness } from './harness.js';
 
 const GROK = { name: 'Grok', provider: 'grok' as const, configDir: null, look: { color: 'teal' as const, icon: 'diamond' as const } };
@@ -88,6 +88,8 @@ it('adds no account, starts no chat and takes no message where the file does not
   says(['demo'], false);
   await expect(h.cmd({ type: 'send', chatId: h.chat('Gr').id, text: 'more' })).rejects.toThrow('switched off');
   expect(h.turns.length).toBe(turns);
+  await h.engine.probeAccounts(); // so the window neither waits for a check of it nor offers it
+  expect(accountProblem(h.account('Grok Work'))?.what).toContain('switched off');
 });
 
 it('goes on after a restart of the app, takes over from Claude and gives back with a summary, and waits at its limit', async () => {
