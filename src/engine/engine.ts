@@ -122,7 +122,7 @@ import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
-import { isNumber, mapOf, saved } from './saved.js';
+import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
@@ -503,6 +503,7 @@ function effortUpTo(level: Effort, account: Account, model: string): Effort | nu
 }
 
 const short = (id: string): string => id.slice(0, 8);
+const isOwed = (v: unknown): v is [Id, 'owed' | 'waits' | 'limit'] => Array.isArray(v) && isText(v[0]) && ['owed', 'waits', 'limit'].includes(v[1]);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'teal', 'purple', 'gray'];
 const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 
@@ -1239,7 +1240,7 @@ export class Engine {
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
-    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+    for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {
       const m = this.store.getMessage(id);
       const chat = m && this.chats.get(m.to);
       if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
@@ -2601,7 +2602,7 @@ export class Engine {
   // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
   // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
   private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
-    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? listOf(saved(this.store, `from:${id}`), isText) : []));
   }
 
   private keepFrom(chat: Chat, folders: string[]): void {
@@ -2759,10 +2760,8 @@ export class Engine {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
-      if (chat.sessionId) {
-        await this.assertRanHere(chat);
-        if (r.startGen !== gen) throw new Error('Stopped before it started.');
-      }
+      if (chat.sessionId) await this.assertRanHere(chat);
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
       let fork = handoff?.fork;
@@ -4475,7 +4474,7 @@ export class Engine {
         at: m.at,
         byLocal: m.byLocal,
         ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
-        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
+        ...(m.status === 'answered' ? { state: 'answered' } : m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
         outside: !!m.readOutside,
       }));
     const rules = this.rulesOf(chat);

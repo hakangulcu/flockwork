@@ -10,6 +10,7 @@ import { usedAccount, type Chat, type ChatNews, type EngineEvent, type Id, type 
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
+import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Mark, type UseRow } from './use.js';
 import { git } from './worktrees.js';
@@ -23,6 +24,7 @@ const FEW = 500; // rows that are read or written at once; of more, each piece t
 const WORK_MS = 8;
 const PRUNE_MS = 86_400_000;
 const LATE = 'useLate '; // the settings with rows of a long past that are not written yet
+const isUseRow = (v: unknown): v is UseRow => isMap(v) && [v.id, v.chatId, v.accountId].every(isText) && isNumber(v.at);
 const CUT = 'useCut'; // the chats that the end of the app cut in a turn whose replies are known
 const MAX_FILES = 500; // of one worktree that are looked at
 
@@ -113,7 +115,7 @@ export class Tally {
     );
     for (const r of db.prepare('SELECT data FROM limit_marks').all() as Row[]) this.use.loadMark(JSON.parse(String(r.data)) as Mark);
     this.load();
-    for (const r of db.prepare(`SELECT key, value FROM settings WHERE key LIKE '${LATE}%'`).all() as Row[]) this.writeLate(String(r.key), JSON.parse(String(r.value)) as UseRow[]);
+    for (const r of db.prepare(`SELECT key FROM settings WHERE key LIKE '${LATE}%'`).all() as Row[]) this.writeLate(String(r.key), listOf(saved(deps.store, String(r.key)), isUseRow));
     const kept = (db.prepare('SELECT task_id, data FROM task_progress').all() as Row[]).map((r) => [String(r.task_id), JSON.parse(String(r.data)) as Kept] as const);
     this.progress = new Progress((id) => deps.chat(id), kept.filter(([id]) => deps.tasks.has(id)) as [Id, Kept][], (taskId, chatId, since) => void this.askHead(taskId, chatId, since));
     this.readTo = db.prepare('SELECT read_to FROM agent_files WHERE file = ?');
@@ -151,7 +153,7 @@ export class Tally {
     const told = this.live.get(chat.id);
     this.live.delete(chat.id);
     if (told) this.add(chat, told.accountId, [...told.by.values()].map(rowOfUsed));
-    if (told ? told.whole : limit && this.deps.provider(chat.accountId) !== 'gemini') return;
+    if (told ? told.whole : limit && this.deps.provider(chat.accountId) === 'claude') return;
     const at = this.deps.now();
     this.add(chat, usedAccount(chat), [gap(`turn ${chat.id} ${at}`, at)]);
   }
@@ -159,7 +161,7 @@ export class Tally {
   // A chat whose turn was cut by the end of the app, or of its engine.
   cutByEnd(chats: readonly Chat[]): void {
     const { store } = this.deps;
-    const known = JSON.parse(store.setting(CUT) ?? '[]') as Id[];
+    const known = listOf(saved(store, CUT), isText);
     for (const c of chats) if (!known.includes(c.id)) this.cut(c);
     store.putSetting(CUT, '[]');
   }
