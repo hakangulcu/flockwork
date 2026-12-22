@@ -4,8 +4,11 @@
 //   off, and for messaging, the user can add it with one click instead.
 // - A chat counts as called only when its full session id stands in a command that runs agy or claude, or in what that
 //   command printed, exactly one account has that session, its file was written since the call, and no wall between
-//   accounts (Keep separate) stands between the two chats. The app says "probably", unless the command resumes that session
-//   or is a run of one prompt that prints it as its own.
+//   accounts (Keep separate) stands between the two chats.
+// - Unless the command resumes that session or is a run of one prompt that prints it as its own, the app says "probably", and
+//   only when the session began while the command ran. A command can print the ids of chats that were there before, as a list
+//   of processes does: that starts nothing. Of several commands that name it the first that fits counts, and those after it
+//   are runs of it too: a script goes on with the chat that it started.
 // - agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing here.
 // - One more case: a run that a chat of the app started, and that was over before the engine looked again after a kill.
 //   Only its session file is left. It counts as called when it is the only session that began since the command that was
@@ -26,6 +29,8 @@ const CHECK_MS = 2_000;
 const LOOK_MS = 30 * 60_000; // a call that started longer ago is history
 const LOOKED = 'cut-commands-looked'; // setting: up to when the commands that a kill cut were looked for
 const HEAD_BYTES = 64 * 1024;
+const BEGAN_SLACK_MS = 1_000; // a session file can give its times to the second
+const BEHIND_MS = 15_000; // a CLI that a command left running begins this soon after it
 const PROMPT_SAYS = 10; // so many letters of a prompt say which command it stood in
 
 export interface CalledDeps {
@@ -41,6 +46,7 @@ export interface CalledDeps {
   started: StartedChats;
   // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
   show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false>;
+  found(): Chat[]; // that came from outside, on the map or not
   log(line: string): void;
 }
 
@@ -56,12 +62,46 @@ async function begun(file: string | null | undefined): Promise<number> {
   }
 }
 
+// The parts of a command, and those that only look at something: a CLI or a session that they are asked for does not run. One
+// that runs inside such a part does.
+const PART = /(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^|;&\n"'\\])+/g;
+const LOOKS = /^[\s({!]*(?:(?:do|then|else|if|while|until|time|env|nohup|sudo|command|\w+=\S*)\s+)*(?:\S*\/)?(?:ps|pgrep|pkill|kill|lsof|[ef]?grep|rg|find|ls|cat|head|tail|less|wc|stat|file|which|type|echo|printf|sed|awk|jq|sort|cut|diff)(?=\s|$)/;
+const INSIDE = /\$\(|[<>]\(|`|\s-exec(?:dir)?\s/;
+function running(command: string, deep = 0): string {
+  return (command.match(PART) ?? [])
+    .map((part) => {
+      if (deep > 20 || !LOOKS.test(part)) return part;
+      const inside = INSIDE.exec(part);
+      return inside ? running(part.slice(inside.index + inside[0].length), deep + 1) : '';
+    })
+    .filter(Boolean)
+    .join(' ; ');
+}
+// A command that names a session. doubt: it does not say that it runs it.
+interface Named {
+  call: Call & { command?: string };
+  doubt: boolean;
+}
+
+interface Pending {
+  chat: Chat;
+  sessionId: string;
+  calls: Named[];
+  offered?: number; // when the chat named the session itself: its file need not be written since
+}
+
+const LEFT_BEHIND = /(?:^|[^&>|])&(?![&>\d])/; // `&` behind a command, not `&&`, `2>&1` or `&>`
+
+// Can this call have started a session that began then?
+const canHaveStarted = (began: number, call: Named['call']): boolean =>
+  began >= call.at - BEGAN_SLACK_MS && (call.to === null || began <= call.to + (LEFT_BEHIND.test(call.command ?? '') ? BEHIND_MS : BEGAN_SLACK_MS));
+
 const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
 export class CalledChats {
   private readonly calls = new Map<string, Call & { command: string }>(); // chat and call id -> a command that runs a CLI
-  // Not written since the call yet. sure: the chat named its session itself, so its file need not be written since.
-  private readonly pending = new Map<string, { chat: Chat; sessionId: string; at: number; sure?: boolean; call?: Call; doubt?: boolean }>();
+  private readonly pending = new Map<string, Pending>(); // chat and session -> what names the session, not looked at yet or not written since
+  private readonly passed = new Map<string, Named[]>(); // those that did not start it: an earlier command may be read after them
   private timer: NodeJS.Timeout | null = null;
   private checking = false;
 
@@ -87,20 +127,22 @@ export class CalledChats {
       if (item.type === 'tool_call') {
         const input = item.input as Record<string, unknown> | null;
         const command = input?.command ?? input?.CommandLine;
-        if (typeof command !== 'string' || !RUNS_CLI.test(command) || now - Date.parse(at) > LOOK_MS) continue;
+        const runs = typeof command === 'string' ? running(command) : '';
+        if (typeof command !== 'string' || !RUNS_CLI.test(runs) || now - Date.parse(at) > LOOK_MS) continue;
         const call = { command, callId: item.callId, at: Date.parse(at), to: null };
         this.calls.set(`${chat.id} ${item.callId}`, call);
-        this.found(chat, command, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(command));
+        this.found(chat, runs, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(runs));
       } else if (item.type === 'tool_result') {
         const call = this.calls.get(`${chat.id} ${item.callId}`);
         const behind = runsBehind(item.text);
         if (call && behind) call.behind = true;
         else if (call) call.to = Date.parse(at);
         this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
-        if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(call.command) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
+        if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(running(call.command)) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }
     for (const [key, call] of this.calls) if (now - call.at > LOOK_MS) this.calls.delete(key);
+    for (const [key, calls] of this.passed) if (calls.every((c) => now - c.call.at > LOOK_MS)) this.passed.delete(key);
   }
 
   // After the first look of an engine that follows one that was killed. Most often no such command was cut, and it costs
@@ -142,7 +184,8 @@ export class CalledChats {
   // A chat outside the app that this one wrote to or heard from with Claude Code's own messaging: its session is sure.
   offer(chat: Chat, sessionId: string): void {
     if (this.known(chat, sessionId)) return;
-    this.pending.set(`${chat.id} ${sessionId}`, { chat, sessionId, at: this.deps.now(), sure: true });
+    const key = `${chat.id} ${sessionId}`;
+    this.pending.set(key, { chat, sessionId, calls: this.pending.get(key)?.calls ?? [], offered: this.deps.now() });
   }
 
   // A chat came into the app: nobody offers it any more, and what it calls itself is seen from now on.
@@ -185,11 +228,28 @@ export class CalledChats {
       const sessionId = id.toLowerCase();
       const doubt = doubted(id);
       const inApp = this.deps.chats().find((c) => c.sessionId === sessionId);
-      if (inApp && !doubt) this.deps.started.called(chat, inApp, call, false);
+      if (inApp && (!doubt || (inApp.found && inApp.parentId === chat.id))) this.deps.started.called(chat, inApp, call, doubt);
       if (this.known(chat, sessionId)) continue;
       const key = `${chat.id} ${sessionId}`;
-      this.pending.set(key, { chat, sessionId, at: call.at, call, doubt: doubt && this.pending.get(key)?.doubt !== false });
+      const p = this.pending.get(key) ?? { chat, sessionId, calls: this.passed.get(key) ?? [] };
+      this.passed.delete(key);
+      const named = p.calls.find((c) => c.call.callId === call.callId);
+      if (named) named.doubt &&= doubt;
+      else p.calls.push({ call, doubt });
+      this.pending.set(key, p);
     }
+  }
+
+  // These commands did not run it. While another one still may, all of them stay.
+  private unfit(key: string, p: Pending, which: (c: Named) => boolean): void {
+    if (p.offered !== undefined || !p.calls.every(which)) return;
+    this.pending.delete(key);
+    this.passed.set(key, p.calls);
+  }
+
+  // Did this chat start it before? Then a command that names it again goes on with it.
+  private isUnder(chat: Chat, sessionId: string): boolean {
+    return this.deps.found().some((c) => c.sessionId === sessionId && c.parentId === chat.id);
   }
 
   private known(chat: Chat, sessionId: string): boolean {
@@ -205,34 +265,51 @@ export class CalledChats {
     this.checking = true;
     try {
       for (const [key, p] of [...this.pending]) {
-        if (this.deps.now() - p.at > LOOK_MS || this.known(p.chat, p.sessionId) || p.chat.removedAt) {
+        const recent = (at: number) => this.deps.now() - at <= LOOK_MS;
+        const { chat, sessionId } = p;
+        p.calls = p.calls.filter((c) => recent(c.call.at));
+        const offered = p.offered !== undefined && recent(p.offered);
+        if ((!p.calls.length && !offered) || this.known(chat, sessionId) || chat.removedAt) {
           this.pending.delete(key);
+          // Shown under it meanwhile: these are runs of it too.
+          const here = this.deps.chats().find((c) => c.found && c.sessionId === sessionId && c.parentId === chat.id);
+          if (here) for (const { call, doubt } of p.calls) this.deps.started.called(chat, here, call, doubt);
           continue;
         }
-        const owners: Account[] = [];
+        const owners: { account: Account; file: string; wroteAt: number }[] = [];
         for (const account of this.deps.accounts()) {
-          const file = this.deps.adapterOf(account)?.sessionFile?.(account, p.sessionId, p.chat.cwd);
+          const file = this.deps.adapterOf(account)?.sessionFile?.(account, sessionId, chat.cwd);
           const st = file ? await fs.promises.stat(file).catch(() => null) : null;
-          if (st && (p.sure || st.mtimeMs >= p.at)) owners.push(account);
+          if (st && (offered || p.calls.some((c) => st.mtimeMs >= c.call.at))) owners.push({ account, file: file!, wroteAt: st.mtimeMs });
         }
-        if (owners.length !== 1) {
-          if (p.doubt && p.call?.to) this.pending.delete(key); // the command is over and has not run it, e.g. it only listed sessions
+        const [owner] = owners;
+        if (!owner || owners.length > 1) {
+          this.unfit(key, p, (c) => c.doubt && !!c.call.to); // the command is over and has not run it, e.g. it only listed sessions
+          continue;
+        }
+        // Of all commands that name it, the first that can have run it. Those after it may have gone on with it.
+        const began = p.calls.some((c) => c.doubt) ? await begun(owner.file) : NaN;
+        const ran = (c: Named) => (c.doubt ? this.isUnder(chat, sessionId) || canHaveStarted(began, c.call) : owner.wroteAt >= c.call.at);
+        const calls = p.calls.toSorted((a, b) => a.call.at - b.call.at);
+        const first = calls.find(ran);
+        if (!first && !offered) {
+          if (!Number.isNaN(began)) this.unfit(key, p, (c) => c.doubt); // else its file does not say so yet
           continue;
         }
         this.pending.delete(key);
-        const [owner] = owners;
-        if (!this.deps.canTalk(p.chat, owner!.id)) continue;
-        const e = (await this.deps.listExisting(owner!.id)).find((x) => x.sessionId === p.sessionId);
+        if (!this.deps.canTalk(chat, owner.account.id)) continue;
+        const e = (await this.deps.listExisting(owner.account.id)).find((x) => x.sessionId === sessionId);
         // removedChat, removedProject: the user took it out of the app.
-        if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(p.chat, p.sessionId)) continue;
-        if (p.call) {
-          const shown = await this.deps.show(p.chat, owner!, p.sessionId, e, !!p.doubt);
-          if (shown) this.deps.started.called(p.chat, shown, p.call, !!p.doubt);
+        if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(chat, sessionId)) continue;
+        if (first) {
+          const runs = calls.slice(calls.indexOf(first)).filter((c) => c.doubt || ran(c));
+          const shown = await this.deps.show(chat, owner.account, sessionId, e, runs.every((c) => c.doubt));
+          if (shown) for (const { call, doubt } of runs) this.deps.started.called(chat, shown, call, doubt);
           if (shown !== false) continue;
         }
         if (!e) continue;
-        p.chat.called = [...(p.chat.called ?? []), { accountId: owner!.id, sessionId: p.sessionId, title: e.name ?? e.title }];
-        this.deps.saveChat(p.chat);
+        chat.called = [...(chat.called ?? []), { accountId: owner.account.id, sessionId, title: e.name ?? e.title }];
+        this.deps.saveChat(chat);
       }
     } catch (err) {
       this.deps.log(`looking for called chats failed: ${appError(err)}`);

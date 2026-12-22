@@ -1,4 +1,5 @@
-// Allow and Deny wherever the new look shows a whole request: Home, a card of the map, the foot of a chat. React draws them for
+// Allow and Deny wherever a request shows: Home and a card of the map, which show the first lines of a long one, the foot of a
+// chat at the side, where all of it stands, and the earlier look. React draws them for
 // real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -7,8 +8,7 @@ import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
 
-// Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it the page that
-// scrolls it cuts off above.
+// Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it something hides above.
 const page = { full: 0, cut: 0 };
 class El {
   nodeType = 1;
@@ -50,7 +50,7 @@ class El {
   all(): El[] { return [this, ...this.childNodes.flatMap((x) => x.all())]; }
   get props() { return (this as unknown as Record<string, Record<string, (e?: object) => void>>)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!]!; }
   checkVisibility() { return true; }
-  getBoundingClientRect() { return { left: 0, top: this === body ? page.cut : 0, right: 80, bottom: 800, height: 800 }; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 80, bottom: 800, height: 800 }; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   setAttribute() {}
@@ -58,22 +58,25 @@ class El {
   addEventListener() {}
   removeEventListener() {}
   scrollIntoView() {}
-  contains() { return false; }
+  contains(x: El) { return this.all().includes(x); }
+  closest() { return this; }
   focus() {}
 }
 
 let root: { render(x: ReactNode): void; unmount(): void };
 let body: El;
+const heard: Record<string, ((e: object) => void)[]> = {}; // what listens on the whole page
 beforeAll(async () => {
-  const doc: Record<string, unknown> = { nodeType: 9, addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
+  const doc: Record<string, unknown> = { nodeType: 9, addEventListener: (type: string, f: (e: object) => void) => void (heard[type] ??= []).push(f), removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
   doc.createElement = (name: string) => new El(name.toUpperCase(), doc);
   doc.createElementNS = (_: string, name: string) => new El(name, doc);
   doc.createTextNode = (text: string) => Object.assign(new El('#text', doc), { nodeType: 3, nodeValue: text });
   body = new El('DIV', doc);
-  Object.assign(doc, { body: new El('BODY', doc), activeElement: null, documentElement: new El('HTML', doc), defaultView: globalThis });
+  // At each place of the page lies the text of the request, or what hides it.
+  Object.assign(doc, { elementFromPoint: (_: number, y: number) => (y < page.cut ? body : readBox()?.firstChild), querySelectorAll: () => [], body: new El('BODY', doc), activeElement: null, documentElement: new El('HTML', doc), defaultView: globalThis });
   const store = { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null };
   const none = class { observe() {} unobserve() {} disconnect() {} };
-  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, getComputedStyle: (x: El) => ({ overflowY: x === body ? 'auto' : 'visible' }), ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
   for (const [k, v] of Object.entries(globals)) vi.stubGlobal(k, v);
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: Date.parse('2026-12-22T14:00:00Z') });
 });
@@ -90,28 +93,31 @@ afterAll(() => {
 });
 
 // The chat "Receipts" asks for one thing.
+const aboutOf = (facts: string[]) => ({ place: 'Shop', folder: '/shop', branch: null, why: null, order: null, waits: [], facts, tellsAll: true });
 const modelOf = (requestId: string, command: string, facts: string[] = []) => {
   const now = Date.now();
   const day = stateDay('long', now);
-  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: { place: 'Shop', branch: null, facts, tellsAll: true } } as TranscriptItem;
+  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: aboutOf(facts) } as TranscriptItem;
   day.transcripts.u = [...day.transcripts.u!.filter((e) => e.item.type !== 'permission_request'), { chatId: 'u', seq: 99, at: new Date(now).toISOString(), item }];
   return new Model(day.app, day.transcripts, new Set(), now);
 };
 type Draw = (requestId: string, command: string, sent: (requestId: string, allow: boolean) => Promise<boolean>, facts?: string[]) => Promise<ReactNode>;
 const places: Record<string, Draw> = {
-  Home: async (id, command, sent) => {
+  Home: async (id, command, sent, facts) => {
     const { HomeNew } = await import('../home-new/HomeNew');
     const on = (a: { do: string; requestId?: string }) => (a.do === 'allow' || a.do === 'deny' ? sent(a.requestId!, a.do === 'allow') : undefined);
     const none = () => {};
-    return createElement(HomeNew, { model: modelOf(id, command), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
+    return createElement(HomeNew, { model: modelOf(id, command, facts), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
   },
   'a card of the map': async (id, command, sent, facts) => {
     const { overChat } = await import('../map/next/over/Over');
-    return overChat({ model: modelOf(id, command, facts), onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
+    return overChat({ model: modelOf(id, command, facts), onOpenChat() {}, onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
   },
-  'the foot of a chat': async (id, command, sent) => {
-    const { PermissionCard } = await import('./chat');
-    return createElement(PermissionCard, { whole: true, requestId: id, tool: 'Bash', input: { command }, onAnswer: (allow: boolean) => void sent(id, allow) });
+  'the foot of a chat': async (id, command, sent, facts) => {
+    const { Asks } = await import('./ChatFoot');
+    const model = modelOf(id, command, facts);
+    const run = (x: { requestId: string; allow: boolean }) => sent(x.requestId, x.allow);
+    return createElement(Asks, { whole: true, model, c: model.chat('u')!, run, onAnswered() {} } as never);
   },
 };
 
@@ -125,13 +131,25 @@ const ask = async (place: string, id: string, command: string, facts?: string[])
 };
 const button = (name: string) => body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent === name)!;
 const click = (x: El, detail = 1) => act(async () => void (x.props.disabled || x.props.onClick!({ detail, preventDefault() {}, stopPropagation() {} })));
-const press = async (name: string, detail = 1) => {
+// at: where the pointer is; else it goes to another place for each press.
+let far = 1000;
+const press = async (name: string, detail = 1, at = (far += 20)) => {
+  for (const f of heard.pointerdown ?? []) f({ clientX: at, clientY: 0, target: button(name) });
   if (!button(name).props.disabled) button(name).props.onPointerDown!();
   await click(button(name), detail);
 };
+// Enter goes down and up; the click comes only when the button let it.
+const enter = async (name: string) => {
+  const e = { key: 'Enter', repeat: false, target: button(name), preventDefault: vi.fn(), stopPropagation() {} };
+  Object.assign(document, { activeElement: e.target });
+  for (const f of heard.keydown ?? []) f(e);
+  button(name).props.onKeyDown!(e);
+  if (!e.preventDefault.mock.calls.length) await click(button(name), 0);
+};
 const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
+const readBox = () => body.all().filter((x) => ['All that it asks for', 'The first lines of what it asks for'].includes(x.props?.['aria-label'] as never)).at(-1);
 const toEnd = async () => {
-  const box = body.all().find((x) => x.props?.['aria-label'] === ('All that it asks for' as never))!;
+  const box = readBox()!;
   box.scrollTop = page.full - box.clientHeight;
   await act(async () => box.props.onScroll!());
   await later();
@@ -142,11 +160,15 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   await ask(place, 'r0', 'ls');
   await later();
   await press('Allow'); // its first lines are cut off
-  Object.assign(page, { full: 2000, cut: 0 });
-  await ask(place, 'r1', 'a long command');
+  const long = place === 'the foot of a chat'; // the two others never allow a long one: the test below
+  Object.assign(page, { full: long ? 2000 : 100, cut: 0 });
+  await ask(place, 'r1', 'npm run build');
+  await press('Allow'); // it was not there long enough
   await later();
-  await press('Allow'); // its end was not in sight
-  await toEnd();
+  if (long) {
+    await press('Allow'); // its end was not in sight
+    await toEnd();
+  }
   await press('Allow', 2);
   const held = { key: 'Enter', repeat: true, preventDefault: vi.fn(), stopPropagation() {} };
   button('Allow').props.onKeyDown!(held);
@@ -168,15 +190,138 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   expect(sent).toEqual([['r2', false], ['r2', true]]);
 });
 
-it('a card of the map: what the app learns of a request after it was read shuts Allow again', async () => {
-  page.full = 2000;
-  await ask('a card of the map', 'r1', 'a long command');
+it.each(['Home', 'a card of the map'])('%s: a command that is cut has no Allow, also when its box is scrolled or the app learns more of it', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  const never = async () => {
+    await later();
+    expect([button('Allow'), button('Read all of it').props.disabled]).toEqual([undefined, undefined]);
+  };
+  await ask(place, 'r1', 'a long command');
+  await never();
   await toEnd();
-  await ask('a card of the map', 'r1', 'a long command', ['Deletes dist']);
+  await never();
+  await ask(place, 'r1', 'a long command', ['Deletes dist']);
+  await never();
+  await toEnd();
+  await never();
+  // Also when only a part of its last line is cut: nothing scrolls there.
+  page.full = 806;
+  await ask(place, 'r1', 'a long command');
+  await never();
+  // One that was short, and read, is cut once more is known of it.
+  page.full = 100;
+  await ask(place, 'r2', 'npm run build');
   await later();
+  button('Allow').props.onPointerDown!();
+  page.full = 2000;
+  await ask(place, 'r2', 'npm run build', ['Deletes dist']);
+  await never();
+  expect(sent).toEqual([]);
+  await press('Do not allow');
+  expect(sent).toEqual([['r2', false]]);
+});
+
+it.each(Object.keys(places))('%s: what the app learns of a request after it was read shuts Allow again', async (place) => {
+  const long = place === 'the foot of a chat';
+  Object.assign(page, { full: long ? 2000 : 100, cut: 0 });
+  const read = long ? toEnd : later;
+  await ask(place, 'r1', 'npm run build');
+  await read();
+  button('Allow').props.onPointerDown!();
+  await ask(place, 'r1', 'npm run build', ['Deletes dist']);
+  await click(button('Allow')); // it began before he could read of it
+  if (long) await later();
   await press('Allow');
   expect(sent).toEqual([]);
-  await toEnd();
+  await read();
   await press('Allow');
   expect(sent).toEqual([['r1', true]]);
+});
+
+const after = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+it.each(['Home', 'a card of the map'])('%s: "Do not allow" takes no press of a pointer that presses on after "Read all of it"', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  await ask(place, 'r1', 'a long command');
+  await after(5000);
+  await press('Read all of it', 1, 20);
+  // The side opens, the card moves, and the other button is under the pointer, longer than any button has to rest.
+  for (let i = 0; i < 30; i++) {
+    await after(120);
+    await press('Do not allow', 1, 23);
+  }
+  expect(sent).toEqual([]);
+  await press('Do not allow', 1, 60); // he went there
+  expect(sent).toEqual([['r1', false]]);
+});
+
+it.each(Object.keys(places))('%s: who presses on at Allow never allows the next request, and it looks shut as long as it is', async (place) => {
+  Object.assign(page, { full: 100, cut: 0 });
+  for (const by of ['the mouse', 'the keyboard']) {
+    sent.length = 0;
+    const go = async () => (by === 'the mouse' ? press('Allow', 1, 20) : enter('Allow'));
+    await ask(place, `${by} 1`, 'npm test');
+    await after(5000);
+    await go();
+    await ask(place, `${by} 2`, 'rm -r build');
+    for (let i = 0; i < 20; i++) {
+      await after(120);
+      await go();
+    }
+    expect(sent).toEqual([[`${by} 1`, true]]);
+    expect(button('Allow').props['aria-disabled']).toBe(true);
+    await after(900); // refused, he waits one beat and no more
+    expect(button('Allow').props['aria-disabled']).toBeUndefined();
+    await go();
+    expect(sent).toHaveLength(2);
+  }
+});
+
+it.each([1000, 1500, 1900])('honest presses on what comes in the same place all count, one every %i ms', async (gap) => {
+  Object.assign(page, { full: 100, cut: 0 });
+  await after(5000);
+  for (const i of [1, 2, 3, 4]) {
+    await ask('the foot of a chat', `r${i}`, `npm test ${i}`);
+    await after(gap);
+    await press(i % 2 ? 'Allow' : 'Deny', 1, 20); // another action under a mouse that rests
+    expect(sent).toHaveLength(i);
+  }
+});
+
+it('a stray press of the mouse is not counted against one without mouse and key', async () => {
+  Object.assign(page, { full: 100, cut: 0 });
+  await ask('the foot of a chat', 'r1', 'npm test');
+  await after(5000);
+  await press('Allow', 1, 20);
+  await ask('the foot of a chat', 'r2', 'npm run lint');
+  await after(750);
+  for (const f of heard.pointerdown ?? []) f({ clientX: 20, clientY: 0, target: button('Allow') });
+  button('Allow').props.onPointerDown!(); // and it is let go beside the button
+  await after(750);
+  await click(button('Allow'), 0);
+  expect(sent).toEqual([['r1', true], ['r2', true]]);
+});
+
+const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {
+  'the earlier Home': async (answer) => {
+    const { Home } = await import('./Home');
+    return createElement(Home, { model: modelOf('r1', 'a long command', ['Deletes dist']), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => a.do === 'allow' && answer(true), onMerges() {} });
+  },
+  'the earlier map': async (answer) => {
+    const { Asks } = await import('../map/Asks');
+    return createElement('div', null, createElement(Asks, { id: 'u', cwd: '/shop', p: { requestId: 'r1', tool: 'Bash', input: { command: 'a long command' }, about: aboutOf(['Deletes dist']) }, of: 1, onMore() {}, onAnswer: answer }));
+  },
+};
+it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits until its end was in sight', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  const answer = vi.fn();
+  const drawn = await earlier[place]!(answer);
+  await act(async () => root.render(drawn));
+  await click(button('See what'));
+  expect(readBox()!.textContent).toBe('ShopDeletes dista long command');
+  await later();
+  await press('Allow');
+  expect(answer).not.toHaveBeenCalled();
+  await toEnd();
+  await press('Allow');
+  expect(answer).toHaveBeenCalledWith(true);
 });

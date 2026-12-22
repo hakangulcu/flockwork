@@ -22,7 +22,7 @@ const TYPE = "json_extract(item, '$.type')";
 const CALL = "json_extract(item, '$.callId')";
 // As the indexes in store.ts have them, or SQLite does not use them.
 const TURNS = `${TYPE} IN ('user_text', 'turn_end')`;
-const REQUESTS = `${TYPE} IN ('permission_request', 'permission_closed', 'question', 'question_answered')`;
+const REQUESTS = `${TYPE} IN ('permission_request', 'permission_about', 'permission_closed', 'question', 'question_answered')`;
 
 // Rows are made from the lines before these with those before them; from these on, never.
 const BEGINS = new Set<TranscriptItem['type']>(['user_text', 'assistant_text', 'turn_end', 'error', 'note']);
@@ -161,7 +161,8 @@ class History {
     if (turn < first) for await (const e of this.over(REQUESTS, [], first, turn + 1)) out.push(e);
     for (const e of [...events, ...out]) if (e.item.type === 'permission_request' || e.item.type === 'question') own.delete(e.item.requestId);
     if (!own.size) return out;
-    for await (const e of this.over(`${TYPE} IN ('permission_request', 'question')`, [], Math.min(first, turn + 1))) {
+    for await (const e of this.over(`${TYPE} IN ('permission_request', 'permission_about', 'question')`, [], Math.min(first, turn + 1))) {
+      if (e.item.type === 'permission_about' && own.has(e.item.requestId)) out.push(e);
       if ((e.item.type !== 'permission_request' && e.item.type !== 'question') || !own.delete(e.item.requestId)) continue;
       out.push(e);
       if (!own.size) break;

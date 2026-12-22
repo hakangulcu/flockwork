@@ -274,6 +274,8 @@ describe('without a remote', () => {
     git(repo, 'remote', 'add', 'origin', origin); // with a push, that copy helps nobody
     git(repo, 'fetch', '-q');
     expect((await mergeState(t)).step).toBe('blocked');
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/main'); // nor does it help when the base is gone there
+    expect((await mergeState(t)).blocker).toMatchObject({ items: [`lib: ${made.slice(0, 7)}`] });
     git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
     expect((await mergeState(t)).step).toBe('ready');
   });
@@ -499,11 +501,19 @@ describe('with a remote', () => {
     expect(at('task/x', origin)).toBe(at('HEAD', other));
   });
 
-  it('says what to do when the base is gone on the remote, as after its merge', async () => {
+  it('pushes a task whose base is gone on the remote, as after its merge, and blocks on nothing that needs the base', async () => {
     await start('x', true);
     commit(t.worktreePath, 'a.txt');
     git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
-    expect((await mergeState(t)).blocker).toMatchObject({ text: 'there is no branch origin/main', fix: expect.stringContaining('`git push origin task/x`') });
+    const head = at('task/x');
+    expect(await mergeState(t)).toMatchObject({ way: 'push', step: 'ready', at: { head, base: '' }, behind: false, conflicts: [], blocker: null });
+    await push();
+    expect(at('task/x', origin)).toBe(head);
+    expect((await mergeState(t)).step).toBe('pushed');
+    git(repo, 'remote', 'set-url', '--push', 'origin', 'https://github.com/o/r.git');
+    expect((await mergeState(t)).link).toBe('https://github.com/o/r/compare/task/x?expand=1'); // with the repository's own base
+    write(t.worktreePath, 'open.txt', 'x\n');
+    expect((await mergeState(t)).blocker).toMatchObject({ items: ['open.txt'], ask: 'commit' });
   });
 
   it('gives the reason of a refused, slow or cancelled push, without the login in the address', async () => {

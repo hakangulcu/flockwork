@@ -137,7 +137,7 @@ function Parts() {
           ))}
         </div>
         <div className="parts-wrap">
-          <Chip is="crashed">Stuck</Chip>
+          <Chip is="crashed">Failed</Chip>
           <Chip is="waiting">Asks you</Chip>
           <Chip is="working">Working</Chip>
           <Chip is="done">Done</Chip>

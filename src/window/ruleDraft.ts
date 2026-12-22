@@ -21,6 +21,7 @@ const blank = (scope: RuleScope): RuleSet => ({
   defaults: { accountId: null, model: null, effort: null },
   mayPublish: null,
   localFirst: null,
+  askOutside: null,
   maxChatAgeMinutes: null,
   handover: null,
   text: '',

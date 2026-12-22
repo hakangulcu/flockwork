@@ -1,6 +1,6 @@
 // The order of the projects in the top bar, as the user dragged them: ⌘3–9, the palette and All projects have the same one.
 import { useCallback, useState } from 'react';
-import type { Id, Project } from '../../shared/protocol';
+import type { Chat, Id, IsoTime, Project } from '../../shared/protocol';
 import { read, write } from './sizes';
 
 const KEY = 'tabs:order';
@@ -41,3 +41,13 @@ export const lastProject = (): Id | null => {
   return typeof was === 'string' ? was : null;
 };
 export const keepLastProject = (id: Id): void => write(LAST, id);
+
+// Where a new chat or task goes: the project that shows. On Home and All projects the one in which the user wrote last, here or
+// outside the app, else the one that they opened last or the only one. '': nothing says, so the dialog asks.
+export function projectForNew(projects: readonly Pick<Project, 'id'>[], chats: readonly Pick<Chat, 'projectId' | 'words'>[], shown: Id, last: Id | null): Id {
+  const own = (id: Id | null | undefined) => projects.find((p) => p.id === id)?.id;
+  if (own(shown)) return shown;
+  let wrote: { at: IsoTime; in: Id } | null = null;
+  for (const { projectId, words } of chats) if (words?.userAt && words.userAt > (wrote?.at ?? '') && own(projectId)) wrote = { at: words.userAt, in: projectId };
+  return wrote?.in ?? own(last) ?? (projects.length === 1 ? projects[0]!.id : '');
+}

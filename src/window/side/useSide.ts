@@ -1,9 +1,10 @@
 // What is open at the right, in the App: the way there and back, its width, and what had the keys before. Each page keeps its own
-// (Home, All projects, each project's map), also over a reload.
+// (Home, All projects, each project's map), also over a restart.
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
-import { useSession } from '../state/session';
+import { always, useSession } from '../state/session';
 import { clampSize, usePanelSize, type Limits } from '../state/sizes';
+import { openedByHim } from '../state/opened';
 import { back, begin, further, shownOf, still, type Path } from './path';
 import { isThere, type Thing } from './thing';
 
@@ -18,18 +19,27 @@ export const sideRoom = (window: number): Limits => {
 const NONE: Path = [];
 const NOWHERE: Record<string, Path> = {};
 
+function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
+  const chats = new Map(app.chats.filter((c) => !hidden?.has(c.id)).map((c) => [c.id, c]));
+  const named = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
+  return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
+}
+
 export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, window: number) {
-  const [paths, setPaths] = useSession('side:paths', NOWHERE);
+  const [paths, setPaths] = useSession('side:paths', NOWHERE, always);
   const [size, onWidth] = usePanelSize('side');
-  const [whole, setWhole] = useSession('side:whole', false);
+  const [whole, setWhole] = useSession('side:whole', false, always);
   const kept = paths[page] ?? NONE;
-  const path = useMemo(() => {
-    if (!app) return kept;
-    const chats = new Map(app.chats.filter((c) => !hidden.has(c.id)).map((c) => [c.id, c]));
-    const gone = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
-    return still(kept, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => gone.get(id!), task: (id) => app.tasks.find((x) => x.id === id) }, t));
-  }, [app, hidden, kept]);
+  const path = useMemo(() => (app ? stillIn(app, kept, hidden) : kept), [app, hidden, kept]);
   const shown = shownOf(path);
+  // Without what the engine no longer has. What is only hidden can come back with Undo, and chats in terminals are found late.
+  const there = useMemo(() => (app && !app.readsOpenChats ? stillIn(app, kept) : kept), [app, kept]);
+  const gone = shownOf(there) !== shownOf(kept);
+  useEffect(() => {
+    if (there === kept) return;
+    setPaths((all) => ({ ...all, [page]: there }));
+    if (!there.length) setWhole(false);
+  }, [there, kept, page, setPaths, setWhole]);
   const now = useRef({ path, page });
   now.current = { path, page };
   const keys = useRef<Element | null>(null); // what he pressed on the page
@@ -55,17 +65,32 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // From the page. after: what shows again once it is shut, as a list of what was found.
   const open = useCallback(
     (t: Thing, after?: () => void) => {
+      if (t.kind === 'chat') openedByHim(t.id);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
     },
     [go],
   );
-  const onGo = useCallback((t: Thing) => go(further(now.current.path, t)), [go]);
+  const onGo = useCallback(
+    (t: Thing) => {
+      if (t.kind === 'chat') openedByHim(t.id);
+      go(further(now.current.path, t));
+    },
+    [go],
+  );
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
       go([t], to);
+      setWhole(false);
+    },
+    [go, setWhole],
+  );
+  // Nothing is open on that page.
+  const clear = useCallback(
+    (on: string) => {
+      go(NONE, on);
       setWhole(false);
     },
     [go, setWhole],
@@ -80,5 +105,5 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const room = sideRoom(window);
   const width = clampSize(size, SIDE, room);
   const all = whole && !!shown;
-  return { shown, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, onGo, onBack, onShut, onWhole: setWhole, onWidth };
+  return { shown, gone, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, clear, onGo, onBack, onShut, onWhole: setWhole, onWidth };
 }

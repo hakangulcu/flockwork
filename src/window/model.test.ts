@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RequestAbout, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { accountText } from './accountWords';
 import { boxOf } from './allProjects';
@@ -39,6 +39,14 @@ describe('open permission requests', () => {
     expect(open(both)).toEqual(['perm-1', 'perm-2']);
     expect(open(answer(both, 'perm-1'))).toEqual(['perm-2']);
     expect(open(add(both, { type: 'permission_closed', requestId: 'perm-1' }))).toEqual(['perm-2']); // answered on its own screen
+  });
+
+  it('carries what stands beside a request, and what git says of it later', () => {
+    const about = (facts: string[]): RequestAbout => ({ place: 'Shop', folder: '/shop', branch: null, why: null, order: null, waits: [], facts, tellsAll: true });
+    const facts = (s: ClientState) => info(s).open.at(-1)!.about!.facts;
+    const s = add(start(), { ...ask('perm-9'), about: about(['Pushes to a remote']) } as TranscriptItem);
+    expect(facts(s)).toEqual(['Pushes to a remote']);
+    expect(facts(add(s, { type: 'permission_about', requestId: 'perm-9', about: about(['Pushes to origin']) }))).toEqual(['Pushes to origin']);
   });
 
   it('keeps a request when the user writes to the chat that waits for it', () => {
@@ -112,7 +120,7 @@ describe('what a working chat does', () => {
     expect(working({ step: { text: 'Running node --test', since: at } }, call)).toBe('Running node --test');
     expect(working({ step: { text: 'Running node --test', since: min(3) } }, call)).toBe('Running node --test · 3 min');
     expect(working({ step: { text: 'Running node --test test/engine/messaging.test.ts', since: min(3) } }, call)).toBe('Running node --test test/engine… · 3 min');
-    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('No sign for 6 min: Running node --test');
+    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('Silent for 6 min: Running node --test');
   });
 
   it('thinks after a tool result, and no longer uses that tool', () => {

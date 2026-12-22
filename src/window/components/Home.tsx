@@ -9,13 +9,14 @@ import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { IN_CLAUDE_APP, Model, STILL_READING, clock, shortPath } from '../model';
+import { aboutOf } from '../requestAbout';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Empty, Sign, Word } from './parts';
 import { TrailButton } from './TrailButton';
 import { useCut } from './useCut';
-import { ToolInput } from './writePreview';
+import { AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
 import './home.css';
 
 export type HomeAct =
@@ -280,6 +281,8 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
   // Allow only for what can be read: all of it stands on this line, or the user opened it.
   const [text, cut] = useCut<HTMLElement>(c.text);
   const answers = p && ((p.short && !cut) || wide);
+  const asked = p && { tool: p.tool, input: p.input, about: p.about && aboutOf(p.about) };
+  const reading = useRead(wide ? asked : null);
   const key = p && `${c.id}:${p.requestId}`;
   const does = (what: string, label: string, title: string | undefined, a: HomeAct) => (
     <span className="hm-act">
@@ -292,7 +295,11 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
     <Actions>
       {answers && (
         <>
-          <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          {wide ? (
+            <AllowRead reading={reading} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          ) : (
+            <AllowButton requestKey={`${key} ${askedText(asked!)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          )}
           <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
             Deny
           </RequestButton>
@@ -348,7 +355,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
           {c.ask ? (
             <QuestionCard id={`${c.id}:${c.ask.requestId}`} questions={c.ask.questions} raw={c.ask.raw} onAnswer={(a) => act({ do: 'answer', chatId: c.id, requestId: c.ask!.requestId, answers: a })} />
           ) : (
-            p && <ToolInput tool={p.tool} input={p.input} all />
+            asked && <WholeRequest className="hm-read" reading={reading} {...asked} />
           )}
           {buttons}
         </div>

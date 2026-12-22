@@ -14,12 +14,13 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
 import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
+import { GIT_FILE, readPlain } from '../plain-file.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
 import { claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK } from './claude-common.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
@@ -124,7 +125,7 @@ function resolveMainRepoRoot(cwd: string, repoPath?: string): string | null {
   const dotGit = path.join(resolvedCwd, '.git');
   try {
     if (!statSync(dotGit).isFile()) return null;
-    const text = readFileSync(dotGit, 'utf8');
+    const text = readPlain(dotGit, GIT_FILE);
     const m = /^gitdir:\s*(.+)$/m.exec(text);
     if (!m) return null;
     const gitdir = path.resolve(resolvedCwd, m[1]!.trim());
@@ -216,7 +217,7 @@ export function buildLocalSettings(
     seenFiles.add(file);
     let raw: string;
     try {
-      raw = readFileSync(file, 'utf8');
+      raw = readPlain(file);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw new Error(`Cannot read ${file} (${(err as Error).message}). Refusing to start local chat without ${label}.`);
@@ -270,6 +271,8 @@ export function buildLocalSettings(
   }
 
   addRules(deny, AI_CLI_DENY, [resolvedCwd]);
+  // Claude Code's own messaging to other chats: a local model gives no work. Ollama accounts have no such tool (OLLAMA_TOOLS).
+  if (local.kind !== 'ollama') addRules(deny, ['SendMessage'], [resolvedCwd]);
 
   // Subagents are disabled on Ollama accounts via --tools, so the reader SubagentStart hook is only needed on servers.
   if (readOnly && local.kind !== 'ollama') {
@@ -295,7 +298,7 @@ export function readRepoClaudeMd(cwd: string, maxWords = MAX_REPO_CLAUDE_MD_WORD
     const full = path.join(cwd, relPath);
     let raw: string;
     try {
-      raw = readFileSync(full, 'utf8');
+      raw = readPlain(full);
     } catch {
       continue;
     }

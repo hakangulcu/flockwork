@@ -3,6 +3,7 @@
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
+import { heard } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { Findings, lineOf, wordsOf } from '../../shared/search';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
@@ -47,6 +48,11 @@ export class DemoEngine implements Connection {
     this.data =
       typeof crowd === 'object' ? crowd : crowd === 'side' || crowd === 'side-long' ? withSideDay(makeDemo(), crowd === 'side-long') : crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
+    // What each chat said last, as the engine keeps it, for the days that do not write it themselves.
+    if (this.state.app) {
+      const chats = this.state.app.chats.map((c) => (c.words ? c : { ...c, words: (this.state.transcripts[c.id] ?? []).reduce<Chat['words']>((w, e) => heard(w, e.item, e.at, e.seq), undefined) }));
+      this.state = { ...this.state, app: { ...this.state.app, chats } };
+    }
     if (empty) {
       const app = this.state.app!;
       this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [] } };
@@ -63,7 +69,8 @@ export class DemoEngine implements Connection {
       listener({ type: 'snapshot', state: this.state.app! });
       for (const list of Object.values(this.state.transcripts)) for (const event of list) listener({ type: 'transcript', event });
     });
-    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => this.play(), this.stepMs);
+    const { stream } = this.data;
+    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => (stream ? this.emit(stream.next(this.app, this.step++)) : this.play()), stream?.everyMs ?? this.stepMs);
     return () => {
       this.listeners.delete(listener);
       if (!this.listeners.size && this.timer) {
@@ -141,7 +148,10 @@ export class DemoEngine implements Connection {
   private addTranscript(chatId: Id, item: TranscriptItem): void {
     const list = this.state.transcripts[chatId] ?? [];
     const seq = (list[list.length - 1]?.seq ?? 0) + 1;
-    this.emit({ type: 'transcript', event: { chatId, seq, at: new Date().toISOString(), item } });
+    const at = new Date().toISOString();
+    this.emit({ type: 'transcript', event: { chatId, seq, at, item } });
+    const { words } = this.chat(chatId) ?? {};
+    this.updateChat(chatId, { words: heard(words && { ...words }, item, at, seq) });
   }
 
   // A chat's text as it is written: a few words at a time, then the finished text.

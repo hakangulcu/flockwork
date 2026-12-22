@@ -9,11 +9,11 @@ import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
-import { useSession } from '../../state/session';
+import { sendDraft, useDraft } from '../../state/drafts';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
-import { hasMerge, type Merging } from './useMerge';
+import { baseGone, hasMerge, type Merging } from './useMerge';
 import { takerOf, testsOf } from './words';
 
 export interface EndProps {
@@ -154,6 +154,7 @@ function Merge(p: EndProps) {
     case 'pushed': {
       const conflicts = push && m.conflicts.length > 0;
       const page = push && m.step === 'pushed';
+      const gone = baseGone(t, m);
       const says = page
         ? 'All of it is on the remote. Its chats stay for changes; push again after them.'
         : push
@@ -166,6 +167,7 @@ function Merge(p: EndProps) {
             <>
               {claim}
               <p className="t-quiet">{says}</p>
+              {gone && <p>{gone}</p>}
               {conflicts && <p>It conflicts with {m.base} in:</p>}
             </>
           }
@@ -216,7 +218,8 @@ function SendBack(p: EndProps) {
 }
 
 function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) {
-  const [text, setText] = useSession(`task:back:${t.id}:${to.id}`, '');
+  const draft = `task:back:${t.id}:${to.id}`;
+  const [text, setText] = useDraft(draft, '');
   const [sending, setSending] = useState(false);
   const name = to.name.length > 24 ? 'its chat' : to.name;
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
@@ -224,9 +227,9 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
   const send = () => {
     if (off) return;
     setSending(true);
-    setText(''); // at once: what he types meanwhile stays, and what was sent does not come back
+    const sent = sendDraft(draft); // the field is empty at once: what he types meanwhile stays, and what was sent does not come back
     run({ type: 'send', chatId: to.id, text: text.trim() }, `Sent to ${to.name}`)
-      .catch(() => setText((d) => d || text)) // refused, as run says: the words come back
+      .then(sent.taken, sent.refused) // refused, as run says: the words come back
       .finally(() => setSending(false));
   };
   return (

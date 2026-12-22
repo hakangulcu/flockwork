@@ -55,15 +55,15 @@ describe('the areas of a project', () => {
     const areas = areasOf(model, project);
     const order = mapAreas(model, areas, quietAreas(model), new Set()).map((a) => [a.key, a.slim]);
     expect(order).toEqual([['t4', false], ['t3', false], ['t1', false], ['t2', true]]);
-    expect(areas.map((a) => areaText(model, a, stateOf(model, a)))).toEqual(['Quiet for 2 min', 'Quiet for 1 h', '1 chat', 'Crashed']);
+    expect(areas.map((a) => areaText(model, a, stateOf(model, a)))).toEqual(['Quiet for 2 min', 'Quiet for 1 h', '1 chat', 'Failed']);
   });
 });
 
 describe('the words on a card', () => {
-  it('say who it waits for, that it is stuck, and how many agents work when those have no room', () => {
+  it('say who it waits for, that it is silent, and how many agents work when those have no room', () => {
     const agents = [agent('x'), agent('y'), agent('z', 'done')];
     const model = modelOf([chat('a', { state: 'waiting_for_chat', waitingFor: 'b' }), chat('b', { state: 'working', quietSince: ago(14) }), chat('c', { state: 'working', agents })]);
-    expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Nothing new for 14 min', '2 agents at work']);
+    expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Silent for 14 min', '2 agents at work']);
     expect(saysOf(model, model.chat('c')!, true)).not.toContain('agents');
   });
 
@@ -81,7 +81,7 @@ describe('the words on a card', () => {
 });
 
 it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
-  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', cwd: '/r', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
   expect(html).toContain('>See what<');
   expect(html).not.toContain('>Allow<');
   expect(html).toContain('ls ⟨U+202E⟩~');
@@ -129,7 +129,7 @@ describe('an area seen from far', () => {
   const sight = sightOf(model, areasOf(model, project)[0]!, undefined);
 
   it('has its state and accounts, and its chats with what they do: first those that need the user, then those at work', () => {
-    expect(sight).toMatchObject({ name: 't1', text: 'Crashed', need: 'stuck' });
+    expect(sight).toMatchObject({ name: 't1', text: 'Failed', need: 'stuck' });
     expect(sight.accounts.map((a) => a.text.at(-1))).toEqual(['3', '1']);
     expect(sight.chats.map((c) => [c.name, c.does, c.time])).toEqual([['Tester', expect.any(String), ''], ['Coder', 'Running npm test', '3 min'], ['Lead', 'Done', '1 h ago'], ['Reader', 'Done', '1 h ago']]);
   });

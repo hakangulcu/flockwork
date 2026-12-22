@@ -1,6 +1,14 @@
-import { expect, it } from 'vitest';
-import type { Chat, TrailStep, TrailSummary } from '../../../shared/protocol';
-import { leadOf, takerOf, testsOf, wayOf } from './words';
+import { expect, it, vi } from 'vitest';
+import type { Chat, MergeState, Task, TrailStep, TrailSummary } from '../../../shared/protocol';
+import { cameOf, leadOf, takerOf, testsOf, wayOf } from './words';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MergeBox } from '../../components/MergeBox';
+import { End, type EndProps } from './End';
+import type { Merging } from './useMerge';
+
+const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
+vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
 
 const at = '2026-12-22T10:00:00Z';
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -31,6 +39,14 @@ it('tells what happened on the way by time: agents called together are one line,
   expect(lines.map((l) => [l.key, l.agents.length, l.is])).toEqual([['root', 0, undefined], ['a1', 2, undefined], ['asked', 0, 'waits'], ['a3', 1, undefined], ['broke', 0, 'bad'], ['commit', 0, undefined]]);
 });
 
+it('shows the words of the coder alone when the lead only says that it is ready', () => {
+  const his = 'A refund now goes back over all cards of an order.';
+  expect(cameOf('It is ready for you.', his)).toEqual({ lead: '', coder: his });
+  expect(cameOf('**Done.**', his)).toEqual({ lead: '', coder: his });
+  expect(cameOf('It is ready, but two tests fail.', his)).toEqual({ lead: 'It is ready, but two tests fail.', coder: his });
+  expect(cameOf('It is ready for you.', '')).toEqual({ lead: 'It is ready for you.', coder: '' });
+});
+
 it('sends a task back only to a chat that takes the words as an order, not as the answer to its question', () => {
   const c = { id: 'c', name: 'Coder' } as Chat;
   const none = { open: [], asks: [] };
@@ -45,4 +61,18 @@ it('takes the same chat for the lead whatever its chats do now, so that a senten
   expect(leadOf([planner, reviewer, coder])).toBe(planner);
   expect(leadOf([reviewer, coder, planner])).toBe(planner); // sorted by who needs him most
   expect(leadOf([reviewer, coder, { ...planner, closedAt: '2026-12-22T11:00:00Z' }])).toBe(reviewer);
+});
+
+it('offers the push of a task whose base is gone on the remote, and says so', () => {
+  const t = { id: 't', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'task/a', log: [] } as unknown as Task;
+  const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+  merging.m = m;
+  const run = async () => {};
+  const end = { model: { app: { tasks: [t], chats: [] } }, run, t, merging, finishing: {}, summary: null } as unknown as EndProps;
+  for (const box of [createElement(End, end), createElement(MergeBox, { t, coder: undefined, run, same: [] })]) {
+    const html = renderToStaticMarkup(box);
+    expect(html).toContain('task/a is gone on origin; it may have been merged.');
+    expect(html).toContain('Push branch');
+    expect(html).not.toContain('Reading what it changes'); // there is no base to compare with
+  }
 });

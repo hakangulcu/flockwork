@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BranchList, IsoTime, Project, RepoEntry } from '../shared/protocol.js';
+import { GIT_FILE, readPlainLater } from './plain-file.js';
 import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf, repoProblem } from './worktrees.js';
 
 // The repository's own idea of its base: the remote's default branch when the clone knows it, else the branch checked out.
@@ -39,7 +40,7 @@ export async function listBranches(repo: string, base: string | null, askRemote:
 }
 
 const CODE_FOLDERS = ['code', 'dev', 'Developer', 'projects', 'src', 'repos', 'git', 'workspace'];
-const PRIVATE_FOLDERS = ['Desktop', 'Documents', 'Downloads']; // macOS asks the user before an app may look in these
+export const PRIVATE_FOLDERS = ['Desktop', 'Documents', 'Downloads']; // macOS asks the user before an app may look in these
 const TEMP_FOLDERS = ['/tmp', '/private', '/var'];
 const CHATS_WAIT_MS = 5_000; // an account that takes longer to list its chats is left out
 
@@ -151,7 +152,7 @@ export interface GitPlace {
 }
 
 async function readBranch(headFile: string): Promise<string | null> {
-  const text = await fs.readFile(headFile, 'utf8').catch(() => '');
+  const text = await readPlainLater(headFile, GIT_FILE).catch(() => '');
   const match = /^ref:\s*refs\/heads\/(.+)$/.exec(text.trim());
   return match ? match[1]! : null;
 }
@@ -168,9 +169,9 @@ export async function gitPlace(dir: string, home: string, closed: (dir: string) 
       }
       if (!stat?.isFile()) continue;
       // A worktree: .git names its folder in the repository's .git, whose commondir names that .git.
-      const own = path.resolve(at, (await fs.readFile(dotGit, 'utf8')).replace(/^gitdir:\s*/, '').trim());
+      const own = path.resolve(at, (await readPlainLater(dotGit, GIT_FILE)).replace(/^gitdir:\s*/, '').trim());
       if ((await openPath(own, closed).catch(() => own)) === null) return null;
-      const common = await fs.readFile(path.join(own, 'commondir'), 'utf8').catch(() => null);
+      const common = await readPlainLater(path.join(own, 'commondir'), GIT_FILE).catch(() => null);
       if (common === null) continue; // a submodule: its parent repository is the one
       const main = path.resolve(own, common.trim());
       if (path.basename(main) !== '.git') return null;

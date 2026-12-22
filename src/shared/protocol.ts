@@ -313,7 +313,7 @@ export interface MergeState {
   way: 'merge' | 'push'; // without a remote the app merges it; with one it pushes the branch, and the merge is done there
   branch: string; // task/<name>
   base: string; // "main", or "origin/main" with a remote, as last fetched
-  at: MergeCommits; // empty texts when there is nothing to merge
+  at: MergeCommits; // empty texts when there is nothing to merge; only the base's when it is gone on the remote: a push still goes
   // empty: no commit yet. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
   // landed: the base has all of it.
   step: 'empty' | 'blocked' | 'ready' | 'conflict' | 'pushed' | 'landed';
@@ -446,6 +446,11 @@ export interface TaskTime {
   cwd?: string; // with "to": the folder that it worked in then
 }
 
+// Text from outside this Mac that came into a chat's work: a web page, a mail, what a command fetched.
+export interface OutsideText {
+  what: string; // what brought it, in the app's words: "the web", "a command with curl", "the MCP server gmail"
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -466,6 +471,10 @@ export interface Chat {
   effortByUser?: boolean; // the user set it, in the app or on its screen: a lower default in the rules leaves it alone
   permissionMode: PermissionMode;
   givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
+  // Text from outside that it or an agent of its read, or that came with another chat's message, since the last order of the user
+  // or of another chat that began a turn of it. Missing: none.
+  readOutside?: OutsideText | null;
+  givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
@@ -612,16 +621,37 @@ export interface Message {
   images?: ImageRef[]; // from the user: pasted with it
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
+  readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
+
+// What stands beside a permission request: how things were when it came. All texts are plain, in one line, and can hold what
+// a chat chose (a path, its own words): the window shows them as `literal`.
+export interface RequestAbout {
+  // The folder it runs in, as the user knows it: "Shop · Fix login, in packages/api", "Outside the project: ~/x". When it
+  // changes its folder: "Starts in …; goes on in …", or that the app cannot tell where.
+  place: string;
+  folder: string; // the same folder, or the one it starts in, whole
+  branch: string | null; // checked out there; null also when it changes its folder
+  // The chat's own words. 'call': it wrote them for this request; 'text': the last sentence it wrote before it.
+  why: { text: string; from: 'call' | 'text' } | null;
+  order: { from: Id | 'user'; text: string } | null; // what it works on: the last thing it was given to do, and by whom
+  waits: Id[]; // the chats whose asks it answers with this work
+  facts: string[]; // at most two things that the request does, the weightiest first
+  tellsAll: boolean; // false: it does more, or may, than `facts` can say. Shown as NOT_ALL
+}
+export const NOT_ALL = 'The app cannot tell all that this does.';
+export const NO_PLACE = 'The app cannot tell in which folder: an earlier command changed it'; // a `place`
 
 // The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
 // { question }.
 export const GIVE_WORK = 'give_work';
 // Another one: may two chats go on that wrote to each other LOOP_MESSAGES times without a word from the user?
 export const GO_ON = 'go_on';
-export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON];
+// And one: may a chat that has read text from outside give another one work? Only where a rule asks for it (RuleSet.askOutside).
+export const OUTSIDE_WORK = 'outside_work';
+export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK];
 export const LOOP_MESSAGES = 20;
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
@@ -658,7 +688,9 @@ export type TranscriptItem =
   // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
   // somebody ended it. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
-  | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 58.
+  | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
+  | { type: 'permission_about'; requestId: string; about: RequestAbout } // in place of the one the open request came with: git has answered
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
@@ -930,6 +962,9 @@ export interface RuleSet {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean | null; // a task's coder may push its branch and open its pull request; null = not set here, nowhere = no
   localFirst?: boolean | null; // small bounded jobs try a local model first; null/missing = not set here, nowhere = off
+  // The user is asked before a chat that has read text from outside gives another one work: where either of the two is. null/missing
+  // = not set here, nowhere = off
+  askOutside?: boolean | null;
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn

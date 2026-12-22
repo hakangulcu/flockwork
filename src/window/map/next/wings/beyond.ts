@@ -38,7 +38,7 @@ export function pick(m: Model): void {
     if (!s) {
       const row = c.parent ? c.parent.kids : m.roots;
       const [up, down] = [row[row.indexOf(c) - 1], row[row.indexOf(c) + 1]];
-      const under = m.chats.length === 1 || (c.big && c.done.length > 0) || (down && talkOf(m, c, down));
+      const under = m.chats.length === 1 || c.listOn || (down && talkOf(m, c, down));
       sides.set(c.id, (s = [...(under ? [] : [true]), ...(up && talkOf(m, up, c) ? [] : [false])]));
     }
     return s;

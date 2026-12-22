@@ -5,13 +5,13 @@
   --m-window:1400 2160;
   /* words. Nothing is ever smaller on the screen than --m-type-least */
   --m-type-name:18;--m-type-words:14;--m-type-small:13;--m-type-least:12;
-  /* cards */
-  --m-card-w:316 380;--m-card-pad:22;--m-card-r:14;--m-him-r:26;
+  /* cards; none is higher than --m-card-h, or it pushes the one who leads out of the window */
+  --m-card-w:316 380;--m-card-h:232;--m-card-pad:22;--m-card-r:14;--m-him-r:26;
   /* lines: who leads, a talk (fresh, old), an agent (at work, silent, ended) */
   --m-line-lead:2;--m-line-talk:2.4 2.2;--m-line-agent:1.4 1.9 1;
   --m-ink-lead:.36;--m-ink-agent:.56 .8 .24; /* how strong they are drawn on dark, and on light: 3:1 to the ground */
   --m-ink-lead-light:.48;--m-ink-agent-light:.74 .9 .32;
-  --m-dim:.25; /* what is not joined to the one that is open */
+  --m-dim:.6; /* what is not joined to the one that is open */
   /* levels: lines of the last sentence, the foot of a card, room between chats, between two that talk now and two that have talked,
      the newest word around a lead, between two agents of a small team, lines of his order, the free lane of the spine, rows of what
      came out, marks */

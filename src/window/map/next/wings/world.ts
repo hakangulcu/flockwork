@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
+import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -73,18 +73,20 @@ export function when(m: Model, at: number): string {
 }
 const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt && !c.now.limitGuess ? when(m, Date.parse(c.now.limitResetsAt)) : '');
 // What stands at the top right of its card.
+// Who needs him steps back for nothing.
+export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
 export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
-  if (c.now.state === 'crashed') return { k: 'failed', text: 'Failed' };
+  if (c.now.state === 'crashed') return { k: 'failed', text: FAILED };
   if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)) };
   const quiet = m.now - c.last;
-  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : `Silent for ${lasted(quiet)}` };
+  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : silentFor(lasted(quiet)) };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}` };
   }
-  return { k: 'rests', text: `${c.now.state === 'stopped' ? 'Stopped' : 'Quiet since'} ${when(m, c.last)}` };
+  return { k: 'rests', text: `${c.now.state === 'stopped' ? 'Stopped' : 'Finished'} ${when(m, c.last)}` };
 }
 
 const said = new WeakMap<readonly TranscriptEvent[], Say[]>();
@@ -100,6 +102,14 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
     said.set(lines, out);
   }
   return out;
+}
+
+// Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
+export function sameHere(was: Input, now: Input): boolean {
+  if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
+  const [a, b] = [was, now].map((x) => x.app.chats.filter((c) => c.projectId === x.project)) as [MapChat[], MapChat[]];
+  const says = (x: Input, id: Id) => saysOf(x.transcripts[id]);
+  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at);
 }
 
 /* ---------- him, and who is there ---------- */
@@ -157,7 +167,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
+      const asked = c.asks !== null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
+      // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
+      if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
       c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
       m.byId.set(c.id, c);
@@ -186,6 +199,15 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   return changed;
 }
 
+// He answered: what he looks at stays where it is until he moves the map, or fits it.
+function stand(m: Model): void {
+  m.clock = Math.max(m.clock, OPENS); // a map at rest has no frames, so its clock stands: it had long found its order
+  if (m.back) m.back.auto = false;
+  if (!m.auto || !m.alive) return;
+  m.auto = false;
+  m.aim = null;
+}
+
 export const OPENS = 1500; // ms of its own clock in which it still finds its order
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:');
@@ -196,7 +218,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
     t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -268,7 +290,7 @@ function shorter(name: string, team: string | undefined): string {
 
 function newAgent(now: MapAgent, chat: Chat, app: number): Agent {
   return {
-    is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, head: null,
+    is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, listed: false, head: null,
     x: 0, y: 0, fx: 0, fy: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false, spot: null, slot: 0, note: null,
   };
 }

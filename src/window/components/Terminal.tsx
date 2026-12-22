@@ -116,7 +116,7 @@ export function Terminal(props: {
         return row.tools.map((t) => <Tool key={t.key} t={t} run={run} />);
       case 'permission':
         return info.open.some((o) => o.requestId === row.requestId) ? (
-          <PermissionCard requestId={`${c.id}:${row.requestId}`} tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
+          <PermissionCard model={model} about={info.open.find((o) => o.requestId === row.requestId)!.about} requestId={`${c.id}:${row.requestId}`} tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
         ) : (
           <Line sign="?" className="dim">
             {askedTo(row.tool, row.input)}
@@ -137,7 +137,7 @@ export function Terminal(props: {
           </Line>
         );
       case 'shell':
-        return <ShellRow c={c} row={row} />;
+        return <ShellRow c={c} row={row} run={run} />;
       case 'gap':
         return <Gap gap={row} fill={fill} onBegin={begin} />;
       case 'said':

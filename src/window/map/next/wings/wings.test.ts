@@ -284,3 +284,20 @@ it('leaves the map lit when a chat is open that is not on it', () => {
   expect(joinedTo(m, 'gone')).toBeNull();
   expect(joinedTo(m, 'p')).toContain('l');
 });
+
+it('nothing moves that he did not touch when he answered one', () => {
+  for (const [w, h] of [[1440, 900], [2324, 1189]] as const) {
+    const day = dayOf('led', NOW);
+    const to = (id: string, x: object) => ({ ...day.app, chats: day.app.chats.map((c) => (c.id === id ? { ...c, ...x } : c)) }) as Day['app'];
+    const asked = open(day, w, h);
+    const where = () => asked.chats.map((c) => [c.id, Math.round(c.x * asked.k + asked.tx), Math.round(c.y * asked.k + asked.ty)]);
+    asked.chats.find((c) => c.id === 'u')!.askH = 140;
+    rest(asked);
+    const was = where();
+    sync(asked, { app: to('u', { state: 'working', openRequests: undefined, needs: undefined }), transcripts: day.transcripts, project: 'shop' }, NOW + 1000);
+    asked.chats.find((c) => c.id === 'u')!.askH = 0;
+    rest(asked);
+    expect(asked.chats.find((c) => c.id === 'u')!.asks).toBeNull();
+    expect(where()).toEqual(was);
+  }
+});
