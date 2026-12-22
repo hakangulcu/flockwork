@@ -80,17 +80,16 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
   const own: MenuItem[] = isOpen
     ? [
-        { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
-        { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
-        'line',
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
-        'line',
         record,
+        'line',
+        { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
+        { label: 'Finish task', title: 'Removes its copy of the code. Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
       ]
     : started
       ? [record]
       : [];
-  const items = withOpen(own, opens);
+  const items = withOpen(opens, own); // what ends it is the last
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>

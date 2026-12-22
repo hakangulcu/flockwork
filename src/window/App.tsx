@@ -1265,6 +1265,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
         onRecord={setRecordOf}
+        onNewChatIn={(id) => openNew({ project: id })}
+        onRemoveProject={askRemoveProject}
         onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
         list={treeOpen}
         onImport={() => setDialog('existing')}
