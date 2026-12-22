@@ -340,10 +340,6 @@ export class Store {
     if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
   }
 
-  hasMessage(id: Id): boolean {
-    return !!this.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
-  }
-
   getMessage(id: Id): Message | undefined {
     return parse<Message>(this.db.prepare('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
   }
