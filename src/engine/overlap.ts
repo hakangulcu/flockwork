@@ -537,7 +537,8 @@ export class SameWorkWatch {
       return chat ? `"${chat.name}"${task ? ` (task "${task}")` : ''}` : `Task "${task}"`;
     });
     const files = `${s.files.slice(0, 3).join(', ')}${s.fileCount > 3 ? ` and ${s.fileCount - 3} more` : ''}`;
-    const since = new Date(s.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // Always with its day: the note may be read days after it was written.
+    const since = new Date(s.since).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     if (s.kind === 'tasks') return `${a} and ${b} have both changed ${files} since ${since}, and neither is merged yet.`;
     if (s.kind === 'main') return `${a} has changed ${files} in the project's main folder, and ${b} has changed the same in its own worktree, since ${since}. Neither is in the base branch yet.`;
     return `${a} and ${b} have been writing in the same folder at the same time since ${since}: ${files}.`;
