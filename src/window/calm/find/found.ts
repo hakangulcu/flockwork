@@ -74,7 +74,7 @@ const age = (at: string, now: number): number => Math.min(0.9, Math.max(0, now -
 export function allOf(ctx: PaletteContext): Found[] {
   const { model } = ctx;
   const all: Found[] = [];
-  const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (at: IsoTime) => resetTime(at, model.now) };
+  const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (at: IsoTime) => resetTime(at, model.now).replace(/^at /, '') };
   const chat = (c: Chat, left = false) => {
     const a = model.accountOf(c);
     const name = nameOf(c);

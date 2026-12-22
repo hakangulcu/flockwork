@@ -1124,7 +1124,7 @@ export class Engine {
       (this.removedProjects.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
-    for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.limits.set(l.accountId, l);
+    for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
     this.chatsComeBack(stored);

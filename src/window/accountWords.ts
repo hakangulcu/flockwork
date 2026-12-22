@@ -1,7 +1,7 @@
 // An account in the words of Settings: how it stands, in a few of them.
 import { paceNow } from '../engine/pace';
 import { claudeModelKey } from '../shared/models';
-import { accountProblem, usedAccount, type Account, type Chat, type Id, type LimitHandoverRule, type LimitPace } from '../shared/protocol';
+import { accountProblem, usedAccount, type Account, type AccountLimits, type Chat, type Id, type LimitHandoverRule, type LimitPace, type ModelLimit } from '../shared/protocol';
 import { modelOn, usedUp } from '../shared/says';
 import { counted, fullUntil } from './home';
 import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, effectiveRules, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
@@ -23,6 +23,8 @@ export const canSignIn = (a: Account, now: number): boolean =>
 
 /* ---------- used up ---------- */
 
+// When what refused a turn has room again. Null: it did not, or nobody has said so.
+export const blockEnds = (l: AccountLimits | ModelLimit | undefined): string | null => (l?.blockedGuess ? null : (l?.blockedUntil ?? null));
 // "used up until 5:34 PM", of another day "used up until Fri 5:34 PM"; until: '' or null when nobody knows.
 export const usedUpUntil = (until: string | null, now: number): string => usedUp(until ? resetTime(until, now).replace(/^at /, '') : '');
 // The same of an account as it is now; null: it has room.
@@ -34,7 +36,7 @@ export function usedUpNow(model: Model, a: Account): string | null {
 // The same of a model on it that is used up.
 export function modelUsedUp(model: Model, a: Account, key: string): { until: string | null; says: string } {
   const l = model.limits(a.id)?.models?.[key];
-  const until = [l?.blockedUntil, l && l.usedPct! >= 100 ? l.resetsAt : null].filter((x): x is string => !!x && Date.parse(x) > model.now).sort().at(-1) ?? null;
+  const until = [blockEnds(l), l && l.usedPct! >= 100 ? l.resetsAt : null].filter((x): x is string => !!x && Date.parse(x) > model.now).sort().at(-1) ?? null;
   return { until, says: `${modelOn(key, a.name)} is ${usedUpUntil(until, model.now)}.` };
 }
 
@@ -48,21 +50,31 @@ const goesOnAlone = (model: Model, { projectId, taskId = null }: Place): boolean
 export function limitWords(model: Model, c: Chat): { says: string; next: string } {
   const at = model.limitReset(c);
   const until = at && Date.parse(at) > model.now ? at : null;
+  const tries = !until && c.limitResetsAt && Date.parse(c.limitResetsAt) > model.now ? ` The app tries again ${resetTime(c.limitResetsAt, model.now)}.` : '';
   const says = `${modelOn(c.limitModel, model.accountOf(c).name)} is ${usedUpUntil(until, model.now)}.`;
   if (c.found || c.openElsewhere) return { says, next: until ? 'It can go on then.' : 'It can go on once its account has room again.' };
-  if (goesOnAlone(model, c)) return { says, next: `It goes on by itself ${until ? 'then, or sooner if another account has room' : 'as soon as an account has room'}. The app must be open then.` };
+  if (goesOnAlone(model, c)) return { says, next: `It goes on by itself ${until ? 'then, or sooner if another account has room' : 'as soon as an account has room'}.${tries} The app must be open then.` };
   return { says, next: until ? 'Write to it then: it does not start by itself.' : 'It is not known when it can go on. It does not start by itself.' };
 }
 
+// An account, or a model on it, is used up and nobody has said until when: when the app tries it again. Only where a chat stands
+// at that limit, or would (at), and the rules let it go on: nothing else is tried.
+export function triesAgain(model: Model, a: Account, key: string | null = null, at?: Place): string | null {
+  const l = key ? model.limits(a.id)?.models?.[key] : model.limits(a.id);
+  if (!l?.blockedGuess || !l.blockedUntil || Date.parse(l.blockedUntil) <= model.now || (key ? modelUsedUp(model, a, key).until : fullUntil(model, a))) return null;
+  const waits = (c: Chat) => c.state === 'account_limit' && c.accountId === a.id && (c.limitModel ?? null) === key && model.live(c) && !c.found && !c.openElsewhere && goesOnAlone(model, c);
+  return (at ? goesOnAlone(model, at) : model.chats.some(waits)) ? `The app tries again ${resetTime(l.blockedUntil, model.now)}.` : null;
+}
+
 // The same for the chats of an account that is used up. at: one place, for a chat that would start there; else all of them,
-// for which the rules can differ. known: is it known until when.
-export function nextThere(model: Model, known: boolean, at?: Place): string {
+// for which the rules can differ. known: is it known until when. tries: triesAgain.
+export function nextThere(model: Model, known: boolean, at?: Place, tries?: string | null): string {
   const then = known ? 'then' : 'once it has room';
-  const open = 'The app must be open then.';
+  const open = `${tries ? `${tries} ` : ''}The app must be open then.`;
   if (at) return goesOnAlone(model, at) ? `A chat there goes on by itself ${then}, or sooner if another account has room. ${open}` : `A chat there does not start by itself: write to it ${then}.`;
   const all = [goesOnAlone(model, { projectId: null }), ...model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [alone(r.handover)] : []))];
   if (all.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
-  if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.`;
+  if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.${tries ? ` ${tries}` : ''}`;
   return `Write to its chats ${then}: they do not start by themselves.`;
 }
 

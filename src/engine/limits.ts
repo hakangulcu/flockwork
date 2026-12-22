@@ -9,7 +9,7 @@ import type { Account, AccountLimits, Chat, Id } from '../shared/protocol.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import type { Adapter } from './adapters/types.js';
 import type { AskRec, Delivery, Runtime, TurnFor } from './engine.js';
-import { claudeModelKey, earliestReset, modelLimitLabel, pickHandoverAccount } from './handover.js';
+import { claudeModelKey, earliestReset, handoverTakers, modelLimitLabel, pickHandoverAccount, type PickHandoverInput } from './handover.js';
 import type { LimitReadings } from './limit-readings.js';
 import { Brake, changed, errandOf, inWords, NONE, partsOf, type HeldTurn, type Hit, type LimitState, type Look, type Move, type Wait } from './limit-state.js';
 import { noManager } from './ranks.js';
@@ -204,6 +204,7 @@ export class AtLimit {
   load(chat: Chat): void {
     const { limitResetsAt: resetsAt, limitModel = null } = chat;
     if (!resetsAt) return;
+    if (chat.limitGuess) this.host.readings.guessed(resetsAt);
     this.of(chat.id).heard = this.limitKey(chat, resetsAt, limitModel);
     this.holdAtLimit(chat, resetsAt, this.cutChats.has(chat.id), limitModel, { missed: Date.parse(resetsAt) <= this.host.now() });
   }
@@ -392,7 +393,7 @@ export class AtLimit {
     this.of(chat.id).userTry = null;
     if (this.wait(chat.id)) this.change(chat.id, { wait: null });
     this.isNews(this.of(chat.id));
-    chat.limitResetsAt = null;
+    this.setReset(chat, null);
     chat.limitModel = null;
   }
 
@@ -465,8 +466,15 @@ export class AtLimit {
     timer.unref();
     this.change(chat.id, { wait: { resetsAt, until, cut: cut || c.cutWaits, model, missed, afterMerge: !!this.wait(chat.id)?.afterMerge, timer } });
     if (reset === null || reset > now || until <= now || chat.limitResetsAt !== resetsAt) return;
-    chat.limitResetsAt = null; // it waits on though that time has passed: its card does not name it any more
+    this.setReset(chat, null); // it waits on though that time has passed: its card does not name it any more
     this.host.saveChat(chat);
+  }
+
+  // What the window shows as the end of its limit, or as the app's next try where nobody has said the end.
+  private setReset(chat: Chat, resetsAt: string | null): void {
+    chat.limitResetsAt = resetsAt;
+    if (resetsAt && this.host.readings.isGuess(resetsAt)) chat.limitGuess = true;
+    else delete chat.limitGuess;
   }
 
   private setLimit(chat: Chat, r: Runtime, resetsAt: string | null, cut: boolean, body?: string, model: string | null = null, until?: number): void {
@@ -474,7 +482,7 @@ export class AtLimit {
     this.host.clearPermissions(r, model ? `${modelLimitLabel(model)} hit its limit` : 'Your account hit its limit');
     chat.state = 'account_limit';
     chat.waitingFor = null;
-    chat.limitResetsAt = resetsAt;
+    this.setReset(chat, resetsAt);
     chat.limitModel = model;
     this.host.saveChat(chat);
     const c = this.of(chat.id);
@@ -517,7 +525,7 @@ export class AtLimit {
   clearLimit(chat: Chat, r: Runtime): void {
     if (!this.wait(chat.id) && !chat.limitModel && !chat.limitResetsAt) return;
     this.change(chat.id, { wait: null });
-    chat.limitResetsAt = null;
+    this.setReset(chat, null);
     chat.limitModel = null;
     if (chat.state === 'account_limit') {
       chat.state = r.inTurn ? 'working' : 'idle';
@@ -575,7 +583,7 @@ export class AtLimit {
       if (!fill) continue;
       this.holdAtLimit(chat, fill, !!this.wait(chat.id)?.cut, chat.limitModel ?? null);
       Object.assign(this.of(chat.id), { told: false, heard: this.limitKey(chat, fill, chat.limitModel ?? null) }); // the card names it now
-      chat.limitResetsAt = fill;
+      this.setReset(chat, fill);
       this.host.saveChat(chat);
     }
     this.roomAgain(atStart);
@@ -630,7 +638,7 @@ export class AtLimit {
     if (wait && still) {
       // That limit is over, but another one there is not: it waits on for that.
       this.holdAtLimit(chat, still.resetsAt, wait.cut, still.model);
-      chat.limitResetsAt = still.resetsAt;
+      this.setReset(chat, still.resetsAt);
       chat.limitModel = still.model;
       return this.host.saveChat(chat);
     }
@@ -674,7 +682,7 @@ export class AtLimit {
     const { readings } = this.host;
     const { brake } = this.of(chat.id);
     const full = readings.accountFull(own.id).full || [model, this.chatModelKey(chat)].some((m) => readings.modelFull(own.id, m).full);
-    const free = !full && !this.host.cannotRun(own) && !accountRefusal(this.host.rulesFor(chat), own);
+    const free = !full && this.canServe(chat, own);
     for (const tried of brake.trying() ? [brake.tried, new Set<Id>()] : [new Set<Id>()]) {
       if (free && !tried.has(own.id)) return own;
       const other = this.pickAccount(chat, tried, model);
@@ -761,13 +769,23 @@ export class AtLimit {
     const reset = this.nextReset(chat, model) ?? known;
     this.holdAtLimit(chat, reset, cut, model, { until: this.nextTry(chat, reset, model) });
     if (chat.limitResetsAt === reset) return;
-    chat.limitResetsAt = reset;
+    this.setReset(chat, reset);
     this.host.saveChat(chat);
   }
 
+  // When the first account that its limit asks for has room: one that may never take the chat says nothing of that. Which model
+  // the chat has does not count here, as the user can change it while the chat waits.
   private nextReset(chat: Chat, model: string | null): string | null {
-    const accounts = this.host.rulesFor(chat).handover?.accounts ?? [];
-    return earliestReset([chat.accountId, ...accounts], this.host.limits, this.host.now(), model);
+    const { host } = this;
+    const own = host.accounts.get(chat.accountId);
+    if (!own) return null; // gone from accounts.json: it goes on nowhere
+    const others = host.separate(own.id) ? [] : handoverTakers(this.toPick(chat, new Set(), model)).map((t) => t.account.id);
+    return earliestReset(this.canServe(chat, own) ? [own.id, ...others] : others, host.limits, host.now(), model);
+  }
+
+  // May it work on its own account, once that has room?
+  private canServe(chat: Chat, own: Account): boolean {
+    return !this.host.cannotRun(own) && !accountRefusal(this.host.rulesFor(chat), own);
   }
 
   private nextTry(chat: Chat, reset: string | null, model: string | null): number {
@@ -940,9 +958,12 @@ export class AtLimit {
 
   // The account the rules would move this chat to now, by what is known of the limits.
   private pickAccount(chat: Chat, triedAccounts: ReadonlySet<Id>, limitModel: string | null, pastCompany = false): Account | null {
+    return this.host.separate(chat.accountId) ? null : pickHandoverAccount(this.toPick(chat, triedAccounts, limitModel, pastCompany));
+  }
+
+  private toPick(chat: Chat, triedAccounts: ReadonlySet<Id>, limitModel: string | null, pastCompany = false): PickHandoverInput {
     const { host } = this;
-    if (host.separate(chat.accountId)) return null;
-    return pickHandoverAccount({
+    return {
       rules: host.rulesFor(chat),
       currentAccountId: chat.accountId,
       currentProvider: this.host.accountOf(chat).provider,
@@ -955,7 +976,7 @@ export class AtLimit {
       requiredModel: limitModel,
       currentModel: chat.model,
       currentEffort: chat.effort,
-    });
+    };
   }
 
   // Where a new chat opens that names no account: on this one, or on the one the rules pick when it, or this model on it, is

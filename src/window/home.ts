@@ -8,7 +8,7 @@ import { workingAgents } from './agents';
 import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
 import { FAILED, SILENT } from '../shared/says';
-import { limitWords, modelUsedUp, paceWords, usedUpNow, usedUpUntil } from './accountWords';
+import { blockEnds, limitWords, modelUsedUp, paceWords, triesAgain, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
@@ -392,10 +392,10 @@ export function whatIsLeft(model: Model): Left[] {
     const text = limitsText(a, l, model.now);
     const windows = text.parts.map((x) => ({ left: x.left, what: x.label === 'week' ? 'left this week' : 'left of its 5 hours', resets: x.resetsAt ? `resets ${weekday(x.resetsAt, model.now)}` : '', low: x.left < LOW_LEFT })).reverse();
     // Its CLI refused a turn, whatever the last numbers say.
-    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `U${usedUpUntil(l.blockedUntil, model.now).slice(1)}.` : '';
-    const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => modelUsedUp(model, a, k).says);
+    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? [`U${usedUpUntil(blockEnds(l), model.now).slice(1)}.`, triesAgain(model, a)] : [];
+    const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).flatMap((k) => [modelUsedUp(model, a, k).says, triesAgain(model, a, k)]);
     const none = text.none?.startsWith('limit not known') ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
-    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
+    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, ...blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
 }
 
@@ -404,7 +404,7 @@ export function whatIsLeft(model: Model): Left[] {
 export function fullUntil(model: Model, a: Account): string | null {
   const l = model.limits(a.id);
   if (!l || !accountIsFull(l, model.now)) return null;
-  const ends = [l.blockedUntil, ...[l.fiveHour, l.weekly].flatMap((w) => (w && w.usedPct >= 100 ? [w.resetsAt] : []))].filter((x): x is string => !!x && Date.parse(x) > model.now);
+  const ends = [blockEnds(l), ...[l.fiveHour, l.weekly].flatMap((w) => (w && w.usedPct >= 100 ? [w.resetsAt] : []))].filter((x): x is string => !!x && Date.parse(x) > model.now);
   return ends.sort().at(-1) ?? '';
 }
 

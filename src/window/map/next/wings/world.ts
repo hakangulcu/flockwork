@@ -71,7 +71,7 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 export function when(m: Model, at: number): string {
   return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
-const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt ? when(m, Date.parse(c.now.limitResetsAt)) : '');
+const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt && !c.now.limitGuess ? when(m, Date.parse(c.now.limitResetsAt)) : '');
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
 export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
