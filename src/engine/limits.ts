@@ -342,8 +342,9 @@ export class AtLimit {
   turnEnded(chat: Chat, worked: boolean): boolean {
     const limited = this.limitText(chat) !== null;
     if (!limited) this.isNews(this.of(chat.id));
-    if (worked && !limited) {
-      // A successful turn with this model proves its model-only limit on this account is no longer blocking.
+    if (worked && !limited && !this.of(chat.id).userTry?.open) {
+      // A successful turn with this model proves its model-only limit on this account is no longer blocking. Not the user's try:
+      // that may have run on paid extra usage, which starts no other chat.
       const model = this.chatModelKey(chat);
       if (model && this.host.readings.modelFull(chat.accountId, model).full) this.clearModelBlocked(chat.accountId, model);
     }
