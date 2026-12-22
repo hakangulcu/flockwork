@@ -129,8 +129,8 @@ function around(m: Model, y0: number, c: Chat, from: Chat | null): Curve[] {
     for (const row of near) over(t, row);
     for (const [row, edge] of [[top - 17, top], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
   }
-  // Still behind something: over or under whatever stands on the map, and in at either side.
-  if (least >= 5000) for (const t of lanes.toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
+  // Still behind something: over or under whatever stands on the map, and in at either side, also where a card stands close beside.
+  if (least >= 5000) for (const t of [...lanes, a + s * 7].toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
   return bent(way);
 }
 
