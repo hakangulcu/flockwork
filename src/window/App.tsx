@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
@@ -53,6 +53,8 @@ interface Toast {
   resume?: () => void;
 }
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
+// The new map, while it has no look: only in a build with VITE_MAP_NEXT=1. In any other it is not even there.
+const NextMap = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./map/next').then((m) => ({ default: m.MapNext }))) : null;
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -1008,6 +1010,24 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it
   // stays the same element. One that could not be drawn does not stay there: it would take the other pages with it.
   if (broken.current && (shown === 'all' || fullChat || settings)) mid.current = null;
+  else if (NextMap && shown !== 'all' && !fullChat && (mid.current || !settings))
+    mid.current = (
+      <main className="map" aria-label="Live map">
+        <Suspense>
+          <NextMap
+            app={app!}
+            transcripts={client.transcripts}
+            project={shown}
+            offline={offline}
+            sel={sel}
+            overlay={overlay}
+            onOpen={(x) => (x.is === 'message' ? pickMessage(x.id) : x.is === 'agent' ? openAgent(x.chat, x.agent) : open(x.chat))}
+            onBlank={() => (sel || panel) && shutAll()}
+          />
+        </Suspense>
+        {toastBox}
+      </main>
+    );
   else if (shown !== 'all' && !fullChat && (mid.current || !settings))
     mid.current = (
       <>

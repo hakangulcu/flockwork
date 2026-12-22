@@ -59,6 +59,10 @@ async function start() {
     const { StagePage } = await import('./demo/StagePage');
     return render(<StagePage />);
   }
+  if (info.mode === 'demo' && params.has('map-next')) {
+    const { NextMapPage } = await import('./demo/NextMapPage');
+    return render(<NextMapPage which={params.get('map-next')!} play={params.has('play')} />);
+  }
   const day = params.get('day');
   const conn: Connection =
     info.mode === 'engine'

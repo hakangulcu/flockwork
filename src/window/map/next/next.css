@@ -1,0 +1,9 @@
+/* What the map needs to work, whatever it looks like. */
+.nx{position:absolute;inset:0;display:flex}
+.stage-body>.nx-frame{height:100%}
+.nx-line-words{position:absolute;left:0;top:0;padding:0;border:0;background:none;text-align:inherit;transition:transform var(--stage-move)}
+.nx-line-words>*{width:100%}button.nx-line-words{cursor:pointer}
+.nx-trip{position:absolute;left:0;top:0;pointer-events:none}
+.nx-measure{position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;contain:strict;--k:1}
+.nx-measure>*{position:absolute;left:0;top:0;width:max-content}
+@media (prefers-reduced-motion:reduce){.nx-line-words{transition:none}}
