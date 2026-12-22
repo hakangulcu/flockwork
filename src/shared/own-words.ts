@@ -4,9 +4,14 @@
 const SHELL = /^\s*<bash-(input|stdout|stderr)>[^]*?(?:<\/bash-\1>|$)/;
 const PASTE = /(?:^|\n)[^\S\n]*<pasted_content id="([^"\n]*)">\n?([^]*?)(?:\n?[^\S\n]*<\/pasted_content(?: id="\1")?>|$)/g; // a long text can be cut before its end
 
-export function ownWords(text: string): string {
+export function withoutShell(text: string): string {
   let rest = text;
   while (SHELL.test(rest)) rest = rest.replace(SHELL, '');
+  return rest;
+}
+
+export function ownWords(text: string): string {
+  const rest = withoutShell(text);
   const pasted: string[] = [];
   const typed = rest.replace(PASTE, (_all, _id, inside: string) => (pasted.push(inside.trim()), '\n'));
   if (!pasted.length) return rest === text ? text : rest.trim();

@@ -7,7 +7,7 @@ import { inAuto } from '../chatSettings';
 import { accColor } from '../components/icons';
 import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
-import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
+import { Model, alternateModel, freeMoveAccount, wantsTo } from '../model';
 import { AreaView } from './AreaView';
 import { FarAreas, type FarZoom } from './FarView';
 import { Group } from './GroupView';
@@ -21,6 +21,7 @@ import { round, route, type Scene } from './lines';
 import { isFresh, keepLook, keepOrder, keepPlace, lookOf, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { chatItems } from './chatItems';
+import { taskItems } from './taskItems';
 import { useArranged } from './useArranged';
 import { EDGE, MARGIN, START, fit, near, reveal, step, type Dir, type Room, type View } from './view';
 import './map.css';
@@ -58,7 +59,7 @@ export interface MapProps {
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
   onDismissSuggested(id: Id): void;
-  onAnswer(chatId: Id, requestId: string, allow: boolean): void;
+  onAnswer(chatId: Id, requestId: string, allow: boolean): void | Promise<boolean>; // whether the engine took it
   onStop(chatId: Id): void; // a chat that is stuck
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
   onMove(chatId: Id, accountId: Id): void; // moves a chat at its limit to another free account
@@ -118,8 +119,8 @@ export function MapView(props: MapProps) {
   const flyRef = useRef<SVGGElement>(null);
   const openTrail = useOpenTrail();
   // hold: what is chosen stays in view when something beside the map opens or grows, until the user moves the map.
-  // back: where the map was before a chat was chosen; null: the user moved it since. fitted: all of it shows, as the user asked.
-  const t = useRef<View & { hold: boolean; back: View | null; far: boolean; fitted: boolean }>({ ...START, hold: false, back: null, far: false, fitted: false });
+  // back: where the map was before a chat was chosen; null: the user moved it since; of: in which window and order. fitted: all of it shows, as the user asked.
+  const t = useRef<View & { hold: boolean; back: (View & { of: string }) | null; far: boolean; fitted: boolean }>({ ...START, hold: false, back: null, far: false, fitted: false });
   const drawn = useRef<View & { raf: number }>({ ...START, raf: 0 }); // what the screen shows, on its way there
   const percent = useRef<HTMLButtonElement>(null);
   const inHand = useRef<InHand | null>(null); // what the user drags: the map stands still under it
@@ -310,10 +311,13 @@ export function MapView(props: MapProps) {
     const shown = (s: string | null | undefined) => (s && !s.startsWith('m#') ? s : null);
     if (anew || was.sel !== sel || was.showKey !== props.showKey) {
       if (shown(sel)) {
-        if (!anew && !shown(was?.sel)) v.back = { ...to };
+        if (!anew && !shown(was?.sel)) v.back ??= { ...to, of: `${was.exact} ${was.seq}` };
         v.hold = true;
-      } else if (was && shown(was.sel) && v.back) {
-        to = v.back;
+      } else if (!sel && v.back) {
+        const { of, ...from } = v.back; // not when a message is read in its place
+        const other = v.fitted && of !== `${box.exact} ${seq}`; // it was put in order for the part beside the chat
+        to = other ? fit(board, area) : from;
+        if (other) setTurn((n) => n + 1);
         v.back = null;
       }
     }
@@ -382,7 +386,9 @@ export function MapView(props: MapProps) {
     if (to.view) keepLook(to.projectId, { ...to.view, fitted: false }, area);
     if (to.projectId !== view || !worldRef.current) return;
     glide(worldRef.current);
-    if (to.view) put(to.view, true);
+    if (!to.view) return;
+    Object.assign(t.current, to.view, { hold: false, back: null, fitted: false }); // held in sight once its board is there
+    move(true);
   };
   const undo = (which?: Act): Promise<boolean> => {
     if (inHand.current) return Promise.resolve(false);
@@ -400,7 +406,7 @@ export function MapView(props: MapProps) {
     void done.then((act) => act && props.onUndoable('Put in the order of the app', () => hands.current.undo(act)));
   };
   // An empty one, or one around a task where it stands.
-  const newGroup = (task?: string) => void mine.make().then((g) => setMade({ id: g.id, task }), () => {});
+  const newGroup = (task?: string) => void mine.make(board.kept).then((g) => setMade({ id: g.id, task }), () => {});
   useEffect(() => {
     const g = board.groups.find((x) => x.id === made?.id);
     if (!g) return;
@@ -565,9 +571,7 @@ export function MapView(props: MapProps) {
             { label: 'New group', onPick: () => hands.current.newGroup(a.key) },
           ]);
         popUp(at, `More of ${a.name}`, [
-          task && { label: 'Task details', onPick: () => p.onPickTask(task.id) },
-          task && { label: 'New chat', title: 'In this task', onPick: () => p.onNewChatIn(task.id) },
-          task && taskRun(a.chats) === 'Stop' && { label: 'Stop everyone', title: 'Stops every chat in this task', onPick: () => p.onStopTask(task.id) },
+          ...(task ? taskItems(p, task, a.chats) : []),
           task && 'line',
           a.task && { label: 'Move into group…', title: 'Or drag it there by its title', onPick: into },
           own && { label: 'Take out of the group', title: `It is in ${own.name}`, onPick: () => void hands.current.place(a.key, wayOut(hands.current.board, a.key), null) },
@@ -618,7 +622,7 @@ export function MapView(props: MapProps) {
     const { scale } = fit(at, hands.current.area);
     const { width, height } = hands.current.area;
     const near = Math.max(scale, SMALL); // near enough to be read
-    hands.current.put({ scale: near, tx: width / 2 - (at.x + at.w / 2) * near, ty: Math.max(MARGIN.top, (height - at.h * near) / 2) - at.y * near }, true);
+    hands.current.put({ scale: near, tx: Math.max(EDGE, (width - at.w * near) / 2) - at.x * near, ty: Math.max(MARGIN.top, (height - at.h * near) / 2) - at.y * near }, true);
   }, []);
   const wide = area.width > 440; // room for all the tools
   const frames = board.groups.map((g) => <Group key={g.id} g={g} naming={naming === g.id} act={act.current} />);

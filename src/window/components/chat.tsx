@@ -21,6 +21,7 @@ import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
+import { About, AllowRead, WholeRequest, askedText, useRead, type ReadWith } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
 
@@ -561,6 +562,7 @@ interface PermissionProps {
   requestId: string; // of the chat and its request
   tool: string;
   input: unknown;
+  about?: ReadWith; // where it runs and what it does: read with it
   of?: number; // so many wait, this one first
   whole?: boolean; // all of it shows from the start: Allow takes a press once its end was in sight
   onAnswer(allow: boolean): void;
@@ -570,33 +572,17 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, of = 1, whole: at1, onAnswer }: PermissionProps) {
+function Permission({ requestId, tool, input, about, of = 1, whole: at1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(!!at1);
-  const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
+  const asked = { tool, input, about };
+  const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
-  const [seen, setSeen] = useState(false); // all of it, down to its end
-  const text = useRef<HTMLDivElement | null>(null);
-  const both = useCallback((el: HTMLDivElement | null) => {
-    text.current = el;
-    box(el);
-  }, [box]);
-  const look = () => {
-    const el = text.current;
-    if (el?.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 8) setSeen(true);
-  };
+  const reading = useRead(all ? asked : null);
   const card = useRef<HTMLDivElement>(null);
   const open = (on: boolean) => {
     card.current?.focus({ preventScroll: true }); // the button that was pressed goes
     setAll(on);
   };
-  useLayoutEffect(() => {
-    setSeen(false);
-    if (!all) return;
-    look();
-    const ro = new ResizeObserver(look);
-    ro.observe(text.current!);
-    return () => ro.disconnect();
-  }, [all]);
   useEscape(all && !at1, card, () => setAll(false)); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
@@ -605,17 +591,19 @@ function Permission({ requestId, tool, input, of = 1, whole: at1, onAnswer }: Pe
         {of > 1 && <small>1 of {of}</small>}
       </div>
       <h3>Wants to {wantsTo(tool)}</h3>
-      <div
-        className={all ? 'req all' : cut ? 'req short cut' : 'req short'}
-        ref={both}
-        tabIndex={all ? 0 : undefined}
-        onScroll={all ? look : undefined}
-      >
-        <ToolInput tool={tool} input={input} all={all} />
-      </div>
+      {all ? (
+        <WholeRequest className="req all" reading={reading} {...asked} />
+      ) : (
+        <div className={cut ? 'req short cut' : 'req short'} ref={box}>
+          {about && <About about={about} />}
+          <ToolInput tool={tool} input={input} />
+        </div>
+      )}
       <Actions>
-        {all || whole ? (
-          <AllowButton requestKey={`${requestId}:${all}`} disabled={all && !seen} onAllow={() => onAnswer(true)} />
+        {all ? (
+          <AllowRead reading={reading} requestKey={requestId} onAllow={() => onAnswer(true)} />
+        ) : whole ? (
+          <AllowButton requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
         ) : (
           <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
             See what
@@ -641,7 +629,7 @@ interface QuestionProps {
   raw: string | null;
   of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
-  onAnswer(answers: Record<string, string> | null): void;
+  onAnswer(answers: Record<string, string> | null): void | Promise<boolean>; // whether the engine took it
 }
 // A card for each request, wherever it stands: what was picked for one must never be there for the next.
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
@@ -665,6 +653,8 @@ function Question(props: QuestionProps) {
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
+  // What he wrote goes only when it arrived.
+  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && drafts.delete(id));
   const one = questions.length === 1;
   const [below] = useState(() => !!field && one && !drafts.get(id)?.own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
@@ -709,11 +699,11 @@ function Question(props: QuestionProps) {
       </div>
       <Actions>
         {questions.length > 0 && (
-          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
           </RequestButton>
         )}
-        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => onAnswer(null)}>
+        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => send(null)}>
           Skip
         </RequestButton>
       </Actions>

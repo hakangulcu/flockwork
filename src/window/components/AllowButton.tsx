@@ -18,6 +18,7 @@ export interface AllowButtonProps {
 function placeOf(el: Element): Place | null {
   if (!el.checkVisibility({ visibilityProperty: true })) return null;
   const { left, top, right, bottom } = el.getBoundingClientRect();
+  if (bottom <= 0 || top >= innerHeight || right <= 0 || left >= innerWidth) return null; // beside the window: the map does not follow the keyboard
   return [left * devicePixelRatio, top * devicePixelRatio, right * devicePixelRatio, bottom * devicePixelRatio];
 }
 

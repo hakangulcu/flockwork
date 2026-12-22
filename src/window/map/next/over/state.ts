@@ -10,15 +10,25 @@ import { wantOf } from '../../scene';
 import { clean } from '../wings/text';
 
 export type OverActs = ChatActs & {
-  onReply(id: Id, requestId: string, answers: Record<string, string> | null): void; // to a question; null: he skips it
+  onReply(id: Id, requestId: string, answers: Record<string, string> | null): void | Promise<boolean>; // to a question; null: he skips it
 };
 
 export interface Press {
   is: 'allow' | 'main' | 'other';
   label: string;
   title?: string;
-  go(): void;
+  go(): void | Promise<boolean>; // false: the engine did not take it
 }
+// What he answered: it stands on the card until the chat goes on.
+export interface Told {
+  text: string;
+  at: number;
+  of: string; // the request
+  state: Chat['state']; // of the chat then
+}
+// Not once something else is asked there.
+export const stillTold = (told: Told, c: Chat, open: string | undefined, now: number): boolean => (open ? open === told.of : c.state === told.state && !c.screenWaits) && now - told.at < 30_000;
+
 export interface Over {
   tone: 'asks' | 'limit' | 'failed' | 'stopped';
   key: string; // of what is asked or wrong: a press that was meant for something else does nothing
@@ -58,12 +68,16 @@ export function whenOf(iso: string, now: number): string {
 
 const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [] };
 
+export function lastSaid(model: Model, id: Id): string {
+  const last = model.linesOf(id).findLast((e) => e.item.type === 'assistant_text')?.item;
+  return last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
+}
+
 export function overOf(acts: OverActs, c: Chat): Over | null {
   const { model } = acts;
   if (model.offline) return null;
   const ours = !c.found && !c.openElsewhere; // what runs outside the app is only shown
-  const last = model.linesOf(c.id).findLast((e) => e.item.type === 'assistant_text')?.item;
-  const said = last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
+  const said = lastSaid(model, c.id);
   if (c.state === 'stopped' && ours) return { ...NONE, said, tone: 'stopped', key: 'stopped', notes: [c.stopping ? 'It is stopping.' : 'It keeps what it knew. Write to it to go on.'] };
   const card = wantOf(model, c) && needCards(model, [c])[0];
   if (!card) return null;

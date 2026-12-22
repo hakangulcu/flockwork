@@ -2,7 +2,7 @@
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
 import { useMemo, useState, type ReactNode } from 'react';
-import type { Chat, Task, TrailStep } from '../../../shared/protocol';
+import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
 import { Changes } from '../../components/MergeBox';
@@ -29,7 +29,7 @@ import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { useMerge, type Merging } from './useMerge';
-import type { Is } from './words';
+import { leadOf, type Is } from './words';
 import './task.css';
 
 type Of = Extract<Thing, { kind: 'task' }>;
@@ -120,12 +120,19 @@ interface Work {
 function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: SideProps['conn']; finishing: ReturnType<typeof useFinish> }) {
   const { model, run } = s;
   const of = useMemo(() => ({ taskId: t.id }), [t.id]);
-  const { trail, error } = useTrail(conn, of, { inIt: (id) => model.chat(id)?.taskId === t.id });
+  // Its summary counts what others did in the same folder too.
+  const inIt = (id: Id) => {
+    const c = model.chat(id);
+    return !!c && (c.taskId === t.id || [t.worktreePath, t.codeWorktreePath].some((f) => !!f && (c.cwd === f || c.cwd.startsWith(`${f}/`))));
+  };
+  const { trail: read, error } = useTrail(conn, of, { inIt });
+  const old = !!read && (!!error || model.offline); // it may have gone on since: nothing in it is certain now
+  const trail = useMemo(() => (read && old ? { ...read, summary: { ...read.summary, partial: true as const } } : read), [read, old]);
   const merging = useMerge(t, coder, run);
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
   const r: Read | null = trail && { conn, run, of, trail, onStep };
-  const lead = chats.find((c) => !c.parentId || model.chat(c.parentId)?.taskId !== t.id);
+  const lead = leadOf(chats);
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const asks = chats.filter((c) => model.live(c) && model.needsYou(c));
   const came = <Came s={s} r={r} live={live} t={t} />;
@@ -146,6 +153,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
           </section>
         )}
         {error && !trail && <p className="s-none">The app could not read what happened: {error}</p>}
+        {error && trail && <p className="s-none">The app could not read it again, so this can be old: {error}</p>}
         {!trail && !error && <p className="s-none">Reading what happened…</p>}
         <div className="t-two">
           <div>
@@ -290,7 +298,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
           r={r}
           at={c.at}
           step={c.step}
-          is={c.covered || (c.is === 'done' && c.after) ? 'open' : signs[c.is]}
+          is={c.covered || (c.is === 'done' && (c.after || summary.partial)) ? 'open' : signs[c.is]}
           more={
             <>
               <code>{c.text}</code> · {name(c.by)}

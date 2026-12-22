@@ -59,7 +59,8 @@ export function TopBar(props: {
 }) {
   const { at, projects } = props;
   const list = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false); // more tabs than there is room for
+  const [cut, setCut] = useState(''); // the tabs that there is no room for, whole or in part: only whole ones show
+  const over = cut !== '';
   const [held, setHeld] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
   const skip = useRef(false); // the click that ends a drag is none
@@ -69,11 +70,22 @@ export function TopBar(props: {
   const names = projects.map((p) => p.name + p.needs).join('\n');
   useLayoutEffect(() => {
     const el = list.current!;
-    const look = () => setOver(el.scrollWidth > el.clientWidth + 1);
+    const look = () => {
+      const box = el.getBoundingClientRect();
+      const out = [...el.querySelectorAll<HTMLElement>('[role=tab]')].filter((t) => {
+        const { left, right } = t.getBoundingClientRect();
+        return left < box.left - 1 || right > box.right + 1;
+      });
+      setCut(out.map((t) => t.dataset.tab ?? t.textContent).join('\n'));
+    };
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);
-    return () => ro.disconnect();
+    el.addEventListener('scroll', look, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', look);
+    };
   }, [names]);
   const order = projects.map((p) => p.id).join();
   useLayoutEffect(() => {
@@ -150,6 +162,7 @@ export function TopBar(props: {
     else if (id && Math.abs(to - i) === 1) shift(id, to > i ? 1 : -1);
   };
 
+  const out = new Set(cut.split('\n'));
   const hint = (p: ProjectTab) => [projects.indexOf(p) < 7 && `⌘${projects.indexOf(p) + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ');
   const known = at !== null && (at === 'home' || at === 'all' || projects.some((p) => p.id === at));
   const tab = (id: string, name: string, title: string, p?: ProjectTab) => (
@@ -157,7 +170,7 @@ export function TopBar(props: {
       key={id}
       type="button"
       role="tab"
-      className={[p?.found && 'found', held === id && 'held'].filter(Boolean).join(' ') || undefined}
+      className={[p?.found && 'found', held === id && 'held', out.has(p ? id : name) && 'cut'].filter(Boolean).join(' ') || undefined}
       data-tab={p && id}
       aria-selected={at === id}
       tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
@@ -195,7 +208,7 @@ export function TopBar(props: {
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings },
   ];
-  const needs = projects.reduce((n, p) => n + p.needs, 0);
+  const needs = projects.reduce((n, p) => n + (out.has(p.id) ? p.needs : 0), 0);
   return (
     <header className="tb">
       <Lights />
