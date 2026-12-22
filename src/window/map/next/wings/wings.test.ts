@@ -8,7 +8,8 @@ import { look, outside, settle, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Model } from './model';
 import { paint, type Palette } from './paint';
-import { sync } from './world';
+import { joinedTo, short, sync } from './world';
+import { farKey } from './beyond';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -73,11 +74,17 @@ function drawn(m: Model) {
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
+// The same day with four chats of another project that talk with chats here: [from, to, minutes ago].
+const beyond = (day: Day, ...talks: [string, string, number][]): Day => {
+  const like = day.app.chats[0]!;
+  const chats = ['x1', 'x2', 'x3', 'x4'].map((id) => ({ ...like, id, name: `Cost report ${id}`, projectId: 'other', parentId: null, agents: [] }));
+  const messages = talks.map(([from, to, min], i): Message => ({ id: `x${i}`, from, to, kind: 'tell', text: 'Does the importer keep the payer of each order?', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - min * 60_000).toISOString() }));
+  return { ...day, app: { ...day.app, projects: [{ id: 'other', name: 'little-shop' } as NonNullable<Day['app']['projects']>[number]], chats: [...day.app.chats, ...chats], messages: [...day.app.messages, ...messages] } };
+};
 // The same with one more chat of his own, so that his lines bend beside the names.
 const two = (which: Case): Day => newChat(dayOf(which, NOW), null);
 const SIZES = [[1720, 980], [2560, 1300], [1440, 900]] as const;
-it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one, on a line, or under a card or the head', (which, w, h) => {
-  const m = open(which === 'swarm+' ? two('swarm') : dayOf(which as Case, NOW), w, h);
+const read = (m: Model, which = '') => {
   const { words, lines, covered } = drawn(m);
   expect(covered).toEqual([]);
   if (which.startsWith('swarm')) expect(words.filter((x) => x.x0 < m.top.right && x.y0 < m.top.bottom).map((x) => x.s)).toEqual([]);
@@ -87,6 +94,15 @@ it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as co
   expect(twice).toEqual([]);
   const crossed = lines.flatMap((l) => words.filter((a) => l.points.some(([x, y]) => x > a.x0 && x < a.x1 && y > a.y0 + 1 && y < a.y1 - 1)).map((a) => `${a.s} (${l.colour})`));
   expect([...new Set(crossed)]).toEqual([]);
+};
+it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one, on a line, or under a card or the head', (which, w, h) => {
+  const m = open(which === 'swarm+' ? two('swarm') : dayOf(which as Case, NOW), w, h);
+  read(m, which);
+  if (which === 'swarm+') return;
+  // And with chats of another project beside three of these.
+  const day = dayOf(which as Case, NOW);
+  const { chats } = day.app;
+  read(open(beyond(day, ['x1', chats[0]!.id, 4], [chats.at(-1)!.id, 'x2', 200], ['x3', chats[1 % chats.length]!.id, 9]), w, h));
 });
 
 it('opens at full size on the chat where most goes on, counts what lies outside, and shows all of it only when asked', () => {
@@ -152,6 +168,27 @@ it('moves words apart just as far as they need, and keeps them in order', () => 
   out.slice(1).forEach((o, i) => expect(o.p - out[i]!.p).toBeGreaterThanOrEqual(49.9));
   expect(out.at(-1)!.p).toBeCloseTo(300);
   expect(spread(Array.from({ length: 9 }, () => at(50)), 0, 200, 10).every((o) => o.p >= 0 && o.p <= 200)).toBe(true);
+});
+
+it.each([
+  ['nobody', [], [], 0],
+  ['a chat that wrote to one here', [['x1', 'l0', 4]], ['x1'], 0],
+  ['a chat that one here wrote to', [['l1', 'x2', 90]], ['x2'], 0],
+  ['none that was quiet for days', [['x1', 'l0', 4000]], [], 0],
+  ['three at most', [['x1', 'l0', 4], ['x2', 'l1', 5], ['x3', 'l2', 6], ['x4', 'l3', 7]], ['x1', 'x2', 'x3'], 1],
+] as [string, [string, string, number][], string[], number][])('shows of the talks with other projects: %s', (_, talks, ids, more) => {
+  const m = open(beyond(dayOf('four', NOW), ...talks), 1720, 980);
+  expect([m.far.map((f) => f.id).sort(), m.farMore]).toEqual([ids, more]);
+  expect(m.chats.some((c) => c.id.startsWith('x'))).toBe(false);
+  for (const f of m.far) expect(joinedTo(m, farKey(f))).toEqual(new Set([farKey(f), f.here.id])); // "On the map" lights the line and his end of it
+});
+
+it('names a chat of a task with its task, also where there is little room, and without it to one of the same task', () => {
+  const day = dayOf('four', NOW);
+  const app = { ...day.app, tasks: [{ id: 't', name: 'Search filters for the new table of orders' } as Day['app']['tasks'][number]], chats: day.app.chats.map((c) => (c.id === 'l0' ? { ...c, taskId: 't', name: 'Lead' } : c.id === 'k0' ? { ...c, taskId: 't', name: 'Coder' } : c)) };
+  const m = open({ ...day, app }, 1720, 980);
+  const [lead, coder] = ['l0', 'k0'].map((id) => m.chats.find((c) => c.id === id)!);
+  expect([coder!.name, short(coder!), short(coder!, lead)]).toEqual(['Search filters for the new table of orders · Coder', 'Search filters for… · Coder', 'Coder']);
 });
 
 it('keeps the line of a question open until it is answered, and says how long that takes', () => {
