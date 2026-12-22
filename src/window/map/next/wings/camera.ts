@@ -295,6 +295,7 @@ export function look(m: Model): boolean {
     if (m.auto) anew(m);
   }
   if (m.shows) follow(m);
+  if (m.clock < m.turned) m.moving = true; // a map that stands has no clock, and the next pinch waits for it
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to && !m.byName) {
     // A map that is cut is shown whole again once all of it can be read as it stands.

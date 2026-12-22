@@ -1804,6 +1804,12 @@ it('+ and a pinch go from the names to the size of reading in one step, at the c
     rest(m);
     m.clock += 1000;
   }
+  // Without a movement as well: the map stands at once, but it draws until the next pinch counts.
+  m.alive = false;
+  fit(m);
+  for (let i = 0; i < 100 && (layout(m), look(m) || m.moving); i++) m.clock += 16;
+  zoomAt(m, 700, 400, 1.05);
+  expect(m.k).toBeCloseTo(k * 1.05, 5);
 });
 
 it('a card let go in the view by names: on a group it is in it, on free ground it is put below the card under which he let it go, and Undo brings it back', () => {
