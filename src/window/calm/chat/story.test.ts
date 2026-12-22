@@ -13,7 +13,7 @@ const agent = (id: string, x: Partial<ChatAgent> = {}): ChatAgent => ({ id, pare
 
 const story = (list: TranscriptEvent[], more: Partial<StoryOf> = {}) =>
   storyOf({ c: { id: 'c', parentId: null }, rows: buildRows(list, true), events: list, chatNamed: (n) => (n === 'Coder' ? 'c2' : undefined), ...more }).map((r) => {
-    if (r.kind === 'did') return `${r.what} ${r.names.join('+') || r.chat || ''}: ${r.text}`.trim();
+    if (r.kind === 'did') return `${r.what}${r.tried ? ` ${r.tried}` : ''} ${r.names.join('+') || r.chat || ''}: ${r.text}`.trim();
     if (r.kind === 'steps') return sayOf(r.steps).text;
     if (r.kind === 'fold') return `${r.n} ${r.open ? 'open' : 'folded'}`;
     return 'text' in r ? `${r.kind} ${r.text}` : r.kind;
@@ -40,6 +40,7 @@ it('says at its time who was written to, called and came back, and keeps the ste
     ...read('1'),
     ...did('m1', 'mcp__orchestrator__tell', { chat: 'Coder', message: 'Long text', summary: 'Start now' }),
     ...did('m2', 'mcp__orchestrator__ask', { chat: 'Nobody', message: 'Are you there?' }, false),
+    ...did('m3', 'Agent', { description: 'Look at stock' }, false),
     { type: 'tool_call', callId: 'call-mail', name: 'Agent', input: {}, subagentOf: null },
     { type: 'tool_call', callId: 'call-tax', name: 'Agent', input: {}, subagentOf: null },
     { type: 'subagent', callId: 'call-mail', status: 'done', description: 'Look at mail', text: 'Two are wrong.' },
@@ -50,7 +51,8 @@ it('says at its time who was written to, called and came back, and keeps the ste
     'mine Go',
     'Read 1.ts',
     'to Coder: Start now',
-    'failed Nobody: Are you there?',
+    'failed to Nobody: Are you there?',
+    'failed called Look at stock:',
     'called Look at mail+Look at tax:',
     'back Look at mail: Two are wrong.',
     'stopped Look at tax:',

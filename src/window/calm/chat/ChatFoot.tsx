@@ -34,7 +34,7 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
             <Asks {...props} whole />
           </div>
         ))}
-      <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />
+      {!(c.found && c.words?.asks) && <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />}
       {there ? (
         <OnlyShown model={model} c={c}>
           {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
