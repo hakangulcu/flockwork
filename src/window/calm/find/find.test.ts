@@ -29,6 +29,10 @@ describe('the search', () => {
     expect(find(all, 'nobody is called this')).toEqual([]);
   });
 
+  it('finds a chat of his own terminal by that word', () => {
+    expect(find(all, 'terminals').find((g) => g.is === 'chat')?.rows.map((x) => x.name)).toEqual(['Find the 214 missing returns']);
+  });
+
   it('opens what it found, and answers nothing', () => {
     const [asks] = find(all, 'release text')[0]!.rows;
     expect(asks).toMatchObject({ needs: true, thing: { kind: 'chat', id: 's-perm2' } });

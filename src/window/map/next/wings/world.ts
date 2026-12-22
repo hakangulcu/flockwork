@@ -14,6 +14,7 @@ export interface Input {
   offline?: boolean;
 }
 
+const NOT_FOUND = 'not-found:'; // the id of a chat that the engine did not find begins so; the name the other side gave follows
 const SAYS = 14; // sentences that are kept of a chat
 const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
@@ -48,6 +49,8 @@ export function parts(c: Chat): [name: string, about: string] {
   const m = /^(.{2,40}?): (.+)$/.exec(c.name);
   return m ? [m[1]!, cap(m[2]!)] : [c.name, ''];
 }
+// What he typed can come with tags of the CLI around it.
+const bare = (s: string): string => s.replace(/<\/?[a-z][\w-]*(\s[^>]*)?>/gi, ' ').replace(/\s+/g, ' ').trim() || s;
 export function short(c: Chat): string {
   const n = parts(c)[0];
   const cut = n.lastIndexOf(' ', 28);
@@ -143,7 +146,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false }: I
       c.says = says.length || !now1.step?.text ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
-      c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: typed.text } : order ? { at: Date.parse(order.at), text: wordsOf(order) } : null;
+      c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
       c.works = !offline && atWork(now1);
       c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
@@ -180,9 +183,9 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || id
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
-    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], foot: [] },
+    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
@@ -374,6 +377,18 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     if (list) list.push(msg);
     else lists.set(key, [msg]);
   }
+  // A chat that was closed and nobody found has no place here, but its name on the card.
+  const ends = new Map<Chat, Map<string, { at: number; text: string }>>();
+  for (const x of app.messages) {
+    if (x.kind === 'note' || x.kind === 'shell' || x.status === 'dropped' || x.status === 'failed') continue;
+    for (const [here, there, word] of [[x.from, x.to, 'to'], [x.to, x.from, 'from']] as const) {
+      const c = m.byId.get(here);
+      if (c?.is !== 'chat' || !there.startsWith(NOT_FOUND)) continue;
+      const mine = ends.get(c) ?? new Map<string, { at: number; text: string }>();
+      ends.set(c, mine.set(there, { at: Date.parse(x.at), text: `${word} ${there.slice(NOT_FOUND.length)}, not found` }));
+    }
+  }
+  for (const c of m.chats) c.ends = [...(ends.get(c)?.values() ?? [])].sort((a, b) => b.at - a.at);
   const was = m.talks;
   m.talks = new Map();
   for (const t of talks(app, project, now)) {
@@ -383,6 +398,7 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const before = new Map(old?.list.map((x) => [x.of, x]));
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
+    list.sort((x, y) => x.at - y.at);
     m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), now: false });
   }
 }
@@ -465,9 +481,10 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-export function topOf(m: Model): Top {
-  const work = m.chats.filter((c) => c.works).length;
-  const agents = countOf(m, m.agents).work;
+// at: who is at work, as all pages count it (counts.ts).
+export function topOf(m: Model, at?: { chats: number; agents: number }): Top {
+  const work = at?.chats ?? m.chats.filter((c) => c.works).length;
+  const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');

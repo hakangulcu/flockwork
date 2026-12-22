@@ -11,7 +11,6 @@ import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { ToolInput } from '../../../components/writePreview';
 import { chatItems } from '../../chatItems';
-import { Quick } from './Quick';
 import { overOf, type Over, type OverActs } from './state';
 import './over.css';
 
@@ -58,18 +57,6 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const key = `${c.id}:${over.key}`;
   const reply = (answers: Record<string, string> | null) => says(answers ? Object.values(answers).join(', ') : 'Go on without an answer', () => acts.onReply(c.id, ask!.requestId, answers));
   if (answer !== null) return <Told>{answer}</Told>;
-  const [one] = ask?.questions ?? [];
-  const quick = one && ask!.questions.length === 1 && !one.multiSelect;
-  const more = (
-    <>
-      {of > 1 && (
-        <span>
-          1 of {of}
-        </span>
-      )}
-      <More acts={acts} c={c} />
-    </>
-  );
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${c.name} ${SAYS[tone]}`}>
       {said && <Said old>{said}</Said>}
@@ -89,13 +76,8 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
       {notes.map((n) => (
         <Note key={n}>{n}</Note>
       ))}
-      {quick && (
-        <Quick id={key} q={one} onAnswer={(x) => reply(x === null ? null : { [one.question]: x })}>
-          {more}
-        </Quick>
-      )}
-      {ask && !quick && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={reply} />}
-      {((ask && !quick) || presses.length > 0) && (
+      {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={reply} />}
+      {(ask || presses.length > 0) && (
         <div className="ov-acts">
           {presses.map((p) =>
             p.is === 'allow' ? (
@@ -106,7 +88,12 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
               </RequestButton>
             ),
           )}
-          {more}
+          {of > 1 && (
+            <span>
+              1 of {of}
+            </span>
+          )}
+          <More acts={acts} c={c} />
         </div>
       )}
     </div>
