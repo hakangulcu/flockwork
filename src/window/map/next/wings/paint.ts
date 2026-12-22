@@ -184,6 +184,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   const none = (key: string, line = ''): Omit<Saying, 'a'> => ({ key, msg: null, lines: line ? [line] : [], size: small, weight: 400, large: false, lh: 0 });
 
+  // The room of the chats with all that is around them, and of words between two that stand apart.
+  const full = m.chats.map((c): [number, number, number, number] => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D]);
   function talk(t: Talk): void {
     const last = t.list.at(-1);
     const { now } = t;
@@ -206,6 +208,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const right = p[0] >= t.a.x - H;
       const lines = wrap(m, last.text, words, now ? 500 : 400, 200, 3);
       const y = p[1] - (lines.length * 20 - 8) / 2 + 8;
+      // Only where nothing else stands.
+      const x0 = p[0] + (right ? 16 : -216);
+      const [y0, y1] = [y - 20, y + lines.length * 20 * Z];
+      if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
+      full.push([x0, y0, x0 + 200, y1]);
       lines.forEach((l, i) => text(l, p[0] + (right ? 16 : -16), y + i * 20 * Z, words, now ? 500 : 400, now ? C.ink : C.ink2, right ? 'left' : 'right', alpha * near));
       hit(t.key, p[0] - (right ? 10 : 210), p[1] - 22, 220, 48);
       return;
@@ -245,7 +252,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && q.list.length && (q.last > t.last || (q.last === t.last && q.key > t.key))) return;
     const wing = winged(m, p, 'R');
     const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
-    const end = Math.abs(c.y - p.y) < 1 ? c.x - H : c.x - H - wide(m, 'fork');
+    const end = Math.min(...p.kids.map((q) => q.x - H - (p.kids.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))); // before the first line bends off
     const w = Math.min(330, end - x - 14);
     if (w < 130) return;
     const say = (msg: Msg | null, above: boolean) => {
@@ -293,7 +300,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         g.stroke();
       }
       const head = along(e);
-      dot(head[0], head[1], Math.max(2.4, 3.6 * k), C.dark ? '#fff' : colour, 1);
+      dot(head[0], head[1], Math.max(2.4, 3.6 * k), C.dark ? C.ink : colour, 1);
     }
   }
 
@@ -323,7 +330,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const c of m.roots) {
       if (!c.order || !c.his || c.vis < 0.05) continue;
       const wing = winged(m, c, 'L');
-      const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - 40);
+      const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - (m.roots.length > 3 ? 58 : Math.abs(c.y - m.him.y) < 1 ? 40 : wide(m, 'fork') + 14));
       if (w < 100) continue;
       const x0 = (wing ? c.x - c.bow.L - 14 : c.x - H - 26) - w;
       const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
@@ -398,33 +405,20 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.restore();
   }
   // From far away: its name, and how many work for it.
+  const drawnAt = Math.round(k * 50) / 50;
+  const farName = (c: Chat, p: number, n: number) => {
+    const [f, f2, h] = [Math.min(40, p / k), Math.min(28, 12.5 / k), c.h!];
+    const top = n ? f2 * 1.35 : 0;
+    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - 32, Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
+    const high = lines.length * f * 1.22 + top;
+    return { f, f2, lines, high, fits: high <= h - (lines.length > 2 ? 3 : 6) / k && !lines.at(-1)?.endsWith('…') };
+  };
+  let farSize = 0; // one size for all of them, so that no name is louder than another
   function far(c: Chat, alpha: number): void {
-    const h = c.h!;
-    const name = c.name.split(': ')[0]!;
+    farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, 0).fits)) ?? 12;
     let n = c.t.n.work;
-    const f2 = Math.min(28, 12.5 / k);
-    let [f, high, lines]: [number, number, string[]] = [0, 0, []];
-    const fits = () => {
-      for (const p of [16, 14.5, 13, 12]) {
-        f = Math.min(40, p / k);
-        const top = n ? f2 * 1.35 : 0;
-        lines = wrapAt(m, name, Math.round(f), 600, 2 * H - 32, Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))));
-        high = lines.length * f * 1.22 + top;
-        if (high <= h - (lines.length > 2 ? 3 : 6) / k && !lines.at(-1)?.endsWith('…')) return true;
-      }
-      return false;
-    };
-    if (!fits() && n) {
-      n = 0;
-      if (!fits()) {
-        n = c.t.n.work;
-        fits();
-        if (high > h - 6 / k) {
-          n = 0;
-          fits();
-        }
-      }
-    }
+    if (n && !farName(c, farSize, n).fits) n = 0;
+    const { f, f2, lines, high } = farName(c, farSize, n);
     const [x, y] = [c.x - H + 18, c.y - high / 2];
     g.textAlign = 'left';
     g.globalAlpha = alpha;

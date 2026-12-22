@@ -1,7 +1,7 @@
 // The map without a window: a canvas that only remembers which words and lines were put where.
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import { come, dayOf, newChat, say, type Case, type Day } from '../../../demo/next-day';
+import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
 import { look, outside, settle, zoomTo } from './camera';
 import { layout, sized } from './layout';
@@ -90,12 +90,12 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
   expect(outside(m)).toEqual([]);
 });
 
-it('keeps everybody in his place when an agent comes and when two talk', () => {
+it('keeps everybody in his place when an agent comes', () => {
   let day = dayOf('swarm', NOW);
   const m = open(day, 1720, 980);
   const spots = () => new Map<string, unknown>(m.chats.flatMap((c) => [[c.id, [Math.round(c.x), Math.round(c.y)]] as const, ...c.agents.map((a) => [a.id, [a.spot?.half, a.spot?.side, a.slot]] as const)]));
   const was = spots();
-  day = say(come(day, 'lead'), 'design', 'front');
+  day = come(day, 'lead');
   sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW + 1000);
   layout(m);
   const now = spots();

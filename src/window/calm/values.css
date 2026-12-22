@@ -16,7 +16,7 @@
 @property --c-failed{syntax:"<color>";inherits:true;initial-value:#ff6a6a}
 @property --c-waits{syntax:"<color>";inherits:true;initial-value:#f3c44b}
 @property --c-waits-edge{syntax:"<color>";inherits:true;initial-value:#f3c44b}
-@property --c-waits-tint{syntax:"<color>";inherits:true;initial-value:#f3c44b17}
+@property --c-waits-tint{syntax:"<color>";inherits:true;initial-value:#f3c44b0d}
 @property --c-lift{syntax:"<color>";inherits:true;initial-value:#0005}
 
 :root{
@@ -34,7 +34,7 @@
   --c-claude:light-dark(#b54400,#f0895c);--c-gemini:light-dark(#1f5fd0,#6aa5ff);--c-codex:light-dark(#0f7446,#4fc58c);
   /* what calls him: broken; a word, an edge and a breath of yellow; the one filled button and the words on it */
   --c-failed:light-dark(#c4262b,#ff6a6a);
-  --c-waits:light-dark(#7d5800,#f3c44b);--c-waits-edge:light-dark(#b38000,#f3c44b);--c-waits-tint:light-dark(rgb(240 185 40/.05),rgb(243 196 75/.09));
+  --c-waits:light-dark(#7d5800,#f3c44b);--c-waits-edge:light-dark(#b38000,#f3c44b);--c-waits-tint:light-dark(rgb(240 185 40/.05),rgb(243 196 75/.05));
   --c-waits-fill:light-dark(#efb73b,#f3c44b);--c-on-waits:#1b1602;
   /* the lines that a change adds and removes */
   --c-added:light-dark(#e7f1ea,#1a2f25);--c-removed:light-dark(#f8e9e8,#382325);

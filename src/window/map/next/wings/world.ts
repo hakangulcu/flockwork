@@ -4,6 +4,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
+import { nameOf } from '../../../../shared/says';
 import { clean } from './text';
 
 export interface Input {
@@ -88,7 +89,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
   const busy = all.length - rests.length;
   const older = new Set(rests.filter((w, i) => i >= WORKS - busy || (busy + i > 0 && now - Date.parse(w.lastAt) > RECENT)));
   const here = all.filter((w) => !older.has(w));
-  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.get(c.id)?.name ?? '' })));
+  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? nameOf(known.get(c.id)!) : '' })));
 
   const orders = new Map<Id, Message>();
   for (const x of app.messages) if (x.from === 'user' && x.kind === 'user' && !x.byApp && x.status !== 'dropped' && x.status !== 'failed') orders.set(x.to, x);
@@ -108,10 +109,10 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
       const parent = member.by && member.by !== 'user' ? m.byId.get(member.by) : undefined;
       c.parent = parent?.is === 'chat' ? parent : null;
       c.his = member.by === 'user';
-      c.by = c.parent || c.his ? null : ((member.by && known.get(member.by)?.name) ?? member.byName ?? null);
+      c.by = c.parent || c.his ? null : (member.by && known.has(member.by) ? nameOf(known.get(member.by)!) : (member.byName ?? null));
       c.kids = [];
       c.now = now1;
-      c.name = now1.name;
+      c.name = nameOf(now1);
       c.vendor = account?.provider ?? null;
       c.account = account?.name ?? '';
       const says = saysOf(transcripts[c.id]);
@@ -120,7 +121,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
       c.order = order ? { at: Date.parse(order.at), text: wordsOf(order) } : null;
       c.asks = asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
       c.works = atWork(now1);
-      c.last = Math.max(c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
+      c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
       m.byId.set(c.id, c);
       chats.push(c);
       (c.parent ? c.parent.kids : m.roots).push(c);
@@ -128,15 +129,18 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
     }
   changed ||= chats.length !== m.chats.length;
   m.chats = chats;
-  // His chats in the order of their news when the map opens; who comes later stands above the others.
-  const news = (c: Chat): number => (tree(c).some((x) => x.asks !== null) ? 4e15 : tree(c).some((x) => x.works) ? 2e15 : 0) + Math.max(...tree(c).map((x) => x.last));
-  const place = new Map(m.order.map((id, i) => [id, i]));
+  // One looks first at who asks him, then at what failed, then where most goes on.
+  const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
+  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
+  if (!m.first || !m.byId.has(m.first) || m.clock < OPENS) m.first = most(chats);
+  // His chats stand in the order of their news when the map opens; who comes later stands above the others.
+  const news = (c: Chat): number => (tree(c).some((x) => x.id === m.first) ? 6e15 : tree(c).some((x) => x.asks !== null) ? 4e15 : tree(c).some((x) => x.works) ? 2e15 : 0) + Math.max(...tree(c).map((x) => x.last));
+  const place = new Map(m.clock < OPENS ? [] : m.order.map((id, i) => [id, i]));
   m.roots.sort((a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || news(b) - news(a));
   m.order = m.roots.map((c) => c.id);
-  // One chat shows who its agents are: the one he pressed, else the one where most goes on.
-  const has = (c: Chat | Agent | undefined): c is Chat => c?.is === 'chat' && c.agents.length > 0;
+  // One chat shows who its agents are: the one he pressed, else the first of those that have some.
   const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;
-  if (!has(open)) m.unfolded = chats.filter(has).sort((a, b) => b.agents.filter(isLive).length - a.agents.filter(isLive).length || b.last - a.last)[0]?.id ?? null;
+  if (open?.is !== 'chat' || !open.agents.length || (m.clock < OPENS && !m.sel)) m.unfolded = most(chats.filter((c) => c.agents.length));
   m.agents = chats.flatMap((c) => c.agents);
   talksOf(m, app, project, now);
   newest(m);
@@ -144,6 +148,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
   return changed;
 }
 
+export const OPENS = 1500; // ms of its own clock in which it still finds its order
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || id === 'you' || id === 'older' || id.startsWith('done:');
 
@@ -219,7 +224,7 @@ const PREFIX = /^(\w[\w ]*):\s*(\S.*)$/;
 function shorter(name: string, team: string | undefined): string {
   if (!team) return name;
   const own = PREFIX.exec(name)?.[2] ?? (name.toLowerCase().startsWith(team.toLowerCase()) ? name.slice(team.length).replace(/^[\s,:#–—-]+/, '') : name);
-  return cap(own.replace(/(?<=\p{L})-(?=\p{L})/gu, ' ')) || name;
+  return /\p{L}{2}/u.test(own) ? cap(own.replace(/(?<=\p{L})-(?=\p{L})/gu, ' ')) : name; // a number alone is no name
 }
 
 function newAgent(now: MapAgent, chat: Chat, app: number): Agent {
