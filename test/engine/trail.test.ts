@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
 import type { Chat, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptItem } from '../../src/shared/protocol.js';
+import { callKind } from '../../src/shared/trail.js';
 import { startHarness } from './harness.js';
 
 let dir: string;
@@ -625,6 +626,22 @@ it('ends an order where its turn ended, not where its idle CLI died or could not
   const t = await read({ chatId: 'Beta' });
   expect(t.steps[0]).toMatchObject({ state: 'done', ms: 20_000 });
   expect(t.steps.map((s) => s.text)).not.toContain('Could not start: claude is not installed');
+});
+
+it('counts a commit whose push failed as a change, but no stash or search in the log', async () => {
+  chat('Lead');
+  const ran = ['git add -A && git commit -m "x" && git push', 'git commit -m "x; y"', 'git -C /r push', 'git stash push -m wip', 'git log --grep merge | tee x'];
+  lines('Lead', user('Ship it'), ...ran.flatMap((command, i) => [call(`${i}`, 'Bash', { command }), back(`${i}`, '', i > 1)]), end);
+  const { steps } = await read({ chatId: 'Lead' });
+  expect(steps.slice(1).map((s) => [s.text, s.tags])).toEqual([[ran[0], ['change', 'problem']], [ran[1], ['problem']], [ran[2], ['change']], [ran[3], []], [ran[4], []]]);
+  expect(steps[1]!.notes).toEqual([expect.stringContaining('a part of it may be done')]);
+});
+
+it('never counts a command that changes files as one that only read', () => {
+  const kinds = (...commands: string[]) => commands.filter((command) => callKind('Bash', { command }) === 'look');
+  expect(kinds("sed -Ei '' s/a/b/ x", 'sed --in-place s/a/b/ x', 'cd src && sed -nEi.bak s/a/b/ x', 'sort -o a a', 'git diff --output=p', 'ls & rm -rf build', 'find . -execdir rm {} +', 'find . -ok rm {} +', 'find . -fprint out', 'find . -delete')).toEqual([]);
+  const looks = ['sed -n 1,5p x', 'grep -io login x 2>&1 | sort -u', 'find . -name x -o -name y', 'git diff --stat'];
+  expect(kinds(...looks)).toEqual(looks);
 });
 
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {
