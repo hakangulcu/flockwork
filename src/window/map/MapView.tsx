@@ -225,7 +225,6 @@ export function MapView(props: MapProps) {
   };
   // The keyboard goes on across that step: from a card to its area, and back to the same card, or to the first one there.
   const lastAt = useRef<string | null>(null); // the chat that had the focus
-  const steps = useRef(false);
   const focusIn = (far: boolean) => {
     const el = document.activeElement!;
     const key = el.closest<HTMLElement>('[data-area]')?.dataset.area ?? el.closest<HTMLElement>('[data-at]')?.dataset.at;
@@ -235,10 +234,15 @@ export function MapView(props: MapProps) {
       const area = worldRef.current!.querySelector(far ? `.far [data-at="${CSS.escape(key)}"]` : `.near [data-area="${CSS.escape(key)}"]`);
       const all = [...(area?.querySelectorAll<HTMLElement>('[data-at]') ?? [])];
       const to = far ? (area as HTMLElement | null) : (all.find((x) => x.dataset.at === lastAt.current) ?? all[0] ?? area?.querySelector('button'));
-      steps.current = true; // the map is on its way: it goes where that leads
-      to?.focus({ preventScroll: true });
-      steps.current = false;
+      focusOn(to);
     };
+  };
+  // The map is on its way somewhere: it does not turn to what gets the focus then.
+  const onItsWay = useRef(false);
+  const focusOn = (el: HTMLElement | null | undefined) => {
+    onItsWay.current = true;
+    el?.focus({ preventScroll: true });
+    onItsWay.current = false;
   };
   const move = (ease: boolean) => {
     cancelAnimationFrame(drawn.current.raf);
@@ -261,14 +265,15 @@ export function MapView(props: MapProps) {
     if (!a || a.key === id) return a;
     return a.h * t.current.scale <= area.height - 32 && a.w * t.current.scale <= area.width - 32 ? a : a.cards[id];
   };
-  const before = useRef<{ view: string; sel: string | null; showKey: number; foldSeq: number; area: Room; seq: string; win: string }>(undefined);
+  const before = useRef<{ view: string; sel: string | null; showKey: number; foldSeq: number; seq: string; win: string }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;
     const was = before.current;
     const v = t.current;
-    before.current = { view, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq, area, seq, win: box.win };
+    before.current = { view, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq, seq, win: box.win };
     const anew = !was || was.view !== view;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
+    let stood: View = v; // where it is, or was before the chat was chosen
     if (anew) {
       to = placeOf(view).view ?? fit(board, area);
       v.back = null;
@@ -279,7 +284,7 @@ export function MapView(props: MapProps) {
         if (!anew && !shown(was?.sel)) v.back = { ...to };
         v.hold = true;
       } else if (was && shown(was.sel) && v.back) {
-        to = v.back;
+        to = stood = v.back;
         v.back = null;
       }
     }
@@ -295,10 +300,11 @@ export function MapView(props: MapProps) {
     if (tree) to = reveal(to, tree, area);
     const at = shown(sel) && v.hold ? rectOf(sel!) : undefined;
     if (at) to = reveal(to, at, area);
-    // An event moves nothing sideways or down, also when what it adds or takes away leaves the map off the middle.
+    // Neither an event nor a panel that opens moves what stands, also when that leaves the map off the middle; what is chosen
+    // comes into sight, above.
     if (!anew && was.win !== box.win) to = centred(to, board, area);
-    const stays = !anew && !all && was.seq === seq && sees(v, board.areas, area);
-    to = within(to, board, area, stays ? outside(v, board, was.area) : undefined);
+    const stays = !anew && !all && was.seq === seq && sees(stood, board.areas, area);
+    to = within(to, board, area, stays ? outside(stood, board, area) : undefined);
     if (!anew && [to.scale - v.scale, to.tx - v.tx, to.ty - v.ty].every((d) => Math.abs(d) < 1e-6)) return;
     Object.assign(v, to);
     move(!anew);
@@ -421,7 +427,7 @@ export function MapView(props: MapProps) {
     if (!el) return;
     for (const x of worldRef.current!.querySelectorAll<HTMLElement>('[data-at][tabindex="0"]')) x.tabIndex = -1;
     el.tabIndex = 0;
-    const at = !steps.current && el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
+    const at = !onItsWay.current && el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
     if (!at) return;
     Object.assign(t.current, reveal(t.current, at, area));
     move(true);
@@ -457,7 +463,7 @@ export function MapView(props: MapProps) {
     lastSel.current = sel;
     if (sel || !was || (document.activeElement && document.activeElement !== document.body)) return;
     const at = t.current.far ? areaOf.get(was) : was;
-    stops().find((e) => e.dataset.at === at)?.focus({ preventScroll: true });
+    focusOn(stops().find((e) => e.dataset.at === at));
   }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- what one can do ---------- */
