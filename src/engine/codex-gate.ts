@@ -2,7 +2,7 @@
 // the app's data that only the user writes, so that no window and no chat can do it for them:
 //   <data>/codex.json   { "on": true, "projects": ["my-app", "/Users/me/code/other"] }
 // A project is named as the app names it, or by its folder. A file that is missing or cannot be read is "off". It is read
-// again whenever it changed: what it says counts from the next message or start on.
+// again whenever it changed: what it says counts from the next message or start on. For people: docs/codex.md.
 //
 // Codex lets its commands read the whole disk. So a chat of it also gets the folders that it may not read: the projects that
 // are not open, with the worktrees of their tasks, and what holds the words of other chats (the app's data and the folders

@@ -2,8 +2,8 @@
 // documentation, against a fake of its server: no real chat has run yet. That is why no version counts as tested.
 // Only an account that the user switched on gets here (codex-gate.ts).
 //
-// To compare with the real Codex in the first hour, the ones that nothing works without first. Where it differs, mend the
-// fake (__fixtures__/fake-codex.mjs) first, and the adapter after it:
+// The steps of the first day are in docs/codex.md. To compare with the real Codex in the first hour, the ones that nothing
+// works without first. Where it differs, mend the fake (__fixtures__/fake-codex.mjs) first, and the adapter after it:
 //  1. thread/start takes our permission profiles from `config`, and answers with their name in activePermissionProfile.id and
 //     with our approvalsReviewer. If not, no chat starts (CodexChat.open, threadConfig).
 //  2. A chat cannot read a folder of StartOptions.closed, nor write where it only reads. If it can, switch Codex off.
