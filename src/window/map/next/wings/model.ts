@@ -38,7 +38,7 @@ export interface Agent {
   side: Wing | null;
   half: Half;
   indent: boolean;
-  listed: boolean; // what it brought stands under the card of its chat
+  listed: boolean; // it left the wing: what it brought stands under the card of its chat, or the card counts it
   head: string | null; // the name of the team that starts with it
   x: number;
   y: number;
@@ -111,7 +111,7 @@ export interface Card {
   about: string[];
   say: string[];
   end: string; // a line on who else it wrote with
-  foot: { text: string; is: 'work' | 'over' | 'failed' }[];
+  foot: { text: string; is: 'work' | 'over' | 'failed'; opens?: boolean }[]; // opens: a press on it opens all that ended
 }
 
 export interface Chat {

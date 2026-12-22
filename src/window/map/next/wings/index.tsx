@@ -363,9 +363,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x, y] = ground({ clientX: drag.x, clientY: drag.y });
       carry(m, m.held, { x: x - drag.gx, y: y - drag.gy }, { x, y });
     };
-    const pick = (e: MouseEvent): string | null => {
+    // whole: the card, also where its count of those that finished is pressed for itself.
+    const pick = (e: MouseEvent, whole = false): string | null => {
       const [x, y] = ground(e);
-      return m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
+      return m.hits.findLast(([id, hx, hy, w, h]) => !(whole && id.startsWith('done:')) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
     // Near the edge of the window the map goes along, for as long as he holds it there.
     run.current.along = () => {
@@ -389,7 +390,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     const press = (e: PointerEvent, over: boolean) => {
       const [gx, gy] = ground(e);
-      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e), gx, gy, holds: false, over };
+      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e, true), gx, gy, holds: false, over };
     };
     on('pointerdown', (e) => {
       if (e.button || e.ctrlKey) return; // that is a right click

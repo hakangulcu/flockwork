@@ -35,13 +35,13 @@ function cardOf(m: Model, c: Chat): Card {
   let rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
   const step = st.k === 'silent' && !c.askH ? c.now.step?.text : undefined; // its buttons say it too
-  if (close || level(m, 'foot') || c.kids.length || c.big || step) {
+  if (close || level(m, 'foot') || c.kids.length || c.big || c.done.length || n.stopped || step) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
-    if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over' });
+    if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over', opens: true });
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
-    if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over' });
+    if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over', opens: true });
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
     if (step && room - wide > 100) foot.push({ text: wrap(m, step, small, 400, room - wide - 16, 1)[0]!, is: 'over' });
     if (wide > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
@@ -132,11 +132,15 @@ export function layout(m: Model): void {
     const next = row[row.indexOf(c) + 1];
     ease(m, c, 'vis', 1, 5);
     c.lone = m.chats.length === 1 && !c.big;
-    c.listOn = c.done.length > 0 && (c.big || c.kids.length > 0) && m.unfolded === c.id && !(next && talkOf(m, c, next));
+    const talks = !!next && !!talkOf(m, c, next);
+    c.listOn = c.done.length > 0 && !c.lone && m.unfolded === c.id && !talks;
     c.few = fewOf(m, c);
     for (const a of c.agents) {
-      // It stands under the card, not in the wing. Where a talk goes on below the card there is no list: then the card counts it.
-      a.listed = c.few ? a.st === 'done' || (a.st === 'stopped' && m.now - (a.end ?? 0) > one(m, 'stay') * MIN) : c.listOn && !c.big && a.st === 'done';
+      // It stands under the card, not in the wing. Where a talk goes on below the card there is no list: then the card counts it,
+      // in a small chat after some minutes beside its dot. Who has left the wing does not come back when a talk begins.
+      const over = (i: number) => m.now - (a.end ?? 0) > one(m, 'stay', i) * MIN;
+      if (c.big) a.listed = !!c.few && (a.st === 'done' || (a.st === 'stopped' && over(0)));
+      else a.listed = !c.lone && (a.st === 'done' ? a.listed || !talks || over(0) : a.st === 'stopped' && over(1));
       ease(m, a, 'app', a.listed ? 0 : 1, 5);
     }
     const high = c.listOn ? cameOf(m, c) : 0;
@@ -259,7 +263,7 @@ function wings(m: Model, c: Chat): void {
   c.ext = { L: H, R: H };
   const high = Math.max(c.h!, c.kept);
   c.U = high / 2;
-  c.D = high / 2 + (c.listOn ? c.listH! : 0);
+  c.D = high / 2 + c.listH!; // when a talk begins its room grows as that of the list closes
   if (!c.agents.length) return;
   if (!m.alive) c.lev = { L: 0, R: 0 };
   if (calm(m, c)) return calmWings(m, c);
@@ -328,7 +332,7 @@ function wings(m: Model, c: Chat): void {
       let y = 3 + ((hf === 'up' ? level(m, 'lane') * Z : bottom) - 3) * lane;
       let any = 0;
       for (const a of c[hf][sd]) {
-        if (a.head) y += 62 * a.app;
+        if (a.head) y += 62 * Math.max(...c.groups.find((g) => g.list[0] === a)!.list.map((o) => o.app)); // also when its first one left
         const p = a.app * a.hp!;
         a.ry = (hf === 'up' ? -1 : 1) * (y + p / 2);
         y += p;

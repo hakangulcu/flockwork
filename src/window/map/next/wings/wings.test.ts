@@ -213,6 +213,101 @@ it.each([
   }
 });
 
+// The first of them is small, and one that leads it stands before it and those below it. down: a word between it and the next one.
+const small = (done: number, more: Parameters<typeof crew>[1], down: boolean, beside = 0): Day => {
+  let day = crew(done, more);
+  for (let i = 0; i < beside; i++) day = newChat(day, 'b');
+  const word: Message = { id: 'down', from: 'c', to: 'a', kind: 'tell', text: 'Test the phone first, please', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() };
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'b' ? c : { ...c, parentId: 'b' })), messages: [...day.app.messages, ...(down ? [word] : [])] } };
+};
+const fitted = (day: Day, w: number, h: number): Model => {
+  const m = open(day, w, h);
+  m.auto = m.all = true;
+  settle(m);
+  return m;
+};
+const rows = (m: Model) => {
+  const c = m.byId.get('a') as Chat;
+  return drawn(m).words.filter((w) => /\d+ (finished|stopped)/.test(w.s) && w.x0 > (c.x + half(m)) * m.k + m.tx).map((w) => w.s);
+};
+const inWing = (m: Model) => (m.byId.get('a') as Chat).agents.filter((a) => a.app > 0.5).map((a) => a.id);
+
+it.each([
+  [6, { work: 1 }, '6 agents finished', '6 finished'],
+  [6, { failed: 1, stopped: 2 }, '6 agents finished, 2 stopped', '6 finished'],
+  [6, {}, '6 agents finished', '6 finished'],
+])('a small chat, %i finished and %o: they stand in the list, or with a talk below in the count on the card, and never in a row beside it', (done, more, head, count) => {
+  for (const [w, h] of [[1440, 900], [2324, 1189]] as const)
+    for (const talk of [false, true]) {
+      const m = fitted(small(done, more, talk, 3), w, h); // so many that the smaller window shows them in the closest way
+      for (let i = 0; i < 4; i++) {
+        read(m);
+        const c = m.byId.get('a') as Chat;
+        const words = said(m);
+        expect(rows(m)).toEqual([]);
+        expect([words.includes(head), words.includes(count)]).toEqual([!talk, talk]);
+        if (!talk && done > c.listN) expect(words).toContain(`${done - c.listN} more`);
+        expect(inWing(m)).toEqual(c.agents.filter((a) => a.st === 'work' || a.st === 'failed').map((a) => a.id));
+        // A press on the count, or on "2 more", is one on all of them.
+        if (talk || done > c.listN) expect(m.hits.map(([id]) => id)).toContain('done:a');
+        zoomTo(m, 1.25);
+        rest(m);
+      }
+    }
+});
+
+it('where a talk goes down from a small chat, who finished stands beside its dot for 3 minutes and who was stopped for 5; then the card alone counts them, also when the last one ended', () => {
+  const at = (down: boolean, min: number, work = 1) => {
+    const day = small(2, { work, stopped: 1 }, down);
+    return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.agents?.map((a) => (a.id === 'done0' || a.state === 'stopped' ? { ...a, endedAt: new Date(NOW - min * 60_000).toISOString() } : a)) })) } };
+  };
+  const wing = (down: boolean, min: number, work = 1) => inWing(fitted(at(down, min, work), 1440, 900)).sort();
+  expect([wing(true, 2), wing(true, 4), wing(true, 6), wing(true, 6, 0)]).toEqual([['done0', 'stopped0', 'working0'], ['stopped0', 'working0'], ['working0'], []]);
+  expect(said(fitted(at(true, 2), 1440, 900))).toEqual(expect.arrayContaining(['1 agent at work', '2 finished', '1 stopped']));
+  expect([wing(false, 2), wing(false, 6)]).toEqual([['stopped0', 'working0'], ['working0']]);
+  // Who stands in the list does not come back into the wing when a talk begins.
+  const m = fitted(at(false, 2), 1440, 900);
+  sync(m, { app: at(true, 2).app, transcripts: {}, project: 'shop' }, NOW);
+  rest(m);
+  expect(inWing(m).sort()).toEqual(['stopped0', 'working0']);
+});
+
+it.each([
+  ['the last one finishes', small(6, { work: 1 }, false), small(7, {}, false)],
+  ['a talk begins below the card', small(6, { work: 1 }, false), small(6, { work: 1 }, true)],
+  ['that talk ends', small(6, { work: 1 }, true), small(6, { work: 1 }, false)],
+])('in a small chat nothing jumps when %s: the cards glide, and none turns back', (_, from, to) => {
+  const m = fitted(from, 1440, 900);
+  rest(m);
+  sync(m, { app: to.app, transcripts: {}, project: 'shop' }, NOW);
+  const way = Array.from({ length: 300 }, () => (layout(m), m.chats.map((c) => c.y)));
+  for (const [i, c] of m.chats.entries()) {
+    const steps = way.slice(1).map((y, n) => y[i]! - way[n]![i]!).filter((d) => Math.abs(d) > 0.05);
+    expect([c.id, Math.max(0, ...steps.map(Math.abs)) < 10, new Set(steps.map(Math.sign)).size < 2]).toEqual([c.id, true, true]);
+  }
+});
+
+it('the name of a team stands over those who are left of it, not on another team, and counts nobody who finished', () => {
+  const day = small(0, { work: 6 }, false);
+  const over = ['working0', 'working2', 'working3']; // all above the lane, and the first one of the second team
+  const chats = day.app.chats.map((c) => ({ ...c, agents: c.agents?.map((a, i) => ({ ...a, run: { id: `r${i < 3}`, name: i < 3 ? 'Fault hunt' : 'Second look', phase: '' }, ...(over.includes(a.id) && { state: 'done' as const, endedAt: new Date(NOW - 9 * 60_000).toISOString() }) })) }));
+  const m = fitted({ ...day, app: { ...day.app, chats } }, 1440, 900);
+  read(m);
+  expect(rows(m)).toEqual([]);
+  expect(said(m)).toEqual(expect.arrayContaining(['Fault hunt', '1 at work', 'Second look', '2 at work', '3 agents finished']));
+});
+
+it('a chat alone on the map keeps its agents beside it and has no list; folded, a small chat has its count on the card also in the closest way', () => {
+  const day = crew(6, { work: 1 });
+  const alone = fitted({ ...day, app: { ...day.app, chats: day.app.chats.slice(0, 1) } }, 900, 560);
+  read(alone);
+  expect([rows(alone), inWing(alone).length, said(alone).includes('6 finished'), said(alone).includes('6 agents finished')]).toEqual([[], 7, true, false]);
+  const m = fitted(small(6, { work: 1 }, false, 3), 1440, 900);
+  m.unfolded = 'b';
+  rest(m);
+  expect([m.level, said(m).includes('6 finished'), said(m).includes('6 agents finished')]).toEqual([2, true, false]);
+});
+
 it('nothing jumps when one of 25 at work ends and another one comes; from 18 on they close up, and so do the dots of a map that opens', () => {
   const m = open(crew(5, { work: 25 }), 1720, 980);
   const at = (work: number) => {

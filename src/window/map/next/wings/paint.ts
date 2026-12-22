@@ -162,7 +162,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.strokeStyle = a.st === 'failed' ? C.failed : live ? vendor(a.chat) : C.ink3;
     g.lineWidth = Math.max(0.8, (hot ? 2.2 : quiet ? one(m, 'line-agent', 1) : live ? one(m, 'line-agent') : one(m, 'line-agent', 2)) * k);
     if (quiet) g.setLineDash([0.5, 6 * k]);
-    stroke([a.app < 0.995 ? part(way, a.app * (2 - a.app)) : way]);
+    // Where the one that called it has left the wing, its line comes from the card.
+    stroke([...(a.up?.listed && !dots && a.chat.open > 0.5 ? [agentCurve(m, a.up)] : []), a.app < 0.995 ? part(way, a.app * (2 - a.app)) : way]);
     if (quiet) g.setLineDash([]);
   }
 
@@ -605,8 +606,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     let fx = L;
     for (const f of t.foot) {
       const weight = f.is === 'work' ? 600 : 400;
-      text(f.text, fx, y + h - 20 - (t.end ? 24 * Z : 0), small, weight, f.is === 'work' ? vendor(c) : f.is === 'failed' ? C.failed : C.ink3, 'left', a);
-      fx += width(m, f.text, small, weight) + 16;
+      const [id, fy, w] = [`done:${c.id}`, y + h - 20 - (t.end ? 24 * Z : 0), width(m, f.text, small, weight)];
+      text(f.text, fx, fy, small, weight, f.is === 'work' ? vendor(c) : f.is === 'failed' ? C.failed : f.opens && isOn(id) ? C.ink : C.ink3, 'left', a);
+      if (f.opens && near > 0.5) hit(id, fx - 8, fy - 19, w + 16, 27 * Z);
+      fx += w + 16;
     }
     g.restore();
   }
@@ -767,7 +770,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       }
     }
     if (near > 0.02 && c.open > 0.98) {
-      bundles(c);
+      if (c.big && !c.few) bundles(c); // of all others who finished stands in the list, or in the count on the card
       if (c.groups.length) heads(c);
     }
   }
@@ -839,19 +842,21 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         end();
       }
   }
-  // What a team is for, above its first one, and how far it is.
+  // What a team is for, above the first one who stands there, and how far it is.
   function heads(c: Chat): void {
+    const over = (a: Agent) => a.y - (a.app * a.hp!) / 2;
     // As much as there is room for, what matters first.
     const counts = (l: readonly Agent[], room: number) => {
       const n = countOf(m, l);
-      const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
+      const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && c.big && !c.few && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
       while (all.length > 1 && width(m, all.join(', '), small) > room) all.pop();
       return all.join(', ');
     };
     const own = [...c.up.L, ...c.dn.L];
-    const top = c.up.L.filter((a) => a.app > 0.05 && !a.indent).at(-1);
+    const stands = (a: Agent) => a.app > 0.05 && !a.indent;
+    const top = c.up.L.filter(stands).at(-1) ?? c.dn.L.find(stands);
     if (top) {
-      const [x, y, s] = [top.x - 14, top.y - top.hp! / 2 - 18, counts(own, 400)];
+      const [x, y, s] = [top.x - 14, over(top) - 18, counts(own, 400)];
       const alpha = near * lit(...own.map((a) => a.id));
       const w = width(m, s, small);
       text(s, x, y, small, 400, C.ink3, 'right', alpha);
@@ -860,9 +865,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     for (const q of c.groups) {
       const l = q.list.filter((a) => a.app > 0.05);
-      const a = q.up ? l.filter((x) => x.half === 'up').at(-1) : l[0];
+      const a = q.up ? (l.filter((x) => x.half === 'up').at(-1) ?? (c.kids.length ? undefined : l[0])) : l[0]; // words stand on the line to those it leads
       if (!a) continue;
-      const [x, y] = [a.x + 14, a.y - a.hp! / 2 - (q.up ? 18 : 26)];
+      const [x, y] = [a.x + 14, over(a) - (q.up ? 18 : 26)];
       const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
       text(q.name, x, y, words, 600, C.ink, 'left', alpha);
       const x1 = x + width(m, q.name, words, 600) + 12;
