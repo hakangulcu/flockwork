@@ -99,11 +99,16 @@ describe('the index', () => {
     expect(drawn('gamma')).toEqual(['a/32 [gamma]', 'a/31 [gamma]']);
     expect(drawn('alpha29x')).toEqual(['a/30 [alpha29x]']);
 
-    // The data of the version before the search.
+    // The data of the version before the search, and before what the chats used was kept (schema 9): all of it stays.
     search.shutdown();
-    store.db.exec('DROP TABLE search_text; DROP TABLE search_pieces; PRAGMA user_version = 9');
+    store.putSetting('loopBrake', 'off');
+    const rows = () => store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'search_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({ name }) => [name, store.db.prepare(`SELECT * FROM ${name}`).all()]);
+    const before = rows();
+    store.db.exec('DROP TABLE search_text; DROP TABLE search_pieces; DROP TABLE used; DROP TABLE agent_files; DROP TABLE worked; DROP TABLE limit_marks; DROP TABLE task_progress; PRAGMA user_version = 9');
     store.close();
     store = new Store(dir);
+    expect(store.schemaVersion).toBe(11);
+    expect(rows()).toEqual(before);
     open();
     expect(drawn('alpha3x')).toEqual(['a/4 [alpha3x]']);
 
