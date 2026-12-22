@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
+import { leftWords, paceWords } from './accountWords';
 import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
@@ -10,7 +11,7 @@ import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
-import { Model } from './model';
+import { Model, resetTime } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -364,4 +365,23 @@ describe('home', () => {
     const work = homeOf(modelOf(busy.state), none, busy.since).work;
     expect(work[0]).toMatchObject({ name: 'Move orders to Postgres', where: 'Shop', taskId: 't-sw0' });
   });
+});
+
+it('says at an account when it will be full at this pace, and nothing once that is old', () => {
+  const { state } = day('calm');
+  const later = (min: number) => ago(-min);
+  const limits: AccountLimits = {
+    accountId: 'acc-work',
+    fiveHour: { usedPct: 40, resetsAt: later(150) },
+    weekly: { usedPct: 30, resetsAt: later(4 * 1440) },
+    updatedAt: ago(1),
+    pace: [{ window: 'fiveHour', model: null, fullAt: later(100), resetsAt: later(150), goodUntil: later(19) }],
+  };
+  const model = modelOf(reduce(state, { type: 'limits', limits }));
+  const [a, l] = [model.account('acc-work'), (m: Model) => homeOf(m, none, ago(0)).left.find((x) => x.id === 'acc-work')!.pace];
+  const at = resetTime(later(100), NOW);
+  expect(l(model)).toEqual([expect.stringMatching(new RegExp(`^At this pace ${a.name} is full ${at}, 50 minutes before it resets\\. \\w+ chats? works? on it\\.$`))]);
+  expect(leftWords(model, a)).toContainEqual({ text: `full ${at} at this pace`, tone: 'low' });
+  const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
+  expect([l(old), paceWords(old, a)]).toEqual([[], []]);
 });
