@@ -11,7 +11,7 @@ const MIN = 60_000;
 const NAMES = ['harbor', 'atlas', 'little-shop', 'field-notes', 'tooling', 'docs-site', 'phone-app', 'billing', 'playground', 'school', 'website'];
 const OLD = ['Tidy the release script', 'Eski kayıtları temizle', 'Yazdırma görünümü', 'Why is the build slow', 'Retry on a lost network', 'Cut the bundle in two', 'Sepet toplamı yanlış', 'Email texts in German', 'Fix the flaky date test', 'Rename the env vars', 'Which cache do we need?', 'Ask about the licence', 'Compare the two queues', 'Test data for refunds', 'First look at the API', 'Icons for dark mode'];
 const SAID = ['All 14 have the new names, in the code and in the docs.', 'The cause is found: the cache was read before it was written.', 'Üç dosyadan ikisi hazır, sonuncusu testte.', 'Two prices were rounded twice, both are mended.', 'Every example runs again.'];
-const JOBS = ['Read the error log of last night', 'Check the currency table', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
+const JOBS = ['Read the error log of last night', 'Check the time zones', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
 
 const ORDERS: Record<string, string> = { harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
 

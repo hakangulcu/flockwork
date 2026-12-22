@@ -122,7 +122,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (!windows.size) return;
     const text = engine.textOf(event);
     const other = old.size ? engine.forOldWindow(event) : event;
-    const whole = other === event ? text : engine.textOf(other);
+    const whole = other === event ? text : JSON.stringify(other); // not textOf, which leaves out what the others have
     for (const ws of windows.keys()) send(ws, event, old.has(ws) ? whole : text);
   });
 
