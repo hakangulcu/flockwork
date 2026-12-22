@@ -43,11 +43,12 @@ import type { PaletteAction } from './palette';
 import { keepFocus } from './focus';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
-import { initialState, oldestInLine, reduce, sameScope } from './state/reducer';
+import { initialState, oldestInLine, reduce, sameScope, type ClientAction } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { together } from './state/together';
 import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
+import { turns, type Turns } from './state/turns';
 import { useSeen } from './state/seen';
 import { useArrival } from './state/arrival';
 import { forgetDrafts, ownWords, setDraft } from './state/drafts';
@@ -84,7 +85,12 @@ const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
 export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge; lookedAt?: string }) {
-  const [client, dispatch] = useReducer(reduce, initialState);
+  const [client, give] = useReducer(reduce, initialState);
+  const waits = useRef<Turns>(null); // events that nobody waits for: they come in together
+  const dispatch = useCallback((a: ClientAction) => {
+    waits.current?.now();
+    give(a);
+  }, []);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   // These survive a reload (the app reloads the page when the engine restarts on a new port), and with `always` a restart.
   const [page, setPage] = useSession<Page>('page', 'home', always);
@@ -162,6 +168,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   const looking = settings ? null : openChat; // not while Settings lie over it
   openChatRef.current = looking;
+  const shownChat = useRef(openChat); // also while Settings lie over it
+  shownChat.current = openChat;
   // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
   const here = [page, view, sel, panel, full].join(' ');
   const [trail, setTrail] = useState<OpenTrail | null>(null);
@@ -206,13 +214,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
 
   useEffect(() => {
+    const all = (waits.current = turns(give));
     const news = together((events) => {
       for (const e of events) {
         const lost = takeLive(e);
         if (lost) void conn.send({ type: 'get_live', chatId: lost }).catch(() => {}); // not connected: the next snapshot brings it
+        if (e.type === 'reply') all.now(); // who waits for it goes on with what the engine said before it
         if (e.type === 'live' || e.type === 'reply' || e.type === 'notify') continue;
         if (e.type === 'snapshot') loaded.current.clear();
-        dispatch(e);
+        all.take(e, shownChat.current);
         if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       }
     });
@@ -233,6 +243,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return () => {
       off();
       news.stop();
+      all.stop();
       offStatus();
       offEngine?.();
     };
