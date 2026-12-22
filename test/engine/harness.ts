@@ -482,7 +482,8 @@ export async function startHarness(
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const listings = { n: 0, asked: 0 };
-  const table = processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
+  // A copy, as `ps` gives one: what a test adds later is not in it.
+  const table = processTable(async () => (listings.n++, [...(opts.processes?.() ?? [])]), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
   const engine = new Engine({
     store,
     adapters: { claude, gemini, local, grok: opts.grok ?? grok },
