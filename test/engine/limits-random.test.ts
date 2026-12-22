@@ -1,5 +1,5 @@
 // Random runs of what happens at a limit: messages, stops, moves, accounts that fill up and get room again, readings, rules,
-// merges, sign-outs and restarts, in a made-up world (limits-world.ts). At the end of each nobody writes, and every account
+// walls between accounts, merges, sign-outs and restarts, in a made-up world (limits-world.ts). At the end of each nobody writes, and every account
 // refuses each turn after some work while its readings say it has room: within any limitRetryMs the app may start a chat there
 // once by itself, once more when a reset that was named has passed, and have its cut turn go on once on each account.
 // No ask may be open then that no chat has any more.

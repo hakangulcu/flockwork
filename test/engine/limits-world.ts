@@ -7,7 +7,7 @@ import path from 'node:path';
 import { vi } from 'vitest';
 import type { Account, Chat, EngineEvent, Id, LimitHandoverRule, Project, Provider, RuleSet, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import type { AccountProbe, Adapter, ChatProcess, ChatProcessEvent, LimitsRead, StartOptions } from '../../src/engine/adapters/types.js';
-import type { AccountEntry } from '../../src/engine/accounts.js';
+import { normalizedAccountKey, type AccountEntry } from '../../src/engine/accounts.js';
 import type { Engine, Runtime } from '../../src/engine/engine.js';
 import type { HeldTurn, LimitState } from '../../src/engine/limit-state.js';
 import type { Store } from '../../src/engine/store.js';
@@ -171,7 +171,7 @@ class Life {
     return {
       fiveHour: full && !full.model ? window(100) : { usedPct: luck.ms(90), resetsAt: iso(Date.now() + DAY) },
       weekly: { usedPct: luck.ms(90), resetsAt: iso(Date.now() + 3 * DAY) },
-      ...(account.provider === 'claude' && luck.chance(0.7) ? { models: { sonnet: full?.model ? window(100) : { usedPct: luck.ms(90), resetsAt: iso(Date.now() + DAY) } } } : {}),
+      ...(account.provider === 'claude' && luck.chance(0.7) ? { models: { [full?.model ?? 'sonnet']: full?.model ? window(100) : { usedPct: luck.ms(90), resetsAt: iso(Date.now() + DAY) } } } : {}),
     };
   }
 }
@@ -559,6 +559,8 @@ function forgotten({ life: { engine } }: World): string[] {
   }).map((rec) => `${rec.from} -> ${rec.to}: ${messages.find((m) => m.id === rec.messageId)?.text}`);
 }
 
+const theTask = (w: World): Task => (w.life.engine as unknown as { tasks: Map<Id, Task> }).tasks.get('task')!;
+
 // The app asks this account's CLI for its limits, as it does on its timer. (In older checkouts the engine itself did.)
 function readNow(w: World, account: Account): void {
   type Readings = { refreshLimits(a: Account): Promise<void> };
@@ -599,7 +601,7 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   }],
   [18, 'fill', (w, luck) => {
     const account = luck.pick(['Work', 'Work', 'Personal', 'Spare', 'Gem']);
-    const model = account !== 'Gem' && luck.chance(0.35) ? 'sonnet' : null;
+    const model = account !== 'Gem' && luck.chance(0.5) ? luck.pick(['sonnet', 'haiku']) : null;
     w.full.set(account, { until: Date.now() + luck.pick([5_000, 30_000, 120_000, 600_000, DAY]), says: luck.pick(['when', 'when', 'nothing', 'past'] as const), model });
   }],
   [6, 'free', (w, luck) => void w.full.delete(luck.pick(ACCOUNTS).name)],
@@ -629,12 +631,42 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   }],
   [4, 'merge', (w, luck) => {
     // As a merge or push of the task does, with git left out.
-    const engine = w.life.engine as unknown as { tasks: Map<Id, Task>; land(task: Task, what: 'merge', run: () => Promise<string | null>): Promise<unknown> };
+    const engine = w.life.engine as unknown as { land(task: Task, what: 'merge', run: () => Promise<string | null>): Promise<unknown> };
     const ms = luck.pick([500, 5_000, 60_000, 200_000]);
     const { life } = w;
-    void engine.land(engine.tasks.get('task')!, 'merge', async () => (await sleep(ms), null)).then(() => life.say('merge over'), (e: Error) => life.say(`merge fails: ${e.message}`));
+    void engine.land(theTask(w), 'merge', async () => (await sleep(ms), null)).then(() => life.say('merge over'), (e: Error) => life.say(`merge fails: ${e.message}`));
   }],
   [3, 'wall', (w, luck) => void w.cmd({ type: 'apply_sharing', plans: [], chatsCrossAccount: luck.chance(0.6) })],
+  [9, 'separate', (w, luck) => {
+    // As "Keep separate" in Setup does, with the account's files left out.
+    type Consent = { separate: boolean; group: string };
+    const engine = w.life.engine as unknown as { home: string; accounts: Map<Id, Account>; sharingConsent: { accounts: Record<string, Consent> }; closeWalledAsks(why: string): void };
+    const name = luck.pick(ACCOUNTS).name;
+    const account = [...engine.accounts.values()].find((a) => a.name === name);
+    if (!account) return;
+    const { accounts } = engine.sharingConsent;
+    const key = normalizedAccountKey(account, engine.home);
+    const separate = !accounts[key]?.separate;
+    accounts[key] = { ...(accounts[key] ?? { accountId: account.id, choices: {} }), separate, group: separate ? `separate:${account.id}` : 'default' };
+    w.say(`${name} is ${separate ? 'kept separate' : 'separate no more'}`);
+    if (separate) engine.closeWalledAsks('One of the accounts is now kept separate.');
+  }],
+  [5, 'task rules', (w, luck) => void w.cmd({ type: 'set_rules', rules: { ...someRule(w, luck), scope: { level: 'task', taskId: 'task' } } })],
+  [2, 'finish', (w) => {
+    // As the end of a task does, with git left out.
+    const task = theTask(w);
+    if (task.status === 'done') return;
+    task.status = 'done';
+    void w.cmd({ type: 'stop_task', taskId: 'task' });
+  }],
+  [4, 'reopen', (w) => {
+    if (theTask(w).status === 'done') theTask(w).status = 'open';
+  }],
+  [3, 'team', (w, luck, name) => {
+    const [boss, kid] = [chatNamed(w, luck.pick(NAMES)), chatNamed(w, name)];
+    if (boss && kid && boss.id !== kid.id && !boss.parentId) (w.life.engine as unknown as { chats: Map<Id, Chat> }).chats.get(kid.id)!.parentId = boss.id;
+  }],
+  [3, 'hand over', (w, luck, name) => void w.cmd({ type: 'hand_over_master', fromChatId: chatNamed(w, name)?.id ?? 'gone', toChatId: chatNamed(w, luck.pick(NAMES))?.id ?? 'gone' })],
   [6, 'answer', (w, luck) => {
     const open = w.life.asks.shift();
     const chatId = open && chatNamed(w, open.chat)?.id;
@@ -664,7 +696,7 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   [2, 'die', (w) => w.again(true)],
   [26, 'soon', (w, luck, _name, n) => {
     // Another step, just when a chat hits a limit or its CLI is told to end: while the app looks for an account, or moves it.
-    const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['send', 'typed', 'by a chat', 'stop', 'restart', 'move', 'fresh', 'model', 'rules', 'merge', 'wall', 'sign out', 'remove', 'interrupt', 'fill', 'terminal'].includes(x)));
+    const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['send', 'typed', 'by a chat', 'stop', 'restart', 'move', 'fresh', 'model', 'rules', 'merge', 'wall', 'sign out', 'remove', 'interrupt', 'fill', 'terminal', 'separate', 'task rules', 'finish', 'team', 'hand over', 'remove account', 'read'].includes(x)));
     const ms = luck.pick([0, 1, 200, 1_200]);
     w.traps.push({
       at: luck.pick(['limit', 'limit', 'end'] as const),
