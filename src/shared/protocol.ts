@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 41;
 
 /* ---------- basics ---------- */
 
@@ -561,6 +561,27 @@ export interface TranscriptEvent {
   item: TranscriptItem;
 }
 
+// Which lines of a chat's transcript. before: the ones in front of this one (null: the newest). at: the ones around it.
+// agent: all that this agent did, its end first (more of it: before). own: what the user wrote and ran in front of this line.
+// ends, lines: how these agents ended, with their answers cut short, and these lines.
+export type PartOf =
+  | { before: number | null; limit?: number }
+  | { after: number }
+  | { at: number }
+  | { agent: string; before?: number }
+  | { own: number }
+  | { ends: string[]; lines?: number[] };
+
+export interface TranscriptPart {
+  events: TranscriptEvent[]; // in order. before, after and at: without a gap
+  // Older lines that the part cannot be read without: the calls that started the agents in it. With the newest part also
+  // what still counts of the turn: requests that wait, the order, the last thing the chat said.
+  lead: TranscriptEvent[];
+  asked?: number; // with the newest part: how many messages the chat got before it
+  more?: boolean; // agent: it did more before this
+  through?: number; // agent: the chat's last line that was looked at
+}
+
 // Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
 // transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
 export interface LiveText {
@@ -903,7 +924,8 @@ export type WindowCommandBody =
   // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
   // Reply data: Account[], once every check is done.
   | { type: 'rescan_accounts' }
-  | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
+  | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[], for tools that want all of it
+  | { type: 'get_transcript_part'; chatId: Id; of: PartOf } // reply data: TranscriptPart
   // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
   // Trail; with rows: the TrailDetail of that step.
   // whole: long texts of the step in full, up to a limit.

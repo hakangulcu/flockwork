@@ -514,11 +514,11 @@ export class Store {
   }
 
   // The messages that were given to the chat and after which it went on itself, not only an agent of it: it may have read
-  // them.
+  // them. Written so that SQLite takes the index of the turns.
   messagesPassed(chatId: Id): Set<Id> {
     const ofType = (types: string) => `chat_id = ? AND json_extract(item, '$.type') IN (${types})`;
     const rows = this.db
-      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text'")} AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
+      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text', 'turn_end'")} AND json_extract(item, '$.type') = 'user_text' AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
       .all(chatId, chatId) as Row[];
     return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
   }
