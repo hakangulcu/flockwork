@@ -98,15 +98,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   // One message per round of the event loop: a window that opens asks for the transcripts of many chats at once.
   const wss = new WebSocketServer({ noServer: true, allowSynchronousEvents: false });
-  const windows = new Set<WebSocket>();
-  const send = (ws: WebSocket, event: EngineEvent): void => {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
+  const windows = new Map<WebSocket, Duplex>();
+  // What a window is told in one round of the event loop goes out together at its end: a step of a chat is several events,
+  // and each write of its own takes longer than all the rest that sending it does.
+  let held: Duplex[] = [];
+  const letOut = (): void => held.splice(0).forEach((socket) => socket.uncork());
+  const send = (ws: WebSocket, event: EngineEvent, text = JSON.stringify(event)): void => {
+    if (ws.readyState !== ws.OPEN) return;
+    const socket = windows.get(ws);
+    if (socket && !held.includes(socket)) {
+      if (!held.length) setImmediate(letOut);
+      held.push(socket);
+      socket.cork();
+    }
+    ws.send(text);
   };
   // What the user is to hear, from before the first window is there: the engine says at its start what waits.
   let early: EngineEvent[] | null = [];
   const unsubscribe = engine.onEvent((event) => {
     if (event.type === 'notify') early?.push(event);
-    for (const ws of windows) send(ws, event);
+    if (!windows.size) return;
+    const text = engine.textOf(event);
+    for (const ws of windows.keys()) send(ws, event, text);
   });
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -122,7 +135,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!sameSecret(url.searchParams.get('token') ?? '', token)) return refuse(socket, 401, 'Unauthorized');
       if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return refuse(socket, 403, 'Forbidden');
       wss.handleUpgrade(req, socket, head, (ws) => {
-        windows.add(ws);
+        windows.set(ws, socket);
         // Closing a window never stops a chat.
         const viewer: Viewer = { send: (event) => send(ws, event), waiting: () => ws.bufferedAmount };
         ws.on('close', () => {
@@ -177,7 +190,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     port,
     close: async () => {
       unsubscribe();
-      for (const ws of windows) ws.terminate();
+      letOut();
+      for (const ws of windows.keys()) ws.terminate();
       wss.close();
       httpServer.closeAllConnections();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));

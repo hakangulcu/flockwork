@@ -167,6 +167,7 @@ export class Store {
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
   private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
+  private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
   private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
@@ -480,9 +481,16 @@ export class Store {
 
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
-    this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    const text = JSON.stringify(item);
+    this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     this.seqs.set(chatId, seq);
+    this.lastItem = { item, text };
     return { chatId, seq, at, item };
+  }
+
+  // A line as JSON. The one that was just written is there already.
+  itemText(item: TranscriptItem): string {
+    return this.lastItem?.item === item ? this.lastItem.text : JSON.stringify(item);
   }
 
   lastSeq(chatId: Id): number {

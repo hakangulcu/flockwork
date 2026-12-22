@@ -1029,6 +1029,13 @@ export class Engine {
     return () => this.listeners.delete(listener);
   }
 
+  // An event as the windows get it. A line of a transcript can be a megabyte long, and was made into JSON to be stored.
+  textOf(event: EngineEvent): string {
+    if (event.type !== 'transcript') return JSON.stringify(event);
+    const { chatId, seq, at, item } = event.event;
+    return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
+  }
+
   private emit(event: EngineEvent): void {
     for (const l of this.listeners) {
       try {

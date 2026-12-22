@@ -81,6 +81,35 @@ describe('the window connection', () => {
     expect(await window()).toEqual(['snapshot', 'A finished']);
     expect(await window()).toEqual(['snapshot']);
   });
+
+  it('gives every window the events of a turn as the engine told them: each once, in order, whole', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    h.scripts.set('A', (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 't1', name: 'Bash', input: { command: 'make "all"' }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 't1', ok: true, text: 'größer \u2028 "1"\n'.repeat(20_000) } });
+      return 'done';
+    });
+    const windows = [0, 1].map(() => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+      const got: EngineEvent[] = [];
+      ws.on('message', (data) => got.push(JSON.parse(String(data)) as EngineEvent));
+      return { ws, got };
+    });
+    await h.waitFor(() => windows.every((w) => w.got.length), 'the snapshots');
+    const told = h.events.length;
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'the job' });
+    const ends = (events: EngineEvent[]) => events.some((e) => e.type === 'notify');
+    await h.waitFor(() => ends(h.events.slice(told)) && windows.every((w) => ends(w.got)), 'the end of the turn');
+    // The engine's own are not copied: a later step can have changed them.
+    const kept = (events: EngineEvent[]) => events.map((e) => (e.type === 'transcript' ? JSON.stringify(e) : e.type));
+    const all = kept(h.events.slice(told));
+    expect(all.filter((e) => e.startsWith('{')).length).toBeGreaterThan(3);
+    for (const { ws, got } of windows) {
+      expect(kept(got.slice(1, 1 + all.length))).toEqual(all);
+      ws.close();
+    }
+  });
 });
 
 // A raw request, so odd paths reach the server as written.
