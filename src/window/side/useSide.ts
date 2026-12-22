@@ -27,7 +27,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     if (!app) return kept;
     const chats = new Map(app.chats.filter((c) => !hidden.has(c.id)).map((c) => [c.id, c]));
     const gone = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
-    return still(kept, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => gone.get(id!) }, t));
+    return still(kept, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => gone.get(id!), task: (id) => app.tasks.find((x) => x.id === id) }, t));
   }, [app, hidden, kept]);
   const shown = shownOf(path);
   const now = useRef({ path, page });

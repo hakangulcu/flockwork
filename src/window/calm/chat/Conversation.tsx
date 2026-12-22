@@ -52,15 +52,27 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
   useEffect(() => {
     if (order && (end.current || !since)) setSince(order);
   }, [order]); // eslint-disable-line react-hooks/exhaustive-deps
-  const all = useMemo<StoryRow[]>(() => (writing ? [...rows, { kind: 'said', key: `${c.id}/live:text`, text: writing }] : rows), [rows, writing, c.id]);
+  // What a chat asks elsewhere stands under the conversation while it waits (ChatSide.tsx), not twice.
+  const asksThere = (!!c.found || c.openElsewhere) && !c.closedAt && !!c.words?.asks;
+  const all = useMemo<StoryRow[]>(() => {
+    const last = rows.at(-1);
+    if (asksThere && last?.kind === 'did' && last.what === 'asked') return rows.slice(0, -1);
+    return writing ? [...rows, { kind: 'said', key: `${c.id}/live:text`, text: writing }] : rows;
+  }, [rows, writing, c.id, asksThere]);
 
+  const unfold = (row: Steps, on: boolean) => {
+    if (on) setUnfolded(namesOf(row)[0]!, true);
+    else for (const key of namesOf(row)) setUnfolded(key, false);
+    if (on && alone(row)) setUnfolded(row.steps[0]!.key, true); // a step alone opens straight to what it did
+    folded();
+  };
   const draw = (row: StoryRow): ReactNode => {
     switch (row.kind) {
       case 'said':
         return (
           <div className="k-said">
             <Markdown text={row.text} />
-            <At at={row.at} />
+            <At at={row.at} day />
           </div>
         );
       case 'mine':
@@ -71,11 +83,11 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
         return (
           <button className="k-fold" aria-expanded={row.open} onClick={() => (setUnfolded(row.id, !row.open), folded())}>
             <Icon name="chevron" />
-            {row.n} lines{row.from && row.to && (clockOf(row.from) === clockOf(row.to) ? ` at ${when(row.from)}` : ` from ${when(row.from)} to ${clockOf(row.to)}`)}
+            {row.open ? `Hide ${row.n} lines` : `Show ${row.n} lines${row.from && row.to ? `, ${when(row.from)}${clockOf(row.from) === clockOf(row.to) ? '' : ` to ${clockOf(row.to)}`}` : ''}`}
           </button>
         );
       case 'steps':
-        return <StepsLine row={row} run={run} onOpen={(on) => (on ? setUnfolded(namesOf(row)[0]!, true) : namesOf(row).forEach((key) => setUnfolded(key, false)), folded())} />;
+        return <StepsLine row={row} run={run} onOpen={(on) => unfold(row, on)} />;
       case 'step':
         return (
           <div className={row.last ? 'k-in last' : 'k-in'}>
@@ -101,7 +113,7 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
       case 'turn':
         return (
           <p className="k-turn">
-            {[row.costUsd != null && `$${row.costUsd.toFixed(3)}`, row.outputTokens != null && `${row.outputTokens.toLocaleString()} tokens out`].filter(Boolean).join(' · ')}
+            {[row.costUsd != null && `$${row.costUsd.toFixed(3)}`, row.outputTokens != null && `${row.outputTokens.toLocaleString()} tokens written`].filter(Boolean).join(' · ')}
             <TrailButton of={{ chatId: c.id }} row={row.key} />
           </p>
         );
@@ -112,10 +124,11 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
 
 // 14:05 today, "12 Dec, 14:05" else.
 const when = (at: string) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clockOf(at)}`);
-const At = ({ at }: { at?: string }) =>
+// day: with its day, when that is not today.
+const At = ({ at, day }: { at?: string; day?: boolean }) =>
   at ? (
     <time dateTime={at} title={when(at)}>
-      {clockOf(at)}
+      {day ? when(at) : clockOf(at)}
     </time>
   ) : null;
 
@@ -207,7 +220,7 @@ const cut = (name: string, most = 48) => {
 const some = (names: string[], n = 3) => (names.length > n + 1 ? `${names.slice(0, n).map((x) => cut(x)).join(' · ')} · ${names.length - n} more` : names.map((x) => cut(x)).join(' · '));
 const list = (names: string[]) => (names.length > 3 ? [...names.slice(0, 2).map((x) => cut(x)), ''].join(', ').replace(/, $/, ` and ${names.length - 2} more`) : names.map((x) => cut(x)).join(', '));
 
-function headOf({ what, names, tools }: Did): [string, string] {
+function headOf({ what, names, tried }: Did): [string, string] {
   const n = names.length;
   switch (what) {
     case 'to':
@@ -219,9 +232,9 @@ function headOf({ what, names, tools }: Did): [string, string] {
     case 'stopped':
       return [n > 1 ? `Stopped ${n} agents` : 'Stopped', some(names)];
     case 'back':
-      return n > 1 ? [`${n} agents came back`, some(names)] : [cut(names[0]!), ''];
+      return n > 1 ? [`${n} agents finished`, some(names)] : [cut(names[0]!), ''];
     case 'failed':
-      return tools.length ? [`Not sent to ${list(names)}`, ''] : [cut(names[0]!), 'failed'];
+      return tried ? [`${{ to: 'Not sent to', opened: 'Could not open', called: 'Could not start' }[tried]} ${list(names)}`, ''] : [cut(names[0]!), 'failed'];
     default:
       return ['It asked you', ''];
   }
@@ -231,7 +244,7 @@ function headOf({ what, names, tools }: Did): [string, string] {
 function DidLine({ row, c, run, onGo }: { row: Did; c: Chat; run: Run; onGo(t: Thing): void }) {
   const [open, setOpen] = useUnfolded(`${row.key}:did`);
   const [head, more] = headOf(row);
-  const text = useMemo(() => (row.text ? firstSentence(row.text) : ''), [row.text]);
+  const text = useMemo(() => (row.what === 'asked' ? row.text : row.text ? firstSentence(row.text) : ''), [row.text]);
   const [first] = row.agents;
   const go: Thing | null = row.chat ? { kind: 'talk', a: c.id, b: row.chat } : !first ? null : row.agents.length > 1 ? { kind: 'team', chatId: c.id, name: head, agentIds: row.agents } : { kind: 'agent', chatId: c.id, agentId: first };
   const longer = row.what === 'back' && row.text.trim() !== text;
@@ -275,7 +288,7 @@ function Letter({ row, model, c, onGo }: { row: Did; model: Model; c: Chat; onGo
           <Markdown text={m.text} />
           {f && (
             <button className="s-link" onClick={() => onGo({ kind: 'talk', a: c.id, b: f.id })}>
-              All that the two wrote
+              All messages between the two
             </button>
           )}
         </div>

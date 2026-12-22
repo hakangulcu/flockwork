@@ -113,6 +113,7 @@ function Faces({ face, onTurn }: { face: Face; onTurn(to: Face): void }) {
       {(['chat', 'terminal'] as const).map((f) => (
         <button key={f} type="button" aria-pressed={f === face} title={f === face ? undefined : `${f === 'chat' ? 'What was said' : 'Its real terminal'} (⌘T)`} onClick={() => onTurn(f)}>
           {f === 'chat' ? 'Chat' : 'Terminal'}
+          {f === 'chat' && face === 'terminal' && <kbd>⌘T</kbd>}
         </button>
       ))}
     </div>
@@ -126,8 +127,13 @@ function AskedThere({ s, c }: { s: SideProps; c: Chat }) {
   const since = ago(asks.at, s.model.now);
   return (
     <section className="s-asks" aria-label="It asks you">
-      <h3>It asks you, {since === 'now' ? 'just now' : `${since} ago`}</h3>
-      <p>{asks.text}</p>
+      <div className="k-ask">
+        <p className="k-top">
+          <b>It asks you</b>
+          <span>{since === 'now' ? 'just now' : `${since} ago`}</span>
+        </p>
+        <h3>{asks.text}</h3>
+      </div>
     </section>
   );
 }

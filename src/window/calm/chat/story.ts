@@ -14,6 +14,7 @@ export interface Did {
   key: string;
   at?: string;
   what: 'to' | 'from' | 'called' | 'opened' | 'back' | 'failed' | 'stopped' | 'asked';
+  tried?: 'to' | 'opened' | 'called'; // failed: what the machine wanted to do; missing: the agent itself did not finish
   names: string[]; // of the chats or agents; empty: the app
   text: string; // what was written or came out, whole: the line shows how it begins
   chat?: Id; // the other chat, where it is known
@@ -98,13 +99,13 @@ export function storyOf(of: StoryOf): StoryRow[] {
         const [name, more] = letter.names;
         const agent = agents.find((a) => a.id === name || a.name === name);
         const names = letter.names.map((n) => (agent && n === name ? agent.name : /^[0-9a-f-]{16,}$/i.test(n) ? 'an agent' : n));
-        did({ ...base, ...letter, names, what: t.status === 'failed' ? 'failed' : letter.what, chat: more || agent ? undefined : of.chatNamed(name!), agents: agent && !more ? [agent.id] : [] });
+        did({ ...base, ...letter, names, ...(t.status === 'failed' ? { what: 'failed' as const, tried: letter.what } : {}), chat: more || agent ? undefined : of.chatNamed(name!), agents: agent && !more ? [agent.id] : [] });
         continue;
       }
       if (t.subagent || callKind(t.name, t.input) === 'agent') {
         const a = byCall.get(t.callId);
         const name = a?.name || t.subagent?.description || str(...['description', 'Description', 'name'].map((k) => toolArgs(t.input)[k])) || 'An agent';
-        did({ ...base, what: t.status === 'failed' && !t.subagent ? 'failed' : 'called', names: [name], text: '', agents: a ? [a.id] : [] });
+        did({ ...base, ...(t.status === 'failed' && !t.subagent ? { what: 'failed' as const, tried: 'called' as const } : { what: 'called' as const }), names: [name], text: '', agents: a ? [a.id] : [] });
         continue;
       }
     }

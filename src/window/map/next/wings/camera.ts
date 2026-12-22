@@ -16,13 +16,19 @@ function wanted(m: Model): Look {
   if (m.all || f[0] >= SMALL) return f;
   const [x0, y0, x1, y1] = m.seen!;
   const pad = mix(m, 22, 44);
-  const k = FULL;
+  const k = clamp((m.VW - 2 * pad) / (x1 - x0), SMALL, FULL);
   const top = m.top.bottom + 26;
   const [w, h] = [m.VW - 2 * pad, m.VH - top - 60];
-  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : pad - x0 * k;
-  const mid = (m.byId.get(m.unfolded ?? '')?.y ?? m.him.y) * k;
-  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - (m.roots.length > 3 ? Math.min(mid, m.him.y * k + m.VH * 0.3) : mid), m.VH - 60 - y1 * k, top - y0 * k);
-  return [k, tx, ty];
+  // Where one looks first is in the window, with him beside it if there is room for both.
+  const o = m.byId.get(m.first ?? '');
+  const mid = (o?.y ?? m.him.y) * k;
+  const right = o ? (o.x + half(m)) * k + pad : 0;
+  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : Math.min(pad - x0 * k, m.VW - right);
+  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - mid, m.VH - 60 - y1 * k, top - y0 * k);
+  // What asks him does not lie under the tools.
+  const h1 = o?.is === 'chat' ? (o.h ?? 0) : 0;
+  const over = o ? (o.y + h1 / 2) * k + ty - (m.VH - 72) : 0;
+  return [k, tx, over > 0 && h1 * k < m.VH - 72 - top ? ty - over : ty];
 }
 
 function fitted(m: Model): Look {

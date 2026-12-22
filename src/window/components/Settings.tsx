@@ -530,7 +530,7 @@ function AccountPlace(props: SettingsProps & { id: Id }) {
       cards={[
         {
           id: 'signin',
-          name: local ? 'Now' : 'Sign-in',
+          name: local ? 'Now' : NEXT ? 'Limits and sign-in' : 'Sign-in',
           body: (
             <>
               {NEXT && <Use a={a} model={model} />}

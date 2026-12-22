@@ -1,6 +1,6 @@
 // Handing over, asked as one question: a chat goes on in another account, or another chat manages the chats that it manages.
 // What can be chosen, and why not now, is as in its menu (chatSettings.ts).
-import { useRef, useState, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import type { Chat, Id } from '../../../shared/protocol';
 import { heirsOf, settingsOf } from '../../chatSettings';
 import type { Run } from '../../components/chat';
@@ -30,7 +30,8 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
   const next = what === 'account' ? accounts.find((a) => a.id === to?.id) : undefined;
   const warning = next && warningOf(model, next);
   const copies = !!next && next.provider === from.provider && (from.provider === 'claude' || from.provider === 'gemini');
-  const kids = model.kids(c.id).filter((x) => model.live(x));
+  const kids = model.kids(c.id).filter((x) => model.live(x) && x.id !== to?.id);
+  useEffect(() => ref.current?.querySelector<HTMLElement>('input:checked')?.focus(), []); // Enter does it, the arrow keys choose
 
   const submit = async () => {
     if (busy || off || !to) return;
@@ -80,6 +81,15 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
                 {warning.text}
               </p>
             )}
+            {!off && (
+              <p className="q-note">
+                {what === 'chats'
+                  ? 'It manages them from then on. The open questions move too.'
+                  : copies
+                    ? 'The whole conversation goes with it, and the files read in it.'
+                    : 'It starts fresh there, with a summary of this chat. What was said stays here to read.'}
+              </p>
+            )}
           </Asked>
         )}
         {what === 'account' ? (
@@ -96,17 +106,9 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
             </Asked>
           )
         )}
-        {off ? (
+        {off && (
           <p className="q-off" role="status">
             {off}
-          </p>
-        ) : (
-          <p className="q-note">
-            {what === 'chats'
-              ? 'It manages them from then on. The open questions move too.'
-              : copies
-                ? 'The whole conversation goes with it, and the files read in it.'
-                : 'It starts fresh there, with a summary of this chat. What was said stays here to read.'}
           </p>
         )}
         {error && (

@@ -1,6 +1,6 @@
 /* An open chat: what was said, what the machine did, and where he answers. Values: calm/values.css. Its words are large and
    bright, his stand on a ground of their own, everything else is one grey line. Yellow only for what waits for him. */
-.s-chat{--k-read:400 15px/23px var(--c-font);--k-his:light-dark(#eff1f3,#262a2e);--k-code:light-dark(#f6f7f8,#121416);--line-w:720px}
+.s-chat{--k-read:400 15px/23px var(--c-font);--k-his:var(--c-soft);--k-code:var(--c-well);}
 .s-chat .cvs{padding:0}.s-chat .cvw{display:flex;flex-direction:column;min-height:100%;padding-top:28px;padding-bottom:16px}.s-chat .cvw>*{flex:none}.s-chat .cvw>:first-child{margin-top:auto} /* a short chat stands above the field */
 .s-chat [data-key]{display:flow-root}
 .s-chat .cvw time{flex:none;font:var(--c-small);line-height:23px;color:var(--c-ink3);font-variant-numeric:tabular-nums}
@@ -22,7 +22,7 @@
 .s-chat .md blockquote{padding-left:14px;color:var(--c-ink1);box-shadow:inset 2px 0 var(--c-edge)}
 
 /* his words, and those of the chat that leads it */
-.k-mine{width:fit-content;max-width:min(520px,86%);margin:28px 0 14px auto}[data-key]:first-of-type>.k-mine{margin-top:0}
+.k-mine{width:fit-content;max-width:min(520px,86%);margin:20px 0 14px auto}[data-key]:first-of-type>.k-mine{margin-top:0}
 .k-his{padding:11px 18px 12px;border-radius:var(--c-r-card);background:var(--k-his);font:var(--k-read);color:var(--c-ink);overflow-wrap:anywhere}
 .k-his p{white-space:pre-wrap}.k-his .imgs{margin:8px 0 2px}.k-his .imgs:first-child{margin-top:2px}.s-chat .k-rest .md{margin-top:4px;font:var(--c-words);color:var(--c-ink2)}
 .k-by{display:flex;justify-content:flex-end;align-items:center;gap:10px;height:24px;margin-top:3px;padding:0 2px;font:var(--c-small);color:var(--c-ink3)}
@@ -46,7 +46,8 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .k-fold{display:flex;align-items:center;gap:13px;margin:12px 0 4px;padding:3px 0 3px 3px;font:var(--c-words);color:var(--c-ink3)}.k-fold:hover{color:var(--c-ink)}
 
 /* ---------- the foot ---------- */
-.k-foot{display:flex;flex-direction:column;min-height:0;width:100%;max-width:calc(720px + 2*var(--in));margin:0 auto;padding:0 var(--in) 20px}
+.s-chat .cp-know{width:100%;max-width:calc(var(--line-w) + 2*var(--in));max-height:32vh;margin:0 auto}
+.k-foot{display:flex;flex-direction:column;min-height:0;width:100%;max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;padding:0 var(--in) 20px}
 .s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>i{flex:none}.k-now>small{color:var(--c-ink3)}
 .s-chat .k-now .ui-button{height:26px;margin:0;padding:0 8px;border:0;box-shadow:none;color:var(--c-ink2);font:var(--c-small);font-weight:500}.s-chat .k-now .ui-button:first-of-type{margin-left:auto}.s-chat .k-now .ui-button:hover{color:var(--c-ink);background:var(--hover)}.s-chat .k-now .ui-button:last-child{margin-right:-8px}
 .s-chat .k-now .ui-button.danger{background:none;color:var(--c-failed)}
@@ -73,7 +74,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .s-chat :is(.k-own,.permit .ui-actions) .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.s-chat :is(.k-own,.permit .ui-actions) .ui-button.filled{border-color:transparent;background:var(--c-ink);color:var(--c-card)}
 /* a request: all of it, and Allow once its end was in sight */
 .s-chat .permit .ask-top{justify-content:space-between;font:var(--c-small)}.s-chat .permit .ui-chip{padding:0;background:none;color:var(--c-waits);font:var(--c-small);font-weight:600}.s-chat .permit .ui-chip .ui-sign{display:none}
-.s-chat .permit .req{flex:0 1 auto;min-height:46px;max-height:none;margin-top:14px;padding:12px 14px;border:1px solid var(--c-line);border-radius:10px;background:var(--k-code);overflow-y:auto;mask:none}.s-chat .permit .req :is(code,pre){font-size:13px;line-height:20px;color:var(--c-ink)}.s-chat .permit .req .add{color:var(--c-codex)}.s-chat .permit .req .del{color:var(--c-failed)}
+.s-chat .permit .req{flex:0 1 auto;min-height:46px;max-height:none;margin-top:14px;padding:12px 14px;border:1px solid var(--c-line);border-radius:10px;background:var(--k-code);overflow-y:auto}.s-chat .permit .req :is(code,pre){font-size:13px;line-height:20px;color:var(--c-ink)}.s-chat .permit .req .add{color:var(--c-codex)}.s-chat .permit .req .del{color:var(--c-failed)}
 .s-chat .permit .about{margin-top:8px}.s-chat .permit .req>.about{margin:0 0 10px}
 .s-chat .permit .ui-actions{gap:10px;margin-top:16px}.s-chat .permit .ui-actions .ui-button:disabled{opacity:.4}
 .s-chat .permit .ui-actions:has(>.ui-button:first-child:disabled)::after{content:"Read it to its end, then allow it";margin-left:4px;color:var(--c-ink2);font:var(--c-small)}
@@ -82,5 +83,9 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .s-chat .permit .ui-input{background:none;border:0;border-bottom:1px solid var(--c-edge);border-radius:0;padding:0 2px}
 .s-write{overflow:hidden}
 
-@media (max-height:760px){.k-ask,.s-chat .k-asks>.permit{margin-top:8px;padding:12px 18px 14px}.k-foot{padding-bottom:12px}}
+/* what goes on below fades out until its end is in sight */
+@property --k-fade{syntax:"<length>";inherits:false;initial-value:0px}
+:is(.k-read,.s-chat .permit .req,.s-chat .permit .ask-all){mask-image:linear-gradient(#000 calc(100% - var(--k-fade)),transparent);animation:k-end linear;animation-timeline:scroll(self)}@keyframes k-end{0%,90%{--k-fade:36px}100%{--k-fade:0px}}
+
+@media (max-height:760px){.k-ops{gap:6px;margin-top:10px}.s-chat .k-ops .ui-button{padding:6px 14px}.k-own{margin-top:8px}.k-ask,.s-chat .k-asks>.permit{margin-top:8px;padding:12px 18px 14px}.k-foot{padding-bottom:12px}}
 @media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}

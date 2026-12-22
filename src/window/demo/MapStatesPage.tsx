@@ -1,8 +1,8 @@
 // ?map-states=asks in the demo: the states of the new map (map-states.ts has the others), to look at them and to press their
 // buttons. What was pressed last stands in document.title.
 import { useState } from 'react';
+import { EmptyProject } from '../calm/settings/EmptyProject';
 import type { Thing } from '../side/thing';
-import { NoChat } from '../map/next/over/NoChat';
 import { overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { Wings } from '../map/next/wings';
@@ -15,11 +15,12 @@ export function MapStatesPage({ which }: { which: string }) {
   const [day] = useState(() => stateDay(STATES.find((s) => s === which) ?? 'asks'));
   const [opened, setOpened] = useState<Thing | null>(null);
   const [model] = useState(() => new Model(day.app, day.transcripts));
-  const acts: OverActs = { model, onOpenChat: (id) => setOpened({ kind: 'chat', id }), onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules') };
+  const open = (id: string) => setOpened({ kind: 'chat', id });
+  const acts: OverActs = { model, onOpenChat: open, onFullChat: open, onOpenAgent: open, onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules'), onRemove: pressed('remove'), onContinue: pressed('continue') };
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
-      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id, pressed('menu'))}>
-        {!day.app.chats.length && <NoChat onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
+      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id)}>
+        {!day.app.chats.length && <EmptyProject before={false} noAccount={null} onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
       </Wings>
     </main>
   );
