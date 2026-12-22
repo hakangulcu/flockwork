@@ -343,7 +343,9 @@ it('a master interrupts, and something else takes the one Esc that may be presse
   expect(text).toContain('its CLI did not react');
   await answered('done: that');
   expect([starts().length, prompts()]).toEqual([3, ['HOLD on', 'that', 'that']]);
-  expect(await turnEnds()).toBe(1);
+  // As after an interrupt that the CLI took: one end of the stopped turn, and the message once.
+  const lines = (await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : item.type === 'turn_end' ? [item.cut ?? 'end'] : []));
+  expect(lines).toEqual(['HOLD on', 'that', 'interrupted', 'end']);
 });
 
 it('words of the app are never taken for the user\'s, whatever ends the turn meanwhile, and go out once', async () => {

@@ -3607,7 +3607,10 @@ export class Engine {
     r.turnEnded = null;
     // Sent during the turn and not read: the user's message is the next turn, a chat's goes in front of the next one.
     const again = (unread: Delivery[]) => {
-      for (const d of unread) this.setMessageStatus(d.messageId, 'queued');
+      for (const d of unread) {
+        this.setMessageStatus(d.messageId, 'queued');
+        if (d.messageId) r.shown.add(d.messageId);
+      }
       r.queue.unshift(...unread.filter((d) => d.from === 'user' && !d.shell));
       r.queue.push(...unread.filter((d) => d.from !== 'user' || d.shell).map((d) => ({ ...d, restored: true })));
       this.restore(target); // also what its calls held, or what it had not begun to work on
@@ -3628,6 +3631,8 @@ export class Engine {
       else this.drain(target.id);
     } else if (r.proc === proc) {
       this.log(`${this.who(target.id)} did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
+      this.dropLive(target.id);
+      this.endsCut(target.id, 'interrupted');
       r.inTurn = false;
       r.given = null;
       r.interrupting = false;
@@ -5480,7 +5485,8 @@ export class Engine {
     r.given = all.flatMap((q) => q.messageId ?? []);
     for (const id of r.given) if (!r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
     if (typed) r.sentNow = [...restored];
-    const shown = (id: Id | null) => !!id && (r.shown.has(id) || !r.shown.add(id));
+    // again: it may have been given to a turn before, which was cut.
+    const shown = (id: Id | null, again = false) => !!id && (r.shown.has(id) || !r.shown.add(id) || (again && this.store.showsMessage(chat.id, id)));
     for (const rec of r.turnWaiters.filter((a) => a.parked)) {
       rec.parked = false;
       this.updateWaiting(rec.from);
@@ -5499,7 +5505,7 @@ export class Engine {
       for (const n of notes) {
         r.given!.push(n.id);
         // From a chat: an answer that was kept for this turn.
-        if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
+        if (!shown(n.id, true)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
     r.telling = null;
@@ -5513,7 +5519,7 @@ export class Engine {
       r.sendingBrief = true;
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
-    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {

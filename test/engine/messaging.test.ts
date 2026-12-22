@@ -2775,6 +2775,11 @@ describe('a message that waits', () => {
       expect(last.prompt).toContain('the port moved');
       expect(prompts.join('\n')).toSatisfy((t: string) => all.every((x) => once(t, x)));
       expect(status(...all)).toEqual(['delivered', 'delivered', 'delivered', 'answered']); // the tell got the reply of that turn
+      // The window shows each once, also what the cut turn had, and one end of that turn.
+      const items = ((await h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat('Lead').id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
+      const shown = items.flatMap((i) => (i.type === 'user_text' ? [i.text] : [])).join('\n');
+      expect(all.filter((x) => !once(shown, x))).toEqual([]);
+      expect(items.flatMap((i) => (i.type === 'turn_end' && i.cut ? [i.cut] : []))).toEqual(how === 'a stop' ? ['stopped'] : how === 'a crash of the chat' ? ['error'] : ['quit']);
     },
   );
 
