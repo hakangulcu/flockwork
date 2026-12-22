@@ -2,11 +2,11 @@
 // agent but the one that started it.
 import { useEffect, useMemo, useState } from 'react';
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { agentDot, agentState, agentTree, workingAgents } from '../agents';
+import { agentDot, agentState, agentTree, workFirst, workingAgents } from '../agents';
 import { countsText } from '../map/tray';
+import { firstSentence } from '../markdown';
 import type { Model } from '../model';
-import { agentRows, duration, type Row } from '../rows';
-import { agentsText } from '../taskFold';
+import { agentAnswers, agentRows, duration, type Row } from '../rows';
 import { Long, type Run } from './chat';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
@@ -14,8 +14,10 @@ import { Line, Tool } from './Terminal';
 import { Transcript } from './Transcript';
 import { Button, Chip, Sign } from './parts';
 
+const MANY = 7; // so many are counted above the list too
+
 export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | null; onAgent(id: Id | null): void }) {
-  const { c } = props;
+  const { model, c } = props;
   const agents = c.agents ?? [];
   const works = workingAgents(c).length > 0;
   const [now, setNow] = useState(Date.now);
@@ -25,17 +27,21 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
     return () => clearInterval(t);
   }, [works]);
   const took = (a: ChatAgent) => duration(a.startedAt, a.endedAt ?? new Date(Math.max(now, Date.parse(a.startedAt))).toISOString()).replace(/\.\d/, '');
+  const events = model.transcripts[c.id];
+  const found = useMemo(() => agentAnswers(events ?? []), [events]);
   const one = agents.find((a) => a.id === props.agentId);
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
   return (
     <div className="scroll agents">
-      <p className="ag-sum">{[agentsText(agents.length), countsText(agents)].filter(Boolean).join(', ')}</p>
-      {agentTree(agents).map(({ agent: a, depth }) => (
-        <button key={a.id} className={`ag ${a.state}`} style={{ '--d': Math.min(depth, 6) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
-          <Sign is={agentDot(a)} />
+      {agents.length >= MANY && <p className="ag-sum">{[works && `${workingAgents(c).length} at work`, countsText(agents)].filter(Boolean).join(', ').replace(/^a/, 'A')}</p>}
+      {agentTree(workFirst(agents)).map(({ agent: a, depth }) => (
+        <button key={a.id} className={`two-lines ${a.state}`} style={{ '--d': Math.min(depth, 3) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
+          <Sign is={agentDot(a)} title={agentState(a)} />
           <b>{a.name}</b>
-          <span>{a.step ?? agentState(a).replace(/^./, (s) => s.toUpperCase())}</span>
-          <time>{took(a)}</time>
+          <small>
+            <span>{a.step ?? ((a.state === 'done' && firstSentence(found.get(a.callId) ?? '')) || agentState(a).replace(/^./, (s) => s.toUpperCase()))}</span>
+            <time>· {took(a)}</time>
+          </small>
         </button>
       ))}
     </div>

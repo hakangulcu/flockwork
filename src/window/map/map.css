@@ -81,6 +81,5 @@
 .far-card.slim .says,.world[data-tiny] .far-card:not(.whole) .says{display:none}
 
 /* ---------- under the map ---------- */
-.map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center}
-.last-said{display:flex;align-items:center;gap:var(--s12);flex:1;height:32px;font-size:var(--small);white-space:nowrap}.last-said>span:first-child{overflow:hidden;text-overflow:ellipsis}.last-said>:not(:first-child){flex:none}.last-said:hover>span:first-child{color:var(--text)}.last-said svg.ic{width:12px;height:12px}
+.map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center;margin-left:auto}
 @media (max-width:860px){.map-bar>.to-tree{display:none}}

@@ -7,6 +7,7 @@ import type { Day } from './demo/days';
 import { tellTimesAs } from './model';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
+import { growWithWindow } from './state/grow';
 import './look.css';
 import './components/parts.css';
 import './styles.css';
@@ -22,6 +23,7 @@ async function start() {
   const bridge = window.orchestrator;
   if (bridge) document.documentElement.classList.add('electron');
   tellTimesAs(bridge?.times);
+  if (bridge) growWithWindow(bridge);
   let info: ConnectionInfo;
   try {
     info = bridge ? await bridge.connection() : { mode: 'demo', reason: 'Opened outside the app.' };
