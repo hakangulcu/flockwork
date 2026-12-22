@@ -1,6 +1,6 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, IsoTime, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { shorten } from '../shared/checks.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
@@ -65,7 +65,14 @@ class Pages {
 }
 const pagesOf = new WeakMap<Store, Pages>();
 
-const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
+// When a chat was in which task. Of one from before protocol 44 only the task it is in is known: it counts from the creation of that,
+// or from its own, when it is the copy of a session from another folder.
+export function timesIn(chat: Chat, task: (id: Id) => Task | undefined): TaskTime[] {
+  if (chat.tasks || !chat.taskId) return chat.tasks ?? [];
+  const made = task(chat.taskId)?.createdAt ?? chat.createdAt;
+  return [{ id: chat.taskId, from: chat.importedFrom && chat.createdAt > made ? chat.createdAt : made }];
+}
+export const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
 
 // What the engine has in memory: also chats that it removed.
 export interface Known {
@@ -73,7 +80,7 @@ export interface Known {
   task(id: Id): Task | undefined;
   chats(): Iterable<Chat>;
   worktreesOf(task: Task): string[]; // where its code is, or was
-  leftOf(task: Task): number; // chats that Finish let go, as its log says
+  leftOf(task: Task): number; // how often a chat went on without it, as its log says
 }
 
 export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Known): TrailSource {
@@ -113,15 +120,16 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
       const t = task(id);
       if (!t) return undefined;
       const folders = worktreesOf(t);
-      const own: Id[] = [];
-      const left = new Map<Id, IsoTime>();
+      const times = new Map<Id, TaskTime[]>();
+      let left = 0;
       for (const c of chats()) {
-        if (c.taskId === id) own.push(c.id);
-        else if (c.leftTask?.id === id) left.set(c.id, c.leftTask.at);
+        const its = timesIn(c, task).filter((x) => x.id === id);
         // Before 39 Finish did not say whom it let go: one that worked in the worktree was one of them.
-        else if (t.status === 'done' && c.found && !c.taskId && !c.leftTask && folders.some((f) => inside(f, c.cwd))) left.set(c.id, t.log.at(-1)?.at ?? t.createdAt);
+        if (t.status === 'done' && c.found && !c.taskId && !c.tasks && folders.some((f) => inside(f, c.cwd))) its.push({ id, from: t.createdAt, to: t.log.at(-1)?.at ?? t.createdAt });
+        if (its.length) times.set(c.id, its);
+        left += its.filter((x) => x.to).length;
       }
-      return { chats: [...own, ...left.keys()], folders, left, ...((t.status === 'done' && !folders.length) || leftOf(t) > left.size ? { unsure: true as const } : {}) };
+      return { chats: [...times.keys()], folders, times, ...((t.status === 'done' && !folders.length) || leftOf(t) > left ? { unsure: true as const } : {}) };
     },
     near: (folders) => [...chats()].filter((c) => folders.some((f) => inside(f, c.cwd))).map((c) => c.id),
     message: (id) => message(byId.get(id)),

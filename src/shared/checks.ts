@@ -21,15 +21,16 @@ export interface Step {
   whole: string[] | null; // the same check of everything, when `name` only picks some of its tests
   cds: string[] | null; // the folders it went to before; null: nobody can say
   changes: boolean; // it may have changed files here
-  sure: boolean; // its flags are known, so that an end without an error means that it ran
-  direct: boolean; // the runner itself, not a script that runs who knows what
+  sure: boolean; // its flags are known, so that an end without an error means that it went well
+  sums: boolean; // the runner itself, and one whose closing lines tell all that went wrong
+  make: boolean;
   cd: boolean; // it only goes to a folder
   part: Part;
 }
 export interface Reading {
   steps: Step[]; // all of it, one after the other
   leaves: string[] | null; // the folders that the shell went to and may stay in
-  loose: boolean; // loops, conditions and functions: what ran, and how often, is not in the text
+  loose: boolean; // loops, conditions, functions, or far too long: what ran, and how often, is not known
 }
 
 /* ---------- reading a command ---------- */
@@ -150,13 +151,16 @@ const TOOLS: [CheckKind, string][] = [
   ...['vite build', 'next build', 'nuxt build', 'astro build', 'webpack', 'rollup', 'cargo build', 'go build', 'swift build', 'dotnet build', 'mvn package', 'mvnw package', 'gradle build', 'gradlew build', 'make build', 'just build', 'docker build', 'zig build'].map((x): [CheckKind, string] => ['build', x]),
 ];
 const NOT_RUN = /^(?:--(?:version|help|collect-only|co|no-run|dry-run|dry|list|list-tests|listTests|showConfig|init|clearCache|clear-cache|watch|watchAll|ui|if-present|fixtures|markers|setup-plan|setup-only|just-print|question)|-h|-V)$/;
+// make says with them what it would do, or does not say that there was nothing to do, or goes on behind a failure.
+const MAKE_NOT_RUN = /^(?:-[a-zA-Z]*[nqt][a-zA-Z]*|--recon|--touch)$/;
+const MAKE_HARMLESS = /^(?:-j\d*|-B|--always-make|--no-print-directory|-w)$/;
 const VITEST_OTHER = new Set(['init', 'list', 'bench', 'related', 'watch', 'dev', 'typecheck']);
 
 // Flags that change neither which tests run nor whether an end without an error means that they passed.
-const HARMLESS = /^(?:--|--run|--ci|--bail|--reporters?|--coverage|--silent|--verbose|--quiet|--no-color|--colors?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--no-file-parallelism|--runInBand|--detectOpenHandles|--forceExit|--testTimeout|--test-timeout|--exitfirst|--maxfail|--tb|--durations|--no-header|--race|--release|--no-fail-fast|--locked|--offline|--workers|--retries|--no-watch|--watch=false|--noEmit|--pretty|--strict|--incremental|--no-warnings|--no-progress|-[ivqsxb]+|-r[aA]|-count=1|-race|-timeout)$/;
+const HARMLESS = /^(?:--|--run|--ci|--bail|--reporters?|--coverage|--silent|--verbose|--quiet|--no-color|--colors?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--no-file-parallelism|--runInBand|--detectOpenHandles|--forceExit|--testTimeout|--test-timeout|--exitfirst|--maxfail|--tb|--durations|--no-header|--race|--release|--no-fail-fast|--locked|--offline|--workers|--retries|--no-watch|--watch(?:All)?=false|--noEmit|--pretty|--strict|--incremental|--no-warnings|--no-progress|-[ivqsxb]+|-r[aA]|-count=1|-race|-timeout)$/;
 const HARMLESS_VALUE = /^(?:--reporters?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--testTimeout|--test-timeout|--maxfail|--tb|--durations|--workers|-n|-j|-timeout)$/;
 // Flags that pick some of the tests: the same without them runs all.
-const PICKS = /^(?:-t|--testNamePattern|--test-name-pattern|--testPathPatterns?|-k|-g|--grep|-run|-m)$/;
+const PICKS = /^(?:-t|--testNamePattern|--test-name-pattern|--testPathPatterns?|--testRegex|-k|-g|--grep|-run|-m)$/;
 // And others that are known to make it another run.
 const OTHERS = /^(?:-c|--config|-p|--project|--shard|--exclude|--dir|--root|--changed|--environment|-u|--update|--update-snapshots?|-w|--workspace|--workspaces|--filter|-F|--package|--all|--all-features|--features|--bin|--lib|--target|--mode|--tsconfig|-b|--build|--cov|--cov-report|-f|--file|--tag|--ignore|--deselect)$/;
 const ALONE = /^(?:-u|--update|--update-snapshots?|--workspaces|--all|--all-features|--lib|--changed|-b|--build|--cov)$/; // these take no word with them
@@ -168,7 +172,7 @@ interface Check {
   name: string;
   picks: boolean;
   sure: boolean;
-  direct: boolean;
+  sums: boolean;
   folder: string | null;
   chosen: string[]; // the words of `name`
 }
@@ -177,12 +181,15 @@ function checkOf(words: readonly string[]): Check | null {
   const w = bare(words);
   const tool = nameOf(w[0]);
   if (!tool || w.some((x) => NOT_RUN.test(x))) return null;
+  if (tool === 'make' && w.some((x) => MAKE_NOT_RUN.test(x))) return null;
+  if (tool === 'go' && w.includes('-c')) return null; // it only builds the tests
+  if (!['npm', 'pnpm', 'yarn', 'bun'].includes(tool) && w.includes('-w') && tool !== 'make' && tool !== 'pytest') return null; // it watches
   let kind: CheckKind | undefined;
   let rest: string[] = [];
   let script = '';
   let folder: string | null = null;
   const others = ['mvn', 'mvnw', 'gradle', 'gradlew'].includes(tool); // their flags can leave the tests out
-  const direct = !['npm', 'pnpm', 'yarn', 'make', 'just', 'tox', 'nox'].includes(tool) && !(tool === 'bun' && w[1] === 'run');
+  const sums = tool === 'vitest' || tool === 'node';
   if (['npm', 'pnpm', 'yarn', 'bun', 'make', 'just'].includes(tool)) {
     // Flags can stand in front of what it runs.
     rest = w.slice(1);
@@ -221,6 +228,13 @@ function checkOf(words: readonly string[]): Check | null {
   for (let i = 0; i < rest.length; i++) {
     const x = rest[i]!;
     const flag = x.split('=')[0]!;
+    if (tool === 'make' && x.startsWith('-')) {
+      if (!MAKE_HARMLESS.test(x)) {
+        sure = false;
+        chosen.push(x);
+      } else if (x === '-j' && /^\d+$/.test(rest[i + 1] ?? '')) i++;
+      continue;
+    }
     if (tool === 'go' && x === './...') continue;
     if (tool === 'docker' && (x === '.' || x === '-t')) {
       if (x === '-t') i++;
@@ -243,7 +257,7 @@ function checkOf(words: readonly string[]): Check | null {
   }
   if (others && rest.some((x) => x !== '-q')) sure = false;
   if (tool === 'go' && kind === 'test' && !rest.includes('./...') && !chosen.some((x) => !x.startsWith('-'))) chosen.push('one package');
-  return { kind, name: [script, ...chosen].filter(Boolean).join(' '), picks: picks && chosen.length > 0, sure, direct, folder, chosen };
+  return { kind, name: [script, ...chosen].filter(Boolean).join(' '), picks: picks && chosen.length > 0, sure, sums, folder, chosen };
 }
 
 /* ---------- what a command does ---------- */
@@ -272,6 +286,7 @@ function mayChange(p: Part): boolean {
 }
 export const HOOKED = /lint-staged|Applying modifications|reformatted|files were modified by this hook/i;
 
+const MANY = 100; // steps of one command: nobody writes more, and to follow them takes long
 const known = new Map<string, Reading>(); // a long trail asks for the same few again and again
 
 // cut: not all of it is here.
@@ -280,7 +295,7 @@ export function readCommand(command: string, cut = false): Reading {
   const has = key && known.get(key);
   if (has) return has;
   const parts = cut ? [] : partsOf(command);
-  const loose = cut || parts.some((p) => p.words.some((w, i) => LOOSE.has(w) && p.words.slice(0, i).every((x) => LOOSE.has(x)))) || /(?:^|\s)[\w-]+\s*\(\)\s*[{(]/.test(command);
+  const loose = cut || parts.length > MANY || parts.some((p) => p.words.some((w, i) => LOOSE.has(w) && p.words.slice(0, i).every((x) => LOOSE.has(x)))) || /(?:^|\s)[\w-]+\s*\(\)\s*[{(]/.test(command);
   const cds: { to: string | null; group: string }[] = [];
   const steps: Step[] = [];
   for (const p of parts) {
@@ -288,7 +303,7 @@ export function readCommand(command: string, cut = false): Reading {
     if (first === 'cd' || first === 'pushd' || first === 'popd') {
       const plain = first === 'cd' && p.words.length <= 2 && to !== undefined && !/^[-~]|[$`*?]/.test(to) && p.before !== '||' && p.before !== '|' && p.after !== '|' && p.after !== '&';
       cds.push({ to: plain ? to : null, group: p.group });
-      steps.push({ words: p.words, kind: null, name: '', whole: null, cds: [], changes: false, sure: true, direct: false, cd: true, part: p });
+      steps.push({ words: p.words, kind: null, name: '', whole: null, cds: [], changes: false, sure: true, sums: false, make: false, cd: true, part: p });
       continue;
     }
     const at = cds.filter((c) => p.group.startsWith(c.group)).map((c) => c.to);
@@ -303,7 +318,8 @@ export function readCommand(command: string, cut = false): Reading {
       cds: loose || at.includes(null) ? null : (at as string[]),
       changes: loose || (check && check.kind !== 'build' ? writesHere(p) || p.words.some((w) => /^(?:-u|--update.*|--snapshot-update)$/.test(w)) : mayChange(p)),
       sure: !!check?.sure,
-      direct: !!check?.direct,
+      sums: !!check?.sums,
+      make: nameOf(bare(p.words)[0]) === 'make',
       cd: false,
       part: p,
     });
@@ -339,27 +355,54 @@ const ANSWERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'find', 'diff', 'cmp', 
 
 // What the tools themselves say of a failure, in the lines that sum up.
 const FAILS: Record<CheckKind, RegExp> = {
-  test: /^\s*(?:(?:Tests|Test Files|Test Suites|Type Errors):?\s.*\b[1-9]\d* failed|Errors\s+[1-9]\d* errors?\b|[#ℹ] (?:fail|cancelled) [1-9]|test result: FAILED|--- FAIL|FAIL(?:ED)?\s|[1-9]\d* failing\b|ERROR: Coverage|error: test failed)|^.*\b[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s\b|coverage threshold/m,
+  test: /^[ \t]*(?:(?:Tests|Test Files|Test Suites|Type Errors):?\s.*\b[1-9]\d* failed|Errors\s+[1-9]\d* errors?\b|[#ℹ] (?:fail|cancelled) [1-9]|test result: FAILED|--- FAIL|FAIL(?:ED)?\s|[1-9]\d* failing\b|ERROR: Coverage|error: test failed)|^.*\b[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s\b|coverage threshold|Required test coverage|^Coverage failure/m,
   types: /\berror TS\d+:|^Found [1-9]\d* errors?\b|^[1-9]\d* errors?,/m,
   build: /^npm (?:ERR!|error)|\b[Bb]uild failed\b/m,
 };
-const NONE_RAN = /No test files found|\bno tests? (?:found|ran|to run|files|were (?:found|run|executed)|specified|collected)|collected 0 items|\bRan 0 tests|^\s*Tests:?\s+(?:0 total|no tests)|[#ℹ] tests 0\b|\b0 (?:tests|passed|passing)\b|^\s*Tests:?\s+.*\bskipped|\b\d+ (?:skipped|deselected)\b.* in [\d.]+s|Missing script/im; // and SOME_RAN finds none
-const SOME_RAN = /\b[1-9]\d* (?:passed|passing)\b|[#ℹ] pass [1-9]/;
-const noneRan = (text: string): boolean => NONE_RAN.test(text) && !SOME_RAN.test(text);
+// What a runner says when tests ran and passed: only such a line is a proof that some did. Its first number is how many, and
+// the second one how many of these were only skipped.
+const RAN: RegExp[] = [
+  /^[ \t]*Tests:?\s+(?:.*[|,]\s*)?(\d+) passed\b/gm, // vitest, jest
+  /^[ \t]*[#ℹ] pass (\d+)\s*$/gm, // node
+  /^[ \t]*(\d+) (?:passing|pass)\b(?: \([\d.]+\w*\))?\s*$/gm, // mocha, bun
+  /^[ \t]*(\d+) passed \([\d.]+m?s\)\s*$/gm, // playwright
+  /^[= ]*(?:\d+ failed, )?(\d+) passed\b.* in [\d.]+s\b/gm, // pytest
+  /^Ran (\d+) tests? in [\d.]+s\s+OK(?: \((?:.*\b)?skipped=(\d+).*\))?\s*$/gm, // unittest
+  /^test result: ok\. (\d+) passed;/gm, // cargo
+  /^(\d+) examples?, 0 failures(?:, (\d+) pending)?/gm, // rspec
+  /^(\d+) runs, \d+ assertions, 0 failures, 0 errors, (\d+) skips/gm, // minitest
+  /^OK \((\d+) tests?, \d+ assertions?\)/gm, // phpunit
+  /^[ \t]*(\d+) tests? passed\s*$/gm, // ava
+  /^(\d+) tests?, 0 failures(?:, (\d+) skipped)?/gm, // mix
+  /^[ \t]*Executed (\d+) tests?, with 0 failures/gm, // swift
+  /^100% tests passed, 0 tests failed out of (\d+)/gm, // ctest
+  /^[ \t]*Summary \[.*\] \d+ tests? run: (\d+) passed/gm, // nextest
+  /^ok \| (\d+) passed/gm, // deno
+  /^[ \t]*Passed!\s+- Failed:\s+0, Passed:\s+(\d+)/gm, // dotnet
+  /^(?:\[INFO\] )?Tests run: (\d+), Failures: 0, Errors: 0, Skipped: (\d+)\s*$/gm, // maven
+];
+const GO_RAN = /^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?!.*\[no tests to run\])/m;
+const someRan = (text: string): boolean => GO_RAN.test(text) || RAN.some((re) => [...text.matchAll(re)].some(([, n, skipped]) => Number(n) > Number(skipped ?? 0)));
+// And of a build or a type check, that there was nothing to do.
+const NOTHING = /^make(?:\[\d+\])?: (?:Nothing to be done for|.* is up to date)|No projects matched the filters|No tasks were executed|Missing script/m;
+// It did not begin: refused, or called off with another one. And killed: by "timeout", or by who knows whom.
+const NEVER = /^\s*(?:<tool_use_error>|Permission (?:for this|to use)|The user doesn't want|This command requires approval|Claude requested permissions)/;
+const KILLED = new Set([124, 137, 143]);
 const OUTPUT_CUT = /\[[\w ]+ (?:characters|lines|chars) truncated\]|characters truncated|truncated output|<truncated|output (?:was )?truncated|lines omitted/i;
 
-// The lines with which a runner sums up: one for each run of it.
+// How often a runner summed up, all of it well, with nothing behind that but what always stands there. vitest and node only:
+// others say above it that something else went wrong, such as a limit of the coverage, and a filter can have dropped that.
 function sums(output: string): number {
   const n = (re: RegExp) => (output.match(re) ?? []).length;
-  const files = n(/^\s*Test (?:Files|Suites):?\s+.*\d/gm);
-  const tests = n(/^\s*Tests:?\s+.*\b[1-9]\d* passed/gm);
-  if (files || tests) return files === tests ? files : 99;
-  return n(/^[= ]*[1-9]\d* passed\b.* in [\d.]+s\b/gm) + n(/^\s*[#ℹ] fail 0\b/gm);
+  const end = /^(?:\s*|\s*(?:Test Files|Tests|Snapshots|Start at|Duration|Type Errors)\s.*|\s*[#ℹ] (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) [\d.]+)$/;
+  if (!end.test(output.trimEnd().split('\n').at(-1) ?? '')) return 0;
+  const files = n(/^[ \t]*Test Files\s+.*\d/gm);
+  return files || n(/^[ \t]*[#ℹ] fail 0\s*$/gm);
 }
 const plain = (output: string) => output.replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
 
 // All that this file reads in an output, wherever it stands: for who keeps only some of a long one.
-const TELLS = [WENT_ON, NONE_RAN, SOME_RAN, OUTPUT_CUT, HOOKED, ...Object.values(FAILS), /^\s*(?:Test (?:Files|Suites)|Tests):?\s+.*\d|\b[1-9]\d* passed\b.* in |[#ℹ] fail 0|cwd (?:was reset|remains)|exit|status|code|^.{0,80}\b\d{1,3}\s*$/i];
+const TELLS = [WENT_ON, OUTPUT_CUT, HOOKED, NOTHING, GO_RAN, ...RAN.map((re) => new RegExp(re.source.replace('\\s+OK', '(?=)'))), ...Object.values(FAILS), /^\s*(?:Test (?:Files|Suites)|Tests):?\s+.*\d|[#ℹ] fail 0|^OK\b|cwd (?:was reset|remains)|exit|status|code|^.{0,80}\b\d{1,3}\s*$/i];
 export function tellingLines(output: string, max = 60): string {
   const out: string[] = [];
   for (const line of plain(output).split('\n').map((l) => l.slice(0, 400))) if (TELLS.some((re) => re.test(line)) && out.push(line) > max) {
@@ -405,7 +448,7 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
   const text = plain(output);
   const { steps, loose } = reading;
   const ends: End[] = steps.map(() => 'unknown');
-  if (loose || (ok && NO_END.test(text)) || WENT_ON.test(text) || NO_FOLDER.test(text)) return ends;
+  if (loose || (ok ? NO_END : NEVER).test(text) || WENT_ON.test(text) || NO_FOLDER.test(text)) return ends;
   const parts = steps.map((s) => s.part);
   const answers = ANSWERS.has(nameOf(bare(parts.at(-1)?.words ?? [])[0]));
   // Options of the shell that make every step count.
@@ -413,7 +456,12 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
   const has = (p: Part, letter: string, name: string) => !!letter && p.words.some((w) => new RegExp(`^-[a-z]*${letter}`).test(w)) || p.words.includes(name);
   const on = (list: Part[], letter: string, name: string) => list.some((p) => has(p, letter, name)) && !list.some((p) => p.words.some((w) => w.startsWith('+')));
   const proven = steps.map(() => false); // it ran, whatever came of it
+  const dids = steps.map(() => false); // a check that did something, and nothing in the output says that it went wrong
   const checks = steps.filter((s) => s.kind);
+  const tests = checks.filter((s) => s.kind === 'test');
+  // Did tests run and pass? The output has to show it, and that it is of this one: with several, only when each of them summed up.
+  const shows = tests.length === 1 ? someRan(text) : tests.every((s) => s.sums) && sums(text) === tests.length;
+  const killed = !ok && KILLED.has(Number(/^\s*Exit code (\d+)/.exec(text)?.[1]));
   for (let i = steps.length - 1; i >= 0; i--) {
     const s = steps[i]!;
     const strict = on(sets(i), 'e', 'errexit') && !s.part.group;
@@ -429,28 +477,44 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
     } else {
       const code = saidCode(reading, i, text);
       const bad = FAILS[s.kind].test(text);
-      const none = s.kind === 'test' && noneRan(text);
+      // An end without an error says enough of a type check or a build, but make has to be seen: it can find nothing to do.
+      const did = s.sure && !bad && (s.kind === 'test' ? shows && !parts.some((_, k) => k !== i && showsOther(parts, k)) : !NOTHING.test(text) && (!s.make || (text.trim() !== '' && !s.part.writes.length && s.part.after !== '|')));
+      dids[i] = did;
       const first = parts.slice(0, i).every((p) => !bare(p.words).length || FREE.has(p.words[0]!)); // nothing in front of it can be what failed
       const only = checks.filter((c) => c.kind === s.kind).length === 1;
       if (code !== null && (code === 0 || first)) {
-        ends[i] = code !== 0 ? 'failed' : bad || none || !s.sure ? 'unknown' : 'passed';
+        ends[i] = KILLED.has(code) ? 'unknown' : code !== 0 ? 'failed' : did ? 'passed' : 'unknown';
         proven[i] = true;
-      } else if (ok && counts) ends[i] = !bad && !none && (s.sure || (s.kind === 'test' && sums(text) > 0)) ? 'passed' : 'unknown';
-      else if (!ok && first && parts.slice(i).every((p, k, all) => (k === all.length - 1 ? p.after !== '&' : p.after === '|' && pipefail))) ends[i] = 'failed';
+      } else if (ok && counts) ends[i] = did ? 'passed' : 'unknown';
+      else if (!ok && !killed && first && parts.slice(i).every((p, k, all) => (k === all.length - 1 ? p.after !== '&' : p.after === '|' && pipefail))) ends[i] = 'failed';
       else if (bad && only) {
         ends[i] = 'failed';
         proven[i] = true;
-      } else if (s.kind === 'test' && s.direct && s.sure && !bad && !none && !OUTPUT_CUT.test(text) && sums(text) === 1 && speaksAlone(parts, i)) {
+      } else if (ok && code === null && s.kind === 'test' && s.sums && did && !OUTPUT_CUT.test(text) && sums(text) === 1 && speaksAlone(parts, i)) {
         ends[i] = 'passed';
         proven[i] = true;
       }
     }
     // What came behind it with an && ran: so this one passed.
     const next = i + 1;
-    if (ends[i] === 'unknown' && s.part.after === '&&' && s.part.before !== '||' && next < steps.length && proven[next] && (!s.kind || (s.sure && !FAILS[s.kind].test(text) && !(s.kind === 'test' && noneRan(text))))) ends[i] = 'passed';
+    if (ends[i] === 'unknown' && s.part.after === '&&' && s.part.before !== '||' && next < steps.length && proven[next] && (!s.kind || dids[i])) ends[i] = 'passed';
     if (ends[i] === 'passed') proven[i] = true;
   }
   return ends;
+}
+// Does this step print lines of something else, in which a runner may have summed up too: a file, or what git has?
+function showsOther(parts: readonly Part[], k: number): boolean {
+  const p = parts[k]!;
+  const w = bare(p.words);
+  if (p.before === '|' || (p.writes.length && w[0] !== 'tee')) return false; // it only passes on, or writes to a file
+  if (w[0] === 'git') return ['log', 'show', 'diff', 'grep', 'blame'].includes(w[1]!) && !w.some((x) => /^--(?:oneline|(?:short)?stat|name-only|name-status|quiet)$/.test(x));
+  if (w[0] === 'sed' && w.some((x) => /^-i/.test(x))) return false;
+  if (!PRINTERS.has(w[0]!) && !['gh', 'curl'].includes(w[0]!)) return false;
+  // What this command itself wrote just before is no old text.
+  const own = new Set(parts.slice(0, k).flatMap((x) => (x.adds ? [] : x.writes)));
+  const said = w.slice(1).filter((x) => !x.startsWith('-') && !/^\d+$/.test(x));
+  const files = ['tail', 'head', 'cat'].includes(w[0]!) ? said : said.slice(1); // of the others the first one is what they look for
+  return !(files.length > 0 && files.every((x) => own.has(x)));
 }
 const QUIET = new Set(['cd', 'export', 'set', 'source', '.', 'echo', 'mkdir', 'cp', 'mv', 'rm', 'ln', 'touch', 'sleep', 'date', 'pwd', 'true']);
 // It prints nothing that reads like the end of a test.
