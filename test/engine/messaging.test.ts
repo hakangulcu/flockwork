@@ -1170,7 +1170,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
   });
 
   it('a master woken by the quiet notice ends the hang, and its own asker gets the answer of that turn', async () => {
-    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, quietMs: 150, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, quietMs: 150, quietCheckMs: 10, now: () => clock });
     const { projectId } = await h.setup({ Top: 'Claude Work', Lead: 'Gemini' });
     await h.cmd({
       type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Kid', accountId: h.account('Claude Work').id,
@@ -1184,6 +1185,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
       return 'done without Kid';
     });
     await user('Top');
+    await h.waitFor(resultOf('Lead'), 'Lead waits');
+    clock += 200; // only now Kid is quiet, however slow the machine is
     expect(await h.waitFor(resultOf('Top'), 'Top result')).toBe(joined('"Kid"', 'done without Kid'));
   });
 });
