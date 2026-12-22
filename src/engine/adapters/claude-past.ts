@@ -134,7 +134,7 @@ export async function withPastAgents(file: string, lines: readonly string[], ent
       const l = json(line);
       const end = l?.operation === 'enqueue' ? notified(l.content) : null;
       const callId = end && (runs.has(end.callId) ? end.callId : callOf.get(end.id));
-      if (callId) add(Date.parse(l!.timestamp), endOf(callId, end));
+      if (callId) add(Date.parse(l!.timestamp), endLine(callId, end));
     } else if (line.includes('"toolUseResult":{') && /"(?:a|resumedA)gentId":"/.test(line)) {
       const l = json(line);
       const r = l?.toolUseResult;

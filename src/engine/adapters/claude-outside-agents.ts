@@ -133,7 +133,7 @@ export class ClaudeOutsideAgents {
     // A workflow itself is no agent on the card: only the transcript says that it is over.
     for (const callId of this.told.runs?.values() ?? []) {
       const end = this.told.agents.get(callId) === 'started' && this.ends.get(callId);
-      if (end) this.tell(end.at, endOf(callId, end));
+      if (end) this.tell(end.at, endLine(callId, end));
     }
     this.nextMessage();
     for (const a of this.agents.values()) if (a.works && this.tree.waits(a.id, !a.parse.inTurn && waitsForOwn(a))) this.news.changed = true;
