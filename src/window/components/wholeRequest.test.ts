@@ -1,4 +1,5 @@
-// Allow and Deny wherever the new look shows a whole request: Home, a card of the map, the foot of a chat. React draws them for
+// Allow and Deny wherever the new look shows a request: Home and a card of the map, which show the first lines of a long one, and
+// the foot of a chat at the side, where all of it stands. React draws them for
 // real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -99,19 +100,21 @@ const modelOf = (requestId: string, command: string, facts: string[] = []) => {
 };
 type Draw = (requestId: string, command: string, sent: (requestId: string, allow: boolean) => Promise<boolean>, facts?: string[]) => Promise<ReactNode>;
 const places: Record<string, Draw> = {
-  Home: async (id, command, sent) => {
+  Home: async (id, command, sent, facts) => {
     const { HomeNew } = await import('../home-new/HomeNew');
     const on = (a: { do: string; requestId?: string }) => (a.do === 'allow' || a.do === 'deny' ? sent(a.requestId!, a.do === 'allow') : undefined);
     const none = () => {};
-    return createElement(HomeNew, { model: modelOf(id, command), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
+    return createElement(HomeNew, { model: modelOf(id, command, facts), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
   },
   'a card of the map': async (id, command, sent, facts) => {
     const { overChat } = await import('../map/next/over/Over');
     return overChat({ model: modelOf(id, command, facts), onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
   },
-  'the foot of a chat': async (id, command, sent) => {
-    const { PermissionCard } = await import('./chat');
-    return createElement(PermissionCard, { whole: true, requestId: id, tool: 'Bash', input: { command }, onAnswer: (allow: boolean) => void sent(id, allow) });
+  'the foot of a chat': async (id, command, sent, facts) => {
+    const { Asks } = await import('./ChatFoot');
+    const model = modelOf(id, command, facts);
+    const run = (x: { requestId: string; allow: boolean }) => sent(x.requestId, x.allow);
+    return createElement(Asks, { whole: true, model, c: model.chat('u')!, run, onAnswered() {} } as never);
   },
 };
 
@@ -131,7 +134,7 @@ const press = async (name: string, detail = 1) => {
 };
 const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
 const toEnd = async () => {
-  const box = body.all().find((x) => x.props?.['aria-label'] === ('All that it asks for' as never))!;
+  const box = body.all().find((x) => ['All that it asks for', 'The first lines of what it asks for'].includes(x.props?.['aria-label'] as never))!;
   box.scrollTop = page.full - box.clientHeight;
   await act(async () => box.props.onScroll!());
   await later();
@@ -142,11 +145,15 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   await ask(place, 'r0', 'ls');
   await later();
   await press('Allow'); // its first lines are cut off
-  Object.assign(page, { full: 2000, cut: 0 });
-  await ask(place, 'r1', 'a long command');
+  const long = place === 'the foot of a chat'; // the two others never allow a long one: the test below
+  Object.assign(page, { full: long ? 2000 : 100, cut: 0 });
+  await ask(place, 'r1', 'npm run build');
+  await press('Allow'); // it was not there long enough
   await later();
-  await press('Allow'); // its end was not in sight
-  await toEnd();
+  if (long) {
+    await press('Allow'); // its end was not in sight
+    await toEnd();
+  }
   await press('Allow', 2);
   const held = { key: 'Enter', repeat: true, preventDefault: vi.fn(), stopPropagation() {} };
   button('Allow').props.onKeyDown!(held);
@@ -168,15 +175,46 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   expect(sent).toEqual([['r2', false], ['r2', true]]);
 });
 
-it('a card of the map: what the app learns of a request after it was read shuts Allow again', async () => {
-  page.full = 2000;
-  await ask('a card of the map', 'r1', 'a long command');
+it.each(['Home', 'a card of the map'])('%s: a command that is cut has no Allow, also when its box is scrolled or the app learns more of it', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  const never = async () => {
+    await later();
+    expect([button('Allow'), button('Read all of it').props.disabled]).toEqual([undefined, undefined]);
+  };
+  await ask(place, 'r1', 'a long command');
+  await never();
   await toEnd();
-  await ask('a card of the map', 'r1', 'a long command', ['Deletes dist']);
+  await never();
+  await ask(place, 'r1', 'a long command', ['Deletes dist']);
+  await never();
+  await toEnd();
+  await never();
+  // One that was short, and read, is cut once more is known of it.
+  page.full = 100;
+  await ask(place, 'r2', 'npm run build');
   await later();
+  button('Allow').props.onPointerDown!();
+  page.full = 2000;
+  await ask(place, 'r2', 'npm run build', ['Deletes dist']);
+  await never();
+  expect(sent).toEqual([]);
+  await press('Do not allow');
+  expect(sent).toEqual([['r2', false]]);
+});
+
+it.each(Object.keys(places))('%s: what the app learns of a request after it was read shuts Allow again', async (place) => {
+  const long = place === 'the foot of a chat';
+  Object.assign(page, { full: long ? 2000 : 100, cut: 0 });
+  const read = long ? toEnd : later;
+  await ask(place, 'r1', 'npm run build');
+  await read();
+  button('Allow').props.onPointerDown!();
+  await ask(place, 'r1', 'npm run build', ['Deletes dist']);
+  await click(button('Allow')); // it began before he could read of it
+  if (long) await later();
   await press('Allow');
   expect(sent).toEqual([]);
-  await toEnd();
+  await read();
   await press('Allow');
   expect(sent).toEqual([['r1', true]]);
 });
