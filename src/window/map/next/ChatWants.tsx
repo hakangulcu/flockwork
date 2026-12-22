@@ -4,13 +4,14 @@ import type { Chat } from '../../../shared/protocol';
 import { Menu, type MenuItem } from '../../components/parts';
 import { useOpenTrail } from '../../components/TrailButton';
 import { Wants } from '../Wants';
+import { chatAt } from '../words';
 import { chatItems, type ChatActs } from '../chatItems';
 
 export function ChatWants({ acts, c }: { acts: ChatActs; c: Chat }) {
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   return (
-    <>
+    <div role="group" aria-label={chatAt(acts.model, c)} style={{ display: 'contents' }}>
       <Wants
         model={acts.model}
         c={c}
@@ -30,6 +31,6 @@ export function ChatWants({ acts, c }: { acts: ChatActs; c: Chat }) {
         }}
       />
       {menu && <Menu label={`More of ${c.name}`} at={menu} items={menu.items} onClose={() => setMenu(null)} />}
-    </>
+    </div>
   );
 }
