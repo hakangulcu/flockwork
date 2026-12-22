@@ -4,17 +4,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as Press, type ReactNode } from 'react';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
+import { Known, knownOf } from '../components/RequestAbout';
 import { useCut } from '../components/useCut';
 import { ToolInput } from '../components/writePreview';
 import { useEscape } from '../escape';
 import { textIsAll } from '../literal';
-import { wantsTo, type Pending } from '../model';
+import { saysMore, wantsTo, type Pending } from '../model';
 import { Acts } from './Wants';
 import { requestOf } from './card';
 
 const HIGH = 400; // the box, if there is room
 
-export function Asks({ id, p, of, onMore, onAnswer }: { id: string; p: Pending; of: number; onMore(e: Press): void; onAnswer(allow: boolean): void }) {
+export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: string; p: Pending; of: number; onMore(e: Press): void; onAnswer(allow: boolean): void }) {
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
   const all = useRef<HTMLDivElement>(null);
@@ -27,9 +28,9 @@ export function Asks({ id, p, of, onMore, onAnswer }: { id: string; p: Pending; 
   useEscape(open, all, () => setOpen(false));
   const { path, text } = requestOf(p);
   const [box, cut] = useCut<HTMLElement>(text);
-  const whole = textIsAll(p.tool, p.input) && !cut;
+  const whole = textIsAll(p.tool, p.input) && !saysMore(p, cwd) && !cut;
   const key = `${id}:${p.requestId}`;
-  const allow = <AllowButton small key="allow" requestKey={key} onAllow={() => onAnswer(true)} />;
+  const allow = <AllowButton small key="allow" requestKey={`${key}:${knownOf(p.about)}`} onAllow={() => onAnswer(true)} />;
   const deny = (
     <RequestButton small key="deny" requestKey={key} onPress={() => onAnswer(false)}>
       Deny
@@ -84,6 +85,7 @@ function AllOfIt({ p, of, children }: { p: Pending; of: number; children: ReactN
         Wants to {wantsTo(p.tool)}
         {of > 1 ? ` (1 of ${of})` : ''}
       </p>
+      <Known about={p.about} />
       <ToolInput tool={p.tool} input={p.input} all />
       {children}
     </div>

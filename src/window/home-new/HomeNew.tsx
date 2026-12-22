@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
+import { readWith } from '../components/RequestAbout';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
@@ -501,7 +502,7 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
 function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
-  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const about = readWith(pending?.about) ?? { place: w.folder && `In ${w.folder}`, facts: [] };
   const reading = useRead(pending && { ...pending, about });
   if (ask)
     return (

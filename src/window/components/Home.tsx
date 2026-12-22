@@ -13,6 +13,7 @@ import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Empty, Sign, Word } from './parts';
+import { Known, knownOf } from './RequestAbout';
 import { TrailButton } from './TrailButton';
 import { useCut } from './useCut';
 import { ToolInput } from './writePreview';
@@ -292,7 +293,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
     <Actions>
       {answers && (
         <>
-          <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          <AllowButton requestKey={`${key}:${knownOf(p.about)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
           <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
             Deny
           </RequestButton>
@@ -348,7 +349,12 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
           {c.ask ? (
             <QuestionCard id={`${c.id}:${c.ask.requestId}`} questions={c.ask.questions} raw={c.ask.raw} onAnswer={(a) => act({ do: 'answer', chatId: c.id, requestId: c.ask!.requestId, answers: a })} />
           ) : (
-            p && <ToolInput tool={p.tool} input={p.input} all />
+            p && (
+              <>
+                <Known about={p.about} />
+                <ToolInput tool={p.tool} input={p.input} all />
+              </>
+            )
           )}
           {buttons}
         </div>

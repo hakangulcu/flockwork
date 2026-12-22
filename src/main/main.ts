@@ -13,6 +13,7 @@ import { OtherVersion, launchEngine, type EngineProcess } from './engine.js';
 import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
+import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
 import { timesOf } from './times.js';
 
@@ -132,6 +133,7 @@ function main() {
   let attempts = 0;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
   let running = 0; // chats that would stop on quit, reported by the window
+  let unsaved = false; // changes in Settings that nobody saved, reported by the window
   let quitting = false; // no restarts from here on
   let asking = false;
   let askAbort: AbortController | null = null; // closes the quit dialog
@@ -257,6 +259,9 @@ function main() {
   });
   ipcMain.on(CHANNELS.running, (e, n: unknown) => {
     if (fromWindow(e) && typeof n === 'number' && Number.isFinite(n)) running = Math.max(0, Math.floor(n));
+  });
+  ipcMain.on(CHANNELS.unsaved, (e, on: unknown) => {
+    if (fromWindow(e)) unsaved = on === true;
   });
   ipcMain.on(CHANNELS.retryEngine, (e) => {
     if (!fromWindow(e) || engine || restartTimer) return;
@@ -421,17 +426,15 @@ function main() {
     const proc = engine;
     if (proc?.running) {
       const n = connection?.mode === 'engine' ? running : 0;
-      if (n > 0 && !noAsking) {
+      const question = quitQuestion({ chats: n, unsaved, restart });
+      if (question && !noAsking) {
         asking = true;
         askAbort = new AbortController();
         const { response } = await dialog.showMessageBox({
           signal: askAbort.signal,
           type: 'question',
-          buttons: [restart ? 'Stop and restart' : 'Stop and quit', 'Cancel'],
-          defaultId: 0,
           cancelId: 1,
-          message: `Stop the work in ${n} ${n === 1 ? 'chat' : 'chats'} and ${restart ? 'restart' : 'quit'}?`,
-          detail: `Chats can be continued when ${restart ? 'the app is back' : 'you open the app again'}. A !command that runs is ended for good.`,
+          ...question,
         });
         asking = false;
         askAbort = null;
@@ -447,6 +450,7 @@ function main() {
         win?.show();
         tell({ state: 'stopping', chats: n, restart });
       }
+      win?.webContents.session.flushStorageData(); // what the window still has to do at the next start (state/leaving.ts)
       await proc.stop(10_000); // SIGTERM, then SIGKILL: no engine outlives the app
       log('engine stopped');
     }

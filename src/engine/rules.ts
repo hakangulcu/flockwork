@@ -16,6 +16,7 @@ export interface MergedRules {
   defaults: { accountId: Id | null; model: string | null; effort: Effort | null };
   mayPublish: boolean;
   localFirst: boolean;
+  askOutside: boolean;
   maxChatAgeMinutes: Ruled<number> | null;
   handover: LimitHandoverRule | null;
   text: string;
@@ -31,6 +32,7 @@ export function emptyRuleSet(scope: RuleScope): RuleSet {
     defaults: { accountId: null, model: null, effort: null },
     mayPublish: null,
     localFirst: null,
+    askOutside: null,
     maxChatAgeMinutes: null,
     handover: null,
     text: '',
@@ -45,6 +47,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     defaults: { accountId: null, model: null, effort: null },
     mayPublish: false,
     localFirst: false,
+    askOutside: false,
     maxChatAgeMinutes: null,
     handover: null,
     text: '',
@@ -60,6 +63,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
     if (rules.defaults.effort) merged.defaults.effort = rules.defaults.effort;
     if (rules.mayPublish != null) merged.mayPublish = rules.mayPublish;
     if (rules.localFirst != null) merged.localFirst = rules.localFirst;
+    if (rules.askOutside != null) merged.askOutside = rules.askOutside;
     if (rules.maxChatAgeMinutes != null) merged.maxChatAgeMinutes = { value: rules.maxChatAgeMinutes, level };
     if (rules.handover != null) merged.handover = rules.handover;
     if (rules.text.trim()) texts.push(rules.text.trim());

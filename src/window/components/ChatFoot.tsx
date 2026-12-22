@@ -49,8 +49,8 @@ export function Asks({ model, c, run, onAnswered, whole }: ChatFootProps & { who
   const [p, q] = [open[0], asks[0]];
   const answered = (requestId: string) => () => onAnswered(c.id, requestId);
   if (p) {
-    const { requestId, tool, input } = p;
-    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void taken(run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId)))} />;
+    const { requestId, tool, input, about } = p;
+    return <PermissionCard whole={whole} model={model} about={about} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void taken(run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId)))} />;
   }
   if (!q) return null;
   const { requestId, questions, raw } = q;

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
+import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
 import { StatusBar } from './components/chrome';
 import { Home } from './components/Home';
@@ -75,11 +75,16 @@ describe('needs you', () => {
     const heavy = day('heavy').state;
     const coder = 't-sw2-code';
     const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
-    const asks = (tool: string, input: unknown) =>
-      card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input }));
+    const asks = (tool: string, input: unknown, about?: RequestAbout) =>
+      card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input, about }));
     expect(card(heavy)).toMatchObject({ word: 'Wants to run a command', text: 'npm run index:rebuild', pending: { short: true } });
     expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
     expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
+    // What the app knows of it is no part of the line: it is read first, where all of it stands.
+    const cwd = heavy.app!.chats.find((c) => c.id === coder)!.cwd;
+    const about = { place: 'Shop · Search', folder: cwd, branch: null, why: null, order: null, waits: [], facts: [], tellsAll: false };
+    const says = (more: Partial<RequestAbout>) => asks('Bash', { command: 'git push' }, { ...about, ...more }).pending!.short;
+    expect([says({}), says({ facts: ['Pushes to origin'] }), says({ folder: '/elsewhere' }), says({ place: NO_PLACE })]).toEqual([true, false, false, false]);
     // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.
     expect(asks('Write', { file_path: `${heavy.app!.chats.find((c) => c.id === coder)!.cwd}/src/a.ts`, content: 'x' })).toMatchObject({ word: 'Wants to change a.ts', text: 'src/a.ts' });
     const merge = asks('mcp__github__create_or_update_file', { owner: 'acme', repo: 'prod', path: 'deploy.yml', content: 'replicas: 0' });

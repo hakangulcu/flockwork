@@ -39,7 +39,7 @@ export async function listBranches(repo: string, base: string | null, askRemote:
 }
 
 const CODE_FOLDERS = ['code', 'dev', 'Developer', 'projects', 'src', 'repos', 'git', 'workspace'];
-const PRIVATE_FOLDERS = ['Desktop', 'Documents', 'Downloads']; // macOS asks the user before an app may look in these
+export const PRIVATE_FOLDERS = ['Desktop', 'Documents', 'Downloads']; // macOS asks the user before an app may look in these
 const TEMP_FOLDERS = ['/tmp', '/private', '/var'];
 const CHATS_WAIT_MS = 5_000; // an account that takes longer to list its chats is left out
 

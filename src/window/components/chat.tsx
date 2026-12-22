@@ -2,7 +2,7 @@
 // a message, images and diffs.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
-import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -19,9 +19,10 @@ import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
+import { ForWhom, Why, readWith } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
-import { About, AllowRead, WholeRequest, askedText, useRead, type ReadWith } from './WholeRequest';
+import { About, AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
 
@@ -558,9 +559,10 @@ interface PermissionProps {
   requestId: string; // of the chat and its request
   tool: string;
   input: unknown;
-  about?: ReadWith; // where it runs and what it does: read with it
   of?: number; // so many wait, this one first
   whole?: boolean; // all of it shows from the start: Allow takes a press once its end was in sight
+  model?: Model; // names the chats that wait for it
+  about?: RequestAbout; // where it runs and what it does: read with it. And why, and for whom
   onAnswer(allow: boolean): void;
 }
 // A card for each request: one that was opened must not leave the next one open.
@@ -568,9 +570,9 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, about, of = 1, whole: at1, onAnswer }: PermissionProps) {
+function Permission({ requestId, tool, input, model, about, of = 1, whole: at1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(!!at1);
-  const asked = { tool, input, about };
+  const asked = { tool, input, about: readWith(about) };
   const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
   const reading = useRead(all ? asked : null);
@@ -587,14 +589,16 @@ function Permission({ requestId, tool, input, about, of = 1, whole: at1, onAnswe
         {of > 1 && <small>1 of {of}</small>}
       </div>
       <h3>Wants to {wantsTo(tool)}</h3>
+      {about && <Why about={about} />}
       {all ? (
         <WholeRequest className="req all" reading={reading} {...asked} />
       ) : (
         <div className={cut ? 'req short cut' : 'req short'} ref={box}>
-          {about && <About about={about} />}
+          {asked.about && <About about={asked.about} />}
           <ToolInput tool={tool} input={input} />
         </div>
       )}
+      {about && <ForWhom about={about} name={(id) => model?.chat(id)?.name ?? 'a chat that is gone'} />}
       <Actions>
         {all ? (
           <AllowRead reading={reading} requestKey={requestId} onAllow={() => onAnswer(true)} />
