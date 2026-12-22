@@ -21,11 +21,12 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
   const now = here && desk.now(here.project, here.tasks);
   const map = () => desk.now(here!.project, here!.tasks); // with what was done since it was drawn
 
-  const key = JSON.stringify(now && [now.project.groups, now.project.places, now.tasks.map((t) => [t.id, t.groupId])]);
+  const key = JSON.stringify(now && [now.project.groups, now.project.places, now.project.inGroup, now.tasks.map((t) => [t.id, t.groupId])]);
   return {
+    now, // the project and its tasks as he has them
     busy: desk.busy, // what the user did here is on its way to the engine
     arranged: useMemo(() => (now ? arrangedOf(now.project, now.tasks) : NONE), [key]), // eslint-disable-line react-hooks/exhaustive-deps
-    put: (act: Arrange, kept: Kept, said?: string) => void desk.put(map(), act, kept, said),
+    put: (act: Arrange, kept: Kept, said?: string, made?: Id) => void desk.put(map(), act, kept, said, made),
     // Resolves to what can be taken back; null: there was nothing to tidy, or it was refused.
     tidy(kept: Kept, view: View): Promise<Act | null> {
       const on = map();

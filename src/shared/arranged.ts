@@ -8,13 +8,19 @@ export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 
 const FAR = 100_000; // rem, any way: nobody gets there by hand
 const GROUPS = 200; // in a project
 
-// Returns the tasks that came into a group or left one.
-export function arrange(project: Project, tasks: readonly Task[], what: Arrange): Task[] {
-  const { places, groups, tasks: into, names } = { places: what.places ?? {}, groups: what.groups ?? {}, tasks: what.tasks ?? {}, names: what.names ?? {} };
+// A chat outside a task has a place and a group of its own, by this and its id.
+export const CHAT = 'chat:';
+export const isChat = (key: string): boolean => key.startsWith(CHAT);
+const only = <T>(all: Readonly<Record<string, T>> | undefined, ok: (key: string, value: T) => boolean): Record<string, T> => Object.fromEntries(Object.entries(all ?? {}).filter(([k, v]) => ok(k, v)));
+
+// Returns the tasks that came into a group or left one. chats: those of the project; one that has left it leaves nothing behind.
+export function arrange(project: Project, tasks: readonly Task[], what: Arrange, chats?: ReadonlySet<Id>): Task[] {
+  const there = (key: string) => !chats || !isChat(key) || chats.has(key.slice(CHAT.length));
+  const { places, groups, tasks: into, names } = { places: only(what.places, there), groups: what.groups ?? {}, tasks: only(what.tasks, there), names: what.names ?? {} };
   const known = new Map(tasks.map((t) => [t.id, t]));
   const loose = [`lone:${project.id}`, `term:${project.id}`];
   for (const id of [...Object.keys(places).filter((k) => !loose.includes(k)), ...Object.keys(into)]) {
-    if (!known.has(id)) throw new Error(`Nothing was moved: there is no task ${id} on the map of "${project.name}".`);
+    if (!isChat(id) && !known.has(id)) throw new Error(`Nothing was moved: there is no task ${id} on the map of "${project.name}".`);
   }
   // Of groups: one that had gone comes back by its name, and any other one gets a new one.
   const all = (project.groups ?? []).map((g) => (g.id in names ? { ...g, name: names[g.id]! } : g));
@@ -28,7 +34,9 @@ export function arrange(project: Project, tasks: readonly Task[], what: Arrange)
   const moved = tasks.filter((t) => t.id in into && (t.groupId ?? null) !== into[t.id]);
   regroup(project, tasks, frames, () => {
     for (const t of moved) t.groupId = into[t.id]!;
-    project.places = Object.fromEntries(Object.entries({ ...project.places, ...at }).filter((e): e is [string, Place] => e[1] !== null));
+    project.places = only({ ...project.places, ...at }, (k, p) => p !== null && there(k)) as Record<string, Place>;
+    const inGroup = only({ ...project.inGroup, ...only(into, isChat) }, (k, g) => g !== null && there(k)) as Record<string, Id>;
+    if (project.inGroup || Object.keys(inGroup).length) project.inGroup = inGroup;
   });
   return moved;
 }
@@ -51,6 +59,7 @@ export function removeGroup(project: Project, tasks: readonly Task[], id: Id): T
   const own = tasks.filter((t) => t.groupId === id);
   for (const t of own) t.groupId = null;
   project.groups = project.groups!.filter((g) => g.id !== id);
+  if (project.inGroup) project.inGroup = only(project.inGroup, (_, g) => g !== id);
   return own;
 }
 

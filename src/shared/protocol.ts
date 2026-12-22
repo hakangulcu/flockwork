@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 55;
+export const PROTOCOL_VERSION = 59;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -218,7 +218,8 @@ export interface Project {
   found?: boolean;
   // How the user arranged its map. Neither field: not yet, so the app orders all of it.
   groups?: TaskGroup[]; // in the order they were made
-  places?: Record<string, Place>; // by area: a task's id, lone:<project id> (Shared chats) or term:<project id> (In your terminals)
+  places?: Record<string, Place>; // by area: a task's id, lone:<project id> (Shared chats) or term:<project id> (In your terminals); on the painted map a chat outside a task has its own: chat:<its id>
+  inGroup?: Record<string, Id>; // the groups of chats outside a task, by chat:<its id>. A chat in a task is in the group of that (Task.groupId)
 }
 
 // Where something stands on a project's map: its top left corner. In rem, so that it holds at every size of the text.
@@ -1064,7 +1065,7 @@ export type WindowCommandBody =
   // All that one act changes, in one message: where areas stand, where the frames of empty groups do, and the group each
   // task is in. null: the app orders that area or frame again; the task is in no group. What is not named stays as it is,
   // and when one part of it cannot be, nothing changes. names: of groups. One that had gone comes back by it, with its id.
-  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<Id, Id | null>; names?: Record<Id, string> }
+  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<string, Id | null>; names?: Record<Id, string> }
   | { type: 'make_group'; projectId: Id; name: string; place: Place | null } // an empty one. Reply data: TaskGroup
   | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
   | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are

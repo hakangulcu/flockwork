@@ -3,6 +3,7 @@
 import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, winged } from './paths';
+import { frames, led, stand } from '../hands/places';
 import { width, wrap } from './text';
 import { when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
 
@@ -125,11 +126,40 @@ export function layout(m: Model): void {
     fold(m, c);
   }
 
+  if (m.held) hold(m);
+  else place(m);
+  for (const o of [m.him, ...m.chats]) {
+    if (Number.isNaN(o.x)) [o.x, o.y] = [o.X, o.Y]; // who is new comes where he will stand
+    ease(m, o, 'x', o.X, 7);
+    ease(m, o, 'y', o.Y, 7);
+  }
+  frames(m);
+  for (const c of m.chats)
+    for (const a of c.agents) {
+      a.sg = (calm(m, c) ? a.spot?.side : a.side) === 'L' ? -1 : 1;
+      a.x = c.x + lerp(a.fx, a.sg * a.rx, c.open);
+      a.y = c.y + lerp(a.fy, a.ry, c.open);
+    }
+  for (const a of m.agents) [a.gx, a.gy] = a.app < 0.995 ? at(agentCurve(m, a), a.app * (2 - a.app)) : [a.x, a.y];
+}
+
+// While he holds something all others stand still; who comes meanwhile gets his place when he lets go.
+function hold(m: Model): void {
+  const { all, by } = m.held!;
+  for (const [c, x, y] of all) [c.x, c.y] = [c.X, c.Y] = [x + by.x, y + by.y];
+  for (const c of m.chats) {
+    if (!Number.isNaN(c.x)) continue;
+    [c.X, c.Y] = c.parent ? [c.parent.X, c.parent.Y] : [m.him.X, m.him.Y];
+    c.vis = 0;
+  }
+}
+function place(m: Model): void {
   // How much room a chat takes with all below it, then where each stands.
   const size = (c: Chat): void => {
-    const s = c.kids.reduce((sum, q, i) => {
+    const kids = led(c);
+    const s = kids.reduce((sum, q, i) => {
       size(q);
-      if (i) ease(m, q, 'gp', gap(m, c.kids[i - 1]!, q), 5);
+      if (i) ease(m, q, 'gp', gap(m, kids[i - 1]!, q), 5);
       return sum + (i ? q.gp! : 0) + q.sU + q.sD;
     }, 0);
     c.sU = Math.max(c.U, s / 2);
@@ -144,45 +174,43 @@ export function layout(m: Model): void {
       down += q.sU;
       q.X = x + q.ext.L;
       q.Y = down;
-      if (q.kids.length) stack(q.kids, q.X + reach(q), down);
+      if (led(q).length) stack(led(q), q.X + reach(q), down);
       down += q.sD;
     });
   };
-  m.roots.forEach((q, i) => {
+  const line = m.roots.filter((q) => !q.away);
+  for (const q of m.chats) if (q.away) size(q);
+  line.forEach((q, i) => {
     size(q);
-    if (i) ease(m, q, 'gp', gap(m, m.roots[i - 1]!, q), 5);
+    if (i) ease(m, q, 'gp', gap(m, line[i - 1]!, q), 5);
   });
   // His chats stand in one line, close below each other. Those they lead stand at the right, each group below the one before.
-  const x = Math.max(...m.roots.map((r) => r.ext.L), 0);
+  const x = Math.max(...line.map((r) => r.ext.L), 0);
   let [below, right] = [-Infinity, -Infinity];
-  m.roots.forEach((q, i) => {
-    const s = q.kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
+  line.forEach((q, i) => {
+    const kids = led(q);
+    q.broken = false;
+    const s = kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
     q.X = x;
-    q.Y = i ? Math.max(below + q.gp! + q.U, q.kids.length ? right + q.gp! + s / 2 : -Infinity) : 0;
+    q.Y = i ? Math.max(below + q.gp! + q.U, kids.length ? right + q.gp! + s / 2 : -Infinity) : 0;
     below = q.Y + q.D;
-    if (!q.kids.length) return;
-    stack(q.kids, q.X + reach(q), q.Y);
+    if (!kids.length) return;
+    stack(kids, q.X + reach(q), q.Y);
     right = q.Y + s / 2;
   });
-  if (m.roots.length) {
+  stand(m, line, (c) => {
+    [c.X, c.Y] = [0, 0];
+    stack(led(c), reach(c), 0);
+  });
+  const all = [...line, ...m.chats.filter((c) => c.away)];
+  if (all.length) {
     // Beside a wing there is room for what he said; before a bare card it needs some.
-    const card = Math.min(...m.roots.map((r) => r.X)) - half(m);
-    const left = Math.min(...m.roots.map((r) => r.X - r.ext.L));
+    const card = Math.min(...all.map((r) => r.X)) - half(m);
+    const left = Math.min(...all.map((r) => r.X - r.ext.L));
     m.him.X = Math.min(left - (m.roots.length > 1 ? one(m, 'him-r') + (m.roots.length > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing')), card - wide(m, m.roots.length > 1 ? 'him-many' : 'him-bare'));
-    m.him.Y = m.roots.length > 3 ? m.roots[0]!.Y : (m.roots[0]!.Y + m.roots.at(-1)!.Y) / 2;
+    const his = line.length ? line : all;
+    m.him.Y = m.roots.length > 3 ? his[0]!.Y : (his[0]!.Y + his.at(-1)!.Y) / 2;
   }
-  for (const o of [m.him, ...m.chats]) {
-    if (Number.isNaN(o.x)) [o.x, o.y] = [o.X, o.Y]; // who is new comes where he will stand
-    ease(m, o, 'x', o.X, 7);
-    ease(m, o, 'y', o.Y, 7);
-  }
-  for (const c of m.chats)
-    for (const a of c.agents) {
-      a.sg = (calm(m, c) ? a.spot?.side : a.side) === 'L' ? -1 : 1;
-      a.x = c.x + lerp(a.fx, a.sg * a.rx, c.open);
-      a.y = c.y + lerp(a.fy, a.ry, c.open);
-    }
-  for (const a of m.agents) [a.gx, a.gy] = a.app < 0.995 ? at(agentCurve(m, a), a.app * (2 - a.app)) : [a.x, a.y];
 }
 
 /* ---------- the wings of one chat ---------- */
