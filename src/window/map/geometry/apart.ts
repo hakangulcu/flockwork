@@ -1,6 +1,6 @@
 // Where exactly each line runs: beside the others that take the same way, never on them, and in the order in which they
 // cross least. No leg leaves the room between the bodies that its way goes through.
-import { INSET, type Box, type Leg, type Path } from './ways';
+import { headsOf, INSET, type Box, type Leg, type Path } from './ways';
 import type { Pt } from './types';
 
 export interface Track {
@@ -23,6 +23,7 @@ interface Part {
 }
 
 const WIDE = 220; // in a way wider than this a line does not look for the middle
+const KINK = 28; // px
 const ROUNDS = 4;
 
 export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Float64Array, ys: Float64Array, apart: number): Pt[][] {
@@ -59,8 +60,10 @@ export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Fl
         continue;
       }
       const { far } = boxes[i]!;
-      const [o, long, side, deep] = down ? [far.y, far.h, far.x, far.w] : [far.x, far.w, far.y, far.h];
-      if (o >= s.q - 0.01 || o + long <= s.p + 0.01) continue;
+      const o = down ? far.y : far.x;
+      if (o >= s.q - 0.01 || o + (down ? far.h : far.w) <= s.p + 0.01) continue;
+      const side = down ? far.x : far.y;
+      const deep = down ? far.w : far.h;
       if (side + deep / 2 < s.at) lo = Math.max(lo, side + deep);
       else hi = Math.min(hi, side);
     }
@@ -89,6 +92,8 @@ export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Fl
   });
   for (let round = 1; round < ROUNDS; round++) {
     let moved = false;
+    all.forEach(measure);
+    lines.forEach(unkink);
     for (const set of sets) {
       set.forEach(measure);
       const was = set.map((s) => s.at);
@@ -104,6 +109,16 @@ export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Fl
     pts.push(point(legs.at(-1)!, edge(i, true)));
     return straight(pts);
   });
+}
+
+// Two legs of a line that run on almost in one, with a small step between them: rather straight on, where both can.
+function unkink(line: readonly Part[]): void {
+  for (let k = 0; k + 2 < line.length; k++) {
+    const [a, b] = [line[k]!, line[k + 2]!];
+    if (Math.abs(a.at - b.at) > KINK) continue;
+    const [lo, hi] = [Math.max(a.lo, b.lo), Math.min(a.hi, b.hi)];
+    if (lo <= hi) a.want = b.want = Math.min(hi, Math.max(lo, k ? b.want : a.want));
+  }
 }
 
 // Without the points in the middle of a straight part.
@@ -124,9 +139,7 @@ export function straight(pts: readonly Pt[]): Pt[] {
 const touch = (a: Leg, b: Leg) => Math.max(Math.min(a.from, a.to), Math.min(b.from, b.to)) <= Math.min(Math.max(a.from, a.to), Math.max(b.from, b.to));
 
 // 1: to the right, or down.
-function directions({ legs, out, into }: Path): number[] {
-  return legs.map((l, k) => (k === 0 ? (out < 2 ? 1 : -1) : k === legs.length - 1 ? (into < 2 ? -1 : 1) : Math.sign(l.to - l.from)));
-}
+const directions = (path: Path) => headsOf(path).map((h) => (h < 2 ? 1 : -1));
 
 // By lanes, and in the same lane so that they do not cross where they part.
 function inOrder(set: readonly Part[], tracks: readonly Track[], dirs: readonly number[][]): Part[] {

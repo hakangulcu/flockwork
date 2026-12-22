@@ -55,39 +55,79 @@ export function boxesOf(bodies: readonly Rect[], clear: number): Box[] {
   });
 }
 
-// The lanes of one direction: between every two edges that follow each other.
-function lanesOf(edges: number[]): { lo: Float64Array; hi: Float64Array; mid: Float64Array } {
-  const s = Float64Array.from(edges).sort();
-  const lo = [s[0]! - OUTSIDE];
-  const hi = [s[0]!];
-  for (let i = 1; i < s.length; i++) if (s[i]! - s[i - 1]! >= 0.5) lo.push(s[i - 1]!), hi.push(s[i]!);
-  lo.push(s.at(-1)!);
-  hi.push(s.at(-1)! + OUTSIDE);
-  return { lo: Float64Array.from(lo), hi: Float64Array.from(hi), mid: Float64Array.from(lo, (v, i) => (v + hi[i]!) / 2) };
-}
+// The lanes of one direction. Between every two edges that follow each other there could be one, but only those count where
+// most is free, after a body ends and before the next begins, and those where most bodies overlap: there a straight line
+// can join two of them. What lies between two such lanes is never less free than the one of them that is less so.
+class Lanes {
+  readonly lo: number[] = [];
+  readonly hi: number[] = [];
+  readonly mid: Float64Array;
+  private readonly edges: number[] = [];
+  private readonly of: number[] = []; // the lane for what lies before each edge, and behind the last one
 
-// The first lane that ends behind `v`.
-export function laneAt(hi: Float64Array, v: number): number {
-  let a = 0;
-  let b = hi.length - 1;
-  while (a < b) {
-    const m = (a + b) >> 1;
-    if (hi[m]! > v) b = m;
-    else a = m + 1;
+  constructor(spans: readonly { from: number; to: number; middle: number; long: number }[]) {
+    const all = [...spans.map((s) => [s.from, 1] as const), ...spans.map((s) => [s.to, 2] as const)].sort((a, b) => a[0] - b[0]);
+    const kinds: number[] = []; // 1: something begins there, 2: ends, 3: both
+    for (const [v, kind] of all) {
+      if (this.edges.length && v - this.edges.at(-1)! < 0.5) kinds[kinds.length - 1]! |= kind;
+      else this.edges.push(v), kinds.push(kind);
+    }
+    const { edges } = this;
+    const n = edges.length;
+    const lane = (i: number): [number, number] => [i ? edges[i - 1]! : edges[0]! - OUTSIDE, i < n ? edges[i]! : edges[n - 1]! + OUTSIDE];
+    const keep = new Uint8Array(n + 1);
+    for (let i = 0; i <= n; i++) keep[i] = Number(!i || i === n || (kinds[i - 1]! & 2 && kinds[i]! & 1) || (kinds[i - 1]! & 1 && kinds[i]! & 2));
+    for (const { from, to, middle, long } of spans) {
+      let [has, at] = [false, 0];
+      for (let i = this.first(from + 0.5); i <= n && lane(i)[0] < to - 0.5; i++) {
+        const [l, h] = lane(i);
+        if (l <= middle) at = i;
+        has ||= keep[i] === 1 && l < middle + long / 4 && h > middle - long / 4;
+      }
+      if (!has) keep[at] = 1;
+    }
+    for (let i = 0; i <= n; i++) {
+      if (keep[i]) this.lo.push(lane(i)[0]), this.hi.push(lane(i)[1]);
+      this.of.push(keep[i] ? this.lo.length - 1 : -1);
+    }
+    // The others belong to the freer one beside them.
+    for (let i = 1; i < n; i++) if (this.of[i]! < 0 && kinds[i]! & 1) this.of[i] = this.of[i - 1]!;
+    for (let i = n - 1; i > 0; i--) if (this.of[i]! < 0) this.of[i] = this.of[i + 1]!;
+    this.mid = Float64Array.from(this.lo, (v, i) => (v + this.hi[i]!) / 2);
   }
-  return a;
+  private first(v: number): number {
+    let [a, b] = [0, this.edges.length];
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (this.edges[m]! > v) b = m;
+      else a = m + 1;
+    }
+    return a;
+  }
+  at(v: number): number {
+    return this.of[this.first(v)]!;
+  }
+  // The first lane whose middle is not before `v`.
+  from(v: number): number {
+    let [a, b] = [0, this.mid.length];
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (this.mid[m]! >= v) b = m;
+      else a = m + 1;
+    }
+    return a;
+  }
 }
 
 interface Gate {
   node: number;
   side: Side;
-  down: boolean; // how the line goes through it
   cost: number;
 }
 
 export class Ways {
-  readonly xs: ReturnType<typeof lanesOf>;
-  readonly ys: ReturnType<typeof lanesOf>;
+  readonly xs: Lanes;
+  readonly ys: Lanes;
   readonly nx: number;
   readonly ny: number;
   private readonly shut: Uint8Array;
@@ -96,8 +136,9 @@ export class Ways {
   private readonly runOver: Int32Array;
   private readonly holds: number[] = [];
   private readonly has: number[] = [];
-  private readonly passDown: Uint8Array; // lines that go straight on through a cell
-  private readonly passOver: Uint8Array;
+  // For each cell, how many lines go straight on through it, 0: across, 1: down, and how many bend in it: 2 to 5, for a bend
+  // between that side less 2 and the next one round.
+  private readonly uses: Uint8Array;
   private readonly sides: Uint16Array; // lines at each side of each body
   // of the search; a cell counts only where `seen` is the number of this search
   private readonly cost: Float64Array;
@@ -105,6 +146,11 @@ export class Ways {
   private readonly seen: Int32Array;
   private readonly goal: Int32Array;
   private readonly goalCost: Float64Array;
+  private readonly goalSide: Uint8Array;
+  // How many lines run beside this one there: at its left hand, at its right, and those that began beside it, at either.
+  private readonly atLeft: Uint8Array;
+  private readonly atRight: Uint8Array;
+  private readonly atEither: Uint8Array;
   private tick = 0;
   private heapCost = new Float64Array(4096);
   private heapNode = new Int32Array(4096);
@@ -114,68 +160,76 @@ export class Ways {
     apart: number,
     private readonly flow: Flow,
   ) {
-    this.xs = lanesOf(boxes.flatMap(({ far }) => [far.x, far.x + far.w]));
-    this.ys = lanesOf(boxes.flatMap(({ far }) => [far.y, far.y + far.h]));
+    this.xs = new Lanes(boxes.map(({ far, x, w }) => ({ from: far.x, to: far.x + far.w, middle: x + w / 2, long: w })));
+    this.ys = new Lanes(boxes.map(({ far, y, h }) => ({ from: far.y, to: far.y + far.h, middle: y + h / 2, long: h })));
     const [nx, ny] = [(this.nx = this.xs.mid.length), (this.ny = this.ys.mid.length)];
     const n = nx * ny;
     this.shut = new Uint8Array(n);
+    const inRow = Array.from({ length: ny }, () => [] as [number, number][]); // what stands there, from where to where
+    const inColumn = Array.from({ length: nx }, () => [] as [number, number][]);
     for (const { far } of boxes) {
-      const i2 = laneAt(this.xs.hi, far.x + far.w - 0.51);
-      const j2 = laneAt(this.ys.hi, far.y + far.h - 0.51);
-      for (let i = laneAt(this.xs.hi, far.x + 0.5); i <= i2; i++) this.shut.fill(1, i * ny + laneAt(this.ys.hi, far.y + 0.5), i * ny + j2 + 1);
+      const [x2, y2] = [far.x + far.w, far.y + far.h];
+      const [i1, i2, j1, j2] = [this.xs.from(far.x), this.xs.from(x2), this.ys.from(far.y), this.ys.from(y2)];
+      for (let i = i1; i < i2; i++) this.shut.fill(1, i * ny + j1, i * ny + j2), inColumn[i]!.push([far.y, y2]);
+      for (let j = j1; j < j2; j++) inRow[j]!.push([far.x, x2]);
     }
     this.runDown = new Int32Array(n);
     this.runOver = new Int32Array(n);
-    const run = (of: Int32Array, lanes: { lo: Float64Array; hi: Float64Array }, count: number, other: number, node: (k: number, o: number) => number) => {
-      for (let o = 0; o < other; o++) {
-        for (let k = 0; k < count; k++) {
-          if (this.shut[node(k, o)]) continue;
-          const first = k;
+    const runs = (of: Int32Array, lanes: Lanes, stands: [number, number][][], node: (k: number, o: number) => number) => {
+      stands.forEach((all, o) => {
+        let k = 0;
+        let from = -1e6;
+        for (const [a, b] of [...all.sort((p, q) => p[0] - q[0]), [1e6, 1e6]] as [number, number][]) {
           const id = this.holds.length;
-          while (k < count && !this.shut[node(k, o)]) of[node(k++, o)] = id;
-          const open = first === 0 || k === count;
-          this.holds.push(open ? 1e6 : 1 + Math.floor((lanes.hi[k - 1]! - lanes.lo[first]!) / apart));
+          for (; k < lanes.mid.length && lanes.mid[k]! < a; k++) if (lanes.mid[k]! > from) of[node(k, o)] = id;
+          this.holds.push(1 + Math.floor(Math.max(0, a - from) / apart));
           this.has.push(0);
+          from = Math.max(from, b);
         }
-      }
+      });
     };
-    run(this.runDown, this.xs, nx, ny, (i, j) => i * ny + j);
-    run(this.runOver, this.ys, ny, nx, (j, i) => i * ny + j);
-    this.passDown = new Uint8Array(n);
-    this.passOver = new Uint8Array(n);
+    runs(this.runDown, this.xs, inRow, (i, j) => i * ny + j);
+    runs(this.runOver, this.ys, inColumn, (j, i) => i * ny + j);
+    this.uses = new Uint8Array(n * 6);
     this.sides = new Uint16Array(boxes.length * 4);
-    this.cost = new Float64Array(2 * n);
-    this.prev = new Int32Array(2 * n);
-    this.seen = new Int32Array(2 * n);
-    this.goal = new Int32Array(2 * n);
-    this.goalCost = new Float64Array(2 * n);
+    this.cost = new Float64Array(4 * n);
+    this.prev = new Int32Array(4 * n);
+    this.seen = new Int32Array(4 * n);
+    this.goal = new Int32Array(n);
+    this.goalCost = new Float64Array(n);
+    this.goalSide = new Uint8Array(n);
+    this.atLeft = new Uint8Array(4 * n);
+    this.atRight = new Uint8Array(4 * n);
+    this.atEither = new Uint8Array(4 * n);
   }
 
   // Counts a line in, or out again.
-  mark({ legs, out, into }: Path, a: number, b: number, by: 1 | -1): void {
+  mark(path: Path, a: number, b: number, by: 1 | -1): void {
     const { ny } = this;
+    const heads = headsOf(path);
+    const { legs } = path;
     legs.forEach((l, k) => {
-      const [p, q] = [Math.min(l.from, l.to), Math.max(l.from, l.to)];
-      const pass = l.down ? this.passDown : this.passOver;
       const run = l.down ? this.runDown : this.runOver;
+      const step = l.to < l.from ? -1 : 1;
+      const end = k === legs.length - 1;
       let last = -1;
-      for (let o = p; o <= q; o++) {
+      for (let o = l.from; ; o += step) {
         const node = l.down ? l.lane * ny + o : o * ny + l.lane;
-        // the ends of the whole line go straight on, into its bodies
-        if ((o > p && o < q) || (k === 0 && o === l.from) || (k === legs.length - 1 && o === l.to)) pass[node]! += by;
         if (run[node] !== last) this.has[(last = run[node]!)]! += by;
+        if (o !== l.to || end) this.uses[node * 6 + turnOf(o === l.from && k ? heads[k - 1]! : heads[k]!, heads[k]!)]! += by;
+        if (o === l.to) break;
       }
     });
-    this.sides[a * 4 + out]! += by;
-    this.sides[b * 4 + into]! += by;
+    this.sides[a * 4 + path.out]! += by;
+    this.sides[b * 4 + path.into]! += by;
   }
 
   // The lane that runs along a side of a body.
   private beside(b: number, side: Side): number {
     const { far } = this.boxes[b]!;
-    const hi = side % 2 ? this.ys.hi : this.xs.hi;
-    if (side < 2) return laneAt(hi, (side ? far.y + far.h : far.x + far.w) + 0.5);
-    return laneAt(hi, (side === 3 ? far.y : far.x) - 0.51);
+    const lanes = side % 2 ? this.ys : this.xs;
+    const [p, long] = side % 2 ? [far.y, far.h] : [far.x, far.w];
+    return side < 2 ? lanes.from(p + long) : lanes.from(p) - 1;
   }
 
   // Where a line can leave a body: every lane that meets one of its sides.
@@ -193,13 +247,13 @@ export class Ways {
       const has = this.sides[b * 4 + side]!;
       const lines = Math.max(1, Math.floor((long - 2 * inset) / 8));
       const base = (kind === 'leads' ? (side === right ? 0 : WRONG) : 0) + has * TAKEN + (has >= lines ? FULL : 0);
-      const last = laneAt(along.hi, p + long - inset - 1);
-      for (let k = laneAt(along.hi, p + inset + 1); k <= last; k++) {
+      const middle = p + long / 2;
+      for (let k = along.from(p - OUTSIDE); k < along.mid.length && along.lo[k]! < p + long - inset - 1; k++) {
+        if (along.hi[k]! < p + inset + 1) continue;
         const node = down ? k * ny + o : o * ny + k;
         if (this.shut[node]) continue;
-        const middle = p + long / 2;
         const off = Math.max(0, along.lo[k]! - middle, middle - along.hi[k]!);
-        out.push({ node, side, down, cost: base + off * ASIDE });
+        out.push({ node, side, cost: base + off * ASIDE });
       }
     }
     return out;
@@ -207,27 +261,27 @@ export class Ways {
 
   // The best way from one body to another, or null when there is none.
   find(a: number, b: number, kind: Line['kind']): Path | null {
-    const { nx, ny, shut, cost, prev, seen, goal, goalCost, passDown, passOver, runDown, runOver, has, holds } = this;
+    const { nx, ny, shut, uses, cost, prev, seen, goal, goalCost, goalSide, runDown, runOver, has, holds, atLeft, atRight, atEither } = this;
     const [mx, my] = [this.xs.mid, this.ys.mid];
     const tick = ++this.tick;
     const goals = this.gates(b, kind, false);
-    if (!goals.length) return null;
-    let [x1, y1, x2, y2, least] = [Infinity, Infinity, -Infinity, -Infinity, Infinity];
+    const gx = goals.map((g) => mx[(g.node / ny) | 0]!);
+    const gy = goals.map((g) => my[g.node % ny]!);
+    const x1 = Math.min(...gx);
+    const x2 = Math.max(...gx);
+    const y1 = Math.min(...gy);
+    const y2 = Math.max(...gy);
+    const least = Math.min(...goals.map((g) => g.cost));
     for (const g of goals) {
-      const [x, y] = [mx[(g.node / ny) | 0]!, my[g.node % ny]!];
-      [x1, y1, x2, y2, least] = [Math.min(x1, x), Math.min(y1, y), Math.max(x2, x), Math.max(y2, y), Math.min(least, g.cost)];
-      for (const d of [0, 1]) {
-        const s = g.node * 2 + d;
-        const c = g.cost + (d === Number(g.down) ? 0 : BEND);
-        if (goal[s] !== tick || c < goalCost[s]!) [goal[s], goalCost[s]] = [tick, c];
-      }
+      [goal[g.node], goalCost[g.node], goalSide[g.node]] = [tick, g.cost, g.side];
     }
     // The least that is still to go: to the frame around all places where it can arrive.
-    const rest = (i: number, j: number, down: number) => {
-      const [x, y] = [mx[i]!, my[j]!];
+    const rest = (i: number, j: number, d: number) => {
+      const x = mx[i]!;
+      const y = my[j]!;
       const dx = x < x1 ? x1 - x : x > x2 ? x - x2 : 0;
       const dy = y < y1 ? y1 - y : y > y2 ? y - y2 : 0;
-      return dx + dy + ((down ? dx : dy) > 0 ? BEND : 0) + least;
+      return dx + dy + ((d & 1 ? dx : dy) > 0 ? BEND : 0) + least;
     };
     let [hc, hs] = [this.heapCost, this.heapNode];
     let hn = 0;
@@ -248,16 +302,55 @@ export class Ways {
       hc[i] = c;
       hs[i] = s;
     };
-    const reach = (s: number, c: number, from: number) => {
-      if (seen[s] === tick && cost[s]! <= c) return;
-      seen[s] = tick;
-      cost[s] = c;
-      prev[s] = from;
-      const node = s >> 1;
-      push(c + rest((node / ny) | 0, node % ny, s & 1) - c * 1e-7, s);
-    };
+    const key = (c: number, s: number) => c + rest((s >> 2) / ny | 0, (s >> 2) % ny, s & 3) - c * 1e-7; // the one further on first
     const starts = this.gates(a, kind, true);
-    for (const g of starts) reach(g.node * 2 + Number(g.down), g.cost, -1);
+    for (const g of starts) {
+      const s = g.node * 4 + g.side;
+      [seen[s], cost[s], prev[s]] = [tick, g.cost, -1];
+      const u = g.node * 6;
+      [atLeft[s], atRight[s], atEither[s]] = [0, 0, uses[u + (g.side & 1)]! + uses[u + 2 + ((g.side + 1) & 3)]! + uses[u + 2 + (g.side ^ 2)]!];
+      push(key(g.cost, s), s);
+    }
+    // What it costs to go on from a state, straight (0), to the left hand (-1) or to the right (1): whom it crosses by that,
+    // and who runs beside it from there on.
+    let l = 0;
+    let r = 0;
+    let e = 0;
+    const turnCost = (s: number, turn: number): number => {
+      const d = s & 3; // 0: it goes right, 1: down, 2: left, 3: up
+      // Those that go through this cell, seen from this line: who comes the same way and goes to its left hand or its right,
+      // who comes from there and goes on ahead, and who goes from hand to hand.
+      const u = (s >> 2) * 6;
+      const goLeft = uses[u + 2 + (d ^ 2)]!;
+      const goRight = uses[u + 2 + ((d + 1) & 3)]!;
+      const fromLeft = uses[u + 2 + ((d + 3) & 3)]!;
+      const fromRight = uses[u + 2 + d]!;
+      const over = uses[u + (d & 1 ^ 1)]!;
+      const L = atLeft[s]!;
+      const R = atRight[s]!;
+      const E = atEither[s]!;
+      let cross: number;
+      if (!turn) {
+        const l1 = Math.min(goLeft, L);
+        const r1 = Math.min(goRight, R);
+        const e1 = Math.min(E, goLeft - l1 + goRight - r1);
+        cross = over + goLeft - l1 + goRight - r1 - e1;
+        l = L - l1 + fromLeft;
+        r = R - r1 + fromRight;
+        e = E - e1;
+      } else if (turn < 0) {
+        l = Math.min(L, goLeft);
+        e = Math.min(E, goLeft - l);
+        r = goLeft - l - e + over + fromLeft;
+        cross = L - l;
+      } else {
+        r = Math.min(R, goRight);
+        e = Math.min(E, goRight - r);
+        l = goRight - r - e + over + fromRight;
+        cross = R - r;
+      }
+      return cross * CROSS + (turn ? BEND : 0) + (l + r + e ? JOIN : 0);
+    };
     let best = Infinity;
     let end = -1;
     while (hn) {
@@ -266,7 +359,8 @@ export class Ways {
       if (f - 1e-3 >= best) break;
       hn--;
       if (hn) {
-        const [c, t] = [hc[hn]!, hs[hn]!];
+        const c = hc[hn]!;
+        const t = hs[hn]!;
         let i = 0;
         for (;;) {
           let l = 2 * i + 1;
@@ -280,35 +374,43 @@ export class Ways {
         hc[i] = c;
         hs[i] = t;
       }
-      const down = s & 1;
-      const node = s >> 1;
+      const c = cost[s]!;
+      if (f > key(c, s) + 1e-6) continue; // an old entry
+      const node = s >> 2;
+      const d = s & 3;
+      if (goal[node] === tick && goalSide[node] !== d) {
+        const side = goalSide[node]! ^ 2;
+        const total = c + goalCost[node]! + turnCost(s, side === d ? 0 : ((side - d) & 3) === 1 ? 1 : -1);
+        if (total < best) {
+          best = total;
+          end = s;
+        }
+      }
       const i = (node / ny) | 0;
       const j = node % ny;
-      const c = cost[s]!;
-      if (f > c + rest(i, j, down) - c * 1e-7 + 1e-6) continue; // an old entry
-      const cross = (down ? passOver : passDown)[node]! * CROSS; // when it goes straight on
-      if (goal[s] === tick) {
-        const total = c + goalCost[s]! + cross;
-        if (total < best) [best, end] = [total, s];
-      }
-      for (let d = 0; d < 4; d++) {
-        const nd = d & 1; // 0: right, 1: down, 2: left, 3: up
-        const step = d < 2 ? 1 : -1;
-        const [ni, nj] = nd ? [i, j + step] : [i + step, j];
+      for (let turn = -1; turn < 2; turn++) {
+        const nd = (d + turn + 4) & 3;
+        const step = nd < 2 ? 1 : -1;
+        const ni = nd & 1 ? i : i + step;
+        const nj = nd & 1 ? j + step : j;
         if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
         const next = ni * ny + nj;
         if (shut[next]) continue;
-        const long = nd ? Math.abs(my[nj]! - my[j]!) : Math.abs(mx[ni]! - mx[i]!);
-        const run = (nd ? runDown : runOver)[next]!;
-        const others = has[run]!;
-        reach(next * 2 + nd, c + long + (nd === down ? cross : BEND) + ((nd ? passDown : passOver)[next] ? JOIN : 0) + (others >= holds[run]! ? FULL : 0), s);
+        const long = nd & 1 ? Math.abs(my[nj]! - my[j]!) : Math.abs(mx[ni]! - mx[i]!);
+        const run = (nd & 1 ? runDown : runOver)[next]!;
+        const c2 = c + long + turnCost(s, turn) + (has[run]! >= holds[run]! ? FULL : 0);
+        const s2 = next * 4 + nd;
+        if (seen[s2] === tick && cost[s2]! <= c2) continue;
+        seen[s2] = tick;
+        cost[s2] = c2;
+        prev[s2] = s;
+        atLeft[s2] = l;
+        atRight[s2] = r;
+        atEither[s2] = e;
+        push(key(c2, s2), s2);
       }
     }
     if (end < 0) return null;
-    const nodes: number[] = [];
-    for (let s = end; s >= 0; s = prev[s]!) nodes.push(s);
-    nodes.reverse();
-    // Together what goes straight on. The last bend can lie right before the body.
     const legs: Leg[] = [];
     const add = (down: boolean, node: number) => {
       const [i, j] = [(node / ny) | 0, node % ny];
@@ -316,14 +418,12 @@ export class Ways {
       if (l?.down === down) l.to = down ? j : i;
       else legs.push({ down, lane: down ? i : j, from: l ? l.lane : down ? j : i, to: down ? j : i });
     };
-    for (const s of nodes) add((s & 1) === 1, s >> 1);
-    const gate = (all: Gate[], s: number) => {
-      const here = all.filter((g) => g.node === s >> 1);
-      return here.find((g) => g.down === ((s & 1) === 1)) ?? here[0]!;
-    };
-    const into = gate(goals, end);
-    add(into.down, end >> 1);
-    return { legs, out: gate(starts, nodes[0]!).side, into: into.side };
+    const states: number[] = [];
+    for (let s = end; s >= 0; s = prev[s]!) states.push(s);
+    for (const s of states.reverse()) add((s & 1) === 1, s >> 2);
+    const into = goalSide[end >> 2] as Side;
+    add(into % 2 === 1, end >> 2);
+    return { legs, out: (states[0]! & 3) as Side, into };
   }
 
   // The lanes that a line runs in that was drawn before, from body `a` to `b`. Nothing stands in its way.
@@ -331,15 +431,25 @@ export class Ways {
     const legs = pts.slice(1).map((q, k): Leg => {
       const p = pts[k]!;
       const down = p[0] === q[0];
-      const [own, other] = down ? [this.xs.hi, this.ys.hi] : [this.ys.hi, this.xs.hi];
+      const [own, other] = down ? [this.xs, this.ys] : [this.ys, this.xs];
       const [i, o] = down ? [0, 1] : [1, 0];
-      return { down, lane: laneAt(own, p[i]!), from: laneAt(other, p[o]!), to: laneAt(other, q[o]!) };
+      return { down, lane: own.at(p[i]!), from: other.at(p[o]!), to: other.at(q[o]!) };
     });
     const [out, into] = [sideTo(pts[0]!, pts[1]!), sideTo(pts.at(-1)!, pts.at(-2)!)];
     legs[0]!.from = this.beside(a, out);
     legs.at(-1)!.to = this.beside(b, into);
     return { legs, out, into };
   }
+}
+
+// Where each leg goes, as a side. The first leaves its body, the last goes into one.
+export const headsOf = ({ legs, out, into }: Path): Side[] => legs.map((l, k) => (k === 0 ? out : k === legs.length - 1 ? ((into ^ 2) as Side) : l.down ? (l.to > l.from ? 1 : 3) : l.to > l.from ? 0 : 2));
+
+// What a line does in a cell that it comes into with one heading and leaves with another, as `uses` counts it.
+function turnOf(from: number, to: number): number {
+  if (from === to) return from & 1;
+  const back = from ^ 2;
+  return 2 + (((back + 1) & 3) === to ? back : to);
 }
 
 export const sideTo = (p: Pt, q: Pt): Side => (p[0] === q[0] ? (q[1] > p[1] ? 1 : 3) : q[0] > p[0] ? 0 : 2);
