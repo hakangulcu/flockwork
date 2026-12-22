@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Account } from '../../shared/protocol.js';
+import { gitCommand } from '../git-command.js';
 import { chatEnv, dropClaudeCodeVars, expandHome, realPath } from './common.js';
 
 type Json = Record<string, any>;
@@ -213,7 +214,7 @@ export function buildSafeGitConfigContent(realHome: string, cwd?: string): strin
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.XDG_CONFIG_HOME;
-    const out = execFileSync('git', ['config', '--file', realGitConfigPath, '--includes', '--null', '--get-regexp', SAFE_GIT_KEY_RE.source], {
+    const out = execFileSync(gitCommand(), ['config', '--file', realGitConfigPath, '--includes', '--null', '--get-regexp', SAFE_GIT_KEY_RE.source], {
       cwd: cwd ?? realHome,
       env,
       encoding: 'utf8',
