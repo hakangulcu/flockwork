@@ -192,6 +192,13 @@ it('says at once whether a plain claude could open here, and says no more', asyn
   await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId: taskId! }), allowedAccounts: [h.account('Claude Personal').id] } });
   expect(await could({ cwd: task.worktreePath! })).toEqual(no);
   expect(chats()).toEqual([]);
+  // Its models are not known: it starts on the default, and what cannot be checked is no yes.
+  await h.cmd({ type: 'set_rules', rules: emptyRuleSet({ level: 'task', taskId: taskId! }) });
+  for (const signedIn of [false, true]) {
+    h.claude.probeAs['Claude Work'] = { signedIn, models: [] };
+    await h.cmd({ type: 'rescan_accounts' });
+  }
+  expect([await could({}), await could({ model: 'sonnet' })]).toEqual([yes, no]);
   // The start is checked as ever, also on the connection that heard a yes.
   const t = await terminal({ type: 'could' });
   await t.until('could');
