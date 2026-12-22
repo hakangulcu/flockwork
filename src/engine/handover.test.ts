@@ -12,7 +12,7 @@ import { fileState, readCode } from './handover-facts.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
-const acc = (id: string, name: string, provider: 'claude' | 'gemini' | 'grok', models: Account['models']): Account => ({
+const acc = (id: string, name: string, provider: 'claude' | 'gemini' | 'grok' | 'codex', models: Account['models']): Account => ({
   id,
   name,
   provider,
@@ -305,7 +305,7 @@ describe('what a summary may say of the work', () => {
 
   it('gives no key or password to the other vendor', () => {
     const s = new Script().user('use STRIPE_KEY=sk_live_USERUSER1 and MAX_ITEMS=50');
-    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null);
+    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null).bash('curl -u me:HIDDENCURL https://x', 'npm_HIDDENNPMTOKEN123', false);
     const brief = says(s.says('I use sk_live_REPLY12345').add({ type: 'shell', id: 's', command: 'env' }, { type: 'shell_end', id: 's', exitCode: 0, ended: null, text: `${'x '.repeat(3_000)}\nAWS=AKIAHIDDENSHELL12` }).end('limit'));
     expect(brief).not.toMatch(/USERUSER1|COMMAND12|HIDDEN|OUTPUT1234|REPLY12345/);
     expect(brief).toContain('MAX_ITEMS=50');
@@ -463,6 +463,17 @@ describe('pickHandoverAccount', () => {
     expect(pick(gr1, ['gr2'])).toBeNull();
     expect(pick(gr1, ['gr2', 'work'])).toBe('work');
     expect(pick(work, ['gr2'])).toBe('gr2');
+  });
+
+  it('never goes from one Codex account to another, but does go to and from the other CLIs', () => {
+    const cx1 = acc('cx1', 'Codex', 'codex', []);
+    const cx2 = acc('cx2', 'Codex 2', 'codex', []);
+    const all = new Map([work, cx1, cx2].map((a) => [a.id, a]));
+    const pick = (from: Account, accounts: string[]) =>
+      pickHandoverAccount({ rules: mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts } }]), currentAccountId: from.id, currentProvider: from.provider, accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id ?? null;
+    expect(pick(cx1, ['cx2'])).toBeNull();
+    expect(pick(cx1, ['cx2', 'work'])).toBe('work');
+    expect(pick(work, ['cx2'])).toBe('cx2');
   });
 });
 
@@ -1203,7 +1214,8 @@ describe('Keep separate isolation wall', () => {
       await w.settle();
       await w.end(kid);
       await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
-      expect(w.store.handoff(kid.id)!.brief).toContain('LEAD_WORDS');
+      // Its reply went back when the turn ended: this is no open work any more.
+      expect(w.store.handoff(kid.id)!.brief).toMatch(/Chat "Lead" \(told, not asked\) \(answered already\), newest, .*\n +LEAD_WORDS/);
       const before = w.prompts(kid).length;
       await w.tighten();
       await w.say(kid, 'go on');

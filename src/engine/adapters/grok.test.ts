@@ -56,6 +56,8 @@ const done = (id: string, more: object = {}) => ({ update: { sessionUpdate: 'too
 describe('grok adapter', () => {
   it('opens a session on the cached sign-in, asked first and under a name of its own, and maps a turn', async () => {
     process.env.XAI_API_KEY = 'paid';
+    const { http_proxy: proxy } = process.env;
+    process.env.http_proxy = 'http://proxy.example:8080';
     const { start, requests, records, dir } = setup({
       turns: [[
         { think: 'Thinking' },
@@ -69,11 +71,16 @@ describe('grok adapter', () => {
         { say: 'All done' },
       ]],
     });
-    const chat = await start({ effort: 'max' }).finally(() => delete process.env.XAI_API_KEY);
+    const chat = await start({ effort: 'max' }).finally(() => {
+      delete process.env.XAI_API_KEY;
+      if (proxy === undefined) delete process.env.http_proxy;
+      else process.env.http_proxy = proxy;
+    });
     const rec = recorder(chat);
     chat.prompt('Go');
     const end = await rec.waitFor(ended);
-    const { args, env } = records()[0];
+    const { args, env, noProxy } = records()[0];
+    expect(noProxy).toMatch(/127\.0\.0\.1,localhost$/); // or the proxy gets the chat's secret
     expect(args).toEqual(['--no-auto-update', '--permission-mode', 'default', 'agent', '--no-leader', 'stdio']);
     expect(env).toEqual({ GROK_HOME: path.join(dir, '.grok'), GROK_CLAUDE_HOOKS_ENABLED: '0', GROK_CLAUDE_MCPS_ENABLED: '0', GROK_CURSOR_HOOKS_ENABLED: '0', GROK_CURSOR_MCPS_ENABLED: '0' });
     expect(requests('authenticate')).toEqual([{ methodId: 'cached_token', _meta: { headless: true } }]);

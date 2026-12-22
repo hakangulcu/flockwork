@@ -57,6 +57,12 @@ export class LimitReadings {
     return isModelFull(this.limits.get(accountId), model, this.host.now());
   }
 
+  // Does a reading say so of this model, not only a refused turn?
+  readsFull(accountId: Id, model: string): boolean {
+    const m = this.limits.get(accountId)?.models?.[model];
+    return (m?.usedPct ?? 0) >= 100 && (!m!.resetsAt || Date.parse(m!.resetsAt) > this.host.now());
+  }
+
   // When its CLI was last asked. Only that says what is left of each model: what comes with a turn does not.
   askedAt(accountId: Id): number {
     return this.asked.get(accountId) ?? 0;
@@ -270,11 +276,11 @@ export class LimitReadings {
   }
 
   // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
-  // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
+  // Claude and Codex report limits with each turn; Claude's standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
   private scheduleLimitsRefresh(accountId: Id): void {
     if (this.host.closing() || this.unsupported.has(accountId)) return;
     const account = this.host.account(accountId);
-    if (!account || account.provider === 'claude' || !this.host.adapterOf(account)?.readLimits) return;
+    if (!account || account.provider === 'claude' || account.provider === 'codex' || !this.host.adapterOf(account)?.readLimits) return;
     if (account.installed === false || account.signedIn === false) return;
     if (this.reads.has(accountId)) {
       this.rerun.add(accountId);

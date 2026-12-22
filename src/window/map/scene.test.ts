@@ -13,7 +13,7 @@ import { formIn, formsOf, wordsOf } from './card';
 import { placeMap } from './layout';
 import { areaText, areasOf, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
 import { foldedIn, showsIn, sightOf } from './sight';
-import { linesOf } from './tray';
+import { countsText, linesOf, tallyText } from './tray';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -113,6 +113,8 @@ describe('a card', () => {
     expect(least).toContain('2 agents at work');
     expect(least).not.toContain('14 agents<');
     expect(formIn(many.forms, 0)).toBe(many.forms.at(-1));
+    const cut = modelOf([chat('a', { state: 'working', agents: [agent('g0', 'stopped')] })]);
+    expect(html(cut, cut.chat('a')!, formsOf(cut, cut.chat('a')!, false)[0]!.h)).toContain('title="g0: Stopped');
   });
 
   it('keeps what the user has to do for it, however little room there is', () => {
@@ -196,6 +198,13 @@ describe('the agents of a chat', () => {
     const short = (open?: string[]) => linesOf(deep, open).map((l) => `${l.depth} ${l.key} ${l.group.length}`);
     expect(short()).toEqual(['0 a 0', '1 b 0', '2 c 2', '0 big 0', '1 big/ 8']);
     expect(short(['big'])).toHaveLength(4 + 8);
+  });
+
+  it('that were stopped are named so, neither done nor failed', () => {
+    const of = (...states: ChatAgent['state'][]) => states.map((s, i) => agent(`g${i}`, s));
+    expect([countsText, tallyText].map((text) => text(of('stopped', 'stopped')))).toEqual(['2 stopped', '2 stopped']);
+    expect([countsText, tallyText].map((text) => text(of('done', 'stopped')))).toEqual(['1 done, 1 stopped', '1 done, 1 stopped']);
+    expect(tallyText(of('done', 'done'))).toBe('all done');
   });
 
   it('stand once: unfolded as a tree, with the whole name of the chat, they are not on the card too', () => {
