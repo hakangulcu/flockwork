@@ -243,6 +243,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   talksOf(m, app, project, now);
   newest(m);
   if (m.hov && !stands(m, m.hov)) m.hov = null;
+  m.recount = m.fresh = true;
   return changed;
 }
 

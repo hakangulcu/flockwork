@@ -230,7 +230,7 @@ export interface Laid {
   holds: ReadonlyMap<Id | '', Id>; // who holds the middle of each column
   took: ReadonlyMap<Id, Took>; // whom he placed
   blocks: readonly Bunched[]; // the groups that stand in a column, or stood there when he took them: there they have their rooms
-  own: ReadonlyMap<Id, number>; // how high each of his column stands before it gives way to what he placed
+  own: ReadonlyMap<Id, number>; // how high each stands before it gives way to what he placed
   him: Spot;
   sides: Sides;
   past: Sides; // the same after some had to go past a card because there was no room between two
@@ -460,7 +460,9 @@ export function lay(p: Plan, before: Laid | null): Laid {
       took.set(q.id, before?.spot === spot ? before : { spot, from, gone: Math.abs(now.x - from.x) >= 2 * p.half || Math.abs(now.y - from.y) >= q.u.h });
     }
     for (const [k, id] of close(p, every.filter((q) => !away.has(q)), his, gone, was, lead, mid?.id)) holds.set(k, id);
-    return [every, every.filter((q) => !his.has(q.id) && !away.has(q))];
+    const free = every.filter((q) => !his.has(q.id) && !away.has(q));
+    for (const q of free) heights.set(q.id, q.y);
+    return [every, free];
   };
 
   // Whom they lead goes along with them.
@@ -482,7 +484,6 @@ export function lay(p: Plan, before: Laid | null): Laid {
   const free = new Set<Id>();
   if (p.roots.length) {
     const [every, nodes] = ownPlaces('', 0, 0, p.mid ?? undefined);
-    for (const q of nodes) if (!q.lead) heights.set(q.id, q.y);
     yieldTo(p, every, nodes, things, holds, '', gone, { sides, past }, was, '', { get: (k) => (was?.free.has(k) ? was.at.get(k)!.y : undefined) });
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }

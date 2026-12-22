@@ -6,12 +6,14 @@ import { bounds, layout } from './layout';
 import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
 import { HEAD } from '../hands/places';
 import { half, winged } from './paths';
+import { countRows, recountRows } from './rows';
 import { grown, width, wrap } from './text';
 import { opens } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
 
-const [FULL, SMALL] = [1, 0.93]; // it opens as large as it was drawn, and never smaller than this by itself: 13 px are 12 then
+export const SMALL = 0.93; // it opens as large as it was drawn, and never smaller than this by itself: 13 px are 12 then
+const FULL = 1;
 
 // What the map wants to show by itself: all of it if that can be read, else the part where most goes on, at full size.
 function wanted(m: Model): Look {
@@ -39,8 +41,10 @@ function wanted(m: Model): Look {
   return [k, tx, under > 0 ? ty + under : over > 0 ? ty - Math.min(over, -under) : ty];
 }
 
-function fitted(m: Model): Look {
+// spare: px below it that have to be free too.
+export function fitted(m: Model, spare = 0): Look {
   const b = bounds(m);
+  b[3] += spare;
   const s = m.seen;
   const [x0, y0, x1, y1] = (m.seen = s ? [Math.min(s[0], b[0]), Math.min(s[1], b[1]), Math.max(s[2], b[2]), Math.max(s[3], b[3])] : b);
   const pad = mix(m, 22, 44);
@@ -106,7 +110,7 @@ function setScale(m: Model, v: number): void {
 }
 // The name of a group is the hand it is moved by: 26 px high, and 5 px from the card, however small the map is.
 const headFor = (m: Model, k: number) => (m.bunches.length ? Math.max(HEAD, 31 / k) : HEAD);
-const anew = (m: Model) => {
+export const anew = (m: Model) => {
   m.seen = null;
   m.step = { right: 0, below: false };
 };
@@ -117,9 +121,12 @@ export function settle(m: Model, soft = false): void {
   for (const c of m.chats) c.kept = 0;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
+  m.rows = 0; // its size is chosen without the list
   // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
+  // Else each try begins with what the map remembered before the first one.
+  const from = opens(m) ? null : m.laid;
   const layAll = () => {
-    if (opens(m)) m.laid = null;
+    m.laid = from;
     layout(m);
   };
   setScale(m, 1);
@@ -151,7 +158,7 @@ export function settle(m: Model, soft = false): void {
     }
     break;
   }
-  layAll();
+  countRows(m, from);
   m.aim = null;
   m.still = soft ? 0 : 9;
   [m.k, m.tx, m.ty] = soft ? was : wanted(m);
@@ -162,6 +169,13 @@ export function settle(m: Model, soft = false): void {
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
   m.swift = Math.max(0, m.swift - m.dt);
+  if (!m.held && (m.rowsOf !== m.unfolded || (m.recount && m.auto))) recountRows(m);
+  if (m.loose > 0) {
+    // A row went: what was in sight before does not hold the map.
+    m.loose -= m.dt;
+    m.moving = true;
+    if (m.auto) anew(m);
+  }
   if (m.shows) follow(m);
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
@@ -174,7 +188,7 @@ export function look(m: Model): boolean {
         setScale(m, Math.min(m.KF, steps(to[0])));
         m.head = Math.max(m.head, headFor(m, to[0]) * 1.02);
       }
-      m.moving = true;
+      m.moving = m.recount = true;
     }
   }
   if (!to) {

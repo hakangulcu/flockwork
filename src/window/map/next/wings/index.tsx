@@ -20,6 +20,7 @@ import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
 import { half } from './paths';
+import { recountRows } from './rows';
 import { forget } from './text';
 import { calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
@@ -159,7 +160,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const need = box.offsetHeight * m.Z;
       if (Math.abs(need - c.askH) > 1) {
         c.askH = need;
-        m.moving = true;
+        m.moving = m.recount = true;
       }
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
@@ -275,6 +276,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.top.right === right && m.top.bottom === bottom) return;
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
+    m.recount = true;
     if (!m.alive) settle(m);
     wake();
   });
@@ -335,6 +337,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (chat?.is === 'chat' && chat.agents.length && m.unfolded !== chat.id) {
       m.unfolded = chat.id;
       m.seen = null;
+      if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
@@ -370,9 +373,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x, y] = ground({ clientX: drag.x, clientY: drag.y });
       carry(m, m.held, { x: x - drag.gx, y: y - drag.gy }, { x, y });
     };
-    const pick = (e: MouseEvent): string | null => {
+    // whole: the card, also where its count of those that finished is pressed for itself.
+    const pick = (e: MouseEvent, whole = false): string | null => {
       const [x, y] = ground(e);
-      return m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
+      return m.hits.findLast(([id, hx, hy, w, h]) => !(whole && id.startsWith('done:')) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
     // Near the edge of the window the map goes along, for as long as he holds it there.
     run.current.along = () => {
@@ -396,7 +400,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     const press = (e: PointerEvent, over: boolean) => {
       const [gx, gy] = ground(e);
-      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e), gx, gy, holds: false, over };
+      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e, true), gx, gy, holds: false, over };
     };
     on('pointerdown', (e) => {
       if (e.button || e.ctrlKey) return; // that is a right click

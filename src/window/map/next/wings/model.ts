@@ -39,7 +39,7 @@ export interface Agent {
   side: Wing | null;
   half: Half;
   indent: boolean;
-  listed: boolean; // what it brought stands under the card of its chat
+  listed: boolean; // it left the wing: what it brought stands under the card of its chat, or the card counts it
   head: string | null; // the name of the team that starts with it
   x: number;
   y: number;
@@ -112,7 +112,7 @@ export interface Card {
   about: string[];
   say: string[];
   end: string; // a line on who else it wrote with
-  foot: { text: string; is: 'work' | 'over' | 'failed' }[];
+  foot: { text: string; is: 'work' | 'over' | 'failed'; opens?: boolean }[]; // opens: a press on it opens all that ended
 }
 
 export interface Chat {
@@ -302,7 +302,8 @@ export interface Model {
   opened: number | null; // when its chats were first known
   mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
   laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
-  stood: Map<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks'>>; // who stood above whom and which rooms were given up, for each way in which he arranged them while it is open
+  rooms: ReadonlyMap<string, number>; // px between two that talk, by the key of the talk
+  stood: ReadonlyMap<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks'>>; // who stood above whom and which rooms were given up, for each way in which he arranged them while it is open
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups
   joins: ReadonlySet<Id>; // chats that can be in one
@@ -334,6 +335,15 @@ export interface Model {
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
+  /* the list of the chat that is unfolded (rows.ts) */
+  rows: number; // so many it may have
+  rowsOf: Id | null; // that chat, when they were counted
+  recount: boolean; // something may have changed since
+  fresh: boolean; // since this frame
+  counted: { news: string; key: string; now: number; clock: number }; // what stood on the map at the last count, and when that was
+  lost: number; // when a row had no room any more
+  free: number | null; // since when one more has room
+  loose: number; // s in which what was in sight before does not count
   still: number;
   low: number;
   swift: number;
@@ -361,8 +371,8 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
 

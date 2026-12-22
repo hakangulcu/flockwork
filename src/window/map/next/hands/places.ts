@@ -6,7 +6,7 @@ import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
-import { level, one, wide, type Chat, type Model } from '../wings/model';
+import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { talkRoom } from '../wings/world';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
@@ -54,7 +54,7 @@ function planOf(m: Model): Plan {
   return {
     roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
     groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })),
-    talks: new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a).map(([key, t]) => [key, talkRoom(m, t)])),
+    talks: m.rooms,
   };
 }
 // What he arranged is kept, so a fault in it would come back each time the map opens. Then it stands in the order of the app.
@@ -66,19 +66,30 @@ function laidOut(plan: Plan, was: Laid | null): Laid {
     return lay({ ...plan, places: new Map(), groups: [], mid: null }, null);
   }
 }
+// Two that talk get room for their words as others lose theirs, and give it back so. Never changed in place: rows.ts puts it back.
+export function talkRooms(m: Model): void {
+  const goal = new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a).map(([key, t]) => [key, talkRoom(m, t)]));
+  const gap = level(m, 'gap');
+  const all = [...new Set([...goal.keys(), ...m.rooms.keys()])].map((key) => {
+    const o = { room: m.rooms.get(key) ?? gap };
+    ease(m, o, 'room', goal.get(key) ?? gap, 5);
+    return [key, o.room] as const;
+  });
+  m.rooms = new Map(all.filter(([key, room]) => goal.has(key) || Math.abs(room - gap) > 0.5));
+}
 // Called once each frame. It is laid out again only when something is another one. Returns where he stands; null:
 // nobody is there.
 export function stand(m: Model): Laid['him'] | null {
   if (!m.roots.length) return (m.laid = null);
   const plan = planOf(m);
   const key = JSON.stringify([plan, [...m.places], [...plan.talks]]);
-  if (!m.laid) m.stood.clear();
+  if (!m.laid) m.stood = new Map();
   if (m.laid?.key !== key) {
     // The same places and groups again, as after an Undo: then who stood above whom holds again too.
     const arranged = JSON.stringify([[...m.places].sort(([a], [b]) => (a < b ? -1 : 1)), plan.groups.map((g) => [g.id, [...g.chats].sort()])]);
     const known = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid);
     m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known }) };
-    m.stood.set(arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks });
+    m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks }]]); // not changed in place, as m.rooms
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
   return m.laid.him;
