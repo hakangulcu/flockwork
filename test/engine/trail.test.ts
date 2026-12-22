@@ -372,15 +372,24 @@ it('tells the user\'s next order from what a CLI goes on with by itself after th
   const start = (id: string): TranscriptItem[] => [call(id, 'Agent', { description: id, prompt: 'Go' }), { type: 'subagent', callId: id, status: 'started', description: '', agentId: id }, back(id, 'Async agent launched')];
   const report = (id: string): TranscriptItem => ({ type: 'subagent', callId: id, status: 'done', description: '', text: 'found' });
   // A CLI without a screen: that turn has no end.
-  lines('Lead', user('One'), ...start('a1'), says('Started'), end, report('a1'), call('1', 'Bash', { command: 'use it' }), back('1'), says('Used'));
+  const deeper: TranscriptItem[] = [call('n1', 'Agent', { description: 'n1', prompt: 'Look' }, 'a1'), { type: 'subagent', callId: 'n1', status: 'started', description: '', agentId: 'n1' }];
+  lines('Lead', user('One'), ...start('a1'), ...deeper, says('Started'), end, report('a1'), call('1', 'Bash', { command: 'use it' }), back('1'), says('Used'));
   const two = lines('Lead', user('Two'), ...start('a2'), ...start('a3'), says('ok'), end, report('a2'), says('Used too'), end);
   const three = lines('Lead', user('Three'), says('ok'), end);
-  const late = lines('Lead', report('a3'), call('2', 'Bash', { command: 'use the last' }), back('2'), says('All used'), end);
-  const first = ['order Lead: One [done]', '  agent a1: Go [done]', '  command Lead: use it [done]'];
+  // An agent of an agent wakes nobody here.
+  const late = lines('Lead', report('a3'), report('n1'), call('2', 'Bash', { command: 'use the last' }), back('2'), says('All used'), end);
+  const first = ['order Lead: One [done]', '  agent a1: Go [done]', '    agent n1: Look [done]', '  command Lead: use it [done]'];
   const second = ['order Lead: Two [done]', '  agent a2: Go [done]', '  agent a3: Go [done]', '  command Lead: use the last [done]'];
   expect(drawn(await read({ chatId: 'Lead', seq: two - 1 }))).toEqual(first);
-  for (const seq of [two, late + 1]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(second);
+  for (const seq of [two, late + 2]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(second);
   expect(drawn(await read({ chatId: 'Lead', seq: three }))).toEqual(['order Lead: Three [done]']);
+
+  // The same outside the app, where no line ends a turn.
+  chat('Out', { found: 'terminal' });
+  const one = lines('Out', user('One'), ...start('a1'), ...deeper, says('It works'), report('a1'), says('Good'));
+  const next = lines('Out', user('Two'), ...start('b'), says('It looks'), report('b'), report('n1'), call('3', 'Bash', { command: 'mend it' }), back('3'), says('Mended'));
+  expect(drawn(await read({ chatId: 'Out', seq: one }))).toEqual(['order Out: One [done]', '  agent a1: Go [done]', '    agent n1: Look [done]']);
+  expect(drawn(await read({ chatId: 'Out', seq: next }))).toEqual(['order Out: Two [done]', '  agent b: Go [done]', '  command Out: mend it [done]']);
 });
 
 it('says of an agent that somebody stopped that it was stopped, and calls it no failure', async () => {

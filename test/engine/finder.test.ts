@@ -440,10 +440,12 @@ it('gives an agent to the order that caused it, however late it begins: of a wor
 
   chat(...at(60, said(dir, 'u1', name), calls('c-wf', 'Workflow', { script: 'export const meta = {}' })));
   chat(...at(59, result('c-wf', 'Workflow launched in background. Task ID: wt1', { status: 'async_launched', taskId: 'wt1', taskType: 'local_workflow', workflowName: 'hunt-faults', runId: 'wf_1-0d4' }), ...ends('e1')));
-  ofRun('w1', 'Find').wrote(+ago(58));
-  journal('w1', { findings: 2 });
   chat(...at(50, said(dir, 'u2', 'Now the docs'), calls('c-a', 'Agent', { description: 'Write docs', subagent_type: 'Explore', prompt: 'Write' }), result('c-a', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'a' }), ...ends('e2')));
   chat(...at(40, said(dir, 'u3', 'And the tests'), ...ends('e3')));
+  // An agent of the workflow reports to the workflow: what the chat does next is still for its last order.
+  ofRun('w1', 'Find').wrote(+ago(39.5));
+  journal('w1', { findings: 2 });
+  chat(...at(39, runs('tests', 'npm test'), gave('tests', 'ok'), ...ends('e3b')));
   ofRun('w2', 'Find').wrote(+ago(38));
   // Its report wakes the chat behind the order after it, and the next message calls it again.
   chat(...at(36, over('a', 'completed', 'The docs are there'), runs('docs', 'npm run docs'), gave('docs', 'ok'), ...ends('e4')));
@@ -463,7 +465,7 @@ it('gives an agent to the order that caused it, however late it begins: of a wor
   await h.waitFor(() => agents(name).some((s) => s.startsWith('- > w2: working')), 'the first look at the agents');
   expect(await trail(name)).toEqual([`- > order ${name}: done`, '- > agent hunt-faults: working', 'hunt-faults > agent job of w1: done', 'hunt-faults > agent job of w2: working']);
   expect(await trail('Now the docs')).toEqual(['- > order Now the docs: done', '- > agent Write docs: done', '- > command npm run docs: done']);
-  expect(await trail('And the tests')).toEqual(['- > order And the tests: done']);
+  expect(await trail('And the tests')).toEqual(['- > order And the tests: done', '- > command npm test: done']);
   expect(await trail('Let it add a picture')).toEqual(['- > order Let it add a picture: done', '- > agent Write docs: done', '- > command npm run pictures: done']);
   expect(await trail('What is next?')).toEqual(['- > order What is next?: done']);
 
