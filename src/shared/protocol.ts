@@ -8,7 +8,7 @@ export const PROTOCOL_VERSION = 62;
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini' | 'local';
+export type Provider = 'claude' | 'gemini' | 'local' | 'grok';
 export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -107,6 +107,7 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
+    if (a.provider === 'grok') return { what: 'the Grok CLI (grok) is not installed', fix: `Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
@@ -407,6 +408,28 @@ export interface ChatMoved {
   mode: 'fork' | 'brief';
 }
 
+// The few words of a chat that the engine keeps for a page. Not to be shown as they are: chatSays, taskSays, nameOf and isNew
+// in says.ts read them.
+export interface ChatWords {
+  seq: number; // the line of its transcript up to which they go
+  name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
+  asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
+  orderAt?: IsoTime; // its newest order, whoever gave it
+  orderBy?: 'user' | 'chat';
+  // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
+  // verdict: its whole answer was "No." or "Done.". word: it was one other word.
+  said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
+  shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
+  answeredAt?: IsoTime; // when it last wrote anything
+  userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
+  asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
+  // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
+  // a call of one. An empty id: lines were left out, so there may be more.
+  calls?: { id: Id; text?: string }[];
+  failed?: { text: string; at: IsoTime }; // the error after which nothing came
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -476,6 +499,8 @@ export interface Chat {
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
+  lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
   // minus the ones the app refuses. Empty until the chat has run once.
@@ -884,6 +909,15 @@ export interface RuleSet {
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
 }
 
+// The company's rules (docs/company-rules.md): a file of the administrator's that no command changes. They lie over all RuleSets.
+export interface PolicyState {
+  file: string;
+  problem: string | null; // why the file cannot be used: then no new work starts
+  weak: boolean; // the user can change the file without an administrator
+  note: string | null; // the administrator's words
+  lines: { words: string; value: string }[]; // what is fixed, one rule each
+}
+
 /* ---------- chats that already exist on this Mac ---------- */
 
 // A CLI session that a chat's command started or went on with.
@@ -954,6 +988,7 @@ export interface AppState {
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
+  grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   openWith?: OpenWith; // missing: nothing can be opened from here
@@ -962,6 +997,7 @@ export interface AppState {
   use?: UseState;
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
+  policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
 
 // A chat as its events tell it: the commands come by themselves, and stay as they were until then.
@@ -995,6 +1031,7 @@ export type EngineEvent =
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
+  | { type: 'policy'; policy: PolicyState | null }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.

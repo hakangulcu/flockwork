@@ -5,7 +5,7 @@ The full earlier session history can be read on disk at: /home/u/.claude/project
 Project: Basket (folder: /wt/basket)
 Task: coupons, branch task/coupons (base: main)
 
-What is asked, in the words of who asked (oldest first; a later one corrects an earlier one):
+What is asked, in the words of who asked (oldest first; the user's later word corrects an earlier one, and counts more than a chat's):
 - User, first order, 2026-12-20 08:00Z: Sepete indirim kuponu ekle. Kupon yüzde veya sabit tutar olabilir.
   
   Kurallar:
@@ -42,11 +42,11 @@ Last commands and how they ended (the last run of each, oldest first):
 Open, or cut in the middle:
 - Its last turn was cut in the middle by the limit of its account.
 - It was at work on this, from the user: "devam et, ama kupon satırı toplamın ÜSTÜNDE olsun, screenshot yanlıştı"
-- Its last steps, with their results: Searching the code: done; Reading part-4.ts: done; Searching the code: done; Editing BasketPage.tsx: done; Running npm run typecheck 2>&1 | tail -5: done; Editing BasketPage.tsx: done
+- Its last steps, with their results: Searching the code: done; Reading part-4.ts: done; Searching the code: done; Editing BasketPage.tsx: done; Running npm run typecheck 2>&1 | tail -5: not known whether it worked; Editing BasketPage.tsx: done
 - Begun, and not known whether it was done: Running git push origin task/coupons
 - An agent of it did not finish: Write the page tests. It does not go on by itself.
 - Its last words (the previous model's own): "The line stands above the total now. I check the types, then I commit."
-- Do nothing twice: a file that is written, a commit, a push or a message that is named here exists already. Look at what is there (git status, git log) and do only what is missing.
+- Do nothing twice: what is named here as done, a file, a commit, a push or a message, exists already. Where it says failed or not known, look first at what is there (git status, git log, the remote), and do only what is missing.
 Its own list of steps: 2 of 4 done; still to do:
 - Show the coupon in the basket (was at work on it)
 - Write the tests

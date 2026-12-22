@@ -17,7 +17,8 @@ import { geminiHome } from './adapters/gemini-common.js';
 import { callerRefusal } from './caller.js';
 import type { Engine } from './engine.js';
 import { nameKey, plainName } from './letters.js';
-import { accountRefusal } from './rules.js';
+import { policyModel } from './policy.js';
+import { accountRefusal, type MergedRules } from './rules.js';
 import { gitPlace, listBranches } from './repos.js';
 import type { Viewer } from './screens.js';
 import { repoProblem } from './worktrees.js';
@@ -117,6 +118,7 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
 
 // What names an account in a terminal: Claude's config folder, or the HOME agy runs with.
 const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
+const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null }; // null: `orch` starts none of these
 
 // The text of the file at placesPath.
 function placesText(engine: Engine, home: string): string {
@@ -125,7 +127,7 @@ function placesText(engine: Engine, home: string): string {
   const folders = [...own.map((p) => p.repoPath), ...tasks.flatMap((t) => (t.worktreePath && own.some((p) => p.id === t.projectId) ? [t.worktreePath] : []))];
   return [
     ...folders.map((f) => `folder ${realPath(f)}`),
-    ...accounts.flatMap((a) => (a.provider === 'local' ? [] : [`${a.provider === 'claude' ? 'claude' : 'agy'} ${realPath(folderOf(a, home))}`])),
+    ...accounts.flatMap((a) => (CLI[a.provider] ? [`${CLI[a.provider]} ${realPath(folderOf(a, home))}`] : [])),
   ]
     .filter((line) => !line.includes('\n'))
     .map((line) => `${line}\n`)
@@ -149,11 +151,12 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
   return { account: main, note: dir ? ` (the folder ${start.cli} would use here is of no account of the app)` : '' };
 }
 
-function modelFor(account: Account, start: OrchStart, defaults: { model: string | null; effort: Effort | null }): { model: string; effort: Effort | null } {
+function modelFor(account: Account, start: OrchStart, { defaults, policy }: Pick<MergedRules, 'defaults' | 'policy'>): { model: string; effort: Effort | null } {
   const { models } = account;
   if (!models.length) throw new Error(`The models of ${account.name} are still being read. Try again in a moment.`);
   const wanted = start.model && nameKey(start.model);
-  const model = wanted ? models.find((m) => nameKey(m.id) === wanted || nameKey(m.label) === wanted) : (models.find((m) => m.id === defaults.model) ?? models[0]!);
+  const may = models.filter((m) => !policyModel(policy, account, m.id));
+  const model = wanted ? models.find((m) => nameKey(m.id) === wanted || nameKey(m.label) === wanted) : (may.find((m) => m.id === defaults.model) ?? may[0] ?? models[0]!);
   if (!model) throw new Error(`${account.name} has no model "${plainName(start.model!)}". It has: ${models.map((m) => m.id).join(', ')}.`);
   const { efforts } = model;
   if (start.effort && !efforts.includes(start.effort as Effort)) {
@@ -186,7 +189,7 @@ function planChat(engine: Engine, state: AppState, start: OrchStart, { project, 
         : `Setup has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
     );
   }
-  return { account, note, cwd, ...modelFor(account, start, engine.rulesFor(project.id, taskId).defaults) };
+  return { account, note, cwd, ...modelFor(account, start, engine.rulesFor(project.id, taskId)) };
 }
 
 // Without git and without a process: only from what the app holds.

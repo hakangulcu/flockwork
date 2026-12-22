@@ -338,7 +338,7 @@ const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in thi
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
   if (rules.providers && !rules.providers.ids.includes(account.provider)) {
-    const name = account.provider === 'gemini' ? 'Gemini' : account.provider === 'local' ? 'Local' : 'Claude';
+    const name = { claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok' }[account.provider];
     return `${name} is not allowed ${WHERE[rules.providers.level]}`;
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;

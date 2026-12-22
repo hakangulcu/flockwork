@@ -342,7 +342,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `from:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
   }
@@ -394,10 +394,6 @@ export class Store {
       )
       .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
     if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
-  }
-
-  hasMessage(id: Id): boolean {
-    return !!this.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
   }
 
   getMessage(id: Id): Message | undefined {
@@ -669,6 +665,35 @@ export class Store {
       calls: new Set(calls.map((r) => String(r.id))),
       states: states.map((r) => ({ callId: String(r.callId), status: String(r.status), agentId: r.agentId === null ? null : String(r.agentId), at: String(r.at), stopped: !!r.stopped, text: String(r.text ?? '') })),
     };
+  }
+
+  // What says how a chat stands, of the lines after this one, oldest first: its newest texts with all between them that is no
+  // call, the user's last orders, and the last lines of all kinds. Only the beginning of the others is read, as a result can
+  // be long.
+  saidSince(chatId: Id, after: number): TranscriptEvent[] {
+    const orders = this.db
+      .prepare("SELECT seq FROM transcript WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.from') = 'user' ORDER BY seq DESC LIMIT 3")
+      .all(chatId, after) as Row[];
+    const seqs = new Set(orders.map((r) => Number(r.seq)));
+    const heads = this.db.prepare('SELECT seq, substr(item, 1, 40) AS head FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq DESC LIMIT 2000').iterate(chatId, after) as Iterable<Row>;
+    let n = 0;
+    let texts = 0;
+    for (const { seq, head } of heads) {
+      const type = /^\{"type":"(\w+)"/.exec(String(head))?.[1] ?? '';
+      if (n++ < 40 || !['tool_call', 'tool_result', 'thinking', 'subagent'].includes(type)) seqs.add(Number(seq));
+      if (type === 'assistant_text' && ++texts >= 15) break;
+    }
+    const one = this.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?');
+    const rows = [...seqs].sort((a, b) => a - b).map((seq) => one.get(chatId, seq) as Row);
+    return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
+  }
+
+  // The first thing the user or another chat wrote to it.
+  firstOrder(chatId: Id): string | null {
+    const row = this.db
+      .prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
+      .get(chatId) as Row | undefined;
+    return row ? String(row.text) : null;
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

@@ -1,5 +1,5 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { afterEach, expect, it as alone, vi } from 'vitest';
@@ -21,7 +21,7 @@ const { own, shared } = perTest<{ h: Harness; records: () => any[]; letAgentsEnd
 const { h, records, letAgentsEnd, logged } = shared;
 afterEach(() => own.h?.close());
 
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number; now?: () => number } = {}): Promise<void> {
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number; policyCheckMs?: number; now?: () => number } = {}): Promise<void> {
   const home = tempDir();
   const accounts = [
     { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -736,7 +736,7 @@ it('"No screen" in Setup starts the next chats without one', async () => {
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true, local: false });
+  expect(h.engine.snapshot().ownScreen).toMatchObject({ claude: false, gemini: true, local: false });
 });
 
 it('a permission that opens while the app types an image is not answered by that, and the message goes out once after it', async () => {
@@ -1007,4 +1007,21 @@ it('Esc, a crash and a stop leave no agent working, and a restart of the engine 
   await h.close(true);
   own.h = await startHarness({ dataDir });
   expect(h.chat('A').agents).toBeUndefined();
+});
+
+it("a model that the company's rules forbid is chosen on its screen, and no turn runs on it", async () => {
+  await begin(['A'], {}, { policyCheckMs: 20 });
+  writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "models": ["sonnet"] }');
+  await h.waitFor(() => h.engine.snapshot().policy?.lines.length, 'the rules');
+  for (const i of [1, 2]) {
+    const before = starts().length;
+    await keys(`/model haiku\rTELL ${i}`); // with a draft it does not start again by itself
+    await until('the model to be put back', async () => (await items()).filter(({ item }) => item.type === 'note' && item.text.startsWith('Back on sonnet')).length === i);
+    await expect(keys('\r')).rejects.toThrow('The app starts this chat again, because the company\'s rules allow only the models sonnet, not "haiku". Type it again in a moment.');
+    await h.waitFor(() => starts().length > before && h.chat('A').runs === 'screen' && h.chat('A').state !== 'starting', 'it to start again');
+    expect(starts().at(-1).args.join(' ')).toContain('--model sonnet');
+    await send(`GO ${i}`);
+    await answered(`done: GO ${i}`);
+  }
+  expect(prompts()).toEqual(['GO 1', 'GO 2']);
 });

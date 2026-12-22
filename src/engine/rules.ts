@@ -1,6 +1,7 @@
 // Rules for the app's chats merge app < project < task: a lower level adds to a higher one and wins a clash.
 
 import type { Effort, Id, LimitHandoverRule, Provider, RuleScope, RuleSet } from '../shared/protocol.js';
+import { policyAccount, type PlacedPolicy } from './policy.js';
 
 export type RuleLevel = RuleScope['level'];
 
@@ -18,6 +19,8 @@ export interface MergedRules {
   maxChatAgeMinutes: Ruled<number> | null;
   handover: LimitHandoverRule | null;
   text: string;
+  closed?: Partial<Record<Provider, string>>; // no rule of the user's in the window: why this provider may not work here (grok-gate.ts)
+  policy?: PlacedPolicy | null; // the company's rules for this place: they lie over all of these, and only make tighter
 }
 
 export function emptyRuleSet(scope: RuleScope): RuleSet {
@@ -70,8 +73,12 @@ const LEVEL_NAME: Record<RuleLevel, string> = { app: 'app', project: 'project', 
 // Why a chat on this account and provider may not be used, or null when it may.
 export function accountRefusal(
   rules: MergedRules,
-  account: { id: Id; name: string; provider: Provider },
+  account: Parameters<typeof policyAccount>[1],
 ): string | null {
+  const company = policyAccount(rules.policy, account);
+  if (company) return company;
+  const closed = rules.closed?.[account.provider];
+  if (closed) return closed;
   if (rules.allowedProviders && !rules.allowedProviders.value.includes(account.provider)) {
     return `the ${LEVEL_NAME[rules.allowedProviders.level]} rules allow only ${rules.allowedProviders.value.join(', ') || 'no'} providers, not ${account.provider}`;
   }

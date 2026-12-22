@@ -32,10 +32,16 @@ export interface AcpProgram {
   // The MCP server and tool behind a tool call, from what it was given (rawInput). Null: another tool. Without it the app does not
   // know its own tools: each call of them asks the user, and a chat that reads only cannot use them.
   mcpTool(input: Json): { server: string; tool: string } | null;
+  // The name under which the program gets the app's MCP server, where the app's own could belong to another server there too. mcpTool()
+  // must then give the app's name back for it, and for no other server.
+  mcpName?: string;
   // The id of the option that lets a tool call run this once, or refuses it this once, among those of a request. The app never
   // answers for later calls when it can help it. Without this: by the kinds that ACP gives them. Undefined: there is none, and
   // the request is answered as cancelled.
   permissionOption?(options: acp.PermissionOption[], allow: boolean): string | undefined;
+  // Takes a request that the user would be asked for: may it run this once without? For a mode that the program itself does not
+  // have. A chat that reads only has refused before this.
+  unasked?(mode: PermissionMode, toolCall: acp.ToolCallUpdate): boolean;
   // Goes as _meta with session/new and session/load. A program that takes the app's instructions here must not get them again with
   // the first message: give startAcpChat() empty ones.
   meta?: Json;
@@ -48,6 +54,19 @@ export interface AcpProgram {
   opened?(answer: Json): void;
   // Throws, with a sentence for the user, when this account may not go into the mode.
   checkMode?(mode: PermissionMode): void;
+  // The program got its mode when it started: opening a chat sets none, and when it refuses another one, the app starts it again.
+  startsInMode?: true;
+  // Throws, with a sentence for the user, when a chat may not run on this model. Asked when the chat opens, before a change and before every
+  // message. Null: the session did not say which model it is on.
+  checkModel?(model: string | null): void;
+  // What `authenticate` gets before a session opens, chosen from the ids of the ways the program offers. Throws when none will do.
+  // Without this the program signs itself in.
+  signIn?(methods: string[]): { methodId: string; _meta?: Json };
+  // The words of an error, for a program that puts them elsewhere than into its message.
+  errorText?(error: unknown): string;
+  // The vendor's own calls to the app that it knows to say nothing of the chat. With it, any other call that nobody here answers
+  // counts as unreadable; without it, such a call is refused without a word.
+  knownCalls?: ReadonlySet<string>;
   // What it tells or takes outside ACP: its subagents in log files, methods of its own. Called once, before the program is asked anything.
   aside?(to: AcpSink): AcpAside;
 }
@@ -70,6 +89,9 @@ export interface AcpAside {
   opened(sessionId: string): void; // before the chat reports its session
   called(callId: string, name: string, input: unknown): void; // after the item of a tool call
   answered(callId: string, text: string, ok: boolean): void; // after the item of its result
+  // The user's answer to a 'question' item that this aside gave the chat, as ChatProcess.answerQuestion().
+  answerQuestion?(requestId: string, answers: Record<string, string> | null, note?: string): void;
+  interrupted?(): void; // the user ended the turn: what the program still waits for gets no answer any more
   exited(): void; // the process is gone: nothing more may come
 }
 
@@ -99,7 +121,7 @@ export async function startAcpChat(
     const why = await chat.failureDetail();
     const killed = chat.killedBySignal;
     await chat.stop();
-    const message = error instanceof Error ? error.message : String(error);
+    const message = chat.errorText(error);
     const text = why ? `${program.name} could not open the chat: ${why} (${message})` : `${program.name} could not open the chat: ${message}`;
     if (error instanceof SessionLoadError && !killed && !isAuthError(text)) {
       throw new SessionLoadError(text);

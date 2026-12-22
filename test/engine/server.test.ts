@@ -117,6 +117,8 @@ describe('the window connection', () => {
     const { db } = h.engine['store'];
     const stored = () => Number((db.prepare("SELECT sum(length(item)) AS n FROM transcript WHERE json_extract(item, '$.type') = 'tool_result'").get() as { n: number }).n);
     await h.waitFor(() => stored() < 3_000, 'the very long one to be packed');
+    const older = db.prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE json_extract(item, '$.callId') = 't2' AND json_extract(item, '$.type') = 'tool_result'").get() as { text: string };
+    expect(older.text.slice(-60)).toMatch(/… \(the rest needs a newer version of the app\)$/);
     const { id: chatId } = h.chat('A');
     const { dataDir } = h;
     await h.close(true);

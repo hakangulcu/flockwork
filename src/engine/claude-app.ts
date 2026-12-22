@@ -89,13 +89,14 @@ export class ClaudeApp {
     return id ? { id, by: this.records.get(id)?.by ?? null } : null;
   }
 
-  // A chat's own file says that it started this one.
+  // A chat's own file says that it started this one. So can that of a fork of it, which holds copies of its lines.
   startedBy(id: string, chatId: Id): void {
-    if (!this.store.setting(startKey(id))) this.store.putSetting(startKey(id), chatId);
+    const said = this.saidToStart(id);
+    if (!said.includes(chatId)) this.store.putSetting(startKey(id), JSON.stringify([...said, chatId]));
   }
 
-  saidToStart(id: string): Id | null {
-    return this.store.setting(startKey(id)) ?? null;
+  saidToStart(id: string): Id[] {
+    return JSON.parse(this.store.setting(startKey(id)) ?? '[]') as Id[];
   }
 
   // The records that came or went.

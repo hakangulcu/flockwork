@@ -5,7 +5,7 @@ The full earlier session history can be read on disk at: /home/u/.gemini/antigra
 Project: Basket (folder: /wt/basket)
 Task: coupons, branch task/coupons (base: main)
 
-What is asked, in the words of who asked (oldest first; a later one corrects an earlier one):
+What is asked, in the words of who asked (oldest first; the user's later word corrects an earlier one, and counts more than a chat's):
 - Chat "Lead", first order, 2026-12-20 08:00Z: [From chat "Lead"]
   For the user: Kargo ücretini hesaplayan kodu yaz
   
@@ -29,9 +29,9 @@ Open, or cut in the middle:
 - Its last turn was cut in the middle by the limit of its account.
 - It was at work on this, from chat "Lead": "[From chat "Lead"] For the user: Kargo ücretini hesaplayan kodu yaz Write the shipping price: free from 50 EUR, else 4.90. Report which tests you ran."
 - It was at work on this, from the user: "ücretsiz sınırı 50 değil 60 olsun"
-- Its last steps, with their results: Running npx vitest run shipping: failed; Reading shipping.ts: done; Editing shipping.ts: done; Running npx vitest run shipping: done; Running npm run dev: done; Asking Reviewer: done
+- Its last steps, with their results: Running npx vitest run shipping: failed; Reading shipping.ts: done; Editing shipping.ts: done; Running npx vitest run shipping: done; Running npm run dev: not known whether it worked; Asking Reviewer: done
 - Its last words (the previous model's own): "Sınırı 60 yapıyorum; Reviewer Belçika için bakıyor."
-- Do nothing twice: a file that is written, a commit, a push or a message that is named here exists already. Look at what is there (git status, git log) and do only what is missing.
+- Do nothing twice: what is named here as done, a file, a commit, a push or a message, exists already. Where it says failed or not known, look first at what is there (git status, git log, the remote), and do only what is missing.
 
 Other chats of this work:
 - Managed by: "Lead"

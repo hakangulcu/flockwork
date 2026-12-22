@@ -55,7 +55,11 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
     ...(mcpConfigFile ? ['--mcp-config', mcpConfigFile, '--allowedTools', `mcp__${options.mcp.name}__*`] : []),
   ];
   // The CLI's screen warns of a name it does not know, and the versions with the hooks a screen needs have no MultiEdit.
-  if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit').join(','));
+  const disallowed = [
+    ...(options.readOnly ? READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit') : []),
+    ...(options.forbids?.push ? ['Bash(git push:*)', 'Bash(gh pr create:*)'] : []),
+  ];
+  if (disallowed.length) args.push('--disallowedTools', disallowed.join(','));
   if (options.effort) args.push('--effort', options.effort);
   if (options.instructions) args.push('--append-system-prompt', options.instructions);
   if (options.resumeSessionId) {

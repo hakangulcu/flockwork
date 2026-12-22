@@ -25,9 +25,10 @@ export function bareCommand(command: string): string {
 const shortPaths = (text: string): string =>
   text.replace(/(^|[\s"'=(:])((?:~|\$\w+|\$\{\w+\})?(?:\/[^\s"'`;|&<>(),:/]+){3,}\/?)/g, (all: string, sign: string, path: string) => (path.length > 32 ? `${sign}…/${path.split('/').filter(Boolean).slice(-2).join('/')}` : all));
 
-// A tool call's arguments: agy wraps those of an MCP tool.
+// A tool call's arguments: agy and Grok wrap those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
   const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i.tool_name === 'string' && i.tool_input && typeof i.tool_input === 'object') return i.tool_input as Record<string, unknown>;
   return typeof i.ToolName === 'string' && i.Arguments && typeof i.Arguments === 'object' ? (i.Arguments as Record<string, unknown>) : i;
 }
 

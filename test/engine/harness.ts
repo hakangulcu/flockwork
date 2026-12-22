@@ -274,7 +274,7 @@ export class FakeAdapter implements Adapter {
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
     if (this.probeFails.has(account.name)) throw new Error('probe broke');
-    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'] }[this.provider];
+    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'] }[this.provider];
     return {
       installed: true,
       signedIn: true,
@@ -395,7 +395,7 @@ export function pushFromElsewhere(origin: string, root: string, file: string): s
 }
 
 export interface Harness {
-  listings: { n: number }; // how often the list of processes was read
+  listings: { n: number; asked: number }; // how often the list of processes was read, and how often a look asked for it
   engine: Engine;
   server: RunningServer;
   token: string;
@@ -408,6 +408,8 @@ export interface Harness {
   claude: FakeAdapter;
   gemini: FakeAdapter;
   local: FakeAdapter;
+  grok: FakeAdapter; // off, as in the app, until grokFile says otherwise
+  grokFile: string;
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
@@ -438,6 +440,7 @@ export async function startHarness(
     limitRetryMs?: number;
     limitsPoll?: EngineOptions['limitsPoll'];
     geminiLimits?: Adapter['readLimits'];
+    grok?: Adapter; // in place of the fake adapter
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
     programs?: EngineOptions['programs']; // without it nothing can be opened
@@ -449,6 +452,7 @@ export async function startHarness(
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     home?: string;
     authTimeoutMs?: number;
+    policyCheckMs?: number;
     rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   } = {},
 ): Promise<Harness> {
@@ -470,15 +474,19 @@ export async function startHarness(
   claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   const local = new FakeAdapter('local', scripts, turns);
+  const grok = new FakeAdapter('grok', scripts, turns);
+  const grokFile = path.join(dataDir, 'grok.json');
   if (opts.processes) {
     const { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn } = createClaudeAdapter({ home, command: 'false' });
     Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
-  const listings = { n: 0 };
+  const listings = { n: 0, asked: 0 };
+  const table = processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
   const engine = new Engine({
     store,
-    adapters: { claude, gemini, local },
+    adapters: { claude, gemini, local, grok: opts.grok ?? grok },
+    grokFile,
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
@@ -500,10 +508,12 @@ export async function startHarness(
     log: opts.log,
     now: opts.now,
     // Who is not in the given list has ended, also when the process that stands in for it runs on.
-    processes: processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid)),
+    processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,
+    policyFile: path.join(dataDir, 'policy.json'),
+    policyCheckMs: opts.policyCheckMs,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
@@ -531,13 +541,15 @@ export async function startHarness(
     claude,
     gemini,
     local,
+    grok,
+    grokFile,
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
     listings,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,
-    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,
+    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes, ...grok.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });

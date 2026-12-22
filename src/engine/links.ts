@@ -14,7 +14,7 @@ export interface LinksDeps {
   chats(): Chat[]; // the Claude chats on the map
   left(): Chat[]; // found ones that left it
   bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
-  known(id: Id): boolean; // on the map or not
+  chat(id: Id): Chat | undefined; // on the map or not
   chatWith(sessionId: string): Chat | undefined; // on the map, else a found one that left it
   saveChat(chat: Chat): void;
   changed(pair: PairCount): void;
@@ -54,6 +54,12 @@ export class Links {
     const p = this.pair(m.from, m.to);
     count(p, m.from, 1, m.at, m.at);
     this.deps.changed({ ...p });
+  }
+
+  // It turned out to be between others.
+  moved(was: Message, is: Message): void {
+    this.pairs = null;
+    for (const m of [was, is]) if (between(m)) this.deps.changed({ ...this.pair(m.from, m.to) });
   }
 
   roundTrip(x: Id, y: Id): void {
@@ -99,10 +105,12 @@ export class Links {
         const cli = at.by && (await app.cliOf(at.by.id));
         if (cli && !this.deps.chatWith(cli)) await this.deps.bring(cli);
         if (this.deps.closing()) return;
+        // Only a chat of the Claude app can start one there: of two with the line, one in a terminal has a copy of it.
         const said = app.saidToStart(at.id);
+        const sure = said.filter((id) => app.starterOf(this.deps.chat(id)?.sessionId ?? ''));
         const before = chat.startedBy?.chatId;
         // The chat it is in now: a session that was cleared goes on in another one.
-        const by = [cli && this.deps.chatWith(cli)?.id, said, before].find((id) => id && id !== chat.id && this.deps.known(id)) ?? null;
+        const by = [cli && this.deps.chatWith(cli)?.id, ...sure, ...said, before].find((id) => id && id !== chat.id && this.deps.chat(id)) ?? null;
         if (!by && !at.by) continue;
         const name = at.by?.title ?? null;
         if (chat.startedBy && chat.startedBy.chatId === by && chat.startedBy.name === name) continue;
