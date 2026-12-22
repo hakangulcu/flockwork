@@ -10,6 +10,7 @@ import { appError, oneLine } from '../shared/clean.js';
 import { IN_CHAT, dataDirOf } from '../shared/orch.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
+import { ENGINE_MARK } from './adapters/own-group.js';
 import type { Adapters } from './adapters/types.js';
 import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
 import { openDoor, type Door } from './door.js';
@@ -33,6 +34,7 @@ process.stderr.on('error', () => {});
 async function main(): Promise<void> {
   cleanEnv(process.env);
   void findGit();
+  process.env[ENGINE_MARK] = String(process.pid);
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);
@@ -102,12 +104,15 @@ async function main(): Promise<void> {
   );
 
   // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
+  // The pipe of an app that ends during that is none: the chats still get their time.
   let closing = false;
-  const close = async (why: string): Promise<void> => {
-    if (closing) {
+  let signals = 0;
+  const close = async (why: string, signal = true): Promise<void> => {
+    if (signal && ++signals > 1) {
       log('second signal: exiting now');
       process.exit(1);
     }
+    if (closing) return;
     closing = true;
     setTimeout(() => {
       log('shutdown took too long: exiting');
@@ -130,7 +135,7 @@ async function main(): Promise<void> {
   if (watchParent(process.stdin, () => {
     writeLog = openLog(path.join(dataDir, 'logs'), { print: () => {} });
     log('the app closed its pipe: shutting down');
-    void close('the app closed its pipe');
+    void close('the app closed its pipe', false);
   })) {
     log('watching the app through stdin');
   }

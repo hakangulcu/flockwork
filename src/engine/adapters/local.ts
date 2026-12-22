@@ -24,9 +24,10 @@ import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from 
 import { claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK } from './claude-common.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { expandHome, findCli, parseVersion, removeDir, runCommand } from './common.js';
+import { ENGINE_MARK, watchGroup } from './own-group.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
-export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LANG', 'TMPDIR', IN_CHAT] as const;
+export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LANG', 'TMPDIR', IN_CHAT, ENGINE_MARK] as const;
 export const OLLAMA_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
 export const MAX_REPO_CLAUDE_MD_WORDS = 2_000;
 const PROBE_TIMEOUT_MS = 2_500;
@@ -569,6 +570,7 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
           stdio: ['pipe', 'pipe', 'pipe'],
           detached: true,
         });
+        void watchGroup(child);
         child.once('exit', cleanup);
         child.once('error', cleanup);
         await new Promise<void>((resolve, reject) => {

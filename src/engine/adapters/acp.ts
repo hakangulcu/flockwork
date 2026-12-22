@@ -7,6 +7,7 @@ import { isAuthError } from '../../shared/clean.js';
 import type { ExistingChat, LimitWindow, PermissionMode, Provider, TranscriptItem } from '../../shared/protocol.js';
 import { AcpChat, acpStream, initializeParams } from './acp-chat.js';
 import { stopProcess, withTimeout } from './common.js';
+import { watchGroup } from './own-group.js';
 import { SessionLoadError, type ChatProcess, type StartOptions, type Used } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
 
@@ -102,6 +103,7 @@ export interface AcpAside {
 // Starts a program as its own process group (stop() ends what it started too). Rejects if it cannot start.
 export async function startAcpProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcessWithoutNullStreams> {
   const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  void watchGroup(child);
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);

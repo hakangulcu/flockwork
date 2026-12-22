@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGeminiAccountFolder } from '../accounts.js';
@@ -869,6 +871,29 @@ describe('gemini adapter', () => {
     // Only an agy that does not know `usage` or `--json` returns 'unsupported'.
     expect(await setup({ usageFail: "error: unknown command 'usage'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
     expect(await setup({ usageFail: "error: unknown option '--json'" }).adapter.readLimits!(account('gemini'))).toBe('unsupported');
+  });
+
+  it('with a proxy set, what a chat on a screen tells the app goes to the app and never to the proxy, also when Node reads the proxy', async () => {
+    const atApp: (string | undefined)[] = [];
+    const atProxy: (string | undefined)[] = [];
+    const listen = async (to: (string | undefined)[]) => {
+      const server = http.createServer((req, res) => (to.push(req.headers.authorization), res.end('{"jsonrpc":"2.0","id":1,"result":{}}')));
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const [app, proxy] = [await listen(atApp), await listen(atProxy)];
+    try {
+      const dir = tempDir();
+      fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ url: `${app.url}/mcp/x`, headers: { Authorization: 'Bearer t' } }));
+      const env = geminiEnv(account('gemini'), dir, { forChat: true, baseEnv: { PATH: process.env.PATH, http_proxy: proxy.url, NODE_USE_ENV_PROXY: '1' } });
+      const bridge = spawn(process.execPath, [fileURLToPath(new URL('./gemini-bridge.ts', import.meta.url)), dir], { env });
+      bridge.stdin.end('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+      await new Promise((r) => bridge.on('exit', r));
+      expect({ atApp, atProxy }).toEqual({ atApp: ['Bearer t'], atProxy: [] });
+    } finally {
+      app.server.close();
+      proxy.server.close();
+    }
   });
 
   it('isolates two Gemini accounts side by side across probe, limits, auth, chats, import and transcripts, and passes geminiEnv on every agy spawn', async () => {

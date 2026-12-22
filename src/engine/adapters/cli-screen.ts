@@ -8,6 +8,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, killTree, parseLine, stopProcess } from './common.js';
+import { leaderEnded } from './own-group.js';
 import { PtyScreen } from './pty-screen.js';
 import { keysOf } from './screen-keys.js';
 import { StartScreen } from './start-screen.js';
@@ -287,6 +288,7 @@ export abstract class CliScreen {
     this.onEnd();
     this.exited = true;
     this.child.exitCode = code;
+    void leaderEnded(this.child);
     for (const t of this.timers) clearTimeout(t);
     clearTimeout(this.pumpTimer);
     clearTimeout(this.confirmTimer);
@@ -302,6 +304,7 @@ export abstract class CliScreen {
   }
 
   private terminate(): void {
+    if (this.child.exitCode !== null) return; // its number may belong to others
     try {
       this.pty.kill('SIGTERM');
     } catch {
