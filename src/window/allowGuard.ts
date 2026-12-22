@@ -53,7 +53,7 @@ export function markAllowAt(now: number): void {
 }
 
 // A request as it is drawn now: its text, the size of the box that shows it, how high all of it is, how far it is scrolled, and
-// how much of the box lies beside the window, over its upper and under its lower edge.
+// how much of the box is cut off over its upper and under its lower edge, by the window or by what it stands in.
 export interface Sight {
   what: string;
   width: number;
