@@ -12,6 +12,7 @@ import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { gitCommand } from './git-command.js';
 import { runShell, type ShellRun } from './shell.js';
+import { submoduleWork } from './submodules.js';
 import { killTree } from './adapters/common.js';
 
 // How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
@@ -139,11 +140,19 @@ async function gitProblem(): Promise<string | null> {
   return `git does not run on this Mac (${r.err.split('\n')[0]}). Run xcode-select --install in a terminal, then try again.`;
 }
 
+// Why git does not take this folder for a repository, from what it said.
+function notRepo(repo: string, err: string): string {
+  const trust = /git config --global --add safe\.directory .+/.exec(err)?.[0];
+  if (trust) return `${repo} belongs to another user of this Mac, so git does nothing in it. If you trust what is in it, run \`${trust}\` in a terminal, then try again.`;
+  if (/not a git repository/i.test(err)) return `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  return `git could not read ${repo}: ${err.split('\n')[0]}`;
+}
+
 // Why this folder can hold no project, or null.
 export async function repoProblem(repo: string): Promise<string | null> {
   if (!existsSync(repo)) return `There is no folder ${repo}.`;
   const below = await git(repo, ['rev-parse', '--show-prefix']);
-  if (!below.ok) return (await gitProblem()) ?? `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  if (!below.ok) return (await gitProblem()) ?? notRepo(repo, below.err);
   if ((await git(repo, ['rev-parse', '--is-inside-work-tree'])).out !== 'true') return `${repo} holds git's own data and no working files. Add the folder with the files.`;
   if (!below.out) return null;
   // Chats, the setup command and the files to copy all run in the worktree's root, so it would not be this folder.
@@ -302,9 +311,9 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const base = spec.baseBranch.trim();
   const badName = await branchNameProblem(base);
   if (badName) throw new Error(badName);
-  if (!existsSync(repo) || !(await git(repo, ['rev-parse', '--git-dir'])).ok) {
-    throw new Error(`${repo} is not a git repository, so the task cannot have its own worktree.`);
-  }
+  if (!existsSync(repo)) throw new Error(`There is no folder ${repo}, so the task cannot have its own worktree.`);
+  const readable = await git(repo, ['rev-parse', '--git-dir']);
+  if (!readable.ok) throw new Error(notRepo(repo, readable.err));
   const limits = { ...GIT_LIMITS, ...spec.limits };
   const { signal } = spec;
   const notes: MadeWorktree['notes'] = [];
@@ -335,7 +344,9 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (!startPoint) {
     throw new Error(`The base branch "${base}" does not exist${remote ? ` on ${remote} or` : ''} in ${repo}. Check the project's base branch.`);
   }
-  const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`])).out;
+  // In full: a tag, or a local branch called origin/main, may have the short name too.
+  const startRef = startPoint === base ? `refs/heads/${base}` : `refs/remotes/${startPoint}`;
+  const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`])).out;
 
   const dir = path.join(spec.root ?? worktreesRoot(), slug(spec.projectName));
   mkdirSync(dir, { recursive: true });
@@ -803,7 +814,7 @@ async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Pro
   // The steps of a rebase of a branch are git's own, made out of commits the branch's log names. When it finished, the
   // branch has their result; when it was given up, what was resolved or edited on the way still counts.
   let rebase: 'finish' | 'abort' | null = null;
-  for (const line of await ask(w.path, ['log', '-g', '--format=%H %gs', 'HEAD'])) {
+  for (const line of await ask(w.path, ['log', '-g', '--no-show-signature', '--format=%H %gs', 'HEAD'])) {
     const [, commit, what] = /^(\w+) ?(.*)$/.exec(line)!;
     const [, step, branch] = /^rebase\b.*\((\w+)\)(?:: returning to (refs\/heads\/.+))?/.exec(what!) ?? [];
     if ((step === 'finish' || step === 'abort') && branch && branches.has(branch)) rebase = step;
@@ -811,7 +822,7 @@ async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Pro
     if (step === 'start') rebase = null;
     if (!own) been.push(commit!);
   }
-  const kept = branches.size ? await ask(repo, ['log', '-g', '--format=%H', '--branches']) : [];
+  const kept = branches.size ? await ask(repo, ['log', '-g', '--no-show-signature', '--format=%H', '--branches']) : [];
   const input = [...new Set(been), ...[...new Set(kept)].map((c) => `^${c}`)].join('\n');
   // Asked in the repository: a ref of this worktree alone (refs/bisect) goes with it.
   return ask(repo, ['rev-list', '--stdin', '--not', '--glob=refs/*'], `${input}\n`);
@@ -883,6 +894,25 @@ function move(from: string, to: string): void {
   }
 }
 
+// The entries of the repository's one stash that were made on these branches.
+async function stashesOf(repo: string, branches: (string | null)[]): Promise<string[]> {
+  const list = (await git(repo, ['stash', 'list', '--no-show-signature', '--format=%gd %gs'])).out.split('\n');
+  return list.flatMap((line) => {
+    const [, entry, branch] = /^(\S+) (?:WIP on|On) ([^:]+):/.exec(line) ?? [];
+    return entry && branches.includes(branch!) ? [entry] : [];
+  });
+}
+
+// Whether nothing is left of a folder; an empty one goes.
+function emptied(dir: string): boolean {
+  try {
+    rmdirSync(dir);
+  } catch {
+    // files are in it, or it is gone
+  }
+  return !existsSync(dir);
+}
+
 export interface FinishSpec {
   repoPath: string;
   worktreePath: string;
@@ -893,6 +923,7 @@ export interface FinishSpec {
   deleteIgnored?: { entries: string[]; listedAt: string };
   checkOnly?: boolean; // removes nothing: no blockers in the outcome means it could be removed
   fetched?: boolean; // the remote was asked a moment ago
+  inUse?: () => Promise<FinishBlocker[]>; // who works in it now, asked last, after the slow checks
   limits?: Partial<GitLimits>;
   signal?: AbortSignal;
 }
@@ -959,9 +990,9 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const base = remote ? `${remote}/${spec.baseBranch}` : spec.baseBranch;
   const baseRef = remote ? `refs/remotes/${base}` : `refs/heads/${base}`;
   const isSafe = async (commit: string) =>
-    (!!remote && (await git(repo, ['branch', '-r', '--contains', commit])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))) ||
+    (!!remote && !!(await git(repo, ['for-each-ref', '--count=1', '--contains', commit, `refs/remotes/${remote}`])).out) ||
     (await landed(repo, commit, baseRef, limits.write));
-  const describe = async (...range: string[]) => some((await git(repo, ['log', '--format=%h %s', ...range])).out.split('\n').filter(Boolean));
+  const describe = async (...range: string[]) => some((await git(repo, ['log', '--no-show-signature', '--format=%h %s', ...range])).out.split('\n').filter(Boolean));
 
   const copies = readCopies(task);
   const caches = new Map<string, number>();
@@ -979,6 +1010,10 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
     const skip = nested.map((n) => n.path).filter((n) => n !== w.path);
+    if (!existsSync(w.path)) {
+      blockers.push({ text: `the folder of ${shown} is gone, but git still lists it`, items: [], fix: `If nobody needs it back, run \`git worktree prune\` in ${repo}. Its branch stays.` });
+      continue;
+    }
     const files = await unsavedFiles(w.path, skip, w === own ? copies : {}, limits.write);
     if (typeof files === 'string') {
       blockers.push({ text: `git could not read ${shown}: ${files}`, items: [], fix: `Run \`git status\` in ${w.path} to see why.` });
@@ -998,7 +1033,12 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
         });
       }
       if (files.submodules || existsSync(path.join(ownGitDir(w.path) ?? w.path, 'modules'))) {
-        blockers.push({ text: `${shown} has submodules, and git removes no worktree with submodules`, items: [], fix: `Choose Finish anyway. Then, once its submodules hold nothing unsaved, run \`git worktree remove --force ${w.path}\` in ${repo}.` });
+        const work = await submoduleWork(w.path, limits.write);
+        blockers.push({
+          text: `${shown} has submodules, and git removes no worktree with submodules${work.length ? '. Not committed, or on no remote branch, in them' : ''}`,
+          items: some(work),
+          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}Finish anyway closes the task and leaves the worktree to you.`,
+        });
       }
       if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });
       const doing = inProgress(w.path);
@@ -1034,6 +1074,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     const ref = `refs/heads/${spec.branch}`;
     if ((await hasRef(repo, ref)) && !(await isSafe(ref))) await notSafe(spec.branch, ref, landIt(spec.branch));
   }
+  blockers.push(...((await spec.inUse?.()) ?? []));
   signal?.throwIfAborted();
   if (blockers.some((b) => !b.ignoredOnly)) return kept();
   if (blockers.length) {
@@ -1064,23 +1105,40 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     move(f, to);
     moved.push([f, to]);
   }
+  const gone: string[] = [];
+  let left = '';
   for (const w of [...nested].sort((a, b) => b.path.length - a.path.length).concat(own)) {
     const r = await git(repo, ['worktree', 'remove', w.path], { limitMs: limits.write });
-    if (r.ok) continue;
-    for (const [f, to] of moved) move(to, f);
+    // Git lets go of a worktree also when it could not delete all of its files. What is left there was written since the
+    // check, or cannot be deleted: it stays, with every folder around it.
+    const known = r.ok ? [] : await listWorktrees(repo);
+    const letGo = r.ok || (known.length > 0 && !known.some((x) => x.path === w.path));
+    if (letGo) {
+      gone.push(w.path);
+      if (!emptied(w.path)) left = w.path;
+      if (!left) continue;
+      if (w === own) break;
+    }
+    if (existsSync(aside)) for (const [f, to] of moved) move(to, f);
     rmSync(aside, { recursive: true, force: true });
-    blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    if (letGo) blockers.push({ text: `git removed the worktree at ${left}, but files are still there`, items: [], fix: 'A program may still write there. When it has ended, look at them and delete that folder, then press Finish again.' });
+    else blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    if (gone.length) deleted += ` Removed, with nothing unsaved in it: ${gone.join(', ')}.`;
+    if (r.timedOut) deleted += ' git was ended while it worked, so some files may be deleted; what was committed is on the branch.';
     return kept([], deleted);
   }
   rmSync(aside, { recursive: true, force: true });
+  const stashes = await stashesOf(repo, [...removing.map((w) => w.branch), spec.branch]);
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
   const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
   return {
     removed: true,
     text:
       `Removed the worktree at ${where}; nothing in it was unsaved. The branch${toCheck.length > 1 ? 'es' : ''} ${branches} stay${toCheck.length > 1 ? '' : 's'}.` +
+      (stashes.length ? ` Work put aside with git stash on it stays too: ${stashes.join(', ')}.` : '') +
       deleted +
-      (also.length ? ` Also removed: ${also.join(', ')}.` : ''),
+      (also.length ? ` Also removed: ${also.join(', ')}.` : '') +
+      (left ? ` But files are still in ${left}: a program may have been writing there. When it has ended, look at them and delete the folder.` : ''),
     warnings,
     blockers: [],
     ignored: [],
