@@ -22,6 +22,7 @@ import {
   LOOP_MESSAGES,
   USER_LINE,
   accountProblem,
+  usedAccount,
   type Account,
   type AccountLimits,
   type AccountSharingChoices,
@@ -136,6 +137,7 @@ import {
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
+import { accountsBehind, type Side } from './walls.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
@@ -657,7 +659,7 @@ export class Engine {
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
       ownChat: (pid) => [...this.runtimes].find(([, r]) => r.proc?.pid === pid)?.[0],
-      canTalk: (a, b) => this.canChatsTalk(a, b),
+      canTalk: (a, b) => !this.keptApart(a, b),
       saveMessage: (m) => void this.saveMessage(m),
     });
     this.called = new CalledChats(
@@ -671,7 +673,7 @@ export class Engine {
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         listExisting: (id) => this.listExistingChats(id),
-        canTalk: (a, b) => this.canChatsTalk(a, b),
+        canTalk: (a, b) => !this.keptApart(a, b),
         saveChat: (chat) => this.saveChat(chat),
         log: (line) => this.log(line),
       },
@@ -768,8 +770,8 @@ export class Engine {
         show: async (session, chat, place) => (typeof place !== 'string' && this.called.ignored(session.sessionId) ? null : this.showFound(session, chat, place)),
         shown: (chat, session) => {
           const where = foundWhere(session);
-          if (chat.found !== where || chat.closedAt) {
-            chat.found = where;
+          if (chat.found !== where || chat.runsOn !== session.runsOn || chat.closedAt) {
+            Object.assign(chat, { found: where, runsOn: session.runsOn });
             if (chat.closedAt) chat.closedAt = this.iso(); // it may be closed again before the follower sees it open
             this.saveChat(chat);
           }
@@ -1215,7 +1217,7 @@ export class Engine {
     if (!peer) return undefined;
     const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
     if (!chat) return undefined;
-    return this.canChatsTalk(viewerAccountId, chat.accountId) ? chat : undefined;
+    return this.wallBetween(viewerAccountId, chat) ? undefined : chat;
   }
 
   // The chat that manages it, where this account may see that one. One that the app only shows started it, but manages
@@ -1262,6 +1264,37 @@ export class Engine {
     return 'chats talking across accounts is off';
   }
 
+  // The same between two chats, or an account and one. A chat whose account nobody knows may be on any: no wall may stand
+  // between any of those and the other side.
+  private wallBetween(a: Chat | Id, b: Chat | Id): string | null {
+    const pair = this.firstPair(a, b, (x, y) => !this.canChatsTalk(x, y));
+    return pair && this.chatWallReason(...pair);
+  }
+
+  // Only what Keep separate says, whether chats talk across accounts or not: for what the app itself shows or takes over.
+  private keptApart(a: Side, b: Side): [Id, Id] | null {
+    return this.firstPair(a, b, (x, y) => !this.canAccountsMove(x, y));
+  }
+
+  private firstPair(a: Side, b: Side, is: (x: Id, y: Id) => boolean): [Id, Id] | null {
+    const all = [...this.accounts.values(), ...this.removedAccounts.values()];
+    const others = accountsBehind(b, all);
+    for (const x of accountsBehind(a, all)) for (const y of others) if (is(x, y)) return [x, y];
+    return null;
+  }
+
+  // A chat that goes on in the app runs on the account of its folder: what was said in the Claude app on another one, or on
+  // one that nobody knows, comes along.
+  private assertNoWallToFolder(side: Exclude<Side, Id>, name: string): void {
+    const pair = this.keptApart(side, side.accountId);
+    if (!pair) return;
+    const id = pair.find((x) => this.isAccountSeparate(x))!;
+    const [apart, used] = [id, usedAccount(side)].map((x) => this.accountConfig(x ?? '')?.name);
+    const where = used ? `"${name}" runs on ${used} in the Claude app` : `The app does not know on which account "${name}" runs in the Claude app`;
+    const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+  }
+
   private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
     if (this.canAccountsMove(fromAccountId, toAccountId)) return null;
     return 'Cannot move chats across a separate account.';
@@ -1295,7 +1328,7 @@ export class Engine {
     const tells = m.from !== 'app' ? [m.from] : (m.parts?.flatMap((p) => p.about) ?? (asked && asked.from !== reader.id ? [asked.from, asked.to] : []));
     for (const id of tells) {
       const chat = this.chats.get(id) ?? this.removed.get(id);
-      if (chat && !this.canChatsTalk(reader.accountId, chat.accountId)) return chat;
+      if (chat && this.wallBetween(reader, chat)) return chat;
     }
     return undefined;
   }
@@ -1309,7 +1342,7 @@ export class Engine {
     for (const m of this.store.queuedTo(chat.id)) {
       const other = given.has(m.id) ? undefined : this.walledIn(chat, m);
       if (!other) continue;
-      const wall = this.chatWallReason(chat.accountId, other.accountId)!;
+      const wall = this.wallBetween(chat, other)!;
       const reason = why ?? `${wall[0]!.toUpperCase()}${wall.slice(1)}.`;
       const d = r?.queue.find((q) => q.messageId === m.id);
       this.store.atomic(() => {
@@ -4967,9 +5000,9 @@ export class Engine {
       throw new ToolError(`Refused: cannot reach "${ref}" because ${wall ?? 'accounts are kept separate'}.`);
     }
     const found = byId ?? [...this.chats.values()].find((c) => nameKey(c.name) === nameKey(ref));
-    if (found) throw new ToolError(this.visiblePeer(caller.accountId, found) ? this.foundText(found) : `Refused: cannot reach "${ref}" because ${this.chatWallReason(caller.accountId, found.accountId)}.`);
+    if (found) throw new ToolError(this.visiblePeer(caller.accountId, found) ? this.foundText(found) : `Refused: cannot reach "${ref}" because ${this.wallBetween(caller, found)}.`);
     const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => nameKey(c.name) === nameKey(ref));
-    if (gone && this.canChatsTalk(caller.accountId, gone.accountId)) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
+    if (gone && this.visiblePeer(caller.accountId, gone)) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
 
@@ -6920,7 +6953,7 @@ export class Engine {
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
-    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), openElsewhere: true };
+    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), runsOn: s.runsOn, openElsewhere: true };
     if (before) {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
@@ -7015,7 +7048,9 @@ export class Engine {
   // One that a command of an outside chat names, whose process the app did not see.
   private async showCalled(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false> {
     if (!this.showOpenChats) return false;
-    const s = { pid: 0, sessionId, accountId: account.id, cwd: listed?.cwd ?? by.cwd, name: null, where: 'other_app', headless: true } as const;
+    // What it runs may use its sign-in, not that of the folder.
+    const runsOn = account.provider === 'claude' && usedAccount(by) !== by.accountId ? null : undefined;
+    const s = { pid: 0, sessionId, accountId: account.id, cwd: listed?.cwd ?? by.cwd, name: null, where: 'other_app', runsOn, headless: true } as const;
     // The list leaves out what Claude ran in a temporary folder. What agy's leaves out is a subagent.
     const e = listed ?? (account.provider === 'claude' ? await this.adapters.claude?.describeSession?.(account, s) : null);
     const chat = e ? await this.showFound(s, e, by) : null;
@@ -7306,7 +7341,7 @@ export class Engine {
     this.outside.stopWatching(chat.id);
     // Nor what it did where it was open.
     delete chat.agents;
-    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, closedAt: null, leftAt: null });
+    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
     this.saveChat(chat);
@@ -8399,6 +8434,10 @@ export class Engine {
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
+    const runsOn = await adapter.ranOn?.([...this.accounts.values()], account, existing.sessionId, existing.cwd).catch(() => null);
+    const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
+    if (known) this.assertNoWallToFolder(known, known.name);
+    if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     const freshAccount = this.accounts.get(account.id);

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
@@ -650,6 +651,25 @@ describe('claude adapter', () => {
     };
     expect(await turnCost(0.3, 0.32)).toEqual([0.02, 0.32]); // the CLI's total holds the earlier turns
     expect(await turnCost(0.3, 0.02)).toEqual([0.02, 0.02]); // a CLI that counts from zero again
+  });
+
+  it('is not brought down by a CLI that ends before it was asked anything', async () => {
+    const real = readline.createInterface;
+    vi.spyOn(readline, 'createInterface').mockImplementationOnce(((o: readline.ReadLineOptions) => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); // the CLI is over before the app writes to it
+      return real(o);
+    }) as typeof real);
+    const thrown: unknown[] = [];
+    const caught = (err: unknown) => void thrown.push(err);
+    process.prependListener('uncaughtException', caught);
+    try {
+      const adapter = createClaudeAdapter({ command: '/usr/bin/false', home: tempDir() });
+      expect(await adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null });
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      process.off('uncaughtException', caught);
+    }
+    expect(thrown).toEqual([]);
   });
 
   it('probes the account without a model call', async () => {

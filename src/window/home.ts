@@ -1,7 +1,7 @@
 // What the home screen shows, worked out from the model alone: who needs the user and in which order, what is at work, what
 // happened since they last looked, and how much of each fits. Home.tsx draws it.
 import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
-import { accountProblem } from '../shared/protocol';
+import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
 import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
@@ -98,7 +98,7 @@ export function needCards(model: Model, chats: readonly Chat[] = needYou(model))
 
 function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   const task = model.task(c.taskId);
-  const { name, look } = model.account(c.accountId);
+  const { name, look } = model.accountOf(c);
   const info = model.infoOf(c);
   // The oldest thing shows. The others are requests, questions, and what it said that it needs.
   const shown = kind === 'permission' ? info.open.length : kind === 'question' ? info.asks.length || (!asksThere(c) && c.state !== 'asked_you' && c.needs?.length) : 0;
@@ -109,7 +109,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     word: 'Needs you',
     shape: 'waiting',
     name: task ? `${c.name} in ${task.name}` : c.name,
-    where: [model.project(c.projectId)?.name, name, openAt(c)].filter(Boolean).join(', '),
+    where: [model.project(c.projectId)?.name, usedAccount(c) && name, openAt(c)].filter(Boolean).join(', '),
     account: { name, look },
     text: '',
     waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
@@ -231,7 +231,7 @@ function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c], all = own): 
 }
 
 function rowOf(model: Model, c: Chat, more: Partial<WorkRow> = {}): WorkRow {
-  const { name, look } = model.account(c.accountId);
+  const { name, look } = model.accountOf(c);
   const where = [model.project(c.projectId)?.name, openAt(c)].filter(Boolean).join(', ');
   return { key: c.id, name: c.name, where, account: { name, look }, state: model.outcome(c).is, says: model.outcome(c).label, ...doesNow(model, c), chatId: c.id, taskId: null, projectId: c.projectId, ...more };
 }
