@@ -122,7 +122,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       }
     }
     m.alive = true;
-    setFree(!m.auto);
+    setFree(!m.auto || m.over);
     if (goes || m.moving || m.still < 11) return wake();
     r.last = 0;
     // At rest: what the keyboard can go to stands where it is drawn.
@@ -388,7 +388,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>Nobody waits for you</span>
+              !offline && !say.failed && !say.limits && <span>No question is open</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
