@@ -512,7 +512,7 @@ function solved(p: Plan, was: Laid | null): [Laid, tight: boolean] {
   }
   return [laidOnce(p, was, null, null)[0], tight];
 }
-const TURNS = 60;
+const TURNS = 30; // in 120,000 layouts of random maps at most 14 were needed. Then: as when the map opens
 function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: First | null): [Laid, Out, First['highs']] {
   const units = unitsOf(p);
   const his = hisOf(p.places, p.groups);

@@ -328,6 +328,35 @@ const lie = (m: ReturnType<typeof mapOf>) => {
 };
 const inOneColumn = (m: ReturnType<typeof mapOf>, p: Id, q: Id) => Math.abs(m.laid.at.get(p)!.x - m.laid.at.get(q)!.x) < 2 * HALF;
 
+it('any map with 1 to 4 cards placed near each other: moved a little again, or grown, nobody goes farther; opened again, they stand where he put them', () => {
+  const rooms = (m: ReturnType<typeof mapOf>) => [...m.laid.took].map(([id, q]) => [id, q.gone].join()).sort();
+  for (let map = 1; map <= 200; map++) {
+    const any = dice(map);
+    const roots = [...someMap(any), card('z'), card('y')];
+    const units = roots.flatMap(all);
+    const rows = [roots, ...units.map((u) => u.kids as Unit[])].filter((q) => q.length > 1);
+    const row = any(3) ? roots : rows[any(rows.length)]!;
+    const [k, i] = [1 + any(4), any(row.length)];
+    const near = row.slice(Math.max(0, i - k + 1), i + 1).map((u) => u.id);
+    const m = () => near.reduce((q, id, n) => q.drop(id, n % 2 ? 0 : (map % 300) - 150, ((map * 37 + n * 101) % 360) - 180), mapOf(roots));
+    const was = m().laid;
+    const most = (q: ReturnType<typeof mapOf>, but: readonly Id[]) => Math.max(0, ...[...q.laid.at].filter(([id]) => !but.includes(id)).map(([id, { y }]) => Math.abs(y - was.at.get(id)!.y)));
+    for (const id of near) {
+      const led = all(units.find((u) => u.id === id)!).map((u) => u.id);
+      for (const d of [12, -12, 60, -60]) {
+        const [before, q] = [rooms(m()), m().drop(id, 0, d)];
+        if (rooms(q).join() === before.join()) expect([map, id, d, most(q, led) <= Math.abs(d) + 0.5]).toEqual([map, id, d, true]);
+      }
+    }
+    const one = units[any(units.length)]!.id;
+    const larger = (u: Unit): Unit => ({ ...u, ...(u.id === one && { h: u.h + 130, boxes: [[-HALF, -u.h / 2 - 65, HALF, u.h / 2 + 65], ...u.boxes.slice(1)] }), kids: u.kids.map(larger) });
+    const q = m().set({ roots: roots.map(larger) });
+    expect([map, one, most(q, []) <= 130.5, most(q.set({ roots }), []) < 0.5]).toEqual([map, one, true, true]);
+    const again = lay(q.plan, null);
+    for (const id of near) if (Math.abs(was.at.get(id)!.y - q.plan.places.get(id)!.y - units.find((u) => u.id === id)!.h / 2) < 0.1) expect([map, id, again.at.get(id)]).toEqual([map, id, was.at.get(id)]);
+  }
+}, 30_000);
+
 it('200 maps with 10 drops each: what he placed stands still, nobody above moves in a group, the order stays, no card lies on another one, and he does not move', () => {
   // In the last two somebody new came where some had already gone past a card for want of room.
   for (const map of [...Array.from({ length: 200 }, (_, i) => i + 1), 663, 2092]) {
@@ -390,6 +419,7 @@ it('200 maps with 10 drops each: what he placed stands still, nobody above moves
         if (his.every((h, k) => h.by === m.laid.his[k]!.by)) for (const [id, at] of now) if (m.laid.free.has(id) || m.plan.places.has(id)) expect([...what, 'new', id, m.laid.at.get(id)]).toEqual([...what, 'new', id, at]);
       }
       expect([...what, who, lie(m)]).toEqual([...what, who, []]);
+      expect([...lay(m.plan, m.laid).at]).toEqual([...m.laid.at]);
       expect([...what, who, m.laid.him.x <= him.x && m.laid.him.y === him.y]).toEqual([...what, who, true]);
       him = m.laid.him;
     }
