@@ -95,7 +95,7 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
               <p className="t-quiet">It gets its own copy of the code, on a new branch from the newest {t.baseBranch}.</p>
             </div>
             <div className="t-do">
-              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => void s.run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
                 Dismiss
               </RequestButton>
               <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>

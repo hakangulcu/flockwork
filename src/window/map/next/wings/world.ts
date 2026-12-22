@@ -48,6 +48,8 @@ export function parts(c: Chat): [name: string, about: string] {
   const m = /^(.{2,40}?): (.+)$/.exec(c.name);
   return m ? [m[1]!, cap(m[2]!)] : [c.name, ''];
 }
+// What he typed can come with tags of the CLI around it.
+const bare = (s: string): string => s.replace(/<\/?[a-z][\w-]*(\s[^>]*)?>/gi, ' ').replace(/\s+/g, ' ').trim() || s;
 export function short(c: Chat): string {
   const n = parts(c)[0];
   const cut = n.lastIndexOf(' ', 28);
@@ -143,7 +145,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false }: I
       c.says = says.length || !now1.step?.text ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
-      c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: typed.text } : order ? { at: Date.parse(order.at), text: wordsOf(order) } : null;
+      c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
       c.works = !offline && atWork(now1);
       c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
@@ -465,9 +467,10 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-export function topOf(m: Model): Top {
-  const work = m.chats.filter((c) => c.works).length;
-  const agents = countOf(m, m.agents).work;
+// at: who is at work, as all pages count it (counts.ts).
+export function topOf(m: Model, at?: { chats: number; agents: number }): Top {
+  const work = at?.chats ?? m.chats.filter((c) => c.works).length;
+  const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
