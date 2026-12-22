@@ -5,6 +5,7 @@ import type { Chat, TranscriptItem } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
+import { openedByHim } from '../state/opened';
 import { ChatView, type ChatViewProps } from './ChatView';
 
 beforeAll(() => void vi.stubGlobal('ResizeObserver', class {}));
@@ -27,10 +28,22 @@ it('has Stop beside what runs, away from Close, and only while something runs; w
   expect(head(works)).toContain('aria-label="Close"');
   expect(text(head(works))).not.toContain('Stop');
   expect(text(drawn({ state: 'idle' }))).not.toContain('Stop');
-  expect(text(drawn({ state: 'crashed' }))).toMatch(/It crashed\..*Restart/);
+  expect(text(drawn({ state: 'crashed' }))).toMatch(/Failed\..*Restart/);
   expect(text(drawn({ state: 'account_limit', limitResetsAt: null }))).toMatch(/is used up\..*Move to Claude Personal/);
   // One that is open elsewhere says where, on every tab, beside the way to go on here.
   for (const tab of ['chat', 'terminal', 'agents', 'happened'] as const) expect(text(drawn({ state: 'working', openElsewhere: true, found: 'terminal' }, [], { tab }))).toMatch(/Open in a terminal\..*Continue here/);
+});
+
+it('starts no CLI for a chat that only stands where he left it: its screen waits for his press', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  const { ownScreen } = demo.app!;
+  demo.app!.ownScreen = { ...ownScreen, claude: true };
+  const screen = () => text(drawn({ state: 'idle', runs: null }, [], { tab: 'terminal' }));
+  expect(screen()).toContain('Press to go on.');
+  openedByHim('c-guide');
+  expect(screen()).toContain('Starting Claude');
+  demo.app!.ownScreen = ownScreen;
+  vi.stubGlobal('document', undefined);
 });
 
 it('lists the agents that failed, then the tree with those that work first, and what the others found', () => {

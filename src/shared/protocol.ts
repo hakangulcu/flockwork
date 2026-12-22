@@ -311,7 +311,7 @@ export interface MergeState {
   way: 'merge' | 'push'; // without a remote the app merges it; with one it pushes the branch, and the merge is done there
   branch: string; // task/<name>
   base: string; // "main", or "origin/main" with a remote, as last fetched
-  at: MergeCommits; // empty texts when there is nothing to merge
+  at: MergeCommits; // empty texts when there is nothing to merge; only the base's when it is gone on the remote: a push still goes
   // empty: no commit yet. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
   // landed: the base has all of it.
   step: 'empty' | 'blocked' | 'ready' | 'conflict' | 'pushed' | 'landed';

@@ -1,15 +1,15 @@
 // What a chat asks to do, on its card, and the user's answer. Allow works only for what can be read whole: it stands on the
-// card when all of the request does, else at the end of the box that "See what" opens over the map. Pointing at the request
+// card when all of the request does, else, once it was read, at the end of the box that "See what" opens over the map. Pointing at the request
 // shows that box too.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as Press, type ReactNode } from 'react';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
-import { Known, knownOf } from '../components/RequestAbout';
 import { useCut } from '../components/useCut';
-import { ToolInput } from '../components/writePreview';
+import { AllowRead, WholeRequest, askedText, useRead, type Reading } from '../components/WholeRequest';
 import { useEscape } from '../escape';
 import { textIsAll } from '../literal';
 import { saysMore, wantsTo, type Pending } from '../model';
+import { readWith, type ReadWith } from '../requestAbout';
 import { Acts } from './Wants';
 import { requestOf } from './card';
 
@@ -30,7 +30,8 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
   const [box, cut] = useCut<HTMLElement>(text);
   const whole = textIsAll(p.tool, p.input) && !saysMore(p, cwd) && !cut;
   const key = `${id}:${p.requestId}`;
-  const allow = <AllowButton small key="allow" requestKey={`${key}:${knownOf(p.about)}`} onAllow={() => onAnswer(true)} />;
+  const asked = { tool: p.tool, input: p.input, about: readWith(cwd, p) };
+  const reading = useRead(open || over ? asked : null);
   const deny = (
     <RequestButton small key="deny" requestKey={key} onPress={() => onAnswer(false)}>
       Deny
@@ -48,14 +49,14 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
           {path ? <bdi>{text}</bdi> : text}
         </code>
       </button>
-      <Acts buttons={[whole ? allow : see, deny]} onMore={onMore}>
+      <Acts buttons={[whole ? <AllowButton small key="allow" requestKey={`${key} ${askedText(asked)}`} onAllow={() => onAnswer(true)} /> : see, deny]} onMore={onMore}>
         {of > 1 && <span className="none">1 of {of}</span>}
       </Acts>
       {(open || over) && (
-        <AllOfIt p={p} of={of}>
+        <AllOfIt p={p} about={asked.about} of={of} reading={reading}>
           {open && !whole && (
             <Actions>
-              {allow}
+              <AllowRead small reading={reading} requestKey={key} onAllow={() => onAnswer(true)} />
               {deny}
             </Actions>
           )}
@@ -66,7 +67,7 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
 }
 
 // Above the request, or below it where there is more room, and never outside the map; what does not fit there scrolls.
-function AllOfIt({ p, of, children }: { p: Pending; of: number; children: ReactNode }) {
+function AllOfIt({ p, about, of, reading, children }: { p: Pending; about: ReadWith; of: number; reading: Reading; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ below: boolean; maxHeight: number; left: number } | null>(null);
   useLayoutEffect(() => {
@@ -85,8 +86,7 @@ function AllOfIt({ p, of, children }: { p: Pending; of: number; children: ReactN
         Wants to {wantsTo(p.tool)}
         {of > 1 ? ` (1 of ${of})` : ''}
       </p>
-      <Known about={p.about} />
-      <ToolInput tool={p.tool} input={p.input} all />
+      <WholeRequest className="ask-read" reading={reading} tool={p.tool} input={p.input} about={about} />
       {children}
     </div>
   );

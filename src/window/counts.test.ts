@@ -63,7 +63,13 @@ it('the tabs, the bottom line, Home, All projects and the maps say the same numb
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
-  // A chat that failed needs him, but only a question waits for him: the head of a map counts it once.
-  expect(columns.some((c) => c.failed && c.asks.length > 1)).toBe(true);
   heads.forEach((h, i) => columns[i]!.asks.length > 1 && expect(h.asks!.text).toBe(`${columns[i]!.asks.length} chats wait for you`));
+});
+
+it('the head of a map counts a chat that failed once: it failed, it does not wait for him', () => {
+  const chats = [plain({ id: 'a', state: 'asked_you' }), plain({ id: 'b', state: 'asked_you' }), plain({ id: 'c', state: 'crashed' })];
+  const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
+  sync(m, { app: { ...app, chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
+  const head = topOf(m, countOf(new Model({ ...app, chats }, {})));
+  expect([head.asks?.text, head.failed]).toEqual(['2 chats wait for you', 1]);
 });

@@ -1,5 +1,6 @@
 // What a task says of itself, for the one who judges it: the claim about its tests, and what happened on the way. Pure.
 import type { Chat, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
+import { onlyReady } from '../../../shared/says';
 import { answerTo } from '../../chatNow';
 import type { ChatInfo } from '../../model';
 import { checkRows, noTest, type CheckRow } from '../../trail';
@@ -28,6 +29,9 @@ export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string 
 }
 
 const but = ({ words, after }: CheckRow) => (after ? `${words}, but ${after[0]!.toLowerCase()}${after.slice(1)}` : words);
+
+// What came out: the answer of the lead, and that of the one who wrote the code. Home shows the same (taskSays).
+export const cameOf = (lead: string, coder: string): { lead: string; coder: string } => ({ lead: coder && onlyReady(lead) ? '' : lead, coder });
 
 export interface WayLine {
   key: string;

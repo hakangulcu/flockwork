@@ -1,8 +1,10 @@
 // What the engine does when its database cannot be written.
 import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Store } from '../../src/engine/store.js';
-import { gate, startHarness, type Harness, type Script } from './harness.js';
+import { gate, git, startHarness, type Harness, type Script } from './harness.js';
 
 let h: Harness;
 const after: (() => void)[] = [];
@@ -15,9 +17,8 @@ afterEach(async () => {
 const storeOf = (x: Harness): Store => (x.engine as unknown as { store: Store }).store;
 
 // From here on no transaction can be kept: its COMMIT fails, as on a full disk. A key that points nowhere does it.
-function commitsFail(x: Harness): () => void {
+function commitsFail(x: Harness, tables = ['chats', 'messages', 'transcript', 'settings', 'processes']): () => void {
   const { db } = storeOf(x);
-  const tables = ['chats', 'messages', 'transcript', 'settings', 'processes'];
   db.exec(`PRAGMA foreign_keys = ON;
     CREATE TEMP TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS full (id INTEGER REFERENCES room (id) DEFERRABLE INITIALLY DEFERRED);`);
@@ -51,12 +52,13 @@ async function working(names: string[], scripts: Record<string, Script> = {}) {
 }
 
 describe('the disk is full', () => {
-  it('Stop ends the CLI all the same, the chat shows it and who asked it hears it, and with room again it starts in one CLI', async () => {
+  // midway: the first writes of the stop still fitted, the end of the turn did not.
+  it.each([['at its first write', undefined], ['midway', ['transcript']]])('Stop ends the CLI all the same (full %s), the chat shows it and who asked it hears it, and with room again it starts in one CLI', async (_when, tables) => {
     let got = '';
     const { id } = await working(['A', 'B'], { B: async (_p, ctx) => (got = (await ctx.call('ask', { chat: 'A', message: '1+1?' })).text) });
     await h.waitFor(() => h.chat('B').waitingFor === id, 'B waits for A');
     const first = h.proc('A');
-    const room = commitsFail(h);
+    const room = commitsFail(h, tables);
     await h.cmd({ type: 'stop_chat', chatId: id }).catch(() => {}); // it says that the disk is full
     await h.waitFor(() => first.stopCalls === 1 && !first.used, 'its CLI has ended');
     await h.waitFor(() => got, 'B hears it');
@@ -111,4 +113,22 @@ describe('the disk is full', () => {
     expect(new Set(seqs).size).toBe(seqs.length);
     expect(h.events.filter((e) => e.type === 'notify' && e.chatId === '')).toMatchObject([{ title: 'The app cannot save' }]);
   });
+});
+
+it('a restart has the projects and chats in the order they came, whatever was written last', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ A: 'Claude Work', B: 'Claude Work' });
+  const repoPath = path.join(h.dataDir, 'git', 'Two');
+  mkdirSync(repoPath);
+  git(repoPath, 'init', '-b', 'main');
+  git(repoPath, 'commit', '--allow-empty', '-m', 'x');
+  await h.cmd({ type: 'create_project', name: 'Two', repoPath, baseBranch: 'main' });
+  await h.cmd({ type: 'tidy_map', projectId });
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'hi' });
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ dataDir });
+  const { projects, chats } = h.engine.snapshot();
+  expect([...projects, ...chats].map((x) => x.name)).toEqual(['Demo', 'Two', 'A', 'B']);
 });

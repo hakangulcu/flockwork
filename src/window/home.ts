@@ -7,6 +7,7 @@ import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
+import { FAILED } from '../shared/says';
 import { limitWords, modelUsedUp, paceWords, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
@@ -31,7 +32,7 @@ const KINDS = {
   permission: ['permission', 'permissions'],
   question: ['question', 'questions'],
   stuck: ['stuck', 'stuck'],
-  crashed: ['crashed', 'crashed'],
+  crashed: ['failed', 'failed'],
   limit: ['at its limit', 'at their limit'],
   cut: ['cut off', 'cut off'],
 } as const;
@@ -153,7 +154,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       };
     }
     case 'crashed':
-      return { ...card, word: 'Crashed', shape: 'crashed', text: needsDetail(model, c).body ?? '', can: ours ? 'restart' : null, open: 'Look' };
+      return { ...card, word: FAILED, shape: 'crashed', text: needsDetail(model, c).body ?? '', can: ours ? 'restart' : null, open: 'Look' };
     case 'limit': {
       const to = freeMoveAccount(model, c);
       const { says, next } = limitWords(model, c);
@@ -361,7 +362,7 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
     const failed = present.filter((a) => a.state === 'failed' && news(a.endedAt));
     if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${present.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
     const broke = c.state === 'crashed' ? (model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
-    if (news(broke)) row('crashed', 'failed', c, 'Crashed', broke, 'Look');
+    if (news(broke)) row('crashed', 'failed', c, FAILED, broke, 'Look');
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
 }

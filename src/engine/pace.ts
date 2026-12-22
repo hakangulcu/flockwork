@@ -180,6 +180,6 @@ export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Cha
     const can = cut.map((c) => elsewhere(c, p.model));
     const advice = !can.some((c) => c.opens) ? '' : ` Start new chats on another account${can.some((c) => c.moves) ? ', or move one between two turns' : ''}.`;
     const early = span(Date.parse(p.resetsAt) - Date.parse(p.fullAt));
-    return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${advice}` }];
+    return [{ p, chat: cut[0]!, title: `${what} will be used up at about ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${advice}` }];
   });
 }

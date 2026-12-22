@@ -873,6 +873,26 @@ describe('a shared master staffs a task', () => {
   });
 });
 
+it('"Stop everyone" stops the chats of the task, and neither one outside it nor one that is open in a terminal', async () => {
+  h = await startHarness({ openElsewhereCheckMs: 20 });
+  const { projectId, taskId } = await h.setup({ One: 'Claude Work', Two: 'Gemini' }, { task: true });
+  await openChat(projectId, null, 'Outside');
+  const accountId = h.account('Claude Work').id;
+  h.claude.existing = [{ accountId, sessionId: 'held', cwd: task(taskId!).worktreePath!, title: 'Held', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: true, inAppChat: null }];
+  await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId, sessionId: 'held' }] });
+  const names = ['One', 'Two', 'Outside'];
+  const busy = gate();
+  for (const name of names) {
+    h.scripts.set(name, async () => (await busy.promise, 'done'));
+    await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'work' });
+  }
+  await h.waitFor(() => names.every((n) => h.chat(n).state === 'working'), 'three at work');
+  expect(h.chat('Held')).toMatchObject({ taskId, openElsewhere: true, state: 'idle' });
+  await h.cmd({ type: 'stop_task', taskId: taskId! });
+  expect([...names, 'Held'].map((n) => h.chat(n).state)).toEqual(['stopped', 'stopped', 'working', 'idle']);
+  busy.open();
+});
+
 describe('New chat', () => {
   const FAR = '2099-01-01T00:00:00Z';
   const first = (projectId: Id, taskId: Id | null, account: string, model: string, firstMessage: string) =>

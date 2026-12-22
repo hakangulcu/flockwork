@@ -19,9 +19,10 @@ import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
-import { ForWhom, Why, readWith } from './RequestAbout';
+import { ForWhom, Why } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
+import { aboutOf, type ReadWith } from '../requestAbout';
 import { About, AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
@@ -578,6 +579,7 @@ interface PermissionProps {
   whole?: boolean; // all of it shows from the start: Allow takes a press once its end was in sight
   model?: Model; // names the chats that wait for it
   about?: RequestAbout; // where it runs and what it does: read with it. And why, and for whom
+  read?: ReadWith; // what is read with it, when the engine says nothing about it
   onAnswer(allow: boolean): void;
 }
 // A card for each request: one that was opened must not leave the next one open.
@@ -585,9 +587,9 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, model, about, of = 1, whole: at1, onAnswer }: PermissionProps) {
+function Permission({ requestId, tool, input, model, about, read, of = 1, whole: at1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(!!at1);
-  const asked = { tool, input, about: readWith(about) };
+  const asked = { tool, input, about: about ? aboutOf(about) : read };
   const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
   const reading = useRead(all ? asked : null);
@@ -645,13 +647,14 @@ interface QuestionProps {
   raw: string | null;
   of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
+  atOnce?: boolean; // a press on a choice of a single question is the answer; Answer is there for several and for own words
   onAnswer(answers: Record<string, string> | null): void | Promise<boolean>; // whether the engine took it
 }
 // A card for each request, wherever it stands: what was picked for one must never be there for the next.
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
 
 function Question(props: QuestionProps) {
-  const { id, questions, raw, of = 1, field, onAnswer } = props;
+  const { id, questions, raw, of = 1, field, atOnce, onAnswer } = props;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => choices.get(id) ?? {});
   const [own, setOwn] = useDraft<Record<number, string>>(ownWords(id.slice(0, id.indexOf(':')), questions), {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
@@ -666,6 +669,7 @@ function Question(props: QuestionProps) {
   // What he picked goes only when it arrived; App does the same with his own words.
   const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id));
   const one = questions.length === 1;
+  const press = !!atOnce && one && !questions[0]!.multiSelect;
   const [below] = useState(() => !!field && one && !own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
     if (Date.now() - shownAt < ALLOW_HOLD_MS) return; // a click for what stood here before
@@ -688,12 +692,23 @@ function Question(props: QuestionProps) {
             {!one && q.header && <small>{q.header}</small>}
             <h3>{q.question}</h3>
             <div className="opts">
-              {q.options.map((o) => (
-                <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
-                  {o.label}
-                  {o.description && <small>{o.description}</small>}
-                </button>
-              ))}
+              {q.options.map((o) => {
+                const words = (
+                  <>
+                    {o.label}
+                    {o.description && <small>{o.description}</small>}
+                  </>
+                );
+                return press ? (
+                  <RequestButton key={o.label} className="opt" requestKey={`${id}:${o.label}`} onPress={() => send({ [q.question]: o.label })}>
+                    {words}
+                  </RequestButton>
+                ) : (
+                  <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
+                    {words}
+                  </button>
+                );
+              })}
             </div>
             {!below && (
               <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
@@ -708,8 +723,8 @@ function Question(props: QuestionProps) {
         )}
       </div>
       <Actions>
-        {questions.length > 0 && (
-          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+        {questions.length > 0 && (!press || ready) && (
+          <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
           </RequestButton>
         )}

@@ -55,7 +55,7 @@ describe('the areas of a project', () => {
     const areas = areasOf(model, project);
     const order = mapAreas(model, areas, quietAreas(model), new Set()).map((a) => [a.key, a.slim]);
     expect(order).toEqual([['t4', false], ['t3', false], ['t1', false], ['t2', true]]);
-    expect(areas.map((a) => areaText(model, a, stateOf(model, a)))).toEqual(['Quiet for 2 min', 'Quiet for 1 h', '1 chat', 'Crashed']);
+    expect(areas.map((a) => areaText(model, a, stateOf(model, a)))).toEqual(['Quiet for 2 min', 'Quiet for 1 h', '1 chat', 'Failed']);
   });
 });
 
@@ -129,7 +129,7 @@ describe('an area seen from far', () => {
   const sight = sightOf(model, areasOf(model, project)[0]!, undefined);
 
   it('has its state and accounts, and its chats with what they do: first those that need the user, then those at work', () => {
-    expect(sight).toMatchObject({ name: 't1', text: 'Crashed', need: 'stuck' });
+    expect(sight).toMatchObject({ name: 't1', text: 'Failed', need: 'stuck' });
     expect(sight.accounts.map((a) => a.text.at(-1))).toEqual(['3', '1']);
     expect(sight.chats.map((c) => [c.name, c.does, c.time])).toEqual([['Tester', expect.any(String), ''], ['Coder', 'Running npm test', '3 min'], ['Lead', 'Done', '1 h ago'], ['Reader', 'Done', '1 h ago']]);
   });

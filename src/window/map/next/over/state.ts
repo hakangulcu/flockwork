@@ -1,11 +1,11 @@
 // What stands on the card of a chat that does not simply work or rest: it asks him, is at its limit, failed, is stuck or was
 // stopped. The words, and what each button does. Pure; Over.tsx draws it.
-import { OWN_REQUESTS, type Chat, type Id } from '../../../../shared/protocol';
+import type { Chat, Id } from '../../../../shared/protocol';
 import { clockOf } from '../../../calm/parts';
 import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
-import { literal } from '../../../literal';
-import { Model, alternateModel, freeMoveAccount, shortPath, type OpenQuestion, type Pending } from '../../../model';
+import { Model, alternateModel, freeMoveAccount, type OpenQuestion, type Pending } from '../../../model';
+import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
 import { wantOf } from '../../scene';
 import { clean } from '../wings/text';
@@ -38,25 +38,12 @@ export interface Over {
   text: string; // the whole question, the words of the error
   place: string; // where a request runs
   pending: Pending | null; // what it asks to do, to be shown whole
-  facts: string[]; // what the app knows that it does: all of them stand there before Allow
-  ask: OpenQuestion | null; // a question with its answers
+  facts: readonly string[]; // what the app knows that it does: all of them stand there before Allow
+  ask: OpenQuestion | null;
   of: number; // so many requests wait, this one first
   notes: string[]; // quieter: what the app does by itself, who else waits
-  presses: Press[];
-}
-
-// What the engine says about a request (RequestAbout, protocol 49); missing with an older one and for the app's own requests.
-interface About {
-  place: string;
-  branch: string | null;
-  facts: string[];
-  tellsAll: boolean;
-}
-const NOT_ALL = 'The app cannot tell all that this does.';
-// The newest one: git may answer after the request came (the line permission_about).
-function aboutOf(model: Model, c: Chat, requestId: string): About | null {
-  const items = model.linesOf(c.id).map((e) => e.item as { requestId?: string; about?: About });
-  return items.findLast((i) => i.requestId === requestId && i.about)?.about ?? null;
+  presses: Press[]; // when all of it can be read on the card
+  cut: Press[]; // when it cannot: the first one opens the side, where all of it stands
 }
 
 // "at 16:46", "on Thursday at 09:00", "on 3 Jan at 09:00"
@@ -67,7 +54,14 @@ export function whenOf(iso: string, now: number): string {
   return `${day}at ${clockOf(iso)}`;
 }
 
-const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [] };
+const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [], cut: [] };
+
+// Up to two answers that stand beside each other in one row of a card: a press on one is the answer. More or longer ones, and
+// several questions, stand in the side.
+export function shortAnswers({ questions: [q, ...more] }: OpenQuestion): readonly { label: string; description: string }[] {
+  if (!q || more.length || q.multiSelect || q.options.length > 2) return [];
+  return q.options.reduce((n, o) => n + o.label.length, 0) <= 30 ? q.options : [];
+}
 
 export function lastSaid(model: Model, id: Id): string {
   const last = model.linesOf(id).findLast((e) => e.item.type === 'assistant_text')?.item;
@@ -88,26 +82,35 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   const [request] = open;
 
   if (card.pending && request) {
-    const { requestId, tool } = request;
-    const about = aboutOf(model, c, requestId);
-    const place = about ? about.place + (about.branch ? `, on ${about.branch}` : '') : OWN_REQUESTS.includes(tool) ? '' : `In ${shortPath(c.cwd)}`;
-    const facts = about ? [...about.facts, ...(about.tellsAll ? [] : [NOT_ALL])] : [];
+    const { requestId } = request;
+    const { place, facts } = readWith(c.cwd, request);
+    const no = () => acts.onAnswer(c.id, requestId, false);
     return {
       ...over,
+      word: ['Bash', 'run_command'].includes(request.tool) ? '' : card.word, // a command says itself what it is
       key: [requestId, place, ...facts].join(' '), // git may answer while it is open: then he reads again
       text: '',
-      place: literal(place),
-      facts: facts.map(literal),
+      place,
+      facts,
       pending: request,
       of: open.length,
       notes: open.length > 1 ? [] : waits,
       presses: [
         { is: 'allow', label: 'Allow', go: () => acts.onAnswer(c.id, requestId, true) },
-        { is: 'other', label: 'Deny', go: () => acts.onAnswer(c.id, requestId, false) },
+        { is: 'other', label: 'Deny', go: no },
+      ],
+      cut: [
+        { is: 'main', label: 'Read all of it', go: () => acts.onOpenChat(c.id) },
+        { is: 'other', label: 'Do not allow', go: no },
       ],
     };
   }
-  if (card.ask) return { ...over, key: card.ask.requestId, word: '', text: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits };
+  if (card.ask) {
+    const { requestId, questions } = card.ask;
+    const all: Press = { is: 'main', label: 'Answer', go: () => acts.onOpenChat(c.id) };
+    const short = shortAnswers(card.ask).map(({ label, description }): Press => ({ is: 'other', label, title: description || undefined, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
+    return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits, presses: short.length ? short : [all], cut: [all] };
+  }
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':

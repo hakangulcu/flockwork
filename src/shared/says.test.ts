@@ -39,7 +39,7 @@ const CASES: [string, Chat, string | null][] = [
   ['a permission in a terminal', chat(there, [9, ORDER], [6, call('x')]), 'It wants to run: npm test'],
   ['what it said that it needs', chat({ needs: [{ id: 'n', what: 'Merge the branch `prices`', mergeOf: null, at: ago(5) }] }, [9, ORDER], [6, DONE]), 'Merge the branch prices'],
   ['no answer for long', chat({ state: 'working', quietSince: ago(12) }, [20, ORDER]), 'No answer for 12 min.'],
-  ['an error', chat({ state: 'crashed' }, [9, ORDER], [8, DONE], [6, { type: 'error', text: 'The connection was lost. Try again.' }]), 'Stopped by an error: The connection was lost. Try again.'],
+  ['an error', chat({ state: 'crashed' }, [9, ORDER], [8, DONE], [6, { type: 'error', text: 'The connection was lost. Try again.' }]), 'Failed: The connection was lost. Try again.'],
   ['an error that it got over', chat({}, [9, ORDER], [8, { type: 'error', text: 'The connection was lost.' }], [6, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
   ['a limit', chat({ state: 'account_limit', limitResetsAt: ago(-60) }, [9, ORDER]), 'Claude Work is used up until today at 13:00.'],
   ['its last command failed', chat({ failedCommand: 'npm test' }, [9, ORDER], [6, DONE]), 'The command “npm test” failed.'],

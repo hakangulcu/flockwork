@@ -25,7 +25,7 @@
 .pj-head h2{font:var(--c-name);min-width:0}
 .pj-head h2 button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;touch-action:none}
 .pj-head h2 button:hover{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--c-edge);text-decoration-thickness:1px}
-.pj-head p{grid-column:1/3;display:flex;gap:12px;min-height:20px;font:var(--c-small);color:var(--c-ink2);white-space:nowrap}.pj-head p>*{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pj-head p{grid-column:1/3;display:flex;flex-wrap:wrap;gap:0 12px;min-height:20px;font:var(--c-small);color:var(--c-ink2);white-space:nowrap}.pj-head p>*{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pj-head b{font-weight:500;color:var(--c-waits)}.pj-head b[data-is=failed]{color:var(--c-failed)}
 .pj-acts{display:flex;gap:12px;margin-left:12px;font:var(--c-small);line-height:24px;color:var(--c-ink3);opacity:0;transition:opacity .15s}
 .pj-acts button{font:inherit}.pj-acts button:hover{color:var(--c-ink)}.pj-acts svg{display:block;width:14px;height:24px}
@@ -52,16 +52,18 @@
 .pj-work[data-way=asks]{--way:var(--c-waits-edge)}.pj-work[data-way=failed]{--way:var(--c-failed)}
 .pj-line>li:is([data-is=failed],[data-way])>.pj-row::before{z-index:1;width:20.5px;border-width:0 0 2px 2px;border-color:var(--c-failed)}.pj-line>li[data-way]>.pj-row::before{border-color:var(--way)}
 .pj-line>li[data-is=limit]>.pj-row::before{border-bottom-style:dotted}
-.pj-line>li[data-is=failed]>.pj-row>.pj-card:not([data-lit])>.c-card{border-color:var(--c-failed)}
+.pj-line>li[data-is=failed]>.pj-row>.pj-card:not([data-lit]) .c-card{border-color:var(--c-failed)}
+.pj-line>li:has(>.pj-line)>.pj-row+:is(.pj-team,.pj-talk[data-is=beyond])::before{top:0}
 .pj-card{flex:1;min-width:0}
 .pj-card .c-card{position:relative;padding:13px var(--c-pad) 14px}
-[data-lit]>.c-card{border-color:var(--c-ink2)}
+.pj-card[data-lit] .c-card{border-color:var(--c-ink2)}
 .pj-name{display:flex;gap:9px}.pj-name .c-sign{margin-top:5px}
 .pj .pj-name .c-name{font-size:15px;line-height:22px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
 .pj-text{display:block;margin-top:2px}.pj-text p{margin:0}.pj-text[data-is=failed] .c-said{color:var(--c-failed)}
 .pj-text[data-is=asks] .c-said{color:var(--c-waits)}
 .pj-small{display:flex;flex-wrap:wrap;gap:0 12px;margin-top:4px;font:var(--c-small);color:var(--c-ink3)}.pj-small b{font-weight:600}
 .pj-wing{flex:none;margin:-24px 0;overflow:visible}
+.pj-command{display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px/20px var(--mono);color:var(--c-ink2)}
 .pj-wing path{fill:none;stroke:color-mix(in srgb,currentColor 74%,var(--c-ground));stroke-width:1.1}.pj-wing[data-many] path{stroke:color-mix(in srgb,currentColor 45%,var(--c-ground))}.pj-wing path[data-is=late]{stroke-dasharray:1.5 3.5}
 .pj-wing circle{fill:currentColor;stroke:transparent;stroke-width:3;cursor:pointer}
 .pj-wing circle:is([data-is=done],[data-is=stopped]){fill:var(--c-ink3)}.pj-wing circle[data-is=failed]{fill:var(--c-failed)}
@@ -75,24 +77,55 @@
 .pj-talk::before{content:"";position:absolute;left:22px;top:0;bottom:-16px;border-left:2px solid var(--line)}
 .pj-talk+.pj-row{margin-top:16px}
 /* the line of the tree beside it, however many lines the words take */
-.pj-talk:not([data-is=beyond])::after{content:"";position:absolute;left:-21px;top:0;bottom:-1px;border-left:1.5px solid var(--line)}
+.pj-talk:not([data-is=beyond],[data-is=under])::after{content:"";position:absolute;left:-21px;top:0;bottom:-1px;border-left:1.5px solid var(--line)}
 /* under words, not under a card: its line does not begin at them */
-:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk:not([data-is=beyond]),li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-talk:not([data-is=beyond]){margin-top:0}
-:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk::after,li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-talk::after{top:-16px}
-:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk::before,li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-talk::before{top:6px}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk:not([data-is=beyond],[data-is=under]),li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-talk:not([data-is=beyond],[data-is=under]){margin-top:0}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk::after,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-talk::after{top:-16px}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk::before,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-talk::before{top:6px}
 .pj-talk[data-fresh]::before{border-color:var(--c-ink2)}.pj-talk[data-fresh]{color:var(--c-ink)}
 .pj-talk svg{position:absolute;left:17px;top:50%;margin-top:-6px;padding:1px;box-sizing:content-box;background:var(--c-ground);fill:none;stroke:var(--c-ink2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-left:-1px}
 .pj-talk[data-is=beyond]{margin:0;padding:10px 0 0 var(--c-pad)}li:not(:has(>.pj-line))>.pj-talk[data-is=beyond]::before{display:none}
+.pj-talk[data-is=under]{margin:0;padding:14px 0 0 var(--c-pad)}.pj-talk[data-short]>span>span{-webkit-line-clamp:1}.pj-talk[data-is=under]::before{display:none}.pj-talk[data-is=under] small{white-space:normal}
 .pj-talk:hover>span>span,.pj-talk[data-lit]>span>span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+
+/* two that talk just now: the line leaves the upper card, goes round their words, and into the lower one */
+.pj-letters{--r:20px;position:relative;isolation:isolate;display:block;width:calc(100% - 34px);margin:-16px 0 0 34px;padding:30px 0}
+.pj-row:has(+.pj-letters){z-index:1}
+.pj-letters::before,.pj-loop,.pj-loop::after{box-sizing:border-box}
+.pj-letters::before{content:"";position:absolute;left:0;top:0;width:20px;height:32px;border:solid currentColor;border-width:0 0 2px 2px;border-bottom-left-radius:var(--r)}
+.pj-loop{display:flex;flex-direction:column;gap:12px;margin-left:20px;min-height:146px;justify-content:center;padding:10px 18px 12px 0;border:solid currentColor;border-width:2px 2px 2px 0;border-radius:0 var(--r) var(--r) 0}
+.pj-loop::after{content:"";position:absolute;left:0;bottom:0;width:20px;height:32px;border:solid currentColor;border-width:2px 0 0 2px;border-top-left-radius:var(--r)}
+.pj-loop::before{content:"";position:absolute;z-index:-1;left:0;right:1px;top:31px;bottom:31px;border-radius:0 var(--r) var(--r) 0;background:color-mix(in srgb,var(--c-card) 45%,var(--c-ground))}
+.pj-letters::after{content:"";position:absolute;left:-55px;top:0;bottom:-1px;border-left:1.5px solid var(--line)}
+/* the upper one started the lower one, and nobody else hangs below: their talk is the line between them */
+.pj-row~.pj-line>li:only-child:not([data-way])>.pj-letters::after,.pj-row~.pj-line>li:only-child:not([data-way])>.pj-letters+.pj-row::before{display:none}
+.pj-letters>svg{position:absolute;z-index:1;left:-5px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.pj-letters[data-is=down]>svg{bottom:1px}.pj-letters[data-is=up]>svg{top:1px}
+.pj-letters+.pj-row,.pj-line>li[data-way]>.pj-letters{z-index:1}
+.pj-letter{display:block;color:var(--c-ink2);font:var(--c-words)}.pj-letter[data-side=lower]{text-align:right}.pj-letter small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--c-small)}
+.pj-letter>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:balance}
+.pj-letter:not([data-last])>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pj-letter[data-last]{color:var(--c-ink)}.pj-letter[data-last]>span{font:600 18px/23px var(--c-font)}
+.pj-letters:hover .pj-letter[data-last]>span,.pj-letters[data-lit] .pj-letter[data-last]>span{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-letters,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-letters{margin-top:-6px}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-letters::after,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-letters::after{top:-10px}
+
+/* he answers in the card: over.css, with the room of this one */
+.pj .ov{margin-top:4px;padding-bottom:0}.pj .ov+.pj-small{margin-top:10px}.pj .ov .ov-question{font:500 15px/22px var(--c-font)}
+button.pj-name{width:100%;font:inherit}button.pj-name:hover .c-name{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+
+/* the agents of a team, each a dot */
+.pj-dots{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 2px}
+.pj-dots>i{flex:none;box-sizing:border-box;width:9px;height:9px;border-radius:50%;background:currentColor}.pj-dots>i:hover{outline:2px solid currentColor;outline-offset:1px}
+.pj-dots>[data-is=late]{border:1.6px solid currentColor;background:none}.pj-dots>:is([data-is=done],[data-is=stopped]){width:5px;height:5px;margin:0 2px;background:var(--c-ink3)}.pj-dots>[data-is=failed]{background:var(--c-failed)}
 .pj-team{display:block;width:100%;padding:8px 0 0 var(--c-pad);font:var(--c-words)}
 .pj-team b{font-weight:500}.pj-team span,.pj-team small{font:var(--c-small);color:var(--c-ink2)}.pj-team small{display:block}
+p.pj-team{font:var(--c-small);color:var(--c-ink2)}
 .pj-team:hover b,.pj-team[data-lit] b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .pj-more{display:block;padding:8px 0;font:var(--c-small);font-weight:500;color:var(--c-ink2)}.pj-more:hover{color:var(--c-ink)}
 .pj-work>.pj-more{margin:8px 0 0 26px}.pj-rests>.pj-more{margin-left:26px}
 .pj-none{padding-top:16px;color:var(--c-ink2)}
 
 /* the way from him to the one who asks, or failed, has its colour */
-.pj-work[data-way]>.pj-order::after,.pj-line>li:has(~li[data-way])::after,.pj-line>li[data-way]>.pj-talk:not([data-is=beyond])::after,
+.pj-work[data-way]>.pj-order::after,.pj-line>li:has(~li[data-way])::after,.pj-line>li[data-way]>:is(.pj-talk:not([data-is=beyond],[data-is=under]),.pj-letters)::after,
 .pj-line>li[data-way]:has(>.pj-line>li[data-way])>:is(.pj-team,.pj-talk[data-is=beyond])::before{border-left:2px solid var(--way);z-index:1}
 
 /* what came out, on the same line */

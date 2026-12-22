@@ -1,6 +1,7 @@
 // What a chat needs from the user, in full.
 import type { Chat } from '../shared/protocol';
 import { Model, asksThere, foundPlace, wantsTo } from './model';
+import { FAILED } from '../shared/says';
 import { asSettings } from './settingsName';
 
 // Full-text details for a chat that needs the user, never ellipsized.
@@ -50,7 +51,7 @@ export function needsDetail(model: Model, c: Chat): {
     const items = model.linesOf(c.id);
     const err = [...items].reverse().find((e) => e.item.type === 'error')?.item;
     return {
-      headline: 'Crashed',
+      headline: FAILED,
       body: err?.type === 'error' ? asSettings(err.text) : 'Open the chat to see what happened.',
       pending: null,
       questions: [],

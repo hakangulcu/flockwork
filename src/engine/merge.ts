@@ -129,16 +129,17 @@ async function compare(dir: string, base: string, list: Change[], limitMs: numbe
   return { way: [...way].sort(), same, is };
 }
 
-// The page that compares the branch with its base on GitHub, where a pull request starts; null for any other host.
-export function compareLink(remoteUrl: string, base: string, branch: string): string | null {
+// The page that compares the branch with its base on GitHub, where a pull request starts; null for any other host. Without a
+// base GitHub takes the repository's default branch.
+export function compareLink(remoteUrl: string, base: string | null, branch: string): string | null {
   const m = /^(?:(?:https?|ssh|git):\/\/(?:[^\s/]*@)?|(?:[^\s/@]+@)?)(?:www\.|ssh\.)?github\.com(?::\d+\/|[:/])\/?([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?(?:[?#].*)?$/i.exec(remoteUrl);
   if (!m) return null;
   const enc = (s: string) => s.split('/').map(encodeURIComponent).join('/');
-  return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${enc(base)}...${enc(branch)}?expand=1`;
+  return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${base ? `${enc(base)}...` : ''}${enc(branch)}?expand=1`;
 }
 
 const linkOn = async (remote: string, t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>) =>
-  compareLink((await git(t.repoPath, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!, t.baseBranch, t.branch);
+  compareLink((await git(t.repoPath, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!, (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.baseBranch}`)) ? t.baseBranch : null, t.branch);
 
 // That page for a branch that is on the remote, as last fetched; else null.
 export async function pushedLink(t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>): Promise<string | null> {
@@ -285,7 +286,8 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const own = all.find((w) => w.path === real(t.worktreePath));
   if (!own || !existsSync(own.path)) return blocked(`git does not know the worktree at ${t.worktreePath}`, [], `If the repository was moved, run \`git worktree repair ${t.worktreePath}\` in it.`);
   const at = (state.at = { head: own.head, base: await commitOf(repo, baseRef) });
-  if (!at.base) return blocked(`there is no branch ${base}`, [], remote ? `If it was merged and deleted there, push this branch yourself: \`git push ${remote} ${t.branch}\` in ${own.path}. If it was never there, push ${t.baseBranch} to ${remote} first.` : 'Bring it back first.');
+  // Gone on the remote, as after its merge there: the branch can still be pushed, and nothing is said of what needs the base.
+  if (!at.base && !remote) return blocked(`there is no branch ${base}`, [], 'Bring it back first.');
   const { head } = at;
   const checkout = remote ? undefined : all.find((w) => w.branch === t.baseBranch);
   if (checkout && !existsSync(checkout.path)) return blocked(`${base} is checked out in a folder that is gone: ${checkout.path}`, [], `Bring the folder back, or run \`git worktree prune\` in ${repo}.`);
@@ -298,7 +300,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const tracking = `refs/remotes/${remote}/${t.branch}`;
   const there = remote ? await commitOf(repo, tracking) : '';
   if (there) state.link = await linkOn(remote!, t);
-  state.behind = !(await holds(repo, head, at.base));
+  state.behind = !!at.base && !(await holds(repo, head, at.base));
   state.commits = Number((await git(repo, ['rev-list', '--count', head, '--not', ...(remote ? [`--remotes=${remote}`] : [at.base])])).out) || 0;
 
   const doing = inProgress(own.path);
@@ -333,7 +335,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     );
   }
 
-  if (await hasLanded(repo, at)) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
+  if (at.base && (await hasLanded(repo, at))) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
   const merged = state.behind ? await foresee(repo, at.base, head, GIT_LIMITS.write) : null;
   state.conflicts = some(merged?.conflicts ?? []);
 
@@ -360,9 +362,9 @@ interface StuckSubmodule {
 }
 
 // The submodule commits that the branch brings and that seem to be nowhere but in the task's worktrees. `users`: the user's
-// own folder, whose copy of the submodule is enough when nothing is pushed.
+// own folder, whose copy of the submodule is enough when nothing is pushed. Without a base every submodule counts as brought.
 async function stuckSubmodules(repo: string, worktrees: string[], at: MergeCommits, users: string | null): Promise<StuckSubmodule[]> {
-  const fork = (await git(repo, ['merge-base', at.base, at.head])).out;
+  const fork = (await git(repo, at.base ? ['merge-base', at.base, at.head] : ['hash-object', '-t', 'tree', '/dev/null'])).out;
   if (!fork) return [];
   const stuck: StuckSubmodule[] = [];
   for (const { file, to } of await changes(repo, ['diff-tree', '-r', '--ignore-submodules=none', fork, at.head], GIT_LIMITS.write)) {
