@@ -31,7 +31,7 @@ import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { useFolds } from './state/folds';
-import { LOG_HEIGHT, NARROW, NO_TREE, SIDE_WIDTH, clampSize, logLimits, mapWidth, sideLimits, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
@@ -848,7 +848,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
-  const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) + 16 : SIDE_WIDTH, sideRoom);
+  const sideWidth = clampSize(sideSize, sideWidthOf(panel, width), sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1145,7 +1145,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             model={model}
             c={fullChat}
             run={run}
-            onBack={leaveFull}
+            full
+            onFull={leaveFull}
+            onClose={leaveFull}
             place={placed?.seq}
             onOpenChat={open}
             onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
@@ -1158,8 +1160,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onApp={onApp}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
-            taskFolded={!!fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open'}
-            onUnfoldTask={() => fullChat.taskId && toggleFold(fullChat.taskId)}
+            onUnfoldTask={fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open' ? () => toggleFold(fullChat.taskId!) : undefined}
             toast={
               <>
                 {offbar}

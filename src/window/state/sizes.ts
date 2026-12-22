@@ -1,6 +1,6 @@
 // The sizes of the panels the user can drag. The chosen size is kept as it was chosen, also across restarts; what
 // shows is that size clamped to the window as it is now, so a small window never loses it.
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useState } from 'react';
 
 export interface Limits {
   min: number;
@@ -9,6 +9,7 @@ export interface Limits {
 
 export const LOG_HEIGHT = 180;
 export const SIDE_WIDTH = 400;
+const TASK_WIDTH = 480;
 export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
 export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
 const TREE = 256;
@@ -24,6 +25,9 @@ export const sideLimits = (windowWidth: number, tree = false): Limits => {
   return { min, max: Math.max(min, windowWidth - beside) };
 };
 
+// The usual width of the panel: a chat has room for lines of a good length and for a real terminal, the same for both.
+export const sideWidthOf = (panel: string, windowWidth: number): number => (panel === 'chat' ? Math.round(windowWidth * 0.62) : panel === 'task' ? TASK_WIDTH : SIDE_WIDTH);
+
 // The width the map is laid out for: a panel beside it, or one over it, moves nothing on it.
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
 
@@ -32,18 +36,6 @@ export function clampSize(wanted: unknown, fallback: number, { min, max }: Limit
   const n = typeof wanted === 'number' && Number.isFinite(wanted) ? wanted : fallback;
   return Math.round(Math.min(max, Math.max(min, n)));
 }
-
-const low = typeof matchMedia === 'function' ? matchMedia('(max-height: 799px)') : null;
-// A window too low to show a chat's settings and a useful piece of its transcript.
-export const useShort = (): boolean =>
-  useSyncExternalStore(
-    (changed) => {
-      low?.addEventListener('change', changed);
-      return () => low?.removeEventListener('change', changed);
-    },
-    () => !!low?.matches,
-    () => false,
-  );
 
 export const read = (key: string): unknown => {
   try {

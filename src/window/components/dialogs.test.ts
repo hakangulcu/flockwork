@@ -3,30 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
-import { Meter } from './Meter';
-import { ChatAbout, Composer } from './chat';
+import { PermissionCard } from './chat';
 import { ImportDialog, NewChatDialog, NewTaskDialog, initialImportScope } from './dialogs';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('a chat whose effort was never set shows Default, not the first effort of the list', () => {
-  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
-  const model = new Model(app, {});
-  const c = app.chats.find((x) => model.modelInfo(x)?.efforts.length)!;
-  const effort = (value: typeof c.effort) =>
-    /<option[^>]* selected=""[^>]*>([^<]*)</.exec(renderToStaticMarkup(createElement(ChatAbout, { model, c: { ...c, effort: value }, run: async () => null, onMerge() {} })).split('Effort')[1]!)?.[1];
-  expect([effort(null), effort('low')]).toEqual(['Default', 'low']);
-});
-
-it('shows how many tokens a chat holds, without a bar, while nobody knows how large its context is', () => {
-  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
-  const model = new Model(app, {});
-  const c = { ...app.chats[0]!, found: 'terminal' as const, contextTokens: 306_221, contextWindow: null };
-  const meter = (contextWindow: number | null) => renderToStaticMarkup(createElement(Meter, { model, c: { ...c, contextWindow }, jobs: 0 }));
-  expect(meter(null)).toMatch(/>306k<\/span>/);
-  expect(meter(null)).not.toMatch(/<u>|\?/);
-  expect(meter(1_000_000)).toMatch(/<u>.*31%/);
-  expect(renderToStaticMarkup(createElement(Composer, { model, c } as unknown as Parameters<typeof Composer>[0]))).toContain('306k in context');
+it('a request offers no Allow until it is known that all of it can be read', () => {
+  const buttons = (input: unknown) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input, onAnswer() {} })).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
+  expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {

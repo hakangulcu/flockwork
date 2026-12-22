@@ -1,298 +1,180 @@
-// The full-size chat view: one chat over the whole middle of the window, to work in it as in the CLI.
-// Tool calls are one line each (expandable), edits show as diffs, images inline, and the composer has the
-// chat's slash commands. The transcript is windowed: only the rows in view are drawn.
-import { useCallback, useMemo, useState } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
-import { workingAgents } from '../agents';
-import { RemoveButton } from './RemoveButton';
-import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
-import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
-import { Called, ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';
+// One chat, beside the map or full size: its name, the one thing to do now, Stop and Close; under it Chat, Terminal, Agents and the
+// menu with the rest. Then what the user must know now, whatever view is open, and the view.
+import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
+import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
+import { alertsOf, nowOf, stopOf } from '../chatNow';
+import { Model, isWorking } from '../model';
 import { Agents } from './Agents';
-import { Icon, accColor } from './icons';
-import { Markdown } from './Markdown';
+import { RequestButton } from './AllowButton';
+import { Called, Needs, type Run } from './chat';
+import { ChatMenu } from './ChatMenu';
+import { ContinueHere, Waiting, type GoOn } from './Found';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
-import { ContinueHere, type GoOn } from './Found';
-import { Terminal, ViewSwitch, type AgentsView } from './Terminal';
-import { TrailButton } from './TrailButton';
-import { Transcript } from './Transcript';
-import { Button, MessageBar, Sign } from './parts';
+import { Talk } from './Talk';
+import { Terminal, ViewTabs, type AgentsView } from './Terminal';
+import { Button, IconButton, MessageBar } from './parts';
 
-export function ChatView(props: {
+export interface ChatViewProps {
   model: Model;
   c: Chat;
-  agents: AgentsView;
   run: Run;
-  onBack(): void;
+  full: boolean;
+  onFull(full: boolean): void;
+  onClose(): void; // beside the map: shuts it
+  place?: number; // the line to show it at, in its messages; Close goes back to the trail then
+  term: boolean; // shows as its terminal
+  onTerm(term: boolean): void;
+  agents: AgentsView;
+  goOn: GoOn;
+  draft: string; // text to put in the text field once
+  onDrafted(): void;
   onOpenChat(id: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
-  goOn: GoOn;
-  term: boolean; // shows as its terminal
-  place?: number; // the line to show it at, in its messages
-  onTerm(term: boolean): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
-  draft: string; // text to put in the composer once
-  onDrafted(): void;
-  taskFolded?: boolean;
-  onUnfoldTask?(): void;
+  onUnfoldTask?(): void; // its task is folded on the map
   toast?: React.ReactNode;
-}) {
-  const { model, c, run, onAnswered, place } = props;
+}
+
+export function ChatView(props: ChatViewProps) {
+  const { model, c, run, full, place, onAnswered, onDrafted, draft } = props;
+  const { agentId, onAgent } = props.agents;
   const term = props.term && place === undefined; // a screen cannot go back to a line
-  const a = model.account(c.accountId);
-  const info = model.infoOf(c);
-  const events = model.transcripts[c.id];
-  // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
-  const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
-  const agents = workingAgents(c).map((x) => x.callId).join('\n');
-  const rows = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n'))), [events, live, agents]);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = useCallback(
-    (key: string) =>
-      setOpen((s) => {
-        const n = new Set(s);
-        if (n.has(key)) n.delete(key);
-        else n.add(key);
-        return n;
-      }),
-    [],
-  );
-  const stoppable = !c.openElsewhere && !c.found && c.state !== 'stopped' && c.state !== 'crashed';
-  const answer = (requestId: string, allow: boolean) =>
-    void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
-  const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
-    void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
-
-  const draw = (row: Row): React.ReactNode => {
-    switch (row.kind) {
-      case 'user':
-        if (row.from !== 'user') return <FromChat id={row.key} model={model} c={c} from={row.from} text={row.text} onOpen={props.onOpenChat} />;
-        return (
-          <div className="row you">
-            <div className="who">
-              <b>You</b>
-              <TrailButton of={{ chatId: c.id }} row={row.key} />
-            </div>
-            {row.text && <div className="txt">{row.text}</div>}
-            {row.images.length > 0 && (
-              <div className="imgs">
-                {row.images.map((i) => (
-                  <Img key={i.id} image={i} run={run} />
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      case 'text':
-        return (
-          <div className="row said">
-            <Markdown text={row.text} />
-          </div>
-        );
-      case 'thinking':
-        return (
-          <div className="row think">
-            <button className="tl" aria-expanded={open.has(row.key)} onClick={() => toggle(row.key)}>
-              <Icon name="chevron" />
-              <span className="arg">Thinking</span>
-            </button>
-            {open.has(row.key) && <Folded id={row.key} className="out" text={row.text} lines={40} />}
-          </div>
-        );
-      case 'tool':
-      case 'group':
-        return <ToolRow item={row} depth={0} open={open} toggle={toggle} run={run} />;
-      case 'permission':
-        return info.open.some((o) => o.requestId === row.requestId) ? (
-          <PermissionCard requestId={`${c.id}:${row.requestId}`} tool={row.tool} input={row.input} onAnswer={(allow) => answer(row.requestId, allow)} />
-        ) : (
-          <div className="row tool">{askedTo(row.tool, row.input)}</div>
-        );
-      case 'question':
-        return info.asks.some((q) => q.requestId === row.requestId) ? (
-          <QuestionCard id={`${c.id}:${row.requestId}`} questions={row.questions} raw={row.raw} onAnswer={(answers) => answerQuestion(row.requestId, answers)} />
-        ) : (
-          <div className="row tool">Asked you: {row.questions.length ? row.questions.map((q) => q.question).join(' ') : 'a question it could not show'}</div>
-        );
-      case 'answered':
-        return <div className="row tool">You answered: {row.text}</div>;
-      case 'shell':
-        return <ShellRow c={c} row={row} />;
-      case 'said':
-        return null; // the terminal's own lines
-      case 'error':
-        return <div className="row err">{row.text}</div>;
-      case 'note':
-        return <div className="row tool">{row.text}</div>;
-      case 'turn':
-        return (
-          <div className="turn">
-            <span>
-              {clock(row.at)}
-              {row.costUsd != null ? ` · $${row.costUsd.toFixed(3)}` : ''}
-              {row.outputTokens != null ? ` · ${row.outputTokens.toLocaleString()} tokens out` : ''}
-            </span>
-            <TrailButton of={{ chatId: c.id }} row={row.key} />
-          </div>
-        );
-    }
-  };
-
+  const task = model.task(c.taskId);
   const rests = useFollowed(model, c);
-  const terminal = <Terminal model={model} c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
+  const terminal = <Terminal model={model} c={c} run={run} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
+  const back = place === undefined ? 'Back to the map' : 'Back';
   return (
-    <section className="cv" aria-label={`Chat ${c.name}, full size`}>
-      <div className="acc" style={{ '--c': accColor(a) } as React.CSSProperties}>
-        <Icon name={a.look.icon} />
-        {a.name}
-        <span className="m">{a.plan ?? ''}</span>
-      </div>
-      <header className="cvh">
-        <Button small title={place === undefined ? 'Back to the map (Esc)' : 'Back to what happened (Esc)'} onClick={props.onBack}>
-          <Icon name="back" />
-          {place === undefined ? 'Map' : 'Back'}
-        </Button>
-        <Sign is={model.dot(c)} title={model.label(c)} />
-        <div>
-          <h2>{c.name}</h2>
-          <p>{info.doing.startsWith(model.label(c)) ? info.doing : `${model.label(c)} · ${info.doing}`}</p>
+    <section className={full ? 'cp cv' : 'cp'} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
+      <header className="cp-head">
+        <div className="cp-top">
+          <h2 title={c.name}>{c.name}</h2>
+          <span className="cp-task" title={task ? `Task: ${task.name}` : undefined}>
+            {task?.name}
+          </span>
+          <div className="cp-do">
+            <ToDo model={model} c={c} run={run} goOn={props.goOn} />
+          </div>
+          <Stop c={c} run={run} />
+          {full ? (
+            <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
+              {back}
+            </Button>
+          ) : (
+            <>
+              <Button className="cp-wide" title="Esc" onClick={props.onClose}>
+                Close
+              </Button>
+              <IconButton className="cp-thin" icon="close" label="Close" onClick={props.onClose} />
+            </>
+          )}
         </div>
-        <TrailButton of={{ chatId: c.id }} />
-        <ViewSwitch c={c} term={term} onTerm={props.onTerm} {...props.agents} />
-        {props.taskFolded && props.onUnfoldTask && (
-          <Button small title="Show this chat's task on the map" onClick={props.onUnfoldTask}>
-            Unfold task
-          </Button>
-        )}
-        {stoppable && (
-          <Button small title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
-            Stop
-          </Button>
-        )}
-        <RemoveButton c={c} onRemove={props.onRemove} />
+        <div className="cp-second">
+          <ViewTabs c={c} term={term} onTerm={props.onTerm} {...props.agents} />
+          <ChatMenu model={model} c={c} run={run} full={full} onFull={props.onFull} onMerge={props.onMerge} onRemove={props.onRemove} onUnfoldTask={props.onUnfoldTask} />
+        </div>
       </header>
-      {c.found ? (
-        <ContinueHere model={model} c={c} goOn={props.goOn} />
-      ) : (
-        c.openElsewhere && <MessageBar>Its real screen is in the terminal where it is open. Shown live and read only here until it is closed there.</MessageBar>
-      )}
-      <Called model={model} c={c} run={run} />
-      <LimitBanner model={model} c={c} run={run} />
-      <Needs c={c} run={run} />
-      {props.agents.agentId !== undefined ? (
-        <Agents model={model} c={c} run={run} agentId={props.agents.agentId} onAgent={props.agents.onAgent} />
-      ) : term && hasScreen(model, c) ? (
-        <Screen model={model} c={c} run={run} rests={rests} draft={props.draft} onDrafted={props.onDrafted} onAnswered={onAnswered}>
-          {terminal}
-        </Screen>
-      ) : term ? (
-        <>
-          <NoScreen model={model} c={c} />
-          {terminal}
-        </>
-      ) : (
-        <>
-          <ChatAbout model={model} c={c} run={run} onMerge={props.onMerge} />
-          <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} />
-          <Composer
-            big
-            model={model}
-            c={c}
-            run={run}
-            drafted={props.draft}
-            onDrafted={props.onDrafted}
-            onApp={props.onApp}
-            footer={<ComposerFooter model={model} c={c} />}
-            placeholder={writeTo(c, info.asks.length, '. "/" for its commands; paste or drop images.')}
-          />
-        </>
-      )}
+      <Know model={model} c={c} run={run} goOn={props.goOn} />
+      <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={agentId !== undefined ? 'Agents' : term ? 'Terminal' : 'Chat'}>
+        {agentId !== undefined ? (
+          <Agents model={model} c={c} run={run} agentId={agentId} onAgent={onAgent} />
+        ) : term && hasScreen(model, c) ? (
+          <Screen key={c.id} model={model} c={c} run={run} rests={rests} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered}>
+            {terminal}
+          </Screen>
+        ) : term ? (
+          <>
+            {terminal}
+            <NoScreen model={model} c={c} />
+          </>
+        ) : (
+          <Talk model={model} c={c} run={run} place={place} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />
+        )}
+      </div>
       {props.toast}
     </section>
   );
 }
 
-function ToolRow(props: { item: ToolItem; depth: number; open: ReadonlySet<string>; toggle(key: string): void; run: Run }) {
-  const { item, open, toggle } = props;
-  const isOpen = open.has(item.key);
-  if (item.kind === 'group') {
-    const running = item.tools.some((t) => t.status === 'running');
-    const failed = item.tools.filter((t) => t.status === 'failed').length;
-    const stopped = item.tools.some((t) => t.status === 'stopped');
-    return (
-      <div className="tool-row">
-        <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-          <Icon name="chevron" />
-          <Status status={running ? 'running' : failed ? 'failed' : stopped ? 'stopped' : 'ok'} />
-          <span className="arg">{groupLabel(item.tools)}</span>
-          <span className="n">{item.tools.length}</span>
-        </button>
-        {isOpen && (
-          <div className="kids">
-            {item.tools.map((t) => (
-              <ToolRow key={t.callId} {...props} item={{ kind: 'tool', key: 't:' + t.callId, tool: t }} depth={props.depth + 1} />
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-  const t = item.tool;
-  const calls = countCalls(t.children);
-  const arg = shortPath(mainArg(t.name, t.input));
+// Always in the same place, greyed while there is nothing to stop: no other button ever stands under a press meant for it.
+function Stop({ c, run }: { c: Chat; run: Run }) {
+  const { off, filled } = stopOf(c);
   return (
-    <div className="tool-row">
-      <button className="tl" aria-expanded={isOpen} onClick={() => toggle(item.key)}>
-        <Icon name="chevron" />
-        <Status status={t.status} />
-        <b>{t.subagent ? 'Subagent' : toolName(t.name)}</b>
-        <span className="arg" title={arg}>
-          {t.subagent?.description || arg}
-        </span>
-        {t.subagent && <span className="n">{calls === 1 ? '1 tool call' : `${calls} tool calls`}</span>}
-        <span className="dur">{t.status === 'running' ? 'running' : t.status === 'stopped' ? 'stopped' : duration(t.at, t.endAt)}</span>
-      </button>
-      {t.diffs.map((d, i) => (
-        <DiffView key={d.path + i} id={`${item.key}:d${i}`} diff={d} />
+    <RequestButton requestKey={`${c.id}:stop`} kind={filled ? 'filled' : 'text'} disabled={!!off} title={off ?? 'End its turn and stop it. It can be continued later.'} onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+      Stop
+    </RequestButton>
+  );
+}
+
+// The one other thing to do now. Each is a button of its own: a press that began on one never does the next.
+function ToDo({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
+  const now = nowOf(model, c);
+  const button = (label: string, body: WindowCommandBody, done: string, title?: string) => {
+    const key = `${c.id}:${body.type}:${label}`;
+    return (
+      <RequestButton key={key} requestKey={key} kind="filled" title={title} onPress={() => void run(body, done)}>
+        {label}
+      </RequestButton>
+    );
+  };
+  switch (now?.do) {
+    case 'go_on':
+      return <ContinueHere model={model} c={c} goOn={goOn} />;
+    case 'restart':
+      return button('Restart', { type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`, 'Start its CLI again. The chat keeps what it knew.');
+    case 'move':
+      return button(`Move to ${now.to.name}`, { type: 'move_chat_account', chatId: c.id, accountId: now.to.id }, `Moved ${c.name} to ${now.to.name}`);
+    case 'model':
+      return button(`Use ${now.to.label}`, { type: 'set_model', chatId: c.id, model: now.to.id, resume: true }, `Switched ${c.name} to ${now.to.label}`);
+    default:
+      return null;
+  }
+}
+
+// What the user must know now: nothing of it hides in the menu, and nothing stands here on a usual day.
+function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
+  return (
+    <div className="cp-know">
+      {alertsOf(model, c).map((x) => (
+        <MessageBar
+          key={x.key}
+          tone={x.tone}
+          actions={
+            x.model && (
+              <RequestButton requestKey={`${c.id}:use:${x.model.id}`} small onPress={() => void run({ type: 'set_model', chatId: c.id, model: x.model!.id, resume: true }, `Switched ${c.name} to ${x.model!.label}`)}>
+                Use {x.model.label}
+              </RequestButton>
+            )
+          }
+        >
+          {x.text}
+        </MessageBar>
       ))}
-      {t.images.length > 0 && (
-        <div className="imgs">
-          {t.images.map((i) => (
-            <Img key={i.id} image={i} run={props.run} />
-          ))}
-        </div>
-      )}
-      {isOpen && (
-        <div className="detail">
-          <p className="lbl">Input</p>
-          <Folded id={`${item.key}:in`} className="out" text={inputOf(t)} lines={16} />
-          {t.result !== null && (
-            <>
-              <p className="lbl">{t.status === 'failed' ? 'Error' : 'Result'}</p>
-              {t.result ? <Folded id={`${item.key}:out`} className={'out' + (t.status === 'failed' ? ' bad' : '')} text={t.result} lines={14} /> : <p className="note">No text.</p>}
-            </>
-          )}
-          {t.children.length > 0 && (
-            <div className="kids">
-              {t.children.map((k) => (
-                <ToolRow key={k.key} {...props} item={k} depth={props.depth + 1} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <Needs c={c} run={run} />
+      <MemoryFull model={model} c={c} run={run} />
+      <Called model={model} c={c} run={run} />
+      {c.found ? <Waiting model={model} c={c} goOn={goOn} /> : c.openElsewhere && <MessageBar>Open in a terminal, with its real screen there. Read only here until it is closed there.</MessageBar>}
     </div>
   );
 }
 
-function countCalls(items: ToolItem[]): number {
-  return items.reduce((n, k) => n + (k.kind === 'group' ? k.tools.length : 1 + countCalls(k.tool.children)), 0);
-}
-
-function Status({ status }: { status: ToolCall['status'] }) {
-  if (status === 'running') return <Sign is="working" title="Running" />;
-  if (status === 'stopped') return <Sign is="new" title="Stopped before it finished" />;
-  return status === 'ok' ? <Sign is="done" title="Done" /> : <Sign is="crashed" title="Failed" />;
+// A local model gets no new work once its context is nearly full.
+function MemoryFull({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  const pct = model.ctxPct(c);
+  if (model.account(c.accountId).provider !== 'local' || pct === null || pct < LOCAL_CONTEXT_WARN_PCT) return null;
+  return (
+    <MessageBar
+      tone="needs"
+      actions={
+        <RequestButton requestKey={`${c.id}:fresh`} small disabled={isWorking(c) || c.state === 'asked_you' || c.openElsewhere} onPress={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}>
+          Start fresh with a summary
+        </RequestButton>
+      }
+    >
+      {pct >= LOCAL_CONTEXT_BLOCK_PCT
+        ? `Its memory is ${pct}% full: other chats will not send new work here. You can keep writing, or start fresh with a summary.`
+        : `Its memory is ${pct}% full: consider starting fresh with a summary soon.`}
+    </MessageBar>
+  );
 }
