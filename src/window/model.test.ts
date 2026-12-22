@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { accountText } from './accountWords';
 import { boxOf } from './allProjects';
@@ -155,6 +155,10 @@ describe('a chat card after a restart', () => {
   it('says a turn the quit cut off was cut off, not finished', () => {
     const cut = setState(add(start(), { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' }), 'finished_unread');
     expect(info(cut).doing).toBe('Cut off when the app quit: your last message may not have been handled');
+    // So it is when a command of the user ran in the chat, whose end is recorded after that.
+    const ran = add(cut, { type: 'shell_end', id: 'sh1', exitCode: null, ended: 'The app closed', text: '' });
+    expect(info(ran).doing).toBe(info(cut).doing);
+    expect(new Model(ran.app!, ran.transcripts, new Set(), NOW).needsYou(ran.app!.chats.find((c) => c.id === 'c-tcode')!)).toBe(true);
   });
 
   it('never says a cut call still runs once the chat is read (idle)', () => {
@@ -206,6 +210,14 @@ describe('the state a chat shows', () => {
     expect(shown({ ...limit, limitResetsAt: at }, none)).toMatchObject({ word: 'Limit', needs: false });
     const rule: RuleSet = { scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'most_weekly', accounts: ['acc-work'] }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
     expect(shown(limit, { ...none, rules: [rule] }).needs).toBe(false);
+    // Automatic moves are on, but the last account to move to was taken out.
+    expect(shown(limit, { ...none, rules: [{ ...rule, handover: { mode: 'most_weekly', accounts: [] } }] }).needs).toBe(true);
+    // One model is full: the time of the app's next try is no reset time.
+    const of = (sonnet: ModelLimit) => shown({ ...limit, limitModel: 'sonnet' }, { rules: [], limits: [{ accountId: coder.accountId, fiveHour: null, weekly: null, updatedAt: at, models: { sonnet } }] });
+    const [soon, later] = [30, 90].map((min) => new Date(NOW + min * 60_000).toISOString()) as [string, string];
+    expect(of({ resetsAt: null, blockedUntil: soon, blockedAt: at })).toMatchObject({ doing: 'Sonnet limit on Claude Work', needs: true });
+    expect(of({ resetsAt: later, usedPct: 20, blockedUntil: soon, blockedAt: at }).needs).toBe(true); // its week ends then, not what refused the turn
+    for (const known of [{ resetsAt: soon, blockedUntil: soon }, { resetsAt: later, usedPct: 100, blockedUntil: soon }]) expect(of(known)).toMatchObject({ doing: expect.stringMatching(/, resets /), needs: false });
   });
 });
 
@@ -306,6 +318,7 @@ describe('the window', () => {
     expect(taskRun(idle)).toBe('Done');
     expect(taskRun(idle.map((c) => ({ ...c, state: 'stopped' as const })))).toBe('Stopped');
     expect(taskRun([{ ...idle[0]!, state: 'working' }])).toBe('Stop');
+    expect(taskRun([{ ...idle[0]!, state: 'asked_you' }])).toBe('Stop'); // it asks in its turn, which a quit would cut
     const outsideWorking = { ...idle[0]!, openElsewhere: true, state: 'working' as const, step: { text: 'Running vitest', since: at } };
     expect([isWorking(outsideWorking), isRunning(outsideWorking), taskRun([outsideWorking])]).toEqual([true, false, 'Done']);
     expect(new Model({ ...s.app!, chats: [outsideWorking] }, {}, new Set(), NOW).infoOf(outsideWorking).doing).toBe('Running vitest');

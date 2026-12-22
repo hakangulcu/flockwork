@@ -1,11 +1,12 @@
 // The parts of the chats' transcripts that the window holds. A chat opens with its newest lines; the rest comes when somebody
 // goes there. Between two parts lines can be missing: rows.ts puts a place there that loads them. Pure but for the context.
 import { createContext } from 'react';
-import type { Id, PartOf, TranscriptEvent, TranscriptPart } from '../../shared/protocol';
+import type { Id, PartOf, TranscriptEvent, TranscriptItem, TranscriptPart } from '../../shared/protocol';
 
 export const PANEL_LINES = 300; // a chat that opens
 export const CARD_LINES = 40; // what a card on the map says of a chat
-const LET_GO = 1_000; // lines of a chat that nobody looks at; it keeps its newest ones
+const MORE = 100; // lines before those in which a row is looked for that begins there
+const BEGINS = new Set<TranscriptItem['type']>(['user_text', 'assistant_text', 'turn_end', 'error', 'note']);
 
 // Of the lines before the ones held: those that still count (TranscriptPart.lead), and how many messages came before `before`.
 export interface Past {
@@ -82,8 +83,37 @@ export function readAgain(was: TranscriptPart | null, part: TranscriptPart): Tra
 // How many messages the chat got.
 export const askedOf = (events: readonly TranscriptEvent[], past: Past = NO_PAST): number => past.asked + events.filter((e) => e.item.type === 'user_text' && e.seq >= past.before).length;
 
-// The chats that hold more than a card needs while nobody looks at their lines.
-export const tooLong = (transcripts: Record<Id, TranscriptEvent[]>, reading: Id | null): Id[] => Object.keys(transcripts).filter((id) => id !== reading && transcripts[id]!.length > LET_GO);
+// A chat that nobody looks at: what its card needs, as the engine's newest part would have it (counts in history.ts). These
+// are its newest lines, and of those before them the ones that still count. waits: its own requests, which outlive a turn.
+// The same again when nothing goes.
+export function shortened(held: Lines, waits: readonly string[] = []): Lines {
+  const { events } = held;
+  const run = present(events).length;
+  let from = events.length - Math.min(run, CARD_LINES);
+  const down = events.length - Math.min(run, CARD_LINES + MORE);
+  while (from > down && !BEGINS.has(events[from]!.item.type)) from--;
+  if (!from) return held;
+  const [gone, kept] = [events.slice(0, from), events.slice(from)];
+  const was = held.past ?? NO_PAST;
+  const old = merge(was.lead, gone);
+  const lead = new Set(agentsOf(kept, old));
+  const lastOf = (type: TranscriptItem['type']) => old.findLast((e) => e.item.type === type);
+  const add = (e: TranscriptEvent | undefined) => e && lead.add(e);
+  const has = (type: TranscriptItem['type']) => kept.some((e) => e.item.type === type);
+  if (!has('user_text')) add(lastOf('user_text'));
+  if (!has('assistant_text')) add(lastOf('assistant_text'));
+  const inTurn = !has('turn_end');
+  const ended = lastOf('turn_end');
+  if (inTurn) add(ended);
+  for (const e of old) {
+    const { item } = e;
+    const asks = item.type === 'permission_request' || item.type === 'permission_closed' || item.type === 'question' || item.type === 'question_answered';
+    // Where the turn began, and what it asked; an own request of the app stays longer.
+    if (inTurn && (e.seq === (ended?.seq ?? 0) + 1 || (asks && e.seq > (ended?.seq ?? 0)))) lead.add(e);
+    else if (item.type === 'permission_request' && waits.includes(item.requestId)) lead.add(e);
+  }
+  return { events: kept, past: { lead: [...lead].sort((a, b) => a.seq - b.seq), before: Math.max(was.before, kept[0]!.seq), asked: askedOf(gone, held.past) } };
+}
 
 // How a view asks for lines, and says that it shows some: those of its chat stay then. only: asked when the part is there, and
 // true when it takes the place of all that is held.
