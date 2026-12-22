@@ -167,7 +167,7 @@ export interface Slots {
 
 export function placeCards(was: Slots, ids: readonly Id[], room: number, all: boolean, held: boolean): Slots {
   if (!held || !was.slots.length || was.all !== all) {
-    const folded = !all && ids.length > room;
+    const folded = !all && ids.length > Math.max(2, room);
     const shown = folded ? Math.max(1, room - 1) : ids.length; // in one column the list stands below the first
     return { slots: ids.slice(0, shown), rest: ids.slice(shown), folded, all };
   }

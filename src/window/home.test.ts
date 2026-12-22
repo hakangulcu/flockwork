@@ -87,6 +87,7 @@ describe('the places of the cards', () => {
 
   it('stand one under the other when only one column fits, and still show the first', () => {
     expect(placeCards(start, ['a', 'b', 'c'], 1, false, false)).toMatchObject({ slots: ['a'], rest: ['b', 'c'], folded: true });
+    expect(placeCards(start, ['a', 'b'], 1, false, false)).toMatchObject({ slots: ['a', 'b'], rest: [], folded: false }); // a list of one saves no room
   });
 
   it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
