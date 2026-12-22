@@ -35,9 +35,9 @@ export interface RequestFacts {
 }
 
 // The weightiest first.
-const ORDER = ['admin', 'main-delete', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'push', 'settings', 'outside-write', 'main-run', 'network'] as const;
+const ORDER = ['admin', 'sends', 'whole', 'main-delete', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'push', 'settings', 'inner', 'outside-write', 'main-run', 'network'] as const;
 type Kind = (typeof ORDER)[number];
-const IS_PATH: readonly Kind[] = ['main-delete', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'outside-write'];
+const IS_PATH: readonly Kind[] = ['main-delete', 'inner', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'outside-write'];
 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent === '/' ? '/' : `${parent}/`);
 const isText = (x: unknown): x is string => typeof x === 'string' && !!x;
@@ -84,6 +84,8 @@ class Facts {
   private readdressed = false; // the line changes where git's remotes lead
   private elsewhere = false; // a name that is set tells git to work somewhere else
   private switched = false; // it changes the branch, and so which remote git takes by itself
+  private readonly sentTo = new Set<string>(); // hosts
+  private stdin: string[] | null = null; // the files whose content the command reads as its input; null: not certain
   private commits = false; // git may have taken files up, or changed them, before what comes next
   private before = 0; // commands read so far: they may have changed what the disk says now
 
@@ -106,6 +108,9 @@ class Facts {
     const texts: Record<Kind, (what: string) => string> = {
       admin: () => 'Runs as administrator',
       'main-delete': (x) => `Deletes in ${place}: ${x}`,
+      sends: (x) => `Sends the content of ${x}`,
+      whole: (x) => `${x} ${own} itself`,
+      inner: (x) => `Changes files of ${x}`,
       history: (x) => `Deletes a git repository with its history: ${x}`,
       unknown: (x) => `Deletes files that git does not know${x && `: ${x}`}`,
       discard: (x) => `Discards changes that are not committed${x ? `: ${x}` : ', if there are any'}`,
@@ -121,6 +126,8 @@ class Facts {
       const to = this.readdressed ? `${name || 'a remote'}, whose address this line changes` : name && where ? `${name} (${where})` : name || where || 'a remote';
       this.add('push', `${to}${force ? ', by force' : ''}${deletes ? ', and deletes there' : ''}`);
     }
+    const net = this.found.get('network');
+    if (net?.size && [...net].every((host) => this.sentTo.has(host))) this.found.delete('network'); // said already
     const all = ORDER.flatMap((kind) => {
       const what = this.found.get(kind);
       return what ? [texts[kind](listed([...what], IS_PATH.includes(kind)))] : [];
@@ -135,13 +142,17 @@ class Facts {
       this.folders.push(cwd, null);
       return this.untold();
     }
+    let shown: string[] | null = null; // the files that the command before writes out as they are
     for (const c of read.commands) {
       const name = c.words[0]?.text;
+      this.stdin = c.input ? this.paths(c.input, c.cwd) : c.piped ? shown : null;
+      const files = c.words.slice(1);
+      shown = name === 'cat' && !c.writes.length && files.length && files.every((w) => w.text !== null && !isOption(w)) ? files.flatMap((w) => this.paths(w, c.cwd)) : null;
       if (c.words.length ? c.sets.length : c.sets.some((n) => !own(n, command))) this.untold();
       c.sets.forEach((n) => this.setsName(n));
       const nested = c.words.length ? this.command(c.words, c.cwd) : false;
       for (const to of c.writes) for (const p of this.paths(to, c.cwd)) to.adds ? this.write(p) : this.replaces(p);
-      if (!nested && (c.writes.length || (c.words.length && !name) || (name && !(name === 'cd' || SETS_NAMES.has(name))))) this.folders.push(c.cwd);
+      if (!nested && (c.writes.length || (c.words[0]?.raw && !name) || (name && !(name === 'cd' || SETS_NAMES.has(name))))) this.folders.push(c.cwd);
       this.before++;
     }
   }
@@ -167,6 +178,13 @@ class Facts {
     else if (!isLocalUrl(url)) this.untold();
   }
 
+  private sends(files: string[], hosts: string[]): void {
+    for (const host of files.length ? hosts : []) {
+      this.sentTo.add(host);
+      for (const p of files) this.add('sends', `${this.nameOf(this.ground.disk.real(p) ?? p)} to ${host}`);
+    }
+  }
+
   private touches(given: string, how: 'write' | 'delete'): void {
     if (/^\/dev\/(?:null|zero|tty|std(?:in|out|err)|fd\/\d+)$/.test(given)) return;
     const { own, home, disk } = this.ground;
@@ -179,8 +197,12 @@ class Facts {
       this.add('settings', `${settings}: ${name}`);
       if (settings.startsWith('git')) this.readdressed = true;
     }
-    // git's own folder and the CLI's: more than settings lies there.
-    if (!settings && (/\/\.(?:git|gemini|claude(?!\/worktrees\/))\/./i.test(`/${name}`) || (how === 'write' && /\/\.git$/i.test(`/${name}`)))) this.untold();
+    // git's own folder and the CLI's: more than settings lies there. All of .git that goes is said in deletes().
+    const inner = settings || inside(p, path.join(home, '.claude')) ? null : /\/\.(git|claude|gemini)(?:\/(.)|$)/i.exec(`/${name}`);
+    if (inner && !(how === 'delete' && /^git$/i.test(inner[1]!) && !inner[2]) && !/\/\.claude\/worktrees\//i.test(`/${name}`)) {
+      this.add('inner', `${{ git: 'git', claude: 'Claude Code', gemini: 'Antigravity' }[inner[1]!.toLowerCase()]}: ${name}`);
+    }
+    if (mine === p) this.add('whole', how === 'delete' ? 'Deletes' : 'Changes');
     if (mine) return;
     if (this.inMain(p)) this.add(`main-${how}`, path.relative(this.ground.main!.path, p) || 'all of it');
     else if (!settings) this.add(`outside-${how}`, name);
@@ -298,9 +320,10 @@ class Facts {
     }
     const looks = STAYS.has(name) || SETS_NAMES.has(name);
     if (cwd && cwd !== this.ground.cwd && !looks && main && this.inMain(disk.real(cwd))) this.add('main-run');
+    // Also a command that only reads: what the user cannot see, they are told.
+    if (args.some((w) => w.text === null)) this.untold();
+    for (const w of args) if (w.glob && w.text !== null) this.paths(w, cwd);
     if (looks || LOOKS.has(name)) return false;
-    // What is not in quotes may be an option, or several.
-    if (args.some((w) => w.text === null && !w.raw.startsWith('"'))) this.untold();
     const plain = afterOptions(args);
     const { has, short } = options(args);
     const write = (list: (Word | undefined)[]) => list.flatMap((w) => this.paths(w, cwd)).forEach((p) => this.write(p));
@@ -382,22 +405,47 @@ class Facts {
         const file = name === 'curl' ? /^(?:-[a-zA-Z]*o|--output)$/ : /^(?:-[a-zA-Z]*O|--output-document)$/;
         // Without a name for it, the file that comes gets one that the other side can choose.
         if (name === 'curl' ? short('[OJ]') || has('--remote-name') : !args.some((w) => file.test(w.text ?? '') || /^-[a-zA-Z]*O-$/.test(w.text ?? ''))) this.untold();
+        const sent: string[] = [];
+        const hosts: string[] = [];
+        const reads = args.map((w, n) => sentFile(args[n - 1]?.text ?? '', w));
         args.forEach((w, n) => {
           const before = args[n - 1]?.text ?? '';
+          const it = reads[n];
+          const free = !n || !before.startsWith('-') || BEFORE_URL.test(before) || !!reads[n - 1]; // no value of an option
+          if (it) {
+            const files = it.text === '-' ? this.stdin : this.paths(it, cwd);
+            const there = files?.filter((p) => disk.kind(p) !== null);
+            if (!there?.length || w.text === null || /^-[^-]/.test(w.text)) this.untold();
+            sent.push(...(there ?? []));
+            return;
+          }
+          if (reads[n + 1] && /^(?:-[sSLfkivgdTF]+|--[a-z-]+)$/.test(w.text ?? '')) return;
+          const bare = name === 'curl' && free ? BARE_HOST.exec(w.text ?? '')?.[1] : null;
+          if (bare && !isHere(bare)) {
+            hosts.push(bare);
+            return this.add('network', bare);
+          }
           if (n && file.test(before) && w.text !== '-') return this.paths(w, cwd).forEach((p) => this.replaces(p));
-          if (/^(?:https?|ftp):\/\//i.test(w.known) && (!before.startsWith('-') || BEFORE_URL.test(before))) {
+          if (/^(?:https?|ftp):\/\//i.test(w.known) && free) {
             if (w.text === null) this.untold(); // it can carry anything
-            return this.visits(w.text ?? hostKnown(w.known));
+            const url = w.text ?? hostKnown(w.known);
+            hosts.push(...[hostOf(url)].flatMap((h) => h ?? []));
+            return this.visits(url);
           }
           // What it sends, or anything else that is not read here.
           if (!BEFORE_URL.test(w.text ?? '') && !file.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(before)) this.untold();
         });
+        if (sent.length && !hosts.length) this.untold();
+        this.sends(sent, hosts);
         return false;
       }
       case 'ssh': {
         const n = args.findIndex((w, k) => !isOption(w) && !/^-[a-zA-Z0-9]*[BbcDEeFIiJLlmopRSWw]$/.test(args[k - 1]?.text ?? ''));
         const host = args[n]?.text?.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/[:/].*$/, '');
-        if (host && !isHere(host) && !short('[GVQO]')) this.add('network', host);
+        if (host && !isHere(host) && !short('[GVQO]')) {
+          this.add('network', host);
+          this.sends(this.stdin ?? [], [host]);
+        }
         break; // what it does there
       }
       case 'scp':
@@ -406,6 +454,12 @@ class Facts {
         for (const w of plain) {
           const host = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)/.exec(w.known)?.[1];
           if (host && !isHere(host)) this.add('network', host);
+        }
+        if (name !== 'sftp') {
+          const to = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)/.exec(plain.at(-1)?.text ?? '')?.[1];
+          const value = name === 'scp' ? /^-[a-zA-Z0-9]*[iPoFlcSJDX]$/ : /^-[a-zA-Z]*[efTBM]$|^--[a-z-]+$/;
+          const from = plain.slice(0, -1).filter((w) => !value.test(args[args.indexOf(w) - 1]?.text ?? '') && !/^[^/]*:/.test(w.known));
+          if (to && !isHere(to)) this.sends(from.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) !== null), [to]);
         }
         break;
       case 'gh':
@@ -644,6 +698,19 @@ const isOption = (w: Word): boolean => (w.text ?? (w.known || w.raw)).startsWith
 const own = (name: string, line: string): boolean =>
   !/^(?:PATH|path|fpath|HOME|SHELL|ENV|TMPDIR|PS4|ZDOTDIR|\w*(?:PAGER|EDITOR|VISUAL)|(?:GIT|LD|DYLD|SSH|XDG|BASH|ZSH|LC|LESS|GREP|RSYNC|CURL)_\w*)$/.test(name) && new RegExp(`\\$\\{?${name}\\b`).test(line);
 
+// The file whose content curl or wget sends, as this word after that option names it.
+function sentFile(option: string, w: Word): Word | null {
+  const at = /^(?:-[a-zA-Z]*d|--data(?:-ascii|-binary|-urlencode)?|--json)$/.test(option)
+    ? /^[\w.-]*@(.+)$/s.exec(w.known)
+    : /^(?:-[a-zA-Z]*F|--form)$/.test(option)
+      ? /^[^=]+=[@<]([^;,]+)/.exec(w.known)
+      : /^(?:-[a-zA-Z]*T|--upload-file|--(?:post|body)-file)$/.test(option)
+        ? /^(.+)$/s.exec(w.known)
+        : /^(?:-[a-zA-Z]*d@|--(?:post|body)-file=)(.+)$/s.exec(w.known);
+  return at && w.text !== null && !w.glob ? { ...w, text: at[1]!, known: at[1]!, raw: at[1]! } : null;
+}
+const BARE_HOST = /^((?:[\w-]+\.)+[a-z]{2,}|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#]|$)/i;
+
 const options = (args: Word[]) => ({
   has: (...list: string[]) => args.some((w) => list.includes(w.text ?? '')),
   short: (letter: string) => args.some((w) => new RegExp(`^-[A-Za-z]*${letter}`).test(w.text ?? '')),
@@ -686,7 +753,7 @@ function settingsIn(p: string, home: string): string | null {
   }
   if (/^(?:\/private)?\/etc\/(?:zshrc|zshenv|zprofile|bashrc|profile|shells|paths(?:\.d\/.+)?)$/i.test(p)) return 'the shell for every user of this Mac';
   if (/\/\.git\/(?:config|hooks\/[^/]+|info\/[^/]+)$/i.test(p)) return 'git in that repository';
-  if (/\/\.claude[^/]*\/settings(?:\.local)?\.json$/i.test(p)) return 'Claude Code';
+  if (/\/\.mcp\.json$/i.test(p) || /\/\.claude[^/]*\/settings(?:\.local)?\.json$/i.test(p)) return 'Claude Code';
   return null;
 }
 
