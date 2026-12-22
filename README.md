@@ -37,7 +37,7 @@ The agents that a chat starts show live, with what each one does and what came o
 
 ## Start
 
-You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code (`claude`), installed and signed in. The app is tested with `claude` 2.1.352 to 2.1.354. Gemini is optional and needs `agy`, tested with 1.6.0 to 1.6.2.
+You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional, for Gemini.
 
 In a clone of this repository:
 
