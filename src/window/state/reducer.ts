@@ -1,12 +1,14 @@
 // Applies engine events to the window's copy of the engine state. Pure: no I/O, no time.
-import type { AppState, Chat, EngineEvent, Id, Message, RuleScope, TranscriptEvent } from '../../shared/protocol';
+import type { AppState, Chat, EngineEvent, Id, Message, RuleScope, TranscriptEvent, TranscriptPart } from '../../shared/protocol';
+import { merge, takePart, type Past } from './transcript';
 
 // The window keeps at most this many messages (the engine's snapshot size); older ones count as hidden.
 export const MESSAGE_CAP = 500;
 
 export interface ClientState {
   app: AppState | null; // null until the first snapshot
-  transcripts: Record<Id, TranscriptEvent[]>; // per chat, sorted by seq, no duplicates
+  transcripts: Record<Id, TranscriptEvent[]>; // per chat, sorted by seq, no duplicates; lines can be missing between them
+  past: Record<Id, Past>; // what counts of the lines that are not held
   liveMessageId: Id | null; // the newest message that arrived after the snapshot
   // Permission requests the user answered, per chat, with the chat's last transcript seq at that moment:
   // an answer counts only in the turn it was given (a new process may reuse the id).
@@ -19,11 +21,11 @@ export interface ClientState {
 export type ClientAction =
   | EngineEvent
   | { type: 'older_messages'; messages: Message[] } // reply to get_messages
-  | { type: 'transcript_batch'; events: TranscriptEvent[] } // reply to get_transcript
+  | { type: 'transcript_part'; chatId: Id; part: TranscriptPart; newest?: boolean; only?: boolean } // reply to get_transcript_part
   | { type: 'permission_answered'; chatId: Id; requestId: string } // the engine took the answer
   | { type: 'start_settled'; chatId: Id }; // a chat held as starting is shown as the engine has it
 
-export const initialState: ClientState = { app: null, transcripts: {}, liveMessageId: null, answered: {}, held: {} };
+export const initialState: ClientState = { app: null, transcripts: {}, past: {}, liveMessageId: null, answered: {}, held: {} };
 
 function upsert<T>(list: T[], item: T, same: (a: T, b: T) => boolean): T[] {
   const i = list.findIndex((x) => same(x, item));
@@ -39,24 +41,11 @@ export const sameScope = (a: RuleScope, b: RuleScope): boolean =>
     (a.level === 'project' && b.level === 'project' && a.projectId === b.projectId) ||
     (a.level === 'task' && b.level === 'task' && a.taskId === b.taskId));
 
-function addTranscript(map: Record<Id, TranscriptEvent[]>, events: TranscriptEvent[]): Record<Id, TranscriptEvent[]> {
-  if (!events.length) return map;
-  const next = { ...map };
-  for (const e of events) {
-    const list = next[e.chatId] ?? [];
-    if (list.some((x) => x.seq === e.seq)) continue;
-    const last = list[list.length - 1];
-    next[e.chatId] = last && last.seq > e.seq ? [...list, e].sort((a, b) => a.seq - b.seq) : [...list, e];
-  }
-  return next;
-}
-
 export function reduce(state: ClientState, action: ClientAction): ClientState {
   if (action.type === 'snapshot') {
     const ids = new Set(action.state.chats.map((c) => c.id));
-    const transcripts: Record<Id, TranscriptEvent[]> = {};
-    for (const [id, list] of Object.entries(state.transcripts)) if (ids.has(id)) transcripts[id] = list;
-    return { app: action.state, transcripts, liveMessageId: null, answered: state.answered, held: {} };
+    const kept = <T,>(of: Record<Id, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => ids.has(id)));
+    return { app: action.state, transcripts: kept(state.transcripts), past: kept(state.past), liveMessageId: null, answered: state.answered, held: {} };
   }
   const app = state.app;
   if (!app) return state; // nothing to apply to before the first snapshot
@@ -94,8 +83,20 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, loopBrake: action.on } };
     case 'show_open_chats':
       return { ...state, app: { ...app, showOpenChats: action.on } };
+    case 'open_with':
+      return { ...state, app: { ...app, openWith: action.openWith } };
+    case 'same_work':
+      return { ...state, app: { ...app, sameWork: action.list } };
     case 'setup':
       return { ...state, app: { ...app, setup: action.setup } };
+    case 'use': {
+      const into = <T>(list: readonly T[] | undefined, news: readonly T[], id: (x: T) => Id): T[] => news.reduce((all, x) => upsert(all, x, (a, b) => id(a) === id(b)), [...(list ?? [])]);
+      const { chats, tasks, accounts } = action.use;
+      const use = { chats: into(app.use?.chats, chats, (x) => x.chatId), tasks: into(app.use?.tasks, tasks, (x) => x.taskId), accounts: into(app.use?.accounts, accounts, (x) => x.accountId) };
+      return { ...state, app: { ...app, use, progress: into(app.progress, action.progress, (x) => x.taskId) } };
+    }
+    case 'policy':
+      return { ...state, app: { ...app, policy: action.policy } };
     case 'limits':
       return { ...state, app: { ...app, limits: upsert(app.limits, action.limits, (a, b) => a.accountId === b.accountId) } };
     case 'project':
@@ -120,6 +121,15 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
         else delete held[chat.id];
       }
       return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id), removedChats: others(app.removedChats) }, held };
+    }
+    case 'agents': {
+      const more = (c: Chat): Chat => {
+        const next = new Map(action.agents.map((a) => [a.id, a]));
+        const had = (c.agents ?? []).map((a) => next.get(a.id) ?? a);
+        for (const a of c.agents ?? []) next.delete(a.id);
+        return { ...c, agents: [...had, ...next.values()] };
+      };
+      return { ...state, app: { ...app, chats: app.chats.map((c) => (c.id === action.chatId ? more(c) : c)) } };
     }
     case 'start_settled': {
       if (!state.held[action.chatId]) return state;
@@ -161,9 +171,12 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       };
     }
     case 'transcript':
-      return { ...state, transcripts: addTranscript(state.transcripts, [action.event]) };
-    case 'transcript_batch':
-      return { ...state, transcripts: addTranscript(state.transcripts, action.events) };
+      return { ...state, transcripts: { ...state.transcripts, [action.event.chatId]: merge(state.transcripts[action.event.chatId] ?? [], [action.event]) } };
+    case 'transcript_part': {
+      const { chatId: id } = action;
+      const { events, past } = takePart({ events: state.transcripts[id] ?? [], past: state.past[id] }, action.part, action.newest, action.only);
+      return { ...state, transcripts: { ...state.transcripts, [id]: events }, past: past ? { ...state.past, [id]: past } : state.past };
+    }
     case 'permission_answered': {
       const list = state.answered[action.chatId] ?? [];
       const seq = state.transcripts[action.chatId]?.at(-1)?.seq ?? 0;

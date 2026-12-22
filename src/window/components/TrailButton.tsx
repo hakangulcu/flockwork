@@ -13,10 +13,10 @@ export function TrailButton({ of, row, icon, large }: { of: TrailOf; row?: strin
   const rest = {
     type: 'button',
     className: 'trail-go',
-    title: 'What happened between this order and its result: every chat and agent that worked on it',
+    title: 'seq' in of || row ? 'What happened between this order and its result: every chat and agent that worked on it' : 'In short what was checked, changed and decided, and below it every chat and agent that worked on it',
     onClick: (e: React.MouseEvent) => {
       e.stopPropagation();
-      open(seq && 'chatId' in of ? { ...of, seq } : of);
+      open(seq && 'chatId' in of && !('taskId' in of) ? { ...of, seq } : of);
     },
     onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
   } as const;

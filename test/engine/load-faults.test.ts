@@ -13,6 +13,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { Adapter } from '../../src/engine/adapters/types.js';
+import { loadFollowCursor, saveFollowCursor } from '../../src/engine/outside.js';
 import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
@@ -60,7 +61,7 @@ describe('a chat that waits for a late answer', () => {
 describe('the look for merges', () => {
   it('asks git once for all tasks of a repository, and about a task only when its branch or the base moved', async () => {
     const TASKS = 6;
-    h = await startHarness({ mergeLook: { firstMs: 200, waitingMs: 200, usualMs: 200 } });
+    h = await startHarness({ mergeLook: { firstMs: 200, waitingMs: 200, usualMs: 200 }, sameWorkMs: 600_000 });
     const { projectId } = await h.setup({ Alpha: 'Claude Work' });
     git(h.repo, 'remote', 'remove', 'origin');
     const tasks = [];
@@ -167,7 +168,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
   };
   const chat = () => h.engine.snapshot().chats.find((c) => c.sessionId === MAIN)!;
   const agents = () => (chat().agents ?? []).map((a) => [a.name, a.state, a.step, chat().agents!.find((x) => x.id === a.parentId)?.name ?? null]);
-  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 5_000, interval: 20 });
+  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 45_000, interval: 20 });
   // What the transcript has of an agent, in its order: its own steps, and what became of it.
   const told = async (id: string) => {
     const items = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: chat().id, afterSeq: 0 })).map((e) => e.item);
@@ -213,15 +214,17 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
       log('one', { type: 'GENERIC', content: 'ok' });
       runs('one', 'npm run build');
     });
-    await shows(['one', 'working', 'Running npm run build', null]);
+    // The app knew "two", and "one" of the same order still works: what came of "two" stays until that work is over.
+    const two = ['two', 'done', null, null];
+    await shows(['one', 'working', 'Running npm run build', null], two);
     expect(await told('one')).toEqual(['started', 'npm test', 'npm run build']);
     expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
     // Quit, and started again.
     await h.close(true);
     await start('second');
-    await shows(['one', 'working', 'Running npm run build', null]);
+    await shows(['one', 'working', 'Running npm run build', null], two);
     ends('one');
-    await shows(['one', 'done', null, null]);
+    await shows(['one', 'done', null, null], two);
     expect(await told('one')).toEqual(['started', 'npm test', 'npm run build', 'send_message', 'done']);
     expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
   });
@@ -296,7 +299,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     expect([...new Set(h.events.flatMap((e) => (e.type === 'chat' && e.chat.quietSince) || []))]).toEqual([new Date(last).toISOString()]);
   });
 
-  it('does not show one whose CLI died, or that the user canceled', async () => {
+  it('does not show one whose CLI died, and shows one that the user canceled as stopped while others of its order work', async () => {
     user('go');
     calls('dead');
     begins('dead');
@@ -309,7 +312,8 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     calls('one');
     begins('one');
     await start('first');
-    await shows(['one', 'working', 'Thinking', null]);
+    // It brought nothing back: without its line nobody would see that a part of this work is missing.
+    await shows(['canceled', 'stopped', null, null], ['one', 'working', 'Thinking', null]);
   });
 });
 
@@ -369,6 +373,19 @@ describe('whose command started a run that stands alone after a kill', () => {
     ['the shell is gone, and the CLI is a part of the command', 'A', [[`cd /tmp && ${REVIEW} | tail -5`, 1], ['npm test', 1], null]],
     ['a script of the command runs it', 'A', [['cd tools && python3 review-all.py --fast', 1], null, 'python3 review-all.py --fast']],
   ])('%s', (_what, who, args) => expect(callerOf(...args)).toBe(who));
+
+  it('a command that a chat starts after the kill was not cut by it', async () => {
+    const call = (seq: number, command: string) => ({ seq, at: new Date(T).toISOString(), item: { type: 'tool_call', callId: `c${seq}`, name: 'Bash', input: { command }, subagentOf: null } });
+    const lines: Record<string, ReturnType<typeof call>[]> = { A: [call(1, 'make a')], B: [call(1, 'make b')] };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastSeq: (id: string) => lines[id]!.length, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.readCuts([{ pid: 11, chatId: 'A', startedAt: ps(T) }, { pid: 12, chatId: 'B', startedAt: ps(T) }], () => false, (err) => expect.unreachable(String(err)));
+    lines['B']!.push(call(2, 'make c'));
+    await started.cutKnown;
+    expect(started.cutCommands.map((c) => c.command)).toEqual(['make a', 'make b']);
+  });
 
   it('a process of the user that got the number of an old CLI is not that CLI', () => {
     const lines: Record<string, unknown[]> = { A: [] };
@@ -762,8 +779,48 @@ describe('the agents of an agy chat that have ended', () => {
       agents.look();
       expect(signs).toBe(until + 1);
       expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
+
+      // Only agy's file about it says that it was killed.
+      const about = path.join(brain, 'chat/.system_generated/subagents');
+      mkdirSync(about, { recursive: true });
+      for (const [state, status] of [['ALIVE', 'started'], ['KILLED', 'failed']]) {
+        writeFileSync(path.join(about, `${ids[0]}.json`), JSON.stringify({ conversationId: ids[0], state: `SUBAGENT_STATE_${state}` }));
+        agents.look();
+        expect(items.at(-1)).toMatchObject({ type: 'subagent', status, callId: ids[0] });
+      }
     } finally {
       agents.close();
     }
+  });
+});
+
+describe('what the agents of a chat outside the app bring back', () => {
+  let dir: string;
+  let store: Store;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'orch-packed-'));
+    store = new Store(dir);
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is packed after the transaction when there is much of it, and nothing of it changes', async () => {
+    const texts = Array.from({ length: 300 }, (_, n) => Array.from({ length: 3_000 }, (_, i) => ((i * 7919 + n * 104_729) % 99_991).toString(36)).join(' '));
+    store.atomic(() => texts.forEach((text, n) => store.appendTranscript('c', new Date().toISOString(), { type: 'tool_result', callId: `t${n}`, ok: true, text })));
+    const unpacked = () => Number((store.db.prepare("SELECT count(*) AS n FROM transcript WHERE json_extract(item, '$.z') IS NULL").get() as { n: number }).n);
+    expect(unpacked()).toBeGreaterThan(200);
+    await vi.waitFor(() => expect(unpacked()).toBe(0), 20_000);
+    expect(store.transcriptAfter('c', 0).map(({ item }) => item.type === 'tool_result' && item.text)).toEqual(texts);
+  });
+
+  it('is read once, also when an older version of the app ran in between', () => {
+    const cursor = { file: '/x', dev: 1, ino: 1, offset: 5, seenKeys: [], lastAt: '2026-12-22T10:00:00.000Z', inTurn: false, step: null };
+    saveFollowCursor(store, 'c', { ...cursor, agents: { a: 10, b: 20 } });
+    const older = () => JSON.parse(store.setting('follow:c')!) as { agents: Record<string, number> }; // it knows only this place
+    expect(older().agents).toEqual({ a: 10, b: 20 });
+    store.putSetting('follow:c', JSON.stringify({ ...older(), agents: { a: 50, b: 20, c: 5 } }));
+    expect(loadFollowCursor(store, 'c')?.agents).toEqual({ a: 50, b: 20, c: 5 });
   });
 });

@@ -1,7 +1,7 @@
 // What an area says when the map is seen from far: its name, how far it is, whose accounts work in it, and its chats with what
 // they do. The text keeps its size on the screen, so the room for it changes with the zoom: what has none is left out whole
 // and counted, never cut. Pure. Lines are 22 px, as in map.css.
-import type { Id } from '../../shared/protocol';
+import { usedAccount, type Id } from '../../shared/protocol';
 import type { IconName } from '../components/icons';
 import { accColor, shortName } from '../components/icons';
 import { Model, isWorking, type Shape } from '../model';
@@ -27,9 +27,10 @@ export function sightOf(model: Model, a: AreaData, ready: string | undefined): S
     is: a.kind === 'offer' ? 'new' : s.is,
     text: a.kind === 'offer' ? 'Suggested' : s.wants.length > 1 ? `${s.wants.length} need you` : s.word || (a.task?.merged ? 'Merged' : (ready ?? howFar(model, a, s))),
     need: s.wants.length ? (s.is === 'waiting' ? 'needs' : 'stuck') : null,
-    accounts: model.accounts.flatMap((x) => {
-      const n = chats.filter((c) => c.accountId === x.id).length;
-      return n ? [{ id: x.id, icon: x.look.icon, color: accColor(x), text: `${shortName(x, model.accounts)} ${n}` }] : [];
+    accounts: [...model.accounts.map((x) => x.id), null].flatMap((id) => {
+      const its = chats.filter((c) => usedAccount(c) === id);
+      const x = its[0] && model.accountOf(its[0]);
+      return x ? [{ id: x.id, icon: x.look.icon, color: accColor(x), text: `${shortName(x, model.accounts)} ${its.length}` }] : [];
     }),
     chats: chats.map((c) => {
       const { text, time } = wordsOf(model, c, false);

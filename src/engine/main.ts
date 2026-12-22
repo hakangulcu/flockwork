@@ -14,7 +14,9 @@ import type { Adapters } from './adapters/types.js';
 import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
 import { openDoor, type Door } from './door.js';
 import { Engine } from './engine.js';
+import { findGit } from './git-command.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
+import { macPrograms } from './open-in.js';
 import { parseOrigins, startServer } from './server.js';
 import { Store } from './store.js';
 
@@ -29,6 +31,7 @@ process.stderr.on('error', () => {});
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
+  void findGit();
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);
@@ -41,6 +44,7 @@ async function main(): Promise<void> {
   }
   process.on('exit', () => lock.release());
   const store = new Store(dataDir);
+  if (store.updated) log(store.updated);
   const home = os.homedir();
   const initialHidden = new Set([
     ...parseHiddenAccounts(store.setting('hiddenAccounts')),
@@ -66,6 +70,8 @@ async function main(): Promise<void> {
     removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
     rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
+    programs: process.platform === 'darwin' ? macPrograms(home) : undefined,
+    grokFile: path.join(dataDir, 'grok.json'),
   });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({

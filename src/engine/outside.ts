@@ -11,17 +11,19 @@ import fs, { type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
-import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
-import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
+import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
-import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
+import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus, type Used } from './adapters/types.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
+const AGENTS_KEY_PREFIX = 'follow-agents:';
 const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
@@ -29,7 +31,6 @@ const NO_FILE_MS = 30_000; // a session without a file is looked for again after
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
 const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
 const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
-const TOLD_LINES = 2_000; // the app's own lines of agents that the CLI's files still have are among so many last ones
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
 export const RUNS_BEHIND = 'A background command runs';
@@ -51,6 +52,7 @@ export type ReadLinesResult =
       size: number;
       mtimeMs: number;
       truncated: boolean;
+      starts?: number[]; // where each line begins, when others in between are left out
     };
 
 // The whole lines of a file up to here, as far back as a transcript is read.
@@ -72,6 +74,9 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   try {
     const parsed = JSON.parse(raw) as Partial<FollowCursor>;
     if (!parsed || typeof parsed.file !== 'string' || typeof parsed.offset !== 'number') return null;
+    // An older version of the app writes them only into the rest: the larger one of each file is where the app is.
+    const apart = JSON.parse(store.setting(`${AGENTS_KEY_PREFIX}${chatId}`) ?? 'null') as FollowCursor['agents'] | null;
+    for (const [name, to] of Object.entries(apart ?? {})) parsed.agents = { ...parsed.agents, [name]: Math.max(to, parsed.agents?.[name] ?? 0) };
     return {
       file: parsed.file,
       dev: Number(parsed.dev ?? 0),
@@ -97,8 +102,28 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   }
 }
 
+// Of each cursor, as every look asks it of every chat, and a cursor names up to 500 lines it has seen.
+const floors = new WeakMap<Store, Map<Id, string | null>>();
+
+function floorOf(store: Store, chatId: Id): string | null {
+  let known = floors.get(store);
+  if (!known) floors.set(store, (known = new Map()));
+  let floor = known.get(chatId);
+  if (floor === undefined) known.set(chatId, (floor = loadFollowCursor(store, chatId)?.floor ?? null));
+  return floor;
+}
+
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
+  floors.get(store)?.set(chatId, cursor.floor ?? null);
   store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
+  saveAgentOffsets(store, chatId, cursor.agents);
+}
+
+// Apart from the rest: while agents work it changes every second, and the rest is ten times as long.
+function saveAgentOffsets(store: Store, chatId: Id, agents: FollowCursor['agents']): void {
+  const key = `${AGENTS_KEY_PREFIX}${chatId}`;
+  const text = JSON.stringify(agents ?? null);
+  if ((store.setting(key) ?? 'null') !== text) store.putSetting(key, text);
 }
 
 // Filters entries when bringing back a removed chat so already-stored lines are never appended twice.
@@ -135,8 +160,9 @@ export function filterFreshImportEntries(
 }
 
 // Reads only newly appended complete '\n'-terminated lines from `cursor.offset`,
-// or re-reads the tail when the file shrank, was replaced (different dev/ino), or has no cursor yet.
-export async function readNewLines(file: string, cursor: FollowCursor | null): Promise<ReadLinesResult> {
+// or re-reads the tail when the file shrank, was replaced (different dev/ino), or has no cursor yet. claude: the tail goes back
+// to the user's last orders.
+export async function readNewLines(file: string, cursor: FollowCursor | null, claude = false): Promise<ReadLinesResult> {
   let handle: fs.promises.FileHandle;
   try {
     handle = await fs.promises.open(file, 'r');
@@ -149,6 +175,14 @@ export async function readNewLines(file: string, cursor: FollowCursor | null): P
 
     if (sameFile && st.size === cursor.offset) {
       return { status: 'unchanged', size: st.size, mtimeMs: st.mtimeMs };
+    }
+
+    const goesOn = sameFile && st.size > cursor.offset;
+    const from = goesOn ? cursor.offset : 0;
+    if (claude && st.size - from > (goesOn ? MAX_APPEND_READ : TRANSCRIPT_MAX_BYTES)) {
+      const { end, ...past } = await readPast(handle, from, st.size);
+      if (end === from) return { status: 'partial', size: st.size, mtimeMs: st.mtimeMs };
+      return { status: goesOn ? 'appended' : 'replaced', ...past, dev: st.dev, ino: st.ino, offset: end, size: st.size, mtimeMs: st.mtimeMs };
     }
 
     if (sameFile && st.size > cursor.offset) {
@@ -222,10 +256,13 @@ export interface OutsideDeps {
   freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
+  emit(event: EngineEvent): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
-  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
+  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
+  skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
+  used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
   log(line: string): void;
 }
 
@@ -500,7 +537,7 @@ export class OutsideFollower {
   }
 
   private mayFollow(chat: Chat): boolean {
-    return !this.deps.closing() && !chat.removedAt && !this.deps.isDoneTask(chat.taskId) && this.deps.getAccount(chat.accountId)?.provider !== 'local';
+    return !this.deps.closing() && !chat.removedAt && !this.deps.isDoneTask(chat.taskId) && !['local', 'grok'].includes(this.deps.getAccount(chat.accountId)?.provider ?? ''); // Grok says nowhere what a chat outside does
   }
 
   private shouldWatch(chat: Chat): boolean {
@@ -514,7 +551,7 @@ export class OutsideFollower {
     const ownUntil = new Map<string, number>();
     for (const c of chats) {
       if (!starting && this.deps.ownCli(c.id) !== 'none') this.ownRan.set(c.id, Date.now());
-      const floor = loadFollowCursor(this.deps.store, c.id)?.floor;
+      const floor = floorOf(this.deps.store, c.id);
       const until = Math.max(floor ? Date.parse(floor) : 0, this.ownRan.get(c.id) ?? 0);
       if (until) ownUntil.set(c.sessionId!, until);
     }
@@ -751,8 +788,9 @@ export class OutsideFollower {
       return true;
     }
     const prev = entry.cursor;
-    const read = await readNewLines(file, prev?.file ? prev : null);
-    if (this.deps.closing() || chat.sessionId !== sessionId || (followed && !opts.force && this.watched.get(chat.id) !== entry)) return false;
+    const read = await readNewLines(file, prev?.file ? prev : null, provider === 'claude');
+    const late = () => this.deps.closing() || chat.sessionId !== sessionId || (followed && !opts.force && this.watched.get(chat.id) !== entry);
+    if (late()) return false;
     if (read.status === 'missing') {
       this.detachWatcher(entry);
       return false;
@@ -773,7 +811,9 @@ export class OutsideFollower {
     let contextTokens: number | null | undefined = undefined;
     let compacted = false;
     if (provider === 'claude') {
-      const p = parseClaudeLines(read.lines, { ...state, calls: prev?.claudeCalls ?? [] }, mode);
+      const from = { ...state, calls: prev?.claudeCalls ?? [] };
+      const p = read.starts ? await parseClaudePast(read.lines, from, mode) : parseClaudeLines(read.lines, from, mode);
+      if (read.starts && late()) return false;
       const { calls, ...now } = p.state;
       parsed = p;
       next = { ...place, ...now, claudeCalls: calls };
@@ -800,7 +840,7 @@ export class OutsideFollower {
           // They have no time of their own, but a place in the file. Until the app's own CLI has ended, that says nothing yet.
           if (unreadable.length && !fresh.length && this.ownAlive.has(chat.id) && this.deps.ownCli(chat.id) !== 'idle') return false;
           let to = read.offset;
-          const starts = read.lines.map((l) => Buffer.byteLength(l) + 1).reverse().map((bytes) => (to -= bytes)).reverse();
+          const starts = read.starts ?? read.lines.map((l) => Buffer.byteLength(l) + 1).reverse().map((bytes) => (to -= bytes)).reverse();
           unreadable = unreadable.filter((u) => starts[u.n]! >= (ownTo ?? 0));
         }
       }
@@ -820,9 +860,10 @@ export class OutsideFollower {
       if (own === 'idle' && !fresh.length) unreadable = []; // the app's own CLI wrote them, and has said so
     }
 
+    const leftOut = read.truncated && fresh.length > 0 && (mode === 'append' || (!!prev?.floor && fresh.length === parsed.entries.length));
     // Transcript, cost and cursor in one transaction, so a crash never doubles a line.
     this.deps.store.atomic(() => {
-      if (read.truncated && fresh.length && (mode === 'append' || (prev?.floor && fresh.length === parsed.entries.length))) {
+      if (leftOut) {
         this.deps.appendTranscriptAt(chat.id, fresh[0]!.at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
       }
       for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
@@ -843,7 +884,8 @@ export class OutsideFollower {
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
       this.deps.saveChat(chat);
     }
-    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
+    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model, leftOut);
+    if (read.truncated && !prev?.own) this.deps.skipped(chat, prev?.file ? prev.lastAt : null);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);
     if (followed && provider === 'gemini') {
       if (fresh.length) this.agyStarts(chat, entry, fresh);
@@ -899,7 +941,7 @@ export class OutsideFollower {
       if (agy.past) return void agy.past.push({ at: agents.when ?? at, item });
       this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
       if (changed) this.showAgents(now, tree);
-    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when));
+    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when), (by) => follows() && this.deps.used(chat, by));
     agents.since = since ?? Date.now() - SILENT_MS;
     const agy: AgyAgents = { agents, tree, calls: new Map(), past: [] };
     entry.agy = agy;
@@ -908,6 +950,7 @@ export class OutsideFollower {
     if (!follows()) return;
     const blank = { lastAt: at, inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
     for (const e of parseGeminiLines(lines, chat.sessionId!, blank, 'replace').entries) {
+      if (isOrder(e)) tree.nextMessage();
       if (e.item.type !== 'tool_call' && e.item.type !== 'tool_result') continue;
       ({ at } = e);
       this.agyItem(chat, agy, e.item);
@@ -919,14 +962,15 @@ export class OutsideFollower {
     agents.past();
     const { past } = agy;
     agy.past = null;
-    tree.nextMessage(); // what ended leaves
-    if (past!.length) this.agyPast(chat, past!);
+    // One that was done before the app ever saw it is history. What the app knew stays while the others work, and what was stopped.
+    const told = this.deps.store.agentLines(chat.id);
+    tree.nextMessage((a) => a.state !== 'done' || told.states.has(a.callId));
+    if (past!.length) this.agyPast(chat, past!, told);
     if (tree.shown) this.showAgents(chat, tree);
     this.agyStarts(chat, entry, entry.agyLater.splice(0));
   }
 
-  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[]): void {
-    const { steps, states } = this.deps.store.agentLines(chat.id);
+  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[], { steps, states }: ReturnType<Store['agentLines']>): void {
     const ends = new Map(past.flatMap((e) => (e.item.type === 'subagent' ? [[e.item.callId, e] as const] : [])));
     const by = new Map(past.flatMap(({ item }) => (item.type === 'tool_call' ? [[item.callId, item.subagentOf!] as const] : [])));
     this.deps.store.atomic(() => {
@@ -943,7 +987,7 @@ export class OutsideFollower {
 
   private showAgents(chat: Chat, tree: AgentTree): void {
     chat.agents = tree.shown;
-    this.deps.emitChat(chat);
+    this.deps.emit(tree.news(chat));
   }
 
   // Claude keeps files of its own about each subagent, beside the session file.
@@ -959,13 +1003,12 @@ export class OutsideFollower {
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
-      const next = { ...cursor, agents: offsets };
       this.deps.store.atomic(() => {
         for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
         this.deps.unreadable(chat, unreadable);
-        saveFollowCursor(this.deps.store, chat.id, next);
+        saveAgentOffsets(this.deps.store, chat.id, offsets);
       });
-      entry.cursor = next;
+      entry.cursor = { ...cursor, agents: offsets };
     }
     this.agentsWrote(entry, claude.wroteMs);
     if (changed) this.showAgents(chat, claude.tree);
@@ -976,12 +1019,18 @@ export class OutsideFollower {
   }
 
   private toldAgents(chatId: Id): ToldAgents {
-    const told: ToldAgents = { calls: new Set(), agents: new Map() };
-    for (const { item } of this.deps.store.lastTranscriptEvents(chatId, TOLD_LINES)) {
-      if (item.type === 'tool_call') told.calls.add(item.callId);
-      if (item.type === 'subagent') told.agents.set(item.callId, item.status);
+    const { calls, states } = this.deps.store.agentsTold(chatId);
+    const ends: ToldAgents['ends'] = new Map();
+    for (const { callId, status, at, stopped, text } of states) {
+      if (status === 'started') ends.delete(callId);
+      else if (status !== 'progress') ends.set(callId, { at: Date.parse(at), status: stopped ? 'stopped' : (status as 'done' | 'failed'), text });
     }
-    return told;
+    return {
+      calls,
+      agents: new Map(states.map((s) => [s.callId, s.status])),
+      runs: new Map(states.flatMap((s) => (s.agentId?.startsWith('wf_') ? [[s.agentId, s.callId] as const] : []))),
+      ends,
+    };
   }
 
   /* ---------- the card ---------- */

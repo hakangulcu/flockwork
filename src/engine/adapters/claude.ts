@@ -35,9 +35,10 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
+import { ClaudeAppAccounts } from './claude-app-account.js';
+import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, startsInMode, toQuestions, toolResult, usedBy, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
-import { claudeOpenSessions, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
+import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
@@ -46,6 +47,7 @@ import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
   type Adapter,
+  type ChatAtRest,
   type ChatProcess,
   type ChatProcessEvent,
   type LimitsRead,
@@ -98,6 +100,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
 
   const configRootOf = (account: Account) => claudeConfigRoot(account, home);
 
+  const appAccounts = new ClaudeAppAccounts();
+
   async function startOnScreen(command: string, o: StartOptions, sessionId: string, size: { cols: number; rows: number }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
     const env: NodeJS.ProcessEnv = { ...claudeEnv(o.account, home), ...SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
@@ -111,7 +115,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       removeDir(dir);
     };
     try {
-      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly);
+      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly, o.forbids?.auto);
       const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
       const startedAt = Date.now();
       const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
@@ -206,6 +210,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
           }
 
           if (status && status.loggedIn === false) {
+            appAccounts.checked(account.id, status, { signedIn: false, email: null, plan: null });
             return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
           }
           const info = (init?.account ?? null) as Json | null;
@@ -218,11 +223,14 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
                 ? true
                 : null;
           const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+          const plan = signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null;
+          const email = signedIn ? (str(status?.email) ?? str(info?.email)) : null;
+          appAccounts.checked(account.id, status, { signedIn, email, plan });
           return {
             installed: true,
             signedIn,
-            plan: signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null,
-            email: signedIn ? (str(status?.email) ?? str(info?.email)) : null,
+            plan,
+            email,
             orgName: signedIn ? (str(status?.orgName) ?? str(info?.organization)) : null,
             loginExpiresAt: signedIn ? normalizeIsoTime(status?.loginExpiresAt) : null,
             models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
@@ -321,7 +329,23 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       return claudeRunningSessions(account, home, ownPids, new Set(sessionIds), opts?.look);
     },
 
-    openSessions: (accounts, processes) => claudeOpenSessions(accounts, home, ownPids, processes),
+    async openSessions(accounts, processes) {
+      const open = await claudeOpenSessions(accounts, home, ownPids, processes);
+      for (const s of open) {
+        if (s.where !== 'claude_app') continue;
+        const folderOf = accounts.find((a) => a.id === s.accountId);
+        const file = folderOf && s.sessionId ? findTranscript(configRootOf(folderOf), s.sessionId, s.cwd)?.file : undefined;
+        s.runsOn = file ? await appAccounts.accountOf(accounts, file, s.sessionId!).catch(() => null) : null;
+      }
+      return open;
+    },
+
+    async ranOn(accounts, account, sessionId, cwd) {
+      const file = findTranscript(configRootOf(account), sessionId, cwd)?.file;
+      return file && (await appAccounts.wroteLast(file)) ? appAccounts.accountOf(accounts, file, sessionId) : undefined;
+    },
+
+    openSigns: (accounts) => claudeOpenSigns(accounts, home, ownPids),
 
     describeSession: (account, session) => describeClaudeSession(account, home, session),
 
@@ -382,6 +406,7 @@ function initializeOnly(command: string, commandArgs: string[], env: NodeJS.Proc
       [...commandArgs, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
       { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
     const stderr = new StderrTail();
     child.stderr.on('data', (d) => stderr.push(d));
     const done = (error: Error | null, value?: Json) => {
@@ -471,6 +496,10 @@ export class ClaudeChat implements ChatProcess {
   private readonly permissions = new Map<string, unknown>(); // request id -> tool input
   // By task id. foreground: the call that started it has no result until it ends. An end is told whatever was told before.
   private readonly subagentTasks = new Map<string, { callId: string; foreground: boolean; parent: string | null; working: boolean }>();
+  private readonly tasks = new Set<string>(); // the other ones: commands and the like that run behind the turn
+  private mode: string | null = null; // the permission mode that it last named; null: the one it started with
+  private beforePlan: string | null = null; // and the one before it went into plan mode
+  private leavesPlan = ''; // the call that asks to
   private readonly wokenBy = new Map<string, string>(); // a later call that woke an agent -> the call that started it
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private commands: SlashCommand[] = [];
@@ -490,7 +519,7 @@ export class ClaudeChat implements ChatProcess {
   private lastReply: string | null = null; // id of the model's last reply: it comes in several messages, a block each
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
-  private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
+  private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false, replies: new Set<string>() };
   private readonly turnLines = new TurnLines(CLAUDE_STREAM_LINES);
   private stopping = false;
   private exited = false;
@@ -544,7 +573,7 @@ export class ClaudeChat implements ChatProcess {
     this.interrupted = false;
     this.earlier = [];
     this.unseen = [];
-    this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
+    this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false, replies: new Set() };
     this.limitResetsAt = undefined;
     this.limitType = null;
     this.syntheticTexts = [];
@@ -592,6 +621,14 @@ export class ClaudeChat implements ChatProcess {
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     if (this.chatOptions.forbidAuto && mode === 'auto') throw new Error('Local accounts do not support Auto mode.');
     await this.control({ subtype: 'set_permission_mode', mode: cliPermissionMode(mode) });
+    this.mode = cliPermissionMode(mode);
+  }
+
+  // It does not say which prompts it has planned for later.
+  canSleep({ permissionMode, scheduled }: ChatAtRest): boolean {
+    if (this.mode && !startsInMode(this.mode, permissionMode)) return false;
+    const works = this.turnOpen || this.ownTurn || this.state !== 'idle' || [...this.subagentTasks.values()].some((t) => t.working);
+    return !works && !this.tasks.size && !this.permissions.size && !this.controls.size && !scheduled();
   }
 
   async interrupt(): Promise<string[]> {
@@ -762,6 +799,9 @@ export class ClaudeChat implements ChatProcess {
     if (!parent) {
       if (typeof message.model === 'string' && !synthetic) this.lastModel = message.model;
       const u = message.usage;
+      if (u && message.id) this.turn.replies.add(String(message.id));
+      const used = this.turnOpen && usedBy(message, new Date().toISOString());
+      if (used) this.emit({ type: 'used', by: [used] });
       if (u) {
         this.lastContextTokens =
           (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
@@ -774,6 +814,7 @@ export class ClaudeChat implements ChatProcess {
           this.edits.set(String(block.id), { name: String(block.name), input: block.input });
         }
         if (!parent) this.turnLines.said();
+        if (!parent) this.planMode(String(block.name), String(block.id));
         this.item({ type: 'tool_call', callId: String(block.id), name: String(block.name), input: block.input, subagentOf: parent });
       } else if (parent) {
         continue; // a subagent's own words stay inside the subagent; its tool calls are shown
@@ -814,12 +855,20 @@ export class ClaudeChat implements ChatProcess {
     for (const block of results) {
       const edit = this.edits.get(String(block.tool_use_id));
       this.edits.delete(String(block.tool_use_id));
+      if (this.leavesPlan === block.tool_use_id && this.mode === 'plan' && !block.is_error) this.mode = this.beforePlan;
       // tool_use_result describes the message's one result.
       this.item(toolResult(block, edit, results.length === 1 ? m.tool_use_result : undefined, this.saveImage));
     }
   }
 
+  // The model goes into plan mode by itself, and out of it with the user's yes. The CLI names the mode at the next turn.
+  private planMode(tool: string, callId: string): void {
+    if (tool === 'EnterPlanMode' && this.mode !== 'plan') [this.beforePlan, this.mode] = [this.mode, 'plan'];
+    if (tool === 'ExitPlanMode') this.leavesPlan = callId;
+  }
+
   private onSystem(m: Json): void {
+    if (typeof m.permissionMode === 'string') this.mode = m.permissionMode;
     if (m.subtype === 'compact_boundary') return this.emit({ type: 'compacted' });
     if (m.subtype === 'commands_changed') return this.setCommands(toCommands(m.commands));
     if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
@@ -829,9 +878,16 @@ export class ClaudeChat implements ChatProcess {
       const list = names.map((name) => known.get(name) ?? { name, description: '', hint: '' });
       return this.setCommands(list.filter((c, i) => list.findIndex((x) => x.name === c.name) === i));
     }
+    if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
+      this.tasks.clear(); // it names all that run now
+      for (const t of m.tasks) this.tasks.add(String(t?.task_id));
+      return;
+    }
     const isSubagent = (m.task_type && /agent/.test(String(m.task_type))) || m.subagent_type != null;
     const callId = String(m.tool_use_id ?? m.task_id);
     const task = this.subagentTasks.get(m.task_id);
+    if (!isSubagent && !task && (m.subtype === 'task_started' ? m.is_backgrounded !== false : m.subtype === 'task_updated' && m.patch?.is_backgrounded)) this.tasks.add(String(m.task_id));
+    if (m.subtype === 'task_notification') this.tasks.delete(String(m.task_id));
     if (m.subtype === 'task_started' && isSubagent) {
       if (task && task.callId !== callId) this.wokenBy.set(callId, task.callId);
       const now = { callId: task?.callId ?? callId, foreground: m.is_backgrounded === false, parent: m.parent_task_id == null ? null : String(m.parent_task_id), working: true };
@@ -845,7 +901,7 @@ export class ClaudeChat implements ChatProcess {
       task.working = false;
       const done = m.status === undefined || m.status === 'completed';
       const text = typeof m.handback_report?.text === 'string' ? m.handback_report.text : '';
-      this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}) });
+      this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}), ...(/^(stopped|killed)$/.test(String(m.status)) ? { stopped: true } : {}) });
     }
   }
 
@@ -874,7 +930,7 @@ export class ClaudeChat implements ChatProcess {
     };
     for (const task of [...this.subagentTasks].flatMap(([id, t]) => (t.working && waitedFor(id) ? [t] : []))) {
       task.working = false;
-      this.item({ type: 'subagent', callId: task.callId, status: 'failed', description: '' });
+      this.item({ type: 'subagent', callId: task.callId, status: 'failed', description: '', ...(this.interrupted ? { stopped: true } : {}) });
     }
     const u = m.usage ?? {};
     const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));
@@ -940,6 +996,7 @@ export class ClaudeChat implements ChatProcess {
       sessionCostUsd: this.chatOptions.noCost ? null : this.costSoFar,
       contextTokens: this.lastContextTokens,
       contextWindow: resolvedWindow,
+      ...(this.turn.replies.size ? { replies: [...this.turn.replies] } : {}),
     };
     this.turnOpen = false;
     const odd = this.turnLines.ends();

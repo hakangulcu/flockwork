@@ -39,6 +39,7 @@ export type Row =
   // The user's own shell command; end: null while it runs (or the app was killed under it).
   | { kind: 'shell'; key: string; id: string; command: string; end: Extract<TranscriptItem, { type: 'shell_end' }> | null }
   | { kind: 'said'; key: string; command: string; text: string } // what a "/" command of the app did
+  | { kind: 'gap'; key: string; before: number; after: number } // lines that the window does not hold yet, between these two (0: the chat's beginning)
   | { kind: 'turn'; key: string; at: string; costUsd: number | null; outputTokens: number | null };
 
 // Tools that only look: Claude's Read, Grep, Glob, LS, and agy's view_file, grep_search, find_by_name, list_dir and the like.
@@ -50,7 +51,9 @@ const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.leng
 // live: the chat runs now (in a turn or waiting for one); in a chat that does not run, no call is running.
 // said: lines of the window itself, each behind the item it names.
 // working: the calls that started the agents still at work, which a turn's end does not stop.
-export function buildRows(events: TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set()): Row[] {
+// lead: these are the lines of a chat as the window holds them, some may be missing, and these older ones are known. Without it
+// they are picked lines.
+export function buildRows(events: readonly TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set(), lead?: readonly TranscriptEvent[]): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
@@ -63,8 +66,38 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
   const say = (before: number) => {
     for (; saidSo < said.length && said[saidSo]!.after < before; saidSo++) rows.push({ kind: 'said', key: `said:${saidSo}:${said[saidSo]!.after}`, ...said[saidSo]! });
   };
-  for (const { chatId, seq, at, item } of events) {
+  // The agent whose work shows here and whose call is not held: its row stands where its work begins, at this line.
+  const lent = (callId: string, at: number): ToolCall | undefined => {
+    const e = lead?.findLast(({ item }) => item.type === 'tool_call' && item.callId === callId);
+    if (e?.item.type !== 'tool_call') return undefined;
+    const tool = callOf(e, e.item);
+    calls.set(callId, tool);
+    for (const { seq, at: then, item } of lead!) {
+      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) ends(tool, then, item);
+      if (item.type === 'subagent' && item.callId === callId) agentIs(tool, item);
+    }
+    const parent = tool.by ? (calls.get(tool.by) ?? lent(tool.by, at)) : undefined;
+    if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
+    else rows.push({ kind: 'tool', key: `${e.chatId}/lent:${at}`, tool });
+    return tool;
+  };
+  const unsure = new Set<ToolCall>(); // their results are among the lines that are missing
+  let was = 0;
+  for (const e of events) {
+    const { chatId, seq, at, item } = e;
     say(seq);
+    if (lead && seq !== was + 1) {
+      // Only an agent goes on past them; the result of another call, or a new call with the same id, may be among them.
+      for (const [id, t] of calls) {
+        if (t.subagent || t.children.length) before.add(t);
+        else {
+          if (t.status === 'running') unsure.add(t);
+          calls.delete(id);
+        }
+      }
+      rows.push({ kind: 'gap', key: `${chatId}/gap:${seq}`, before: seq, after: was });
+    }
+    was = seq;
     // Keys carry the chat: fold state kept by key never spills into another chat.
     const key = `${chatId}/s:${seq}`;
     if (item.type === 'user_text' || item.type === 'turn_end') for (const t of calls.values()) before.add(t);
@@ -83,40 +116,21 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
         // user message it is a new call (a new agy process numbers its calls from the start again).
         const known = calls.get(item.callId);
         if (known && !before.has(known)) break;
-        const tool: ToolCall = {
-          key: `${chatId}/t:${seq}`,
-          callId: item.callId,
-          name: item.name,
-          input: item.input,
-          at,
-          endAt: null,
-          status: 'running',
-          result: null,
-          images: [],
-          diffs: [],
-          by: item.subagentOf,
-          subagent: null,
-          children: [],
-        };
+        const tool = callOf(e, item);
         calls.set(item.callId, tool);
-        const parent = item.subagentOf ? calls.get(item.subagentOf) : undefined;
+        const parent = item.subagentOf ? (calls.get(item.subagentOf) ?? lent(item.subagentOf, seq)) : undefined;
         if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
         else rows.push({ kind: 'tool', key: tool.key, tool });
         break;
       }
       case 'tool_result': {
         const tool = calls.get(item.callId);
-        if (!tool) break;
-        tool.status = item.ok ? 'ok' : 'failed';
-        tool.endAt = at;
-        tool.result = item.text;
-        tool.images = item.images ?? [];
-        tool.diffs = item.diffs ?? [];
+        if (tool) ends(tool, at, item);
         break;
       }
       case 'subagent': {
         const tool = calls.get(item.callId);
-        if (tool) tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' || item.status === 'failed' };
+        if (tool) agentIs(tool, item);
         break;
       }
       case 'permission_request':
@@ -160,14 +174,35 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
   // A turn that ended (or a chat that stopped) leaves no call running.
   if (!live) stopAll();
   for (const tool of calls.values()) tool.children = group(tool.children);
-  return group(rows as Row[]);
+  // A call whose result is not here stands with the missing lines, not as one that was stopped.
+  return group((unsure.size ? rows.filter((r) => r.kind !== 'tool' || !unsure.has(r.tool) || r.tool.endAt || r.tool.children.length) : rows) as Row[]);
 }
+
+const callOf = ({ chatId, seq, at }: TranscriptEvent, { callId, name, input, subagentOf }: Extract<TranscriptItem, { type: 'tool_call' }>): ToolCall => ({
+  key: `${chatId}/t:${seq}`,
+  callId,
+  name,
+  input,
+  at,
+  endAt: null,
+  status: 'running',
+  result: null,
+  images: [],
+  diffs: [],
+  by: subagentOf,
+  subagent: null,
+  children: [],
+});
+const ends = (tool: ToolCall, at: string, item: Extract<TranscriptItem, { type: 'tool_result' }>) =>
+  void Object.assign(tool, { status: item.ok ? 'ok' : 'failed', endAt: at, result: item.text, images: item.images ?? [], diffs: item.diffs ?? [] });
+const agentIs = (tool: ToolCall, item: Extract<TranscriptItem, { type: 'subagent' }>) =>
+  void (tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' || item.status === 'failed' });
 
 // One agent's own rows: the job it was given, its calls as they come (with those of the agents it started under theirs),
 // and its answer.
 const NOT_ITS_ANSWER = /^Async agent launched/; // it only began
 
-export function agentRows(events: TranscriptEvent[], agent: ChatAgent, working: ReadonlySet<string>): { job: string; rows: Row[]; answer: string } {
+export function agentRows(events: readonly TranscriptEvent[], agent: ChatAgent, working: ReadonlySet<string>): { job: string; rows: Row[]; answer: string } {
   const mine = new Set([agent.callId]); // the calls of it and of the agents under it
   const own: TranscriptEvent[] = [];
   let job = '';

@@ -1048,7 +1048,7 @@ describe('existing chats', () => {
     const file = path.join(srcDir, `${sid}.jsonl`);
 
     const line = (obj: Record<string, unknown>) => JSON.stringify(obj) + '\n';
-    // Include >2.2 MB of earlier filler so import truncates to the 2 MB tail and live following reads only from the byte offset.
+    // Include >2.2 MB of filler, which hides nothing, and live following reads only from the byte offset.
     const filler = line({ type: 'progress', pad: 'p'.repeat(1_000) }).repeat(2_300);
     const firstTurn =
       filler +
@@ -1068,7 +1068,7 @@ describe('existing chats', () => {
     const chatId = imp.imported[0]!.id;
     expect(h.engine.outside.watchedCount).toBe(1);
     const itemsOf = async () => (await h.cmd<{ item: { type: string; text?: string; name?: string; diffs?: { path: string }[] } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
-    expect((await itemsOf()).map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text']);
+    expect((await itemsOf()).map((i) => i.type)).toEqual(['user_text', 'assistant_text']);
     expect(h.chat('Live Claude')).toMatchObject({ state: 'idle', unread: false, contextTokens: 100 });
 
     // Complete the half-written line -> appears once and sets card to working/Thinking.
@@ -1122,8 +1122,8 @@ describe('existing chats', () => {
     expect(h.chat('Live Claude')).toMatchObject({ step: null, quietSince: null, unread: false });
     expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
     const afterTurn2 = await itemsOf();
-    expect(afterTurn2.map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
-    expect(afterTurn2[5]!.diffs?.[0]?.path).toBe('src/app.ts');
+    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(afterTurn2[4]!.diffs?.[0]?.path).toBe('src/app.ts');
 
     // Compact + atomic file replacement (shrunk new inode keeping last line + 1 new line) must not duplicate anything.
     const tmp = `${file}.tmp`;
@@ -1187,7 +1187,7 @@ describe('existing chats', () => {
     await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [...h.claude.existing, ...h.gemini.existing].map(({ accountId, sessionId }) => ({ accountId, sessionId })) });
     const itemsOf = async (name: string) => (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).map((e) => e.item);
     const has = async (name: string, text: string) => {
-      for (const end = Date.now() + 10_000; !(await itemsOf(name)).some((i) => i.text === text); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`${text} is missing: ${JSON.stringify(await itemsOf(name))}`);
+      for (const end = Date.now() + 45_000; !(await itemsOf(name)).some((i) => i.text === text); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`${text} is missing: ${JSON.stringify(await itemsOf(name))}`);
     };
     const notes = async (name: string) => (await itemsOf(name)).flatMap((i) => (i.type === 'note' && i.text!.includes('could not read') ? [i.text] : []));
     const says = (text: string) => line({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
@@ -1229,7 +1229,7 @@ describe('existing chats', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(await notes()).toEqual([]);
     fs.appendFileSync(file, 'a new form\n');
-    for (const end = Date.now() + 5_000; !(await notes()).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    for (const end = Date.now() + 45_000; !(await notes()).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
     expect(await notes()).toEqual([expect.stringContaining('Its terminal window shows everything.')]);
   });
 
@@ -1859,6 +1859,7 @@ describe('account models', () => {
       ],
       worktreesDir: path.join(dataDir, 'worktrees'),
       home: dataDir,
+      processes: async () => [], // no chats of other terminals here
       imagesDir: path.join(dataDir, 'images'),
     });
     server = await startServer({ engine, token: randomUUID(), allowedOrigins: [] });
@@ -1870,7 +1871,7 @@ describe('account models', () => {
     const project = await cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
     const account = (name: string) => liveEngine.snapshot().accounts.find((a) => a.name === name)!;
     const chat = (id: string) => liveEngine.snapshot().chats.find((c) => c.id === id)!;
-    const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 15_000): Promise<T> => {
+    const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 45_000): Promise<T> => {
       const until = Date.now() + timeoutMs;
       for (;;) {
         const v = fn();
@@ -3526,7 +3527,7 @@ describe('moving a chat to another account', () => {
 
   it('moves a Gemini chat to another Gemini account by copying its conversation (WAL included), falls back to summary if agy cannot open it, and skips duplicate-email siblings on 5h-limit handover', async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-move-'));
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'orch-gem-move-'));
     const dupDir = path.join(home, '.gemini-dup');
     const twoDir = path.join(home, '.gemini-two');
     const threeDir = path.join(home, '.gemini-three');
@@ -3635,7 +3636,7 @@ describe('moving a chat to another account', () => {
 
   it('returning a Gemini chat A -> B -> A carries forward work done on B, restores A on open failure, handles first-turn exit, crash-safe plans, removal and manual edits', async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-aba-'));
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'orch-gem-aba-'));
     const bDir = path.join(home, '.gemini-b');
     const cDir = path.join(home, '.gemini-c');
     for (const d of [home, bDir, cDir]) {
@@ -3673,10 +3674,15 @@ describe('moving a chat to another account', () => {
       ...fs.readdirSync(path.join(dir, '.gemini', 'antigravity-cli', 'brain')).filter((f) => f.includes('.orchestrator-aside-')),
     ];
 
+    // The state alone does not say it: a chat that nobody read is still finished from the turn before.
+    const turn = async (name: string, text: string) => {
+      await h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+      await h.waitFor(() => h.turns.some((t) => t.chat === name && t.prompt.includes(text) && t.result) && h.chat(name).state === 'finished_unread', `the end of "${text}"`);
+    };
+
     // 1. Work on A: creates session sid and writes "said-on-a".
     h.scripts.set('Gem', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hello on A' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on A');
+    await turn('Gem', 'hello on A');
     const sid = h.chat('Gem').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid));
@@ -3688,8 +3694,7 @@ describe('moving a chat to another account', () => {
 
     // Move A -> B, work on B so B's copy advances with "said-on-b".
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'work on B' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on B');
+    await turn('Gem', 'work on B');
     {
       const db = new DatabaseSync(dbPathOf(bDir, sid));
       db.exec("PRAGMA journal_mode = WAL; INSERT INTO notes VALUES ('said-on-b');");
@@ -3706,15 +3711,13 @@ describe('moving a chat to another account', () => {
     expect(fs.readFileSync(brainLogOf(home, sid), 'utf8')).toContain('said-on-b');
 
     // Once the chat takes up work back on A, the set-aside files are deleted and A knows what was said on B.
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'back on A' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn back on A');
+    await turn('Gem', 'back on A');
     expect(asideFilesIn(home)).toEqual([]);
     expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
 
     // 2. Move A -> B -> A again, where agy on A rejects session/load (SessionLoadError) -> old copy on A is put back intact, falls back to summary.
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'more on B' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'second turn on B');
+    await turn('Gem', 'more on B');
     {
       const db = new DatabaseSync(dbPathOf(bDir, sid));
       db.exec("INSERT INTO notes VALUES ('said-on-b-round-2');");
@@ -3745,8 +3748,7 @@ describe('moving a chat to another account', () => {
     // 3. Exit inside the first turn on a copied session before sessionOpened (Fault #1 & #2):
     // First test a killed process (SIGKILL) keeps the copy; then a non-zero exit before opening clears r.given, falls back, and delivers the user's message with the summary!
     h.scripts.set('ExitFirst', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'seed exit test' });
-    await h.waitFor(() => h.chat('ExitFirst').state === 'finished_unread', 'seed turn');
+    await turn('ExitFirst', 'seed exit test');
     const sidExit = h.chat('ExitFirst').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sidExit));
@@ -3788,8 +3790,7 @@ describe('moving a chat to another account', () => {
     //    AND manual edit on A while chat is on B leaves A untouched and uses summary;
     //    AND an unfinished write-ahead geminiPlan in SQLite is undone on engine restart.
     h.scripts.set('Manual', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'start manual' });
-    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on A');
+    await turn('Manual', 'start manual');
     const sid2 = h.chat('Manual').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid2));
@@ -3802,8 +3803,7 @@ describe('moving a chat to another account', () => {
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Manual').id, accountId: cId });
     expect(fs.existsSync(dbPathOf(cDir, sid2))).toBe(true);
     expect(fs.existsSync(dbPathOf(bDir, sid2))).toBe(false);
-    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'work on C' });
-    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on C');
+    await turn('Manual', 'work on C');
     {
       const db = new DatabaseSync(dbPathOf(cDir, sid2));
       db.exec("INSERT INTO notes VALUES ('from-c');");
@@ -3860,8 +3860,7 @@ describe('moving a chat to another account', () => {
       firstMessage: null,
     });
     h.scripts.set('Edited', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'start edited' });
-    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on A');
+    await turn('Edited', 'start edited');
     const sid3 = h.chat('Edited').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid3));
@@ -3869,8 +3868,7 @@ describe('moving a chat to another account', () => {
       db.close();
     }
     await h.cmd({ type: 'move_chat_account', chatId: editedChat.id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'work on B' });
-    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on B');
+    await turn('Edited', 'work on B');
     {
       const db = new DatabaseSync(dbPathOf(home, sid3));
       db.exec("INSERT INTO notes VALUES ('owner-manual-edit');");

@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, realPath, runsPrint, type Process } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, pidsNamed, realPath, runsPrint, type Process } from './common.js';
 import { geminiBrainDir, geminiCliDir, geminiConversationsDir } from './gemini-common.js';
 import { geminiSubagentIds, logOf } from './gemini-log.js';
 import type { OpenSession } from './types.js';
@@ -149,6 +149,7 @@ export async function geminiOpenElsewhereIds(
 const ASK_AGAIN_MS = 30_000; // a process that had no session open is asked again after this
 const STARTS_MS = 10_000; // and at every look while it is this new
 const PRINT_STARTS_MS = 60_000; // one that runs a prompt has its conversation open only near its end
+const RUNS_AGY = /^(?:[^ ]*\/)?agy(?: |$)/; // the first word of a command, however long the rest is
 // agy's commands that open no conversation.
 const NO_CHAT = /^\S*\bagy\s+(acp|agents?|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugins?|remote-control|server|update|usage)\b/;
 
@@ -168,7 +169,7 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   const own = opts.ownPids ?? ownGeminiPids;
   const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
   const headless = (p: Process) => !p.tty || runsPrint(p.command);
-  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
+  const running = processes.filter((p) => RUNS_AGY.test(p.command) && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
   const keys = new Set(running.map(keyOf));
   for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
   if (!running.length) return [];
@@ -192,6 +193,15 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
     const a = asked.get(keyOf(p));
     return { pid: p.pid, sessionId: a?.lock?.sessionId ?? null, accountId: a?.lock?.accountId ?? null, cwd: a?.cwd ?? realHome, name: null, where: p.tty ? 'terminal' : 'other_app', headless: headless(p) };
   });
+}
+
+// The processes with the name of agy, or of the file that it is a link to, and the folders where a conversation that is
+// opened for the first time leaves a file. pgrep takes a twentieth of what a ps of all processes takes.
+export async function geminiOpenSigns(accounts: readonly Account[], realHome: string, cli: string | null, opts: GeminiPresenceOptions = {}): Promise<string[] | null> {
+  const own = opts.ownPids ?? ownGeminiPids;
+  const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])])].map((n) => n.slice(0, 16).replace(/[^\w-]/g, '\\$&'));
+  const [pids, folders] = await Promise.all([pidsNamed(names.join('|')), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
+  return pids && [...pids.filter((pid) => !own.has(pid)).map(String), `presence ${folders}`];
 }
 
 // When the process began that holds this conversation open (ms). Null: not known.

@@ -9,7 +9,7 @@ import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, po
 import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
-import { launchEngine, type EngineProcess } from './engine.js';
+import { OtherVersion, launchEngine, type EngineProcess } from './engine.js';
 import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
@@ -156,6 +156,7 @@ function main() {
     if (!existsSync(enginePath)) return setConnection({ mode: 'demo', reason: 'The engine is not built yet.' });
     let lastLine = ''; // why it ended, for the window: what it says before it is ready, or Node's own words when it dies later
     let isReady = false;
+    let otherVersion = '';
     const proc = launchEngine({
       enginePath,
       allowedOrigins: [pageOrigin],
@@ -171,6 +172,7 @@ function main() {
       log(`engine exited (${signal ?? `code ${code}`})`);
       if (engine === proc) engine = null;
       if (quitting) return;
+      if (otherVersion) return giveUp(otherVersion);
       if (Date.now() - startedAt > STABLE_MS) attempts = 0;
       restartEngine(`The engine stopped (${signal ?? `code ${code}`})${lastLine ? `: ${lastLine}` : ''}.`);
     });
@@ -183,6 +185,7 @@ function main() {
       setConnection({ mode: 'engine', port: ready.port, token: ready.token });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
+      if (e instanceof OtherVersion) otherVersion = why;
       log(`engine did not start: ${why.split(': ')[0]}`); // what follows is a line that it did not expect;
       // The window opens now and says so; the exit handler above schedules the next attempt.
       if (connection === null) {
@@ -196,11 +199,7 @@ function main() {
     if (quitting || restartTimer) return;
     if (attempts >= RESTARTS) {
       log(`giving up after ${attempts} attempts`);
-      const why = `${reason} It did not start again after ${attempts} attempts.`;
-      connection = { mode: 'failed', reason: why, retrying: false };
-      firstConnection();
-      tell({ state: 'failed', reason: why });
-      return;
+      return giveUp(`${reason} It did not start again after ${attempts} attempts.`);
     }
     const wait = BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length - 1)]!;
     attempts++;
@@ -210,6 +209,12 @@ function main() {
       restartTimer = null;
       void start();
     }, wait);
+  }
+
+  function giveUp(why: string) {
+    connection = { mode: 'failed', reason: why, retrying: false };
+    firstConnection();
+    tell({ state: 'failed', reason: why });
   }
 
   const told = (startedAgain: boolean): NewBuild | null => (newBuild ? { id: newBuild, startedAgain } : null);
@@ -253,10 +258,10 @@ function main() {
     if (!fromWindow(e) || connection?.mode !== 'failed') return;
     setConnection({ mode: 'demo', reason: 'You chose demo data because the engine did not start.' });
   });
-  ipcMain.handle(CHANNELS.pickFolder, async (e) => {
-    if (!fromWindow(e) || !win) return null;
+  ipcMain.handle(CHANNELS.pickFolder, async (e, what: unknown) => {
+    if (!fromWindow(e) || !win?.isVisible()) return null; // a test's window is hidden: no dialog
     const r = await dialog.showOpenDialog(win, {
-      title: 'Choose the repository folder',
+      title: what === 'record' ? 'Choose where the record goes' : 'Choose the repository folder',
       buttonLabel: 'Choose',
       properties: ['openDirectory', 'createDirectory'],
     });

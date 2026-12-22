@@ -6,6 +6,7 @@ import type { Chat, ChatAgent, EngineEvent, Id, Message, Project, Task, Transcri
 import { USER_LINE } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import type { DemoData } from './data';
+import { finishedStory } from './trail';
 
 const MIN = 60_000;
 type Acc = 'w' | 'p' | 'g'; // Claude Work, Claude Personal, Gemini
@@ -193,6 +194,14 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
     const ask: Message = { id: `day-m${i}`, from: a, to: b, kind: 'ask', text: `${USER_LINE}${text}\n${text}`, summary: text, replyTo: null, status: 'answered', reason: null, at: ago(min) };
     messages.push(ask, { id: `day-a${i}`, from: b, to: a, kind: 'answer', text: 'Per line, half up.', replyTo: ask.id, status: 'delivered', reason: null, at: ago(min - 0.5) });
   });
+
+  // What happened in one that is ready.
+  const [lead, coder] = ['Rate limits/Lead', 'Rate limits/Coder'].map((x) => chats.find((c) => c.id === byPath.get(x)));
+  if (lead && coder) {
+    const story = finishedStory({ order: 'Let one shop send at most so many requests a minute, and say so in the docs.', question: 'How many requests a minute may one shop send?', said: '300', files: ['src/api/limit.ts', 'test/limit.test.ts', 'docs/api.md'], tests: 'npm test -- limit', last: 'All tests pass' }, lead, coder, now, 95);
+    messages.push(...story.messages);
+    events.splice(0, events.length, ...events.filter((e) => e.type !== 'transcript' || ![lead.id, coder.id].includes(e.event.chatId)), ...story.events);
+  }
 
   const state = { ...snap.state, projects, tasks, chats, messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: (all, n) => stepOn(all, n) };
